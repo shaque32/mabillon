@@ -19,7 +19,7 @@ def test_only_three_labels_are_shortened_and_none_reads_stronger_than_it_is() ->
     reviewer keeps its whole label, so its pill never reads as a bare "Supported"."""
     assert pages.short_label(SUPPORTED_EXPERT) == ("Supported", ("expert-confirmed",))
     assert pages.short_label(SUPPORTED_CHECKED) == ("Supported", ("code checks", "not confirmed"))
-    assert pages.short_label(NOT_TESTED) == ("Unproven", ("not tested", "no record was searched"))
+    assert pages.short_label(NOT_TESTED) == ("Unproven", ("not tested", "no check settles it"))
     assert set(pages.SHORT_LABEL) == {SUPPORTED_EXPERT, SUPPORTED_CHECKED, NOT_TESTED}
     for label in (SUPPORTED_AI, "Contradicted (expert override)", "Support found: do you agree?"):
         assert pages.short_label(label) == (label, ())

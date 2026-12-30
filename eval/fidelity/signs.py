@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
+
+from eval.fidelity.near_misses import BAR, texts_in
 
 # what a quote leaves out
 _CUT = re.compile(r"\[\s*(?:…|\.\s?\.\s?\.)\s*\]|…|\.(?:\s?\.){2,}")
@@ -24,7 +27,23 @@ def _level(text: str) -> str:
     return " ".join(text.replace("ё", "е").translate(_MARKS).split())
 
 
+def text_of(body: str, spans: Sequence[tuple[int, int]]) -> tuple[int, int]:
+    """Where the text these places of a message stand in starts and ends: the message, or one of
+    the two its record writes; (0, 0) for places in both."""
+    at = 0
+    for text in texts_in(body):
+        if at <= spans[0][0] and spans[-1][1] <= at + len(text):
+            return at, at + len(text)
+        at += len(text) + len(BAR) + 2
+    return 0, 0
+
+
 def holds(body: str, quote: str) -> bool:
+    """Whether a message, in one of the texts its record writes, holds a quote as written."""
+    return any(_holds(text, quote) for text in texts_in(body))
+
+
+def _holds(body: str, quote: str) -> bool:
     """Whether a text holds a quote as written, its parts around an ellipsis in order: letter case,
     spaces, the shape of a mark and the marks that close the quote aside."""
     held, at = _level(body), 0
@@ -87,6 +106,11 @@ def _number(text: str, i: int) -> int:
 
 
 def same_signs(body: str, quote: str) -> bool:
+    """The same of a message, in one of the texts its record writes."""
+    return any(_same_signs(text, quote) for text in texts_in(body))
+
+
+def _same_signs(body: str, quote: str) -> bool:
     """Whether a text that holds a quote's words holds its symbols and numbers with them, its
     parts around an ellipsis in order."""
     held, at = signs(body), 0

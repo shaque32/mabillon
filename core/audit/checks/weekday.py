@@ -24,6 +24,7 @@ from core.audit.checks._common import (
     messages_with_text,
     parties,
     sentences,
+    two_texts,
     why_unplaced,
 )
 from core.audit.checks.base import TemplateCheck
@@ -57,7 +58,8 @@ class WeekdayCheck(TemplateCheck):
     # 1.2.3: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
     # services apart (`_common.py`).
     # 1.2.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
-    version = "1.2.4"
+    # 1.2.5: a record that holds two different texts leaves the day open (`two_texts`).
+    version = "1.2.5"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:
@@ -136,6 +138,9 @@ class WeekdayCheck(TemplateCheck):
         rows = [r for r in rows if not party_ids or involves_all(r, party_ids)]
         if not rows:
             return inconclusive("None found. Not found does not mean the message was never sent")
+
+        if torn := [r for r in rows if two_texts(r)]:
+            return inconclusive([str(two_texts(r)) for r in torn], tuple(r.id for r in torn))
 
         lines, resolved = [], set()
         for r in rows:

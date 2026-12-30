@@ -69,7 +69,7 @@ core/
                       paired.py: a curated report against a larger source of the same phone,
                       what the report left out near each claim (fails closed, never a verdict)
   identity/           propose account -> person links from names in the data (code only);
-                      the expert confirms or rejects each one on the Identities page
+                      the expert confirms or rejects each one on People and accounts
   review/             expert actions + audit log
   report/             ReportRenderer; restore.py, selection.py, letter.py (full-extraction request),
                       hypotheses.py (other explanations, shared with the claim page)
@@ -98,7 +98,8 @@ core/
 cli/                  `mabillon import`, `mabillon claims`, `mabillon audit`, `mabillon report`, `mabillon serve`,
                       `mabillon export-bundle`, `mabillon verify-bundle`
 ui/                   the expert's screen on 127.0.0.1 (stdlib server, no scripts): start a case,
-                      run the audit in the background, review
+                      run the audit in the background, review. One module per page; parts.py: what
+                      pages are made of; standing.py: what to do next, for every page that says it
 eval/
   synthetic/          deterministic synthetic case generator
   gold/case01/        mock affidavit + gold verdicts (human-owned)

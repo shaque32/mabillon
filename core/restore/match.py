@@ -35,10 +35,13 @@ from typing import NamedTuple
 
 from core import encryption
 from core.contracts import MatchMethod, SourceRef
+from core.enrich.records import TEXTS_APART
 from core.restore.fold import even_variants, fold, folded_text, has_cyrillic, plain_form
 
 # 1.1.0: a name and time printed on the lines above a message, and a time printed after it, are
 # set aside like a label in front of it.
+# 1.1.1: a record that writes two texts is stored with both (TEXTS_APART), and each is searched on
+# its own.
 # 1.2.0: words that cut a number of the message short are not found: "need 2" in "need 2.5",
 # "6 kilos" in "5-6 kilos".
 MATCHER_VERSION = "1.2.0"
@@ -160,12 +163,14 @@ LABEL_WORDS = 4  # a name printed with the time is at most this many words
 
 class Body(NamedTuple):
     """One message's text and where it comes from. A large phone has hundreds of thousands, so
-    the ref is made only for the ones that are found."""
+    the ref is made only for the ones that are found. A record that writes two texts has a Body
+    for each, `at` where it starts in the stored one."""
 
     record_id: str
     source_id: str
     locator: str
     text: str
+    at: int = 0
 
     @property
     def ref(self) -> SourceRef:
@@ -193,6 +198,22 @@ class Outcome:
     # messages that hold the words but only by cutting a number short, so they are not found, and
     # where in the excerpt those words start (find_every)
     cut: dict[str, int] = field(default_factory=dict)
+
+
+def texts_of(body: str) -> list[tuple[int, int]]:
+    """Where each text of a stored body stands: all of it, or each of the two a record wrote."""
+    starts, out = 0, []
+    for text in body.split(TEXTS_APART):
+        out.append((starts, starts + len(text)))
+        starts += len(text) + len(TEXTS_APART)
+    return out
+
+
+def around(body: str, spans: Sequence[tuple[int, int]]) -> tuple[str, str]:
+    """What stands before and after a match in the text that holds it."""
+    held = ((a, b) for a, b in texts_of(body) if a <= spans[0][0] and spans[-1][1] <= b)
+    a, b = next(held, (0, len(body)))
+    return body[a : spans[0][0]], body[spans[-1][1] : b]
 
 
 # ---------------------------------------------------------------- the excerpt side
@@ -437,16 +458,23 @@ class Index:
     the excerpt, when it is found."""
 
     def __init__(self, bodies: Iterable[Body]) -> None:
-        self.bodies = list(bodies)
+        whole = list(bodies)
+        self.bodies = [
+            b if len(places) == 1 else b._replace(text=b.text[x:y], at=x)
+            for b in whole
+            for places in (texts_of(b.text),)
+            for x, y in places
+        ]
         self._folded: dict[str, list[str]] = {}
         self._cyrillic: bool | None = None
+        self._whole = whole
         self._texts: dict[str, str] | None = None
 
     @property
     def texts(self) -> dict[str, str]:
         """Record id -> stored body, for re-verifying matches; made once per index."""
         if self._texts is None:
-            self._texts = {b.record_id: b.text for b in self.bodies}
+            self._texts = {b.record_id: b.text for b in self._whole}
         return self._texts
 
     @property
@@ -461,7 +489,7 @@ class Index:
         rows = conn.execute(
             "SELECT id, source_id, locator, body FROM messages ORDER BY source_id, ts_utc, id"
         )
-        return cls(map(Body._make, rows))
+        return cls(Body(*r) for r in rows)
 
     def folded(self, level: str) -> list[str]:
         """Every body's folded text, in the order of `bodies`. In memory only, never stored."""
@@ -495,7 +523,9 @@ class Index:
                 cuts = partial(_cuts_number, body.text)
                 spans = _find_in_order(needles, body.text, last, cuts)
                 if spans:
-                    out.append(Found(body.record_id, body.ref, method, tuple(spans), tuple(segs)))
+                    out.append(
+                        Found(body.record_id, body.ref, method, _in(body, spans), tuple(segs))
+                    )
                 elif cut is not None and _find_in_order(needles, body.text, last, _never):
                     cut.add(body.record_id)
             return out
@@ -518,14 +548,29 @@ class Index:
                 needles, f.text, last, lambda i, j, f=f, b=body: _cuts_number(b.text, *f.span(i, j))
             )
             if spans:
-                mapped = tuple(f.span(i, j) for i, j in spans)
+                mapped = _in(body, [f.span(i, j) for i, j in spans])
                 out.append(Found(body.record_id, body.ref, method, mapped, tuple(segs)))
             elif cut is not None and _find_in_order(needles, f.text, last, _never):
                 cut.add(body.record_id)
         return out
 
     def body_text(self, record_id: str) -> str | None:
-        return next((b.text for b in self.bodies if b.record_id == record_id), None)
+        return self.texts.get(record_id)
+
+
+def _in(body: Body, spans: Sequence[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
+    """The spans of a text as they stand in the stored body."""
+    return tuple((a + body.at, b + body.at) for a, b in spans)
+
+
+def _rather(new: Found, held: Found, body: str) -> bool:
+    """Whether to keep `new` over the match already held in the same record: only of a record of
+    two texts, where the words are the whole of one and only a part of the other."""
+
+    def whole(m: Found) -> bool:
+        return not any(ch.isalnum() for t in around(body, m.spans) for ch in t)
+
+    return len(texts_of(body)) > 1 and whole(new) and not whole(held)
 
 
 def _refused_before(cut: dict[str, int], start: int) -> bool:
@@ -553,10 +598,18 @@ def find(excerpt: str, index: Index) -> Outcome:
             good = [c for c in candidates if verify(excerpt, texts[c.record_id], c)]
             if not good:
                 continue
+            dropped = len(candidates) - len(good)
+            # one place in a record, whichever of its texts holds the words
+            one: dict[str, Found] = {}
+            for c in good:
+                held = one.setdefault(c.record_id, c)
+                if _rather(c, held, texts[c.record_id]):
+                    one[c.record_id] = c
+            good = list(one.values())
             return Outcome(
                 found=good[:MAX_MATCHES],
                 total=len(good),
-                dropped=len(candidates) - len(good),
+                dropped=dropped,
                 core=core,
             )
     return Outcome()
@@ -589,7 +642,9 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
                 if good and decided is None:
                     decided = core
                 for c in good:
-                    best.setdefault(c.record_id, c)
+                    held = best.setdefault(c.record_id, c)
+                    if _rather(c, held, texts[c.record_id]):
+                        best[c.record_id] = c
         if best:
             found = list(best.values())
             return Outcome(found=found, total=len(found), dropped=dropped, core=decided, cut=cut)
@@ -614,16 +669,20 @@ def verify(excerpt: str, body: str, m: Found) -> bool:
         return False
     if not _valid_spans(m.spans, len(body)) or not _valid_spans(m.excerpt_spans, len(excerpt)):
         return False
+    held = ((a, b) for a, b in texts_of(body) if a <= m.spans[0][0] and m.spans[-1][1] <= b)
+    start, end = next(held, (0, 0))
+    if not end:
+        return False  # words of two texts are no quotation of either
     after = excerpt[m.excerpt_spans[-1][1] :]
     if WORD_RE.search(after) and not (
-        _time_only(after) and not WORD_RE.search(body, m.spans[-1][1])
+        _time_only(after) and not WORD_RE.search(around(body, m.spans)[1])
     ):
         return False  # only a printed time may be set aside there, and only at the message's end
     for (a, b), (c, d) in zip(m.excerpt_spans, m.spans, strict=True):
         x, y = excerpt[a:b], body[c:d]
         if not any(ch.isalnum() for ch in x) or not _aligned(body, c, d):
             return False
-        if _cuts_number(body, c, d):
+        if _cuts_number(body[start:end], c - start, d - start):
             return False
         if m.method is MatchMethod.EXACT:
             ok = x == y

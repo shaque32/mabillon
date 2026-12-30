@@ -39,6 +39,7 @@ from weakref import WeakKeyDictionary
 
 from core.contracts import MatchMethod
 from core.enrich.local_time import parse_utc
+from core.enrich.records import TEXTS_APART
 from core.identity.aliases import KEY_MARK as ALIAS_MARK
 from core.identity.aliases import key as alias_key
 from core.identity.aliases import stored as stored_aliases
@@ -108,7 +109,7 @@ class Facts:
     id: str
     thread_id: str
     source_id: str
-    body: str  # whitespace folded
+    texts: frozenset[str]  # whitespace folded; two for a record that writes two
     utc: datetime | None
 
 
@@ -217,10 +218,10 @@ def whole_messages(words: str, index: Index) -> tuple[str, ...]:
     w = _words_of(index)
     if not key:
         marks = _marks(folded)
-        return tuple(sorted(w.marks.get(marks, ()))) if marks else ()
+        return tuple(sorted(set(w.marks.get(marks, ())))) if marks else ()
     if len(key) > SHORT_WORDS:
         return ()
-    return tuple(sorted(w.short.get(key, ())))
+    return tuple(sorted(set(w.short.get(key, ()))))  # its two texts may read the same
 
 
 def _tokens(folded: str) -> Iterator[tuple[str, int, int]]:
@@ -294,6 +295,11 @@ def _net(text: str, start: int, end: int, index: Index) -> _Net:
     return _Net(start, frozenset(same), frozenset(every))
 
 
+def folded_texts(body: str) -> frozenset[str]:
+    """A message's text with its spaces folded, or each of the two its record writes."""
+    return frozenset(" ".join(t.split()) for t in body.split(TEXTS_APART))
+
+
 def facts(conn: sqlite3.Connection, record_ids: list[str]) -> dict[str, Facts]:
     if not record_ids:
         return {}
@@ -302,15 +308,16 @@ def facts(conn: sqlite3.Connection, record_ids: list[str]) -> dict[str, Facts]:
         f"SELECT id, thread_id, source_id, body, ts_utc FROM messages WHERE id IN ({marks})",  # noqa: S608
         record_ids,
     )
-    return {r[0]: Facts(r[0], r[1], r[2], " ".join(r[3].split()), parse_utc(r[4])) for r in rows}
+    return {r[0]: Facts(r[0], r[1], r[2], folded_texts(r[3]), parse_utc(r[4])) for r in rows}
 
 
 def same_message(a: Facts, b: Facts) -> bool:
-    """Two records are copies of one message: on different sources, the same text, and times
-    within COPY_WINDOW. A record with no usable time is never called a copy."""
+    """Two records are copies of one message: on different sources, the same text (either one of
+    a record that writes two), and times within COPY_WINDOW. A record with no usable time is
+    never called a copy."""
     return (
         a.source_id != b.source_id
-        and a.body == b.body
+        and not a.texts.isdisjoint(b.texts)
         and a.utc is not None
         and b.utc is not None
         and abs(a.utc - b.utc) <= COPY_WINDOW

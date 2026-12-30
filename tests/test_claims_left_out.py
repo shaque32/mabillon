@@ -6,11 +6,20 @@ import json
 from datetime import UTC, datetime
 
 from core.claims import extract
-from core.claims.left_out import left_out, unwritten_names
+from core.claims.left_out import (
+    Alone,
+    LeftOut,
+    Retyped,
+    left_out,
+    retyped,
+    unwritten_names,
+    waits_alone,
+    why_alone,
+)
 from core.claims.propose import load_paragraphs, propose_claims
 from core.contracts import ClaimStatus, ClaimType
 from core.llm.runtime import FakeModel
-from core.review import actions
+from core.review import actions, audit_log
 from tests.test_claims_propose import _db
 
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
@@ -208,8 +217,6 @@ def test_a_long_span_does_not_hide_a_sentence_its_claim_does_not_say(tmp_path):
 def test_a_case_proposed_before_paragraphs_were_read_whole_keeps_its_drops(tmp_path):
     """Before paragraphs were read across a page break, a proposal was logged under the id of
     each part; only the first part's was read here, so a drop on the second was lost."""
-    from core.review import audit_log
-
     conn, _ = _case(tmp_path)
     g, n = conn.execute(
         "SELECT govdoc_id, para_no FROM govdoc_paragraphs WHERE id = 'para:gd1:1'"
@@ -241,3 +248,198 @@ def test_a_case_proposed_before_paragraphs_were_read_whole_keeps_its_drops(tmp_p
             {"paragraphs": ["para:gd1:1"], "drops": []},
         )
     assert left_out(conn).dropped == ()
+
+
+def test_why_a_claim_waits_reads_its_paragraph_and_the_models_own_answer(tmp_path):
+    conn, ex = _case(
+        tmp_path,
+        [
+            _claim(QUOTE, "PETROV wrote to @northstar"),
+            _claim("PETROV or REYES wrote again.", "Neither of them wrote again.", "event"),
+            _claim("PETROV called REYES that night.", "REYES called PETROV at 9:05 p.m."),
+        ],
+        [],
+    )
+    quote, again, night = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
+
+    def why(c):
+        return why_alone(conn, c.paragraph_id, c.text, c.claim_type)
+
+    assert not why(quote)
+    assert not waits_alone(conn, quote.paragraph_id, quote.text, quote.claim_type)
+    assert [x.words for x in why(again).limits] == ["Neither of"]
+    assert why(night).unclear
+    assert why(night).points == ("that night",)
+
+
+def test_a_claim_whose_type_code_changed_still_names_its_record(tmp_path):
+    """The safe type asks for less than a communication claim must give, so the model's own type
+    is the one read: a changed type never lets a claim past "Accept all"."""
+    text = "On March 12, 2026, REYES called PETROV before the raid."
+    conn, ex = _case(tmp_path, [_claim(text, "REYES called PETROV at 9:05 p.m.")], [])
+    (c,) = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
+    assert c.claim_type is ClaimType.EVENT
+    assert retyped(conn) == {c.id: Retyped("communication", "event", "before the raid")}
+    assert why_alone(conn, c.paragraph_id, c.text, c.claim_type).unclear
+
+
+def test_a_claim_moved_to_absence_is_asked_what_the_data_covers(tmp_path):
+    text = "REYES stopped texting PETROV at 9:05 p.m. on March 3, 2026."
+    conn, ex = _case(tmp_path, [_claim(text, text)], [])
+    conn.execute(
+        "UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:1'",
+        (text + " The extraction data ends on March 5, 2026.",),
+    )
+    (c,) = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
+    assert c.claim_type is ClaimType.ABSENCE
+    assert retyped(conn)[c.id].model == "communication"
+    why = why_alone(conn, c.paragraph_id, c.text, c.claim_type)
+    assert [x.words for x in why.limits] == ["extraction data ends on March 5"]
+
+
+def test_a_document_added_again_is_not_read_until_it_is_proposed_again(tmp_path):
+    """The same file gets the same paragraph ids, so what was read of the copy taken out was shown
+    as what was read of the new one."""
+    wrong = _claim("REYES called PETROV at 9:07 p.m.", "REYES called PETROV")
+    conn, ex = _case(tmp_path, [_claim(QUOTE, "PETROV wrote"), wrong], [], [], [])
+    conn.execute(
+        "INSERT INTO govdocs (id, source_id, title, doc_kind)"
+        " VALUES ('gd1', 'src:1', 'Affidavit', 'affidavit')"
+    )
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    assert left_out(conn).dropped
+
+    def take_out(source: str) -> None:
+        with conn:
+            audit_log.append(conn, NOW, "expert:T", "case.remove_file", {"source_id": source})
+
+    before = left_out(conn)
+    take_out("src:2")  # another file
+    assert left_out(conn) == before
+    conn.execute("DELETE FROM claims")
+    take_out("src:1")
+    got = left_out(conn)
+    assert [u.paragraph_id for u in got.unread] == ["para:gd1:1", "para:gd1:2"]
+    assert got == LeftOut(unread=got.unread)
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    got = left_out(conn)
+    assert not got.unread and not got.dropped and len(got.unclaimed[0].sentences) == 3
+
+
+def test_a_claim_whose_quote_end_code_moved_always_waits(tmp_path):
+    """The document's words, but maybe not all of the message's: which it is, the examiner says."""
+    said = 'On March 12, 2026 at 9:14 p.m., PETROV wrote to @northstar: "bring the rest."'
+    conn, ex = _case(tmp_path, [_claim(said, "PETROV wrote to @northstar")], [])
+    with conn:
+        conn.execute(
+            "UPDATE govdoc_paragraphs SET text = text || ? WHERE id = 'para:gd1:1'",
+            (' PETROV wrote to @northstar "bring the rest" on March 12, 2026 at 9:14 p.m.',),
+        )
+    (c,) = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
+    assert c.text == said[:-2] + '".'
+    why = why_alone(conn, c.paragraph_id, c.text, c.claim_type)
+    assert why == Alone(quote_ends=("bring the rest",))
+    assert waits_alone(conn, c.paragraph_id, c.text, c.claim_type)
+    (payload,) = conn.execute(
+        "SELECT payload_json FROM audit_log WHERE action = 'claims.proposed'"
+    ).fetchone()
+    assert json.loads(payload)["quote_ends"] == [
+        {
+            "paragraph_id": c.paragraph_id,
+            "text": c.text,
+            "model_text": said,
+            "quotes": ["bring the rest"],
+        }
+    ]
+    # the examiner's own wording is theirs
+    assert not why_alone(conn, c.paragraph_id, c.text.replace("wrote", "sent"), c.claim_type)
+
+
+def test_a_moved_quote_end_keeps_the_claims_other_marks(tmp_path):
+    """The limits check needs the words the model read the claim from, found by its own text."""
+    said = 'PETROV wrote "not home rn."'
+    conn, ex = _case(tmp_path, [_claim(said, "Neither PETROV nor REYES wrote", "event")], [])
+    with conn:
+        conn.execute(
+            "UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:1'",
+            (
+                'PETROV wrote "not home rn" on March 10, 2026. Neither PETROV nor REYES wrote'
+                ' "not home rn" on March 12, 2026.',
+            ),
+        )
+    (c,) = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
+    why = why_alone(conn, c.paragraph_id, c.text, c.claim_type)
+    assert why.quote_ends == ("not home rn",)
+    assert "Neither" in " ".join(x.words for x in why.limits)
+
+
+# ---------------------------------------------------------------- half sentences not sent
+
+
+def _cut_case(tmp_path):
+    """Paragraph 1 stops inside a sentence and paragraph 2 opens in the middle of one."""
+    conn, ex = _case(tmp_path, [_claim(QUOTE, "PETROV wrote to @northstar")], [])
+    for pid, text in (
+        ("para:gd1:1", P3 + " On March 14, 2026, REYES sent PETROV a photograph of the"),
+        ("para:gd1:2", "truck and its plate.\nI believe there is probable cause."),
+    ):
+        conn.execute("UPDATE govdoc_paragraphs SET text = ?, label = 1 WHERE id = ?", (text, pid))
+    conn.execute("UPDATE govdoc_paragraphs SET label = NULL WHERE id = 'para:gd1:2'")
+    conn.commit()
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    return conn
+
+
+def test_a_half_sentence_the_model_was_not_sent_is_listed_on_its_own(tmp_path):
+    """It was in the job's message only, as a count."""
+    got = left_out(_cut_case(tmp_path))
+    assert [(w.paragraph_id, w.sentences) for w in got.withheld] == [
+        ("para:gd1:1", ("On March 14, 2026, REYES sent PETROV a photograph of the",)),
+        ("para:gd1:2", ("truck and its plate.",)),
+    ]
+
+
+def test_a_withheld_half_is_not_also_a_sentence_the_model_passed_over(tmp_path):
+    """'No proposed claim' says the model read the sentence and gave nothing; it never had it."""
+    got = left_out(_cut_case(tmp_path))
+    listed = [s for u in got.unclaimed for s in u.sentences]
+    assert "I believe there is probable cause." in listed
+    assert not any("photograph" in s or "truck" in s for s in listed)
+
+
+def test_a_paragraph_that_was_withheld_whole_is_listed(tmp_path):
+    conn, ex = _case(tmp_path, [_claim(QUOTE, "PETROV wrote to @northstar")])
+    text = "and was sent to the other phone."
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:2'", (text,))
+    conn.commit()
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    got = left_out(conn)
+    assert ("para:gd1:2", (text,)) in [(w.paragraph_id, w.sentences) for w in got.withheld]
+    assert "para:gd1:2" not in [u.paragraph_id for u in got.unclaimed + got.unread]
+
+
+def test_a_later_proposal_replaces_what_was_withheld(tmp_path):
+    conn = _cut_case(tmp_path)
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:1'", (P3,))
+    whole = "I believe there is probable cause."
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:2'", (whole,))
+    conn.execute("DELETE FROM claims")
+    conn.commit()
+    ex = extract.create(conn, model=FakeModel(respond=lambda _: '{"claims": []}'), reuse=False)
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    assert left_out(conn).withheld == ()
+
+
+def test_words_that_stand_for_something_said_earlier_are_listed_by_paragraph(tmp_path):
+    """Most true claims missed on practice documents without links (2026-12-24) were proposed, with
+    "VOSS's number" and no number. The list is a place to look: the claim is not held back."""
+    text = "REYES's number called PETROV at 9:05 p.m. on March 12, 2026."
+    conn, ex = _case(tmp_path, [_claim(text, "REYES's number called PETROV")], [])
+    conn.execute(
+        "UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:1'",
+        (P3.replace("REYES called", "REYES's number called"),),
+    )
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    got = left_out(conn)
+    assert [(b.paragraph_id, b.words) for b in got.back] == [("para:gd1:1", ("REYES's number",))]
+    assert not waits_alone(conn, "para:gd1:1", text, ClaimType.COMMUNICATION)

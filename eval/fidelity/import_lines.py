@@ -8,7 +8,9 @@ fails the run.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import sqlite3
 from pathlib import Path
 
 _WORDS = json.loads(Path(__file__).with_suffix(".json").read_text(encoding="utf-8"))
@@ -16,6 +18,7 @@ SKIPPED: dict[str, str] = _WORDS["skipped"]
 TIMES: dict[str, str] = _WORDS["times"]
 FLAGGED: dict[str, str] = _WORDS["flagged"]
 COUNTED: dict[str, str] = _WORDS["counted"]
+SECOND: dict = _WORDS["second_column"]  # its line, and the fields whose loss the report lists
 INFO_ONLY = frozenset(_WORDS["info_only"])  # on the screen's own list, not in the report
 
 TOOLS = {"ufdr": ("Cellebrite Reader", "package"), "axiom": ("AXIOM Examine", "report")}
@@ -27,6 +30,63 @@ REASONS = {
     ),
 }
 NO_LINE = "(a line this tracer cannot read: {})"
+
+
+def two_lengths(c: sqlite3.Connection) -> dict[str, str]:
+    """The calls the import lists as writing two different lengths, and whether both are above 0
+    ("answered") or not ("open")."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'source_coverage'").fetchone():
+        return {}  # a case database without the import's record (the unit tests')
+    listed = [
+        json.loads(p).get("calls_with_two_lengths") or {}
+        for (p,) in c.execute("SELECT payload_json FROM source_coverage")
+    ]
+    return {i: kind for x in listed for kind, ids in x.items() for i in ids}
+
+
+def several_on_a_side(c: sqlite3.Connection) -> dict[str, dict[str, list[str]]]:
+    """The calls the import lists as naming several callers or callees, with everyone they name."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'source_coverage'").fetchone():
+        return {}
+    return {
+        i: {side: accounts_of(c, src, codes) for side, codes in sides.items()}
+        for src, p in c.execute("SELECT source_id, payload_json FROM source_coverage").fetchall()
+        for i, sides in (json.loads(p).get("calls_naming_several_on_a_side") or {}).items()
+    }
+
+
+def no_side(c: sqlite3.Connection) -> dict[str, list[str]]:
+    """The records the import stores with no side for what they write twice, with everyone they
+    name."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'source_coverage'").fetchone():
+        return {}
+    return {
+        i: accounts_of(c, src, codes)
+        for src, p in c.execute("SELECT source_id, payload_json FROM source_coverage").fetchall()
+        for i, codes in (json.loads(p).get("records_with_sides_written_twice") or {}).items()
+    }
+
+
+def accounts_of(c: sqlite3.Connection, source: str, codes: list[str]) -> list[str]:
+    """The source's accounts whose id's SHA-256 starts with one of the codes the import writes,
+    and each code that fits none as it is."""
+    stored = {
+        a: hashlib.sha256(a.encode()).hexdigest()
+        for (a,) in c.execute("SELECT id FROM accounts WHERE source_id = ?", (source,))
+    }
+    fits = {a for a, sha in stored.items() if sha.startswith(tuple(codes))}
+    return sorted(fits | {x for x in codes if not any(stored[a].startswith(x) for a in fits)})
+
+
+def lengths_written(c: sqlite3.Connection) -> dict[str, list[str]]:
+    """The calls that write two lengths, with each."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'source_coverage'").fetchone():
+        return {}
+    return {
+        i: said
+        for (p,) in c.execute("SELECT payload_json FROM source_coverage")
+        for i, said in (json.loads(p).get("call_lengths_written") or {}).items()
+    }
 
 
 def many(n: int, word: str) -> str:
@@ -140,7 +200,13 @@ def _table(t: dict, xml: bool, tool: str, container: str) -> list[str]:
     for k, n in sorted((t.get("time_problems") or {}).items()):
         said = f"{many(n, 'time value')} {TIMES[k]}." if k in TIMES else NO_LINE.format(k)
         out.append(where + fill(said, n) + see((t.get("time_problem_locators") or {}).get(k) or []))
-    out += [where + NO_LINE.format("a second column") for _ in t.get("duplicate_columns") or []]
+    for d in t.get("duplicate_columns") or []:
+        # one compared record by record is no item to review (the records that differ are listed),
+        # nor is one of a field the report does not rest on: the screen lists both
+        if d.get("field") in SECOND["fields"] and d.get("read_for") != "compare":
+            known = "read_for" not in d  # a reason that is not here has no line to compare
+            said = SECOND["said"] if known else NO_LINE.format("a second column")
+            out.append(where + said.format(column=d.get("column"), used=d.get("used")))
     if t.get("merged_columns_not_filled"):
         out.append(where + NO_LINE.format("merged cells"))
     for k, places in sorted((t.get("flagged_locators") or {}).items()):

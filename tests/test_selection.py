@@ -23,6 +23,7 @@ from core.audit.context import context_ids
 from core.audit.invariants import check_report_text
 from core.contracts import ExcerptSplit
 from core.db import connect
+from core.enrich.records import TEXTS_APART
 from core.report.html import render_report
 from core.report.selection import Links, Totals, claim_note, selection_html, totals
 from core.restore.store import add_exhibit
@@ -232,7 +233,7 @@ def _most_pairs(here: list[Facts], there: list[Facts]) -> int:
     best = _most_pairs(rest, there)
     for k, other in enumerate(there):
         near = head.utc and other.utc and abs(head.utc - other.utc) <= timedelta(minutes=2)
-        if near and head.body == other.body:
+        if near and head.texts == other.texts:
             best = max(best, 1 + _most_pairs(rest, there[:k] + there[k + 1 :]))
     return best
 
@@ -253,10 +254,12 @@ def test_what_each_phone_lacks_matches_every_pairing_tried_on_random_exchanges()
             for source, into, at in (("p", here, start), ("q", there, start + off)):
                 if rng.random() < 0.8:
                     utc = None if rng.random() < 0.05 else at
-                    into.append(Facts(f"msg:{source}:{k}", f"t-{source}", source, text, utc))
+                    into.append(
+                        Facts(f"msg:{source}:{k}", f"t-{source}", source, frozenset({text}), utc)
+                    )
         pairs = _most_pairs(here, there)
         assert selection_module.not_copied(here, there) == (len(here) - pairs, len(there) - pairs)
-        by_text = sum((Counter(x.body for x in here) & Counter(x.body for x in there)).values())
+        by_text = sum((Counter(x.texts for x in here) & Counter(x.texts for x in there)).values())
         seen["off"] += off != timedelta(0)
         seen["short"] += pairs < by_text  # where text alone would count too many copies
         seen["untimed"] += any(x.utc is None for x in here + there)
@@ -271,6 +274,20 @@ def test_names_and_redactions_are_not_looked_up(conn) -> None:
     # ¶13 quotes the contact name "Катя"; until the affidavit PDF embedded a Cyrillic font it read
     # back as "■■■■", which was skipped for having no letters.
     assert _unit(audit, "¶13").lookups[0].skipped == "a name in the case, not a quoted message"
+
+
+def test_a_message_whose_two_texts_read_the_same_is_one_message(conn) -> None:
+    """Its record writes "tmrw" twice, with and without a mark."""
+    with conn:
+        conn.execute(
+            "UPDATE govdoc_paragraphs SET text = text || ' REYES answered \"tmrw\".'"
+            " WHERE label = '12'"
+        )
+        conn.execute(
+            "UPDATE messages SET body = ? WHERE body = 'tmrw'", (f"Tmrw.{TEXTS_APART}tmrw",)
+        )
+    word = _unit(selection_audit(conn), "¶12").lookups[-1]
+    assert len(word.hits) == len(set(word.hits)) == 2  # the reply on both phones
 
 
 def test_a_message_that_is_just_a_quoted_single_word_is_never_counted_as_left_out(conn) -> None:
@@ -760,17 +777,21 @@ def _app(db: Path) -> App:
     return App(db, expert="Test Expert", port=8765)
 
 
-def test_screen_selection_tab_and_conversation_page(db) -> None:
+def test_screen_selection_tab_and_conversation_page(db, conn) -> None:
     app = _app(db)
     page = app.handle(Request("GET", "/selection", {}, dict(HOST)))
     assert page.status == 200
     assert "<a href='/selection' class=on aria-current=page>Selection</a>" in page.text
-    assert "Not quoted anywhere in the document" in page.text
+    assert "9 messages sent around the government's quotes are not quoted" in page.text
     assert "/selection/context?id=msg%3Aitem1%3AChats%21948" in page.text
-    assert "<a href='/gaps'>See it on the Gaps tab</a>" in page.text
     ctx = app.handle(Request("GET", "/selection/context", {"id": M(948)}, dict(HOST)))
-    assert ctx.status == 200 and "Quoted in ¶6" in ctx.text
+    assert ctx.status == 200 and "Paragraph 6</a> quotes this message" in ctx.text
     assert "<a href='/selection' class=on aria-current=page>Selection</a>" in ctx.text
+    # the page of a paragraph names a gap the Gaps page lists beside its quotes, and leads there
+    asked = {"id": M(670), "from": "sel-" + _unit(selection_audit(conn), "¶15").id}
+    ctx = app.handle(Request("GET", "/selection/context", asked, dict(HOST)))
+    assert ctx.status == 200 and "<h1>Paragraph 15</h1>" in ctx.text
+    assert "In the pause after these, <a href='/gaps'>Gaps</a> lists no " in ctx.text
     missing = app.handle(Request("GET", "/selection/context", {"id": "msg:nope"}, dict(HOST)))
     assert missing.status == 404
 

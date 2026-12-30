@@ -44,13 +44,26 @@ UNNAMED = "viewer:unnamed"  # a page opened before the examiner entered a name
 IDLE = timedelta(minutes=30)
 MAX_LISTED = 500  # evidence ids kept per view; a longer list says how many were left out
 # The address fields a view keeps, per page: the item id on the pages that open one item, and
-# the page switches each page reads ("1" only; a claim filter only when it names a claim of the
-# case). Anything else, such as a flag summary's pilot name, is counted, never stored.
+# the page switches each page reads ("1" only; what names a claim, a paragraph, an account link,
+# an account or a person only when the case holds it, and an examiner only when the log already
+# names them; on Add a claim, the list narrowed to the paragraphs with no claim; on the log, the
+# number of the entry an older page starts before). Anything else, such as a flag summary's pilot
+# name, the words of a search or a name the examiner typed, is counted, never stored.
 ID_PAGES = frozenset({"/claim", "/evidence", "/exhibit", "/exhibit/match", "/selection/context"})
 SWITCHES = {
-    "/log": frozenset({"all", "views"}),
-    "/activity": frozenset({"all", "claim"}),
+    "/claim/new": frozenset({"paragraph", "show"}),
+    "/log": frozenset({"all", "views", "before"}),
+    "/activity": frozenset({"claim", "claims", "who"}),
     "/report": frozenset({"download"}),
+    "/identities": frozenset({"link", "account", "person"}),
+}
+# the switches that name one thing of the case, and the table that holds it
+_IN_CASE = {
+    "claim": "claims",
+    "paragraph": "govdoc_paragraphs",
+    "link": "identity_links",
+    "account": "accounts",
+    "person": "persons",
 }
 REFRESH = timedelta(seconds=60)  # a reload of the same page this soon is the same view
 
@@ -67,6 +80,7 @@ PAGES = {
     "/selection": "Selection audit",
     "/selection/context": "Message in its exchange",
     "/request-letter": "Full-extraction request",
+    "/request-letter.docx": "Full-extraction request (Word document)",
     "/request-letter.txt": "Full-extraction request (download)",
     "/timeline": "Timeline check",
     "/gaps": "Gaps",
@@ -75,6 +89,7 @@ PAGES = {
     "/activity": "Activity",
     "/activity.csv": "Activity (download)",
     "/report": "Report",
+    "/report/read": "Report (on screen)",
     "/report.html": "Report (download)",
     "/setup": "Set up and run",
     "/run": "Audit progress",
@@ -126,9 +141,20 @@ def _switch(conn: sqlite3.Connection, page: str, key: str, value: str) -> bool:
     """Whether an address field is a switch this page reads, with a value it takes."""
     if key not in SWITCHES.get(page, ()):
         return False
-    if key == "claim":
-        return conn.execute("SELECT 1 FROM claims WHERE id = ?", (value,)).fetchone() is not None
-    return value == "1"
+    if key in _IN_CASE:
+        held = conn.execute(f"SELECT 1 FROM {_IN_CASE[key]} WHERE id = ?", (value,))  # noqa: S608
+        return held.fetchone() is not None
+    if key == "who":
+        said = "SELECT 1 FROM audit_log WHERE actor = ? LIMIT 1"
+        return conn.execute(said, (value,)).fetchone() is not None
+    if key == "before":
+        return entry_number(value)
+    return value == ("unclaimed" if key == "show" else "1")
+
+
+def entry_number(value: str) -> bool:
+    """Whether an address field holds an audit-log entry's number."""
+    return value.isascii() and value.isdecimal() and len(value) < 10
 
 
 def record_view(
@@ -387,11 +413,6 @@ def time_on_pages(a: ClaimActivity) -> str:
     if a.untimed:
         out += f", plus {a.untimed} not timed"
     return out
-
-
-def listed_count(a: ClaimActivity) -> str:
-    n = len(a.evidence_listed)
-    return f"at least {n}" if a.listed_capped else str(n)
 
 
 def summary(trail: list[Step]) -> dict:

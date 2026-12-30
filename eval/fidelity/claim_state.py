@@ -59,7 +59,7 @@ BACKED = {
 }
 CHECK_NAME = {"absence": "no-contact", "same_account": "same-account"}
 UNREADABLE = "(a reason this tracer cannot put in plain words)"
-NOTHING = "Nothing was tested: no part of this claim could be checked."
+NOTHING = "No check settles any part of this claim."
 NO_SUPPORT_YET = (
     "No expert or counsel has accepted supporting evidence on an observed phone record yet. AI"
     " review sorts evidence but cannot make a claim supported."
@@ -211,8 +211,8 @@ class ClaimStates:
             out.append(
                 (
                     1,
-                    "Not tested: Mabillon could not set up what to check, so no record was"
-                    " searched. Check this claim yourself, then confirm or override the verdict.",
+                    "Not tested: no check Mabillon could set up settles this claim. Check it"
+                    " yourself, then confirm or override the verdict.",
                 )
             )
         if held := sum(self.withheld(x) is not None for x in c.items if x.stance != "irrelevant"):

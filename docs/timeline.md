@@ -2,7 +2,7 @@
 
 Two views for the expert, derived by code from the case database each time they are shown.
 Nothing is stored, no model is involved, and neither view sets or changes a verdict. Both appear
-on the review screen (Timeline and Gaps tabs) and in the report.
+on the review screen (Timeline and Gaps) and in the report.
 
 ## Timeline check (`core/timeline/stated.py`, `core/timeline/check.py`)
 
@@ -37,9 +37,10 @@ its whole app already shows is listed once, at the app. Each stretch states what
 and the source's coverage (a curated report holds only what the examiner chose), records with no
 usable time, what other phones hold in the same span, and the times the document states inside
 it. Mabillon states a quiet stretch; it never explains one. Not found does not mean it did not
-happen. The Selection tab names a listed stretch that falls in the pause just before or just
-after an exchange holding a message the government picked
-([selection-audit.md](selection-audit.md)).
+happen. The Gaps page lists the stretches on dates the document names first, and writes for each
+the words that ask about it, for the lawyer to review. The page of a quote names a listed stretch
+that falls in the pause just before or just after an exchange holding a message the government
+picked ([selection-audit.md](selection-audit.md)).
 
 ## Settings
 

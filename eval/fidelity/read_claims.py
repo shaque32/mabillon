@@ -28,7 +28,7 @@ def pill(r: PageReader, c: Claim) -> list[str]:
     out = {
         "Supported (expert-confirmed)": ["Supported", "expert-confirmed"],
         "Supported by the records (code checks)": ["Supported", "code checks", "not confirmed"],
-        UNTESTED: ["Unproven", "not tested", "no record was searched"],
+        UNTESTED: ["Unproven", "not tested", "no check settles it"],
     }.get(label, [label])
     v = c.verdict
     if v is not None and v.verdict == "contradicted" and v.note is None:

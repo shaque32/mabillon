@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -277,14 +278,17 @@ def test_screen_add_view_and_remove(db) -> None:
     page = app.handle(Request("GET", "/exhibit", {"id": loc.split("=", 1)[1].replace("%3A", ":")},
                               dict(HOST)))  # fmt: skip
     assert page.status == 200
-    assert "4 of 6 quoted messages found" in page.text and "Open in context" in page.text
+    assert "4 of its 6 lines are in the phone records." in page.text
     c = connect(db)
     (m,) = load_matches(c, load_excerpts(c, load_exhibits(c)[0].id)[1].id)
     ex_id = load_exhibits(c)[0].id
     c.close()
+    # each line found leads to the message in its conversation
+    assert f"href='/exhibit/match?id={quote(m.id, safe='')}'" in page.text
     page = app.handle(Request("GET", "/exhibit/match", {"id": m.id}, dict(HOST)))
     assert page.status == 200 and "need 2 more by friday" in page.text
-    assert "Phone's local time" in page.text
+    assert "This phone sent the same words on March 12, 2026, at 8:03 PM." in page.text
+    assert "<th>Phone's time, 2026</th><th>UTC</th><th>As printed</th>" in page.text
     letter = app.handle(Request("GET", "/request-letter.txt", {}, dict(HOST)))
     assert letter.status == 200 and "attachment" in letter.header("Content-Disposition")
     resp = app.handle(

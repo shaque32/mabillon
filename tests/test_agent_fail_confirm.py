@@ -172,21 +172,27 @@ def test_a_rejection_after_the_verdicts_used_a_confirm_marks_them_not_current(tm
 
 
 def test_the_case_page_offers_the_re_run_a_testability_decision_needs(tmp_path, failing):
-    """The case page has no always-on re-run, so the out-of-date banner counts a rejection that
-    undoes a confirm the verdicts used (Codex on #177)."""
-    from ui.pages import Page, overview
+    """The case page offers the re-run only when the verdicts are out of date, so it must count a
+    rejection that undoes a confirm the verdicts used (Codex on #177)."""
+    from ui.overview_page import overview
+    from ui.pages import Page
 
     conn, first = _audit(tmp_path, signed=False)
     try:
+        # the audit took C01 alone; with the others in the case, the page would ask for a new
+        # audit first, which takes the decision in too
+        with conn:
+            conn.execute("UPDATE claims SET status = 'removed' WHERE id != 'C01'")
         _confirm(conn)
         assert "a failed-check decision on 1 claim" in overview(conn, Page("t", EXAMINER))
         redecide(conn, EXAMINER)
-        assert "Verdicts are out of date" not in overview(conn, Page("t", EXAMINER))
+        current = overview(conn, Page("t", EXAMINER))
+        assert "The verdicts are out of date" not in current and "/redecide" not in current
         decide_repair(conn, "C01", first.run_id, 1, False, EXAMINER, "Wrong reading.")
         case = overview(conn, Page("t", EXAMINER))
-        assert "Verdicts are out of date" in case and 'action="/redecide"' in case
+        assert "The verdicts are out of date" in case and 'action="/redecide"' in case
         assert "a failed-check decision on 1 claim" in case
-        assert "Re-run verdicts" not in overview(conn, Page("t", EXAMINER, busy=True))
+        assert "/redecide" not in overview(conn, Page("t", EXAMINER, busy=True))
     finally:
         conn.close()
 
@@ -194,7 +200,8 @@ def test_the_case_page_offers_the_re_run_a_testability_decision_needs(tmp_path, 
 def test_the_case_page_cites_the_case_name(tmp_path, failing):
     """A case may be named with a word Mabillon never says itself: its heading is the expert's
     own text, cited, so the page still renders (Codex on #177)."""
-    from ui.pages import Page, overview
+    from ui.overview_page import overview
+    from ui.pages import Page
 
     conn, _first = _audit(tmp_path, signed=False)
     try:

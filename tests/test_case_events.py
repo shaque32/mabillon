@@ -9,6 +9,7 @@ one-day event, in the phone's zone, and refuses everything else.
 
 from __future__ import annotations
 
+import html
 import json
 import shutil
 import sqlite3
@@ -617,8 +618,8 @@ def test_verify_bundle_holds_each_event_to_the_experts_logged_action(events):
     assert check() == [(V.FAIL, "the log records the event 'TRUCK', but it is missing")]
 
 
-def _get(app: App, path: str):  # noqa: ANN202
-    return app.handle(Request("GET", path, {}, dict(HOST)))
+def _get(app: App, path: str, **query: str):  # noqa: ANN202
+    return app.handle(Request("GET", path, query, dict(HOST)))
 
 
 def _post(app: App, path: str, **form: str):  # noqa: ANN202
@@ -630,19 +631,29 @@ def test_the_setup_page_adds_and_removes_events(conn):
     conn.commit()
     db_path = Path(conn.execute("PRAGMA database_list").fetchone()[2])
     app = App(db_path, expert="Test Expert", port=8765)
-    page = _get(app, "/setup").text
-    assert "Events the document defines" in page and "Add event" in page
-    # folded, so the page stays as short as before for the cases that need no events
-    assert (
-        "<details class='fold' id='events'><summary>Events the document defines</summary>" in page
-    )
+
+    def fold() -> str:
+        """The events on step 3, the claims."""
+        page = _get(app, "/setup", open="claims").text
+        return page.split("<details id='events'", 1)[1].split("</details>", 1)[0]
+
+    # folded, so the step stays as short as before for the cases that need no events
+    head, body = fold().split("</summary>", 1)
+    assert head.startswith("><summary>") and "Add event</button>" in body
+    assert "Does the document date claims by an event it defines, like the SEARCH?" in head
     form = dict(name="RAID", first_day="2026-03-20", paragraph=PARA, defined_as=RAID)
-    assert _post(app, "/event/add", **form, next="/setup").status == 303
+    assert _post(app, "/event/add", **form, next="/setup?open=claims").status == 303
     assert app.flash and not app.flash[1] and "RAID" in app.flash[0]
-    _post(app, "/event/add", **{**form, "first_day": "2026-03-21"})
+    _get(app, "/setup")  # the answer is read
+    _post(app, "/event/add", **{**form, "first_day": "2026-03-21"}, next="/setup?open=claims")
     assert app.flash and app.flash[1]  # the words state March 20
-    page = _get(app, "/setup").text
-    assert "2026-03-20" in page and "officers searched the storage unit" in page
+    why = app.flash[0].removeprefix("Not recorded: ")
+    # refused, it comes back open, as it was filled in, with the reason at the field
+    head, body = fold().split("</summary>", 1)
+    assert head.startswith(" open><summary>Events the document defines")
+    assert "value='2026-03-21'" in body and html.escape(why[1:].rstrip(".")) in body
+    assert "Mar 20, 2026" in body and "officers searched the storage unit" in body
+    assert "value='2026-03-21'" not in fold()  # once
     _post(app, "/event/remove", name="RAID")
     assert app.flash and not app.flash[1]
     assert case_events.stored(connect(db_path)) == []

@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from eval.fidelity.import_lines import lengths_written, no_side, several_on_a_side, two_lengths
 from eval.fidelity.page_tree import fold
 
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -47,8 +48,10 @@ class Fact:
     sender_app: str = ""
     own: bool = False  # the sender is an account of the phone itself
     name: str = ""  # the sending account's display name
+    shown_as: str = ""  # the sender as the message's own row prints it, when the case keeps that
     receiver: str = ""
     seconds: int | None = None
+    two_lengths: bool = False  # the import lists its record as writing two
     to: list[str] = field(default_factory=list)  # recipients: "app identifier"
     thread: str | None = None
     title: str = ""
@@ -177,23 +180,27 @@ class Facts:
             r[0]: (r[1], fold(r[2] or ""), r[3], r[4])
             for r in c.execute("SELECT id, app, title, device_id, source_id FROM threads")
         }
-        for i, src, loc, th, snd, way, ts, raw, body in c.execute(
+        for i, src, loc, th, snd, way, ts, raw, body, shown in c.execute(
             "SELECT id, source_id, locator, thread_id, sender_account_id, direction, ts_utc,"
-            " ts_raw, body FROM messages"
+            " ts_raw, body, sender_raw FROM messages"
         ):
             app, title, dev, _ = self.threads.get(th, ("", "", None, src))
             f = Fact(i, "message", src, loc, utc(ts), ts, raw, body, app, way)
             f.thread, f.title, f.phone, f.sender = th, title or UNTITLED, dev, snd
-            f.to = to[i]
+            f.to, f.shown_as = to[i], fold(shown or "")
             if snd in self.accounts:
                 f.sender_app, f.ident, f.name, f.own = self.accounts[snd]
             self.recs[i] = f
+        twice, self.several = two_lengths(c), several_on_a_side(c)
+        self.no_side = no_side(c)
+        self.lengths = lengths_written(c)
         for i, src, loc, dev, app, a, b, way, ts, raw, dur in c.execute(
             "SELECT id, source_id, locator, device_id, app, from_account_id, to_account_id,"
             " direction, ts_utc, ts_raw, duration_s FROM calls"
         ):
             f = Fact(i, "call", src, loc, utc(ts), ts, raw, "", app, way)
             f.sender, f.phone, f.seconds = a, dev, dur
+            f.two_lengths = i in twice
             f.sender_app, f.ident, f.name, f.own = self.accounts.get(a, ("", "", "", False))
             f.receiver = self.accounts[b][1] if b in self.accounts else ""
             f.to = [b] if b in self.accounts else []
@@ -407,10 +414,11 @@ class Facts:
         if f.kind == "message":
             return fold(f"\u201c«{f.words}»\u201d")
         call = f"{f.direction} call from {self.party(f.sender)} to {self.party(*f.to)}"
+        none = "two different lengths" if f.two_lengths else "duration not given"
         if not screen:
-            length = "duration not given" if f.seconds is None else f"{f.seconds} s"
+            length = none if f.seconds is None else f"{f.seconds} s"
             return fold(f"«{call}, {length}»")
-        length = "duration not given" if f.seconds is None else length_words(f.seconds)
+        length = none if f.seconds is None else length_words(f.seconds)
         return fold(f"«{call[:1].upper()}{call[1:]}, {length}»")
 
     def party(self, aid: str | None = None) -> str:

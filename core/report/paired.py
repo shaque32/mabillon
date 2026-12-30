@@ -76,6 +76,7 @@ def _distance(n: Nearby, anchor_ts: object) -> str:
 def _what(r: Rec) -> str:
     if r.kind == "call":
         dur = "duration not shown" if r.duration_s is None else f"{r.duration_s:,} s"
+        dur = "two different lengths" if r.two_lengths else dur
         return f"{e(r.direction.capitalize())} call, {e(dur)}"
     return q(r.text) if r.text else "<span class='muted'>(no text)</span>"
 

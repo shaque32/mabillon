@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from eval.fidelity.case_words import Check, shown
+from eval.fidelity.case_words import Assumption, Check, Claim, shown
 from eval.fidelity.claim_state import CONFIRM, TOPIC
 from eval.fidelity.near_misses import TITLE, asked
 from eval.fidelity.page_tree import Node
@@ -54,7 +54,7 @@ def _card(r: PageReader, n: Node) -> object:
         ("blockquote.v-quote", None if drawn else it.quote),
         ("div.v-facts>span.badge", it.tier),
         ("span.v-src", f"{r.file_of(f.source)}at {f.locator}"),
-        ("div.v-facts>strong", r.day_note(it) or None),
+        ("div.v-facts>strong", r.beside(it) or None),
         (
             "div.v-facts>details.more",
             f"Exported values and model note {text}"
@@ -115,6 +115,7 @@ def _part(r: PageReader, n: Node) -> object:
     colour = "ok" if covered else "con" if state.startswith("Contradicted") else "no"
     if colour not in n.classes:
         r.fault("wrong text", n, f"drawn as {' '.join(sorted(n.classes))}", colour)
+    zone = _zone_line(r, n, c, a)
     waits = sum(1 for x in c.items if x.assumption == a.id and x.stance != "irrelevant")
     role = "core" if a.core else "context, not needed for the verdict"
     if head is not None:
@@ -122,6 +123,7 @@ def _part(r: PageReader, n: Node) -> object:
     r.hold(
         n,
         [
+            ("li>p.zone-waits", zone),
             ("li>span.said", state),
             ("li>span.counts", f"{waits} to review" if waits else None),
             ("li>div.meta", f"{TOPIC[a.kind]} · {role}"),
@@ -131,6 +133,23 @@ def _part(r: PageReader, n: Node) -> object:
     if picks != waits:  # which item each opens: _pick
         r.fault("missing text", n, f"{picks} items", f"{waits} to pick from")
     return GO
+
+
+def _zone_line(r: PageReader, n: Node, c: Claim, a: Assumption) -> str | None:
+    """What stands under a part whose result another time zone would change: once a page for each
+    window, with a link to the question while it waits for the answer."""
+    line = r.zones.line(a) if a in r.zones.held(c) else None
+    above = n.parent.kids[: n.parent.kids.index(n)] if n.parent is not None else []
+    parts = [r.assumption_of(x) for x in above if isinstance(x, Node) and x.is_a("li")]
+    if line is None or line in r.zones.lines([x for x in parts if x in r.zones.held(c)]):
+        return None
+    if not line[1]:
+        return line[0]
+    if [x.attrs.get("href") for p in n.find("p", "zone-waits") for x in p.find("a")] != [
+        "/#zone-question"
+    ]:
+        r.fault("wrong text", n, "another link", "a link to the question on the Case page")
+    return f"{line[0]} The question is on the Case page"
 
 
 @rule("claim", "div.picks>label")
@@ -458,7 +477,7 @@ def _review(r: PageReader, n: Node) -> object:
 
 @rule("claim", "details.why-tech>p.muted")
 def _refused(r: PageReader, n: Node) -> object:
-    """Why code could not set the claim up, as the run logged it."""
+    """Why the claim was not tested, as the run logged it."""
     assert r.claim is not None  # noqa: S101
     told = str(r.words.logged.get(r.claim.id, {}).get("not_tested") or "")
     return r.same(n, "Refused:" + told.partition("Refused:")[2]) if told else GO

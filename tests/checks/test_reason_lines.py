@@ -472,16 +472,17 @@ def test_a_name_an_account_gives_is_quoted_as_the_message_writes_it(
     group = loaded.ids.groups[loaded.data.accounts[LINKED].key]
     found = links._intros(loaded.ids, group)
     assert [x[0] for x in found] == ["m:1"]
-    side = links._intro_side(p, *found[0][4:])
-    notes += [side[1]] if side else []
     if unicodedata.is_normalized("NFC", body):
         assert notes  # `explain` reads no name past a mark of its own (as before)
+    given = [found[0][-1]]  # the name People and accounts prints (Signal.given)
     for n in notes:
         said = quoted.search(n)
         assert said, n
-        assert said[1] in body, n
+        given.append(said[1])
+    for text in given:
+        assert text in body
         # the first name alone where the case does not know the second word as a name
-        assert unicodedata.normalize("NFC", said[1]) in (name, name.split()[0]), n
+        assert unicodedata.normalize("NFC", text) in (name, name.split()[0])
 
 
 def test_the_weekday_is_quoted_as_the_words_write_it() -> None:
@@ -620,3 +621,41 @@ def test_a_call_with_someone_else_is_not_said_to_be_maybe_the_claim_s_call() -> 
     assert (
         "may be the claim's call" in r.detail[:maybe] and "someone else's" in r.detail[maybe:other]
     )
+
+
+def test_a_record_that_holds_two_texts_settles_no_check_on_its_words() -> None:
+    """A message may write "I have the money" and "I never had the money": which it said is not
+    known, so a claim quoting either stays open, and the line says why."""
+    whole = results(case([held("m", "m:1", LINKED, OWN, body=WORDS)]))
+    assert whole["time"].outcome is whole["sender"].outcome is CheckOutcome.PASS
+    for body in (f"{WORDS}\n‖\nnever meet me", f"never meet me\n‖\n{WORDS}"):
+        conn = case([held("m", "m:1", LINKED, OWN, body=body)])
+        got = results(conn)
+        for name in ("time", "sender", "weekday"):
+            assert got[name].outcome is CheckOutcome.INCONCLUSIVE, name
+            assert "m:1 holds two different texts, so what it said is open" in got[name].detail
+            assert got[name].record_ids == ("m:1",)
+        # nor does its time, outside the window, speak against the claim
+        june = window(D(2026, 6, 1), D(2026, 6, 2), "June 1, 2026")
+        late = check(conn, "record_time", quoted_text=WORDS, person_ids=[OWNER, Y], window=june)
+        assert late.outcome is CheckOutcome.INCONCLUSIVE
+
+
+def test_a_record_of_two_texts_beside_a_whole_one_is_the_only_one_left_open() -> None:
+    torn = held("m", "m:2", LINKED, OWN, body=f"{WORDS}\n‖\nnever meet me")
+    got = results(case([held("m", "m:1", LINKED, OWN, body=WORDS), torn]))
+    assert got["time"].outcome is CheckOutcome.PASS and got["time"].record_ids == ("m:1",)
+    # the sender check passes only when every copy came from the person: one is open
+    assert got["sender"].outcome is CheckOutcome.INCONCLUSIVE
+    assert got["sender"].detail.count("holds two different texts") == 1
+
+
+def test_a_record_of_two_texts_from_someone_else_contradicts_no_sender() -> None:
+    body = f"{WORDS}\n‖\nnever meet me"
+    assert results(case([held("m", "m:1", OWN, LINKED, body=WORDS)]))["sender"].outcome is (
+        CheckOutcome.FAIL
+    )
+    got = results(case([held("m", "m:1", OWN, LINKED, body=body)]))
+    assert not {n for n, r in got.items() if r.outcome is CheckOutcome.FAIL} & {
+        "sender", "time", "time, one party", "weekday"}  # fmt: skip
+    assert got["sender"].outcome is CheckOutcome.INCONCLUSIVE

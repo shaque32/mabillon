@@ -19,7 +19,7 @@ import pytest
 
 import eval.run_pipeline as rp
 from core import pipeline
-from core.audit import near_miss
+from core.audit import near_miss, zone_hold
 from core.audit.assumption_filler import wrong_dates
 from core.audit.assumptions import Proposal, local_window
 from core.audit.checks.claim_date import wrong_weekday
@@ -31,6 +31,7 @@ from core.report.html import render_report, verdict_trace
 from core.review.actions import (
     ReviewError,
     answer_near_miss,
+    answer_zone_question,
     override_verdict,
     set_claim_status,
 )
@@ -90,6 +91,11 @@ def _case(folder, text: str = NEAR, quote: str = QUOTE, body: str | None = None)
             ).rowcount
         assert n
     set_claim_status(conn, "C12", ClaimStatus.EDITED, EXAMINER, text=text)
+    # The examiner says both phones kept the zone their files state: read in a zone far from
+    # New York, March 19 does not hold the 2:22 p.m. record, so the phone-zone hold would drop
+    # the near miss (tests/test_zone_hold.py).
+    for did in ("dev:item1", "dev:item2"):
+        answer_zone_question(conn, did, zone_hold.KEPT, EXAMINER)
     pipeline.run_audit(conn, _components(conn, quote), claim_ids=["C12"])
     return conn
 

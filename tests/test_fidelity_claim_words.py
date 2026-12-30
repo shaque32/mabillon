@@ -148,6 +148,9 @@ TIMES = [
     "midnight",
     "2130 hrs",
     "3/9/2026",
+    "27 July",
+    "the 1st of May",
+    "9 Mar 2026",
 ]
 
 
@@ -172,6 +175,7 @@ def test_a_count_beside_to_is_not_a_time(reader):
     for words in ("ten to twelve calls", "hours before two", "minutes after nine calls"):
         assert not rw._WHEN.search(words), words
     assert not rw._TIME.search("one to two")
+    assert not rw._WHEN.search("Item 5 may hold it")
 
 
 def test_a_claim_with_only_side_assumptions_is_untested_too(reader):
