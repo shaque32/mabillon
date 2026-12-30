@@ -843,7 +843,8 @@ class WrittenNumber(NamedTuple):
         seven digits of one stand anywhere in the other, so as it is dialled at home ("07700
         900123" for "+447700900123") and with no area code as well. It holds a claim open or keeps
         two records from being told apart, and never makes two spellings one party's. About one id
-        in a million holds a number's last seven digits by chance."""
+        of 18 digits in a million holds a number's last seven digits by chance, and one code of 32
+        digits and letters in a hundred thousand."""
         known = self._whole_ones(other)
         if known is None:
             known = self._holds(other.numbers | other.cut, _LOCAL_DIGITS)
@@ -857,6 +858,15 @@ class WrittenNumber(NamedTuple):
         if known is None:
             known = self._holds(other.numbers, _KNOWN) or other._holds(self.numbers, _KNOWN)
         return known
+
+    @property
+    def parts(self) -> set[str]:
+        """Two may be one number only where they share one of these, so of many only a few are
+        compared: every seven digits in a row, and how each number ends."""
+        n = _LOCAL_DIGITS
+        inside = {line[i : i + n] for line in self.lines for i in range(len(line) - n + 1)}
+        ends = {x[-n:] for x in self.numbers | self.cut} | {x[-_SHORTEST:] for x in self.numbers}
+        return inside | ends
 
     def _whole_ones(self, other: WrittenNumber) -> bool | None:
         """Whether two whole numbers are one, or None where one of the two may not be whole."""
@@ -879,11 +889,12 @@ class WrittenNumber(NamedTuple):
 
 
 def _one_whole(a: str, b: str) -> bool:
-    """Whether two whole numbers are one: digit for digit, or with one digit more in one of them
-    before its last seven, as Brazil, Mexico and Argentina have written mobile numbers."""
+    """Whether two whole numbers that end alike are one: digit for digit, or with more digits in one
+    of them: one, as Brazil, Mexico and Argentina have written mobile numbers, or two, which Benin
+    and Ivory Coast have since put before every number."""
     a, b = sorted((a, b), key=len)
-    more = range(len(b) - _LOCAL_DIGITS) if len(b) == len(a) + 1 else ()
-    return a == b or any(b[:i] + b[i + 1 :] == a for i in more)
+    more = len(b) - len(a)
+    return more <= 2 and any(b[:i] + b[i + more :] == a for i in range(len(b)))
 
 
 def written_number(identifier: str) -> WrittenNumber:
@@ -917,20 +928,23 @@ def written_number(identifier: str) -> WrittenNumber:
             if n >= _NATIONAL_DIGITS and len(run) - n >= _LOCAL_DIGITS
         )
     lines = [line]
-    if len(line) >= 3 and re.search("[A-Za-z]", text):  # three digits: "1-800-MY-APPLE" has four
-        lines += [_ascii_digits(text.translate(_LOOK_ALIKE)),
-                  _ascii_digits(text.upper().translate(_KEYPAD))]  # fmt: skip
+    name = text.split("@")[0]  # not "s.whatsapp.net", whose letters every id there has
+    if len(line) >= 3 and re.search("[A-Za-z]", name):  # three digits: "1-800-MY-APPLE" has four
+        lines += [_ascii_digits(name.translate(_LOOK_ALIKE)),
+                  _ascii_digits(name.upper().translate(_KEYPAD))]  # fmt: skip
     m = _WHOLE_RE.fullmatch(text)
-    alone = (m.group(1) or m.group(2)) if m else text.split("@")[0]
+    alone = (m.group(1) or m.group(2)) if m else name
     nanp = _NANP_ALONE_RE.fullmatch(alone)
     whole = _ascii_digits(alone) if m else ""
     # no country's code begins with 0, and 1 is North America's
-    is_whole = _LOCAL_DIGITS < len(whole) <= _LONGEST_NUMBER and (nanp or whole[0] not in "01")
+    if not (_LOCAL_DIGITS < len(whole) <= _LONGEST_NUMBER and (nanp or whole[0] not in "01")):
+        whole = ""
+    numbers.add(whole)  # a WhatsApp id may have a device's number after it
     return WrittenNumber(
         frozenset(x[-_KNOWN:] for n in numbers if len(x := n.lstrip("0")) >= _SHORTEST),
         frozenset(cut),
         tuple(lines),
-        whole if is_whole else None,
+        whole or None,
         "".join(nanp.groups()) if nanp else None,
     )
 
@@ -1508,16 +1522,21 @@ def _holders(data: CaseData) -> account_names.Holders[str]:
     return out
 
 
-def _written_numbers(data: CaseData) -> list[tuple[str, WrittenNumber]]:
-    """Each account that writes a phone number, with the number."""
-    every = ((acc.id, written_number(acc.identifier)) for acc in data.accounts.values())
-    return [(aid, n) for aid, n in every if any(len(line) >= _SHORTEST for line in n.lines)]
+def _written_numbers(data: CaseData) -> dict[str, dict[str, WrittenNumber]]:
+    """The accounts that may write a phone number, with the number, by each of its `parts`."""
+    out: dict[str, dict[str, WrittenNumber]] = defaultdict(dict)
+    for acc in data.accounts.values():
+        number = written_number(acc.identifier)
+        for part in number.parts:
+            out[part][acc.id] = number
+    return out
 
 
-def _may_hold(numbers: list[tuple[str, WrittenNumber]], identifier: str) -> list[str]:
+def _may_hold(numbers: dict[str, dict[str, WrittenNumber]], identifier: str) -> list[str]:
     """The accounts whose number may be the one a saved contact gives."""
     saved = written_number(identifier)
-    return [aid for aid, n in numbers if n.may_be(saved)]
+    near = {aid: n for part in saved.parts for aid, n in numbers.get(part, {}).items()}
+    return sorted(aid for aid, n in near.items() if n.may_be(saved))
 
 
 def _ends_with_name(raw: str, handle: str) -> bool:

@@ -10,6 +10,7 @@ A check now stays open where the records on such an account would change its out
 its outcome where they would not. Every name, number and message is invented."""
 
 import html
+import itertools
 import json
 import re
 import sqlite3
@@ -437,6 +438,8 @@ def with_accounts(
         # with no area code it may be either of two, each with one message that day
         ("19195550102", "555-0103", "5550103", ["+17045550103", "+19195550103"]),
         ("19195550102", "555-0103", "+442075550103", ["+17045550103", "+19195550103"]),
+        # one of them as it is dialled at home
+        ("19195550102", "555-0103", None, ["+12125550103", "020 7555 0103"]),
     ],
 )
 def test_two_numbers_that_end_alike_are_not_counted_together(shown, saved, silent, one, last):
@@ -495,79 +498,95 @@ def test_any_account_the_contact_gives_is_read(saved: str, app: str, ident: str)
     assert r.outcome is OPEN, text(r)
 
 
-@pytest.mark.parametrize(
-    ("saved", "app", "ident"),
-    [
-        # bare digits, under the names tools give a phone's own messages and calls
-        *(("(919) 555-0103", app, "9195550103") for app in OWN_APPS),
-        ("9195550103", "Native Messages", "19195550103"),
-        # as it is dialled at home: Britain, Russia, Mexico, Australia, France, Italy
-        ("07700 900123", "SMS", "+447700900123"),
-        ("0044 7700 900123", "SMS", "+447700900123"),
-        ("07700 900123", "WhatsApp", "447700900123@s.whatsapp.net"),
-        ("8 916 123-00-02", "SMS", "+79161230002"),
-        ("55 1234 0002", "SMS", "+525512340002"),
-        ("0412 340 002", "SMS", "+61412340002"),
-        ("06 12 34 00 02", "Native Messages", "+33612340002"),
-        ("333 123 0002", "SMS", "+393331230002"),
-        # one of the two has no area code, or more after it
-        ("555-0103", "SMS", "+19195550103"),
-        ("(919) 555-0103", "SMS", "555-0103"),
-        ("(919) 555-0103 x12", "SMS", "+19195550103"),
-        # digits alone on a chat app may be a number there too
-        ("(919) 555-0103", "Signal", "19195550103"),
-        # with a slash, or a dash that is no hyphen: Germany, Britain, Nigeria, France
-        ("0151/12340002", "SMS", "+4915112340002"),
-        ("0151\u201112340002", "WhatsApp", "4915112340002@s.whatsapp.net"),
-        ("07700\u2013900123", "SMS", "+447700900123"),
-        ("0803/1230002", "SMS", "+2348031230002"),
-        ("06/12/34/00/02", "SMS", "+33612340002"),
-        ("(919) 555-0103", "Native Messages", "919/555-0103"),
-        # a local number of six digits
-        ("900123", "SMS", "+447700900123"),
-        ("030 123456", "SMS", "+4930123456"),
-        # more in front of it, or after it
-        ("Mob 07700 900123", "SMS", "+447700900123"),
-        ("Tel.0151/12340002", "SMS", "+4915112340002"),
-        ("Mobile: 9195550103", "SMS", "+19195550103"),
-        ("*67 919 555 0103", "SMS", "+19195550103"),
-        ("0xx11 91234-0002", "SMS", "+5511912340002"),
-        ("919-555-0103,,4#", "SMS", "+19195550103"),
-        ("sip:+19195550103@example.com", "SMS", "+19195550103"),
-        # two numbers in one field, with something between them or nothing
-        ("919-555-0103 / 919-555-0177", "SMS", "+19195550103"),
-        ("9195550177 or 9195550103", "SMS", "+19195550103"),
-        ("91955501779195550103", "SMS", "+19195550103"),
-        ("555-2103 919", "SMS", "+19195552103"),
-        ("18005551212p1234p9195550103", "SMS", "+19195550103"),
-        ("919-555-0103 / 919-555-0177", "SMS", "+19195550103,+12125550188"),
-        # the second cut short
-        ("919-555-0102/0103", "SMS", "+19195550103"),
-        ("919-555-0102 or 03", "SMS", "+19195550103"),
-        ("(919) 555-0102/3", "SMS", "+19195550103"),
-        ("919-555-0101, 0102 & 0103", "SMS", "+19195550103"),
-        ("0151 12340001/02", "SMS", "+4915112340002"),
-        # words and letters anywhere
-        ("Cell 919-555-0103 @work", "SMS", "+19195550103"),
-        ("Alex <9195550103@s.whatsapp.net>", "SMS", "+19195550103"),
-        ("mailto:9195550103@vtext.com", "SMS", "+19195550103"),
-        ("c9195550103", "SMS", "+19195550103"),
-        ("Mob07700900123", "SMS", "+447700900123"),
-        ("(919) 555 (cell) 0103", "SMS", "+19195550103"),
-        ("919x555x0103", "SMS", "+19195550103"),
-        ("alex5550103", "SMS", "+19195550103"),
-        # letters for digits, as they look alike and as a keypad gives them
-        ("919-555-O1O3", "SMS", "+19195550103"),
-        ("9l9-555-0I03", "SMS", "+19195550103"),
-        ("919-555-CASH", "SMS", "+19195552274"),
-        # an account whose own id has more in front of it
-        ("(919) 555-0103", "WhatsApp", "whatsapp:19195550103@s.whatsapp.net"),
-        ("(919) 555-0103", "SMS", "n19195550103"),
-        # Brazil: WhatsApp keeps an older mobile number, without its first 9
-        ("(31) 91234-0002", "WhatsApp", "553112340002@s.whatsapp.net"),
-        ("5531912340002@s.whatsapp.net", "WhatsApp", "553112340002@s.whatsapp.net"),
-    ],
-)
+# a number as the contact list saves it, and an account that may be on it
+MAY_BE = [
+    # bare digits, under the names tools give a phone's own messages and calls
+    *(("(919) 555-0103", app, "9195550103") for app in OWN_APPS),
+    ("9195550103", "Native Messages", "19195550103"),
+    # as it is dialled at home: Britain, Russia, Mexico, Australia, France, Italy
+    ("07700 900123", "SMS", "+447700900123"),
+    ("0044 7700 900123", "SMS", "+447700900123"),
+    ("07700 900123", "WhatsApp", "447700900123@s.whatsapp.net"),
+    ("8 916 123-00-02", "SMS", "+79161230002"),
+    ("55 1234 0002", "SMS", "+525512340002"),
+    ("0412 340 002", "SMS", "+61412340002"),
+    ("06 12 34 00 02", "Native Messages", "+33612340002"),
+    ("333 123 0002", "SMS", "+393331230002"),
+    # one of the two has no area code, or more after it
+    ("555-0103", "SMS", "+19195550103"),
+    ("(919) 555-0103", "SMS", "555-0103"),
+    ("(919) 555-0103 x12", "SMS", "+19195550103"),
+    ("442075550103@s.whatsapp.net", "Phone", "+44 20 7555 0103 123"),
+    ("19195550103@s.whatsapp.net", "SMS", "+1 555-0103"),
+    ("447700900123@s.whatsapp.net", "SMS", "+07700 900123"),
+    # both have more after it
+    ("919-555-0103 (24h)", "WhatsApp", "19195550103:12@s.whatsapp.net"),
+    ("(919) 555 (cell) 0103", "Phone", "9195550103,,12"),
+    # digits alone on a chat app may be a number there too
+    ("(919) 555-0103", "Signal", "19195550103"),
+    # with a slash, or a dash that is no hyphen: Germany, Britain, Nigeria, France
+    ("0151/12340002", "SMS", "+4915112340002"),
+    ("0151\u201112340002", "WhatsApp", "4915112340002@s.whatsapp.net"),
+    ("07700\u2013900123", "SMS", "+447700900123"),
+    ("0803/1230002", "SMS", "+2348031230002"),
+    ("06/12/34/00/02", "SMS", "+33612340002"),
+    ("(919) 555-0103", "Native Messages", "919/555-0103"),
+    # a local number of six digits
+    ("900123", "SMS", "+447700900123"),
+    ("2nd 900123", "SMS", "+447700900123"),
+    ("030 123456", "SMS", "+4930123456"),
+    # more in front of it, or after it
+    ("Mob 07700 900123", "SMS", "+447700900123"),
+    ("Tel.0151/12340002", "SMS", "+4915112340002"),
+    ("Mobile: 9195550103", "SMS", "+19195550103"),
+    ("*67 919 555 0103", "SMS", "+19195550103"),
+    ("0xx11 91234-0002", "SMS", "+5511912340002"),
+    ("919-555-0103,,4#", "SMS", "+19195550103"),
+    ("sip:+19195550103@example.com", "SMS", "+19195550103"),
+    # two numbers in one field, with something between them or nothing
+    ("919-555-0103 / 919-555-0177", "SMS", "+19195550103"),
+    ("9195550177 or 9195550103", "SMS", "+19195550103"),
+    ("91955501779195550103", "SMS", "+19195550103"),
+    ("555-2103 919", "SMS", "+19195552103"),
+    ("18005551212p1234p9195550103", "SMS", "+19195550103"),
+    ("919-555-0103 / 919-555-0177", "SMS", "+19195550103,+12125550188"),
+    ("447700900123@s.whatsapp.net", "SMS", "+44 7700 900177 - 07700 900123"),
+    # the second cut short
+    ("919-555-0102/0103", "SMS", "+19195550103"),
+    ("919-555-0102 or 03", "SMS", "+19195550103"),
+    ("(919) 555-0102/3", "SMS", "+19195550103"),
+    ("919-555-0101, 0102 & 0103", "SMS", "+19195550103"),
+    ("0151 12340001/02", "SMS", "+4915112340002"),
+    ("0151 12340001/02/03/04", "SMS", "+4915112340004"),
+    # words and letters anywhere
+    ("Cell 919-555-0103 @work", "SMS", "+19195550103"),
+    ("Alex <9195550103@s.whatsapp.net>", "SMS", "+19195550103"),
+    ("mailto:9195550103@vtext.com", "SMS", "+19195550103"),
+    ("c9195550103", "SMS", "+19195550103"),
+    ("Mob07700900123", "SMS", "+447700900123"),
+    ("(919) 555 (cell) 0103", "SMS", "+19195550103"),
+    ("919x555x0103", "SMS", "+19195550103"),
+    ("alex5550103", "SMS", "+19195550103"),
+    # letters for digits, as they look alike and as a keypad gives them
+    ("919-555-O1O3", "SMS", "+19195550103"),
+    ("9l9-555-0I03", "SMS", "+19195550103"),
+    ("919-555-CASH", "SMS", "+19195552274"),
+    ("800-FLOWERS", "SMS", "+18003569377"),
+    ("(800) 356-9377", "SMS", "800-FLOWERS"),
+    # an account whose own id has more in front of it
+    ("(919) 555-0103", "WhatsApp", "whatsapp:19195550103@s.whatsapp.net"),
+    ("(919) 555-0103", "SMS", "n19195550103"),
+    # Brazil: WhatsApp keeps an older mobile number, without its first 9
+    ("(31) 91234-0002", "WhatsApp", "553112340002@s.whatsapp.net"),
+    ("5531912340002@s.whatsapp.net", "WhatsApp", "553112340002@s.whatsapp.net"),
+    # Qatar has since put one digit before each number, Benin and Ivory Coast two
+    ("9745550103@s.whatsapp.net", "SMS", "+97455550103"),
+    ("22997120002@s.whatsapp.net", "SMS", "+2290197120002"),
+    ("22507120002@s.whatsapp.net", "SMS", "+2250707120002"),
+]
+
+
+@pytest.mark.parametrize(("saved", "app", "ident"), MAY_BE)
 def test_a_number_that_may_be_the_saved_one_is_read(saved: str, app: str, ident: str) -> None:
     v, (r,) = verdict(case(saved, app=app, ident=ident), AT_MOST, ClaimType.COUNT, AT_MOST_ROW)
     assert r.outcome is OPEN, text(r)
@@ -597,8 +616,12 @@ def test_a_number_that_may_be_the_saved_one_is_read(saved: str, app: str, ident:
         ("12125550111@s.whatsapp.net", "SMS", "+442075550111"),
         ("447700900123@s.whatsapp.net", "SMS", "+447800900123"),
         ("447700900123@s.whatsapp.net", "WhatsApp", "447800900123:12@s.whatsapp.net"),
+        ("3545550103@s.whatsapp.net", "SMS", "+2343545550103"),
         # an area code and an exchange alone
         ("919-555", "SMS", "+1 919-555-0103"),
+        # a user name whose letters stand on the keys of the number, and "s.whatsapp.net"
+        ("(919) 555-2274", "Telegram", "jjjcash"),
+        ("(919) 942-8727", "WhatsApp", "19195550103@s.whatsapp.net"),
     ],
 )
 def test_another_number_or_name_is_not_read_as_the_saved_one(
@@ -618,8 +641,8 @@ def test_another_number_or_name_is_not_read_as_the_saved_one(
     ],
 )
 def test_so_is_an_id_that_happens_to_hold_its_last_seven_digits(app: str, ident: str) -> None:
-    """The price of reading a number however it is written: about one id in a million holds the
-    seven digits of a saved number by chance, and the claim then stays open."""
+    """The price of reading a number however it is written: an app's own id may hold the seven
+    digits of a saved number by chance (`WrittenNumber.may_be`), and the claim then stays open."""
     r = count(case(app=app, ident=ident))
     assert r.outcome is OPEN, text(r)
 
@@ -854,11 +877,28 @@ def test_each_account_is_read_once_however_many_numbers_a_name_is_saved_with(mon
         " VALUES (?, 'p1', 'x', ?, ?)",
         [(f"contact:p1:{i}", NAME, f"0151/123{i:05}") for i in range(100, 130)],
     )
-    read = []
-    seen = _common.written_number
+    read, compared = [], []
+    seen, may_be = _common.written_number, _common.WrittenNumber.may_be
     monkeypatch.setattr(_common, "written_number", lambda ident: read.append(ident) or seen(ident))
+    monkeypatch.setattr(
+        _common.WrittenNumber, "may_be", lambda a, b: compared.append(a) or may_be(a, b)
+    )
     with _common.reads_kept(conn):  # as the pipeline checks a claim
         assert count(conn).outcome is OPEN
         assert count(conn, 3).outcome is PASS
     # 504 accounts and 31 saved numbers, and the few accounts of the name against each other
     assert len(read) < 560, len(read)
+    assert len(compared) < 20, len(compared)
+
+
+def test_two_numbers_that_may_be_one_share_a_part() -> None:
+    """What the quick test leaves out may not be one: numbers of a few people, each written in
+    ways that differ, compared two by two."""
+    said = [saved for saved, _, _ in MAY_BE] + [ident for _, _, ident in MAY_BE] + ["0000000"]
+    numbers = [_common.written_number(x) for x in said]
+    may = [(a, b) for a, b in itertools.product(numbers, repeat=2) if a.may_be(b)]
+    assert len(may) > 4 * len(numbers)
+    assert all(a.parts & b.parts for a, b in may)
+    # and it leaves out most others
+    near = sum(bool(a.parts & b.parts) for a, b in itertools.product(numbers, repeat=2))
+    assert near < 2 * len(may), (near, len(may))
