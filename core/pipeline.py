@@ -367,6 +367,9 @@ ContextBuilder = Callable[[sqlite3.Connection, Assumption, EvidenceItem], str]
 Clock = Callable[[], datetime]
 
 
+HOLD_COMPONENT = f"core.audit.zone_hold@{zone_hold.HOLD_VERSION}"
+
+
 class ComponentsMissing(Exception):
     pass
 
@@ -431,6 +434,9 @@ class Components:
         }
         for c in self.checks:
             out[f"check:{c.name}@{c.version}"] = name(c)
+        # whether the phone-zone hold judged the checks, and which version of it: a re-run of the
+        # verdicts over checks the hold did not judge says they are older (core/review/redecide)
+        out["zone_hold"] = HOLD_COMPONENT if self.zone_hold else "none"
         if self.testability is not None:
             out["testability"] = name(self.testability)
         return out

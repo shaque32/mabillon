@@ -293,3 +293,23 @@ def test_an_answer_changed_after_the_audit_lists_the_one_the_audit_used_too(case
         assert mine[1].endswith(
             "The audit in this report ran before this answer and did not use it."
         )
+
+
+def test_limitations_read_the_answers_of_the_audit_the_report_shows(case01):
+    """A newer audit that stopped after finishing a claim is the one the report shows: an answer
+    given before it began is the one it used, never one it "ran before" (Claude review of
+    e0e6013f)."""
+    _answer(case01, zone_hold.KEPT)
+    _audit(case01)
+    _answer(case01, zone_hold.OTHER)
+    _audit(case01)
+    (newest,) = case01.execute(
+        "SELECT id FROM pipeline_runs ORDER BY started_at_utc DESC, id DESC LIMIT 1"
+    ).fetchone()
+    with case01:
+        case01.execute("UPDATE pipeline_runs SET status = 'stopped' WHERE id = ?", (newest,))
+    assert pipeline.view_run(case01)["run_id"] == newest != pipeline.last_run(case01)["run_id"]
+    items = _limits(render_report(case01))
+    assert len(items) == 2  # one per phone: the answer the shown audit read
+    assert all(f"\u201c{WORDS[zone_hold.OTHER]}\u201d" in x for x in items)
+    assert not any("ran before this answer" in x for x in items)

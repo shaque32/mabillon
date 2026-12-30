@@ -532,3 +532,25 @@ def test_a_rerun_moves_only_the_phones_in_question(case01):
     assert zones.device_zones(case01)["dev:item1"] == NY  # outside, as stored
     hold = zone_hold.ZoneHold.build(case01)
     assert hold.moving(_asm(MINUTE)) == ["dev:item1"]
+
+
+class PhoneZone(Fake):
+    """A check whose outcome reads a phone's own zone (as the weekday check reads a record's date
+    in it), not its window's: it passes while dev:item1 reads as New York."""
+
+    def run(self, a: Assumption, conn: sqlite3.Connection) -> CheckResult:
+        z = zones.device_zones(conn)["dev:item1"]
+        self.seen.append((a.params.window, z))  # type: ignore[arg-type]
+        ok = CheckOutcome.PASS if z == NY else CheckOutcome.FAIL
+        return result(a.id, self.name, self.version, ok, "searched", "Checked.")
+
+
+def test_every_rerun_moves_the_phones_of_the_assumption_it_reruns(case01):
+    """A reread window names another zone, which no phone states: the phones in question are
+    still the original assumption's, so a check that reads the phone's zone is held too (Claude
+    review of e0e6013f)."""
+    _no_zone(case01, "dev:item2", "America/Chicago")
+    hold, chk = zone_hold.ZoneHold.build(case01), PhoneZone(_alike)
+    r = hold.check(chk, _asm(MINUTE, ("dev:item1",)), case01)
+    assert _held(r) and "it would be fail" in r.detail
+    assert chk.seen[1][1] != NY  # the rerun read dev:item1 in another zone
