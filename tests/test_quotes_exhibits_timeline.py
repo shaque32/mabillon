@@ -24,10 +24,10 @@ from core.db import connect
 from core.enrich.text import extract_terms, quoted, term_matches, tokens
 from core.enrich.text import normalize as plain
 from core.report.timeline import compute
-from core.restore.match import cuts_short
+from core.restore.match import Body, Index, cuts_short
 from core.restore.store import add_exhibit, match_exhibits, stale_reason
 from core.review import audit_log
-from core.selection.picks import Place, one_message
+from core.selection.picks import Place, look_up, one_message
 from core.timeline.check import TimelineRow, clock_change
 from core.timeline.settings import Settings
 from core.timeline.stated import StatedTime, read_paragraph, sentences
@@ -89,6 +89,8 @@ def conn(db):
         ("bring two hundred", "bring two hundred and fifty"),
         ("a dozen eggs", "half a dozen eggs"),
         ("meet at five", "meet at five thirty"),
+        ("meet at five", "meet at five thirty tomorrow"),
+        ("I paid one", "I paid one twenty"),
     ],
 )
 def test_a_quote_never_cuts_short(quote: str, body: str) -> None:
@@ -116,10 +118,32 @@ def test_a_quote_never_cuts_short(quote: str, body: str) -> None:
         ("hundred bucks", "a hundred bucks"),
         ("see you at ten", "see you at ten and bring it"),
         ("one", "one more day"),
+        ("the last one", "the last one ten minutes ago"),
+        ("meet at 5", "meet at 5 twenty people come"),
+        ("take two", "take two twenty minute breaks"),
+        ("the code is 4821", "the code is 4821,3390 is old"),
     ],
 )
 def test_a_whole_quote_is_still_found(quote: str, body: str) -> None:
     assert verify_quote(quote, body) and holds_quote(quote, body)
+
+
+@pytest.mark.parametrize(
+    ("body", "loose", "near"),
+    [
+        ("so I can, come", 1, 0),
+        ("so I can't come", 0, 0),  # another word, not other punctuation
+        ("so I can't, or so I can, come", 1, 0),
+    ],
+)
+def test_a_word_cut_short_is_not_the_same_words(body: str, loose: int, near: int) -> None:
+    found = look_up(None, "so, I can", 1, Index([Body("m1", "p", "1", body)]), whole=True)  # type: ignore[arg-type]
+    assert (found.found, found.loose, found.near) == (0, loose, near)
+
+
+def test_a_line_with_another_number_in_words_is_not_other_punctuation() -> None:
+    found = look_up(None, "bring, two", 1, Index([Body("m1", "p", "1", "bring two hundred")]))  # type: ignore[arg-type]
+    assert (found.found, found.loose, found.near) == (0, 0, 1)
 
 
 def test_a_later_whole_place_is_found_past_one_that_is_cut() -> None:
@@ -241,6 +265,7 @@ def _days(st: StatedTime) -> tuple[date, date]:
         ("17 March 2026", 17, 18),
         ("the 17th of March, 2026", 17, 18),
         ("17-19 March 2026", 17, 20),
+        ("Tuesday, 17 March 2026", 17, 18),
     ],
 )
 def test_every_day_of_one_phrase_is_read(phrase: str, first: int, after: int) -> None:
@@ -279,6 +304,37 @@ def test_a_number_beside_a_date_is_no_day(text: str) -> None:
     assert _days(st) == (date(2026, 3, 17), date(2026, 3, 18))
 
 
+@pytest.mark.parametrize("thing", ["an iPhone 12", "iOS 17", "Unit 4", "Exhibit 2", "unit 4"])
+def test_the_number_of_a_thing_before_a_month_is_no_day(thing: str) -> None:
+    assert not [st for st in _read(f"ALEX had {thing} March 2026.") if st.compared]
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "start", "end"),
+    [
+        ("Between March 17 and 19, 2026, he left.", "range", 17, 20),
+        ("Between the 17th and 19th of March 2026, he left.", "range", 17, 20),
+        ("On or about the 18th of March 2026, he left.", "day", 18, 19),
+        ("Until the 20th of March 2026, he stayed.", "open", None, 21),
+        ("At 3 a.m. on the 18th of March 2026, he left.", "moment", 18, 18),
+    ],
+)
+def test_the_words_before_a_day_first_date_count(text, kind, start, end) -> None:
+    (st,) = _read(text)
+    assert st.kind == kind
+    assert (st.start and st.start.day, st.end and st.end.day) == (start, end)
+
+
+def test_a_date_that_opens_its_own_clause_is_its_own_row() -> None:
+    text = 'ALEX left on March 17, 2026 and on March 20, 2026 REYES sent "bring the red bag".'
+    assert [_days(st)[0].day for st in _read(text)] == [17, 20]
+
+
+def test_a_date_written_in_digits_is_no_phone_number() -> None:
+    text = "On March 17, 2026 and March 20, 2026, as the 2026-03-22 report says, he left."
+    assert [_days(st)[0].day for st in _read(text)] == [17, 20, 22]
+
+
 def test_a_weekday_in_a_list_is_checked_day_by_day() -> None:
     (st,) = _read("On Tuesday, March 17 and Tuesday, March 18, 2026, he left.")
     assert st.weekday_ok is False
@@ -315,6 +371,8 @@ def test_an_abbreviation_ends_no_sentence(sentence: str) -> None:
         "It was sent by SMS.",
         "He met Alex.",
         "He left in Dec.",
+        "He paid by Cash App.",
+        "He sold bags, etc.",
     ],
 )
 def test_a_time_an_amount_or_a_name_still_ends_one(sentence: str) -> None:
@@ -344,6 +402,10 @@ NEVER = "the clocks in America/New_York were set forward that day and never show
         ("At 1:59 a.m. on March 8, 2026, he left.", ""),
         ("At 3:00 a.m. on March 8, 2026, he left.", ""),
         ("At about 1:55 a.m. on March 8, 2026, he left.", ""),
+        ("After 12:59 a.m. on November 1, 2026, he left.", ""),
+        ("After 1:59 a.m. on March 8, 2026, he left.", ""),
+        ("Before about 2:00 a.m. on November 1, 2026, he left.", ""),
+        ("After 1:30 a.m. on November 1, 2026, he left.", TWICE),
         ("On November 1, 2026, he left.", ""),
         ("On March 8, 2026, he left.", ""),
     ],

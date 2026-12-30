@@ -52,8 +52,9 @@ from core.restore.match import (
     Outcome,
     core_groups,
     find_every,
+    numbers_in,
     segments,
-    whole_numbers,
+    word_endings,
 )
 from core.restore.store import load_excerpts, load_exhibits, tally
 
@@ -248,11 +249,26 @@ def _parts(folded: str) -> str:
     return " " + " ".join(part for part, _a, _b in _tokens(folded)) + " "
 
 
+def _cuts_a_word(pieces: list[str], text: str) -> bool:
+    """The words are in a message's text in order only where a piece begins or ends before the last
+    letters of a word of it ("so I can" in "so I can't"): not the same words at all."""
+    endings = set(word_endings(text))
+    if not endings:
+        return False
+    f = fold(text)
+    seq, inside = " ", set()
+    for m in WORD_RE.finditer(f.text):
+        if f.span(m.start(), m.end())[0] in endings:
+            inside.add(len(seq) - 1)
+        seq += m.group() + " "
+    return not _in_order(pieces, seq, inside)
+
+
 def _held_whole(parts: list[str], text: str) -> bool:
     """The parts are in a message's text in order, and none begins or ends inside a number of it
-    ("have, 2" is not in "have 2 1/2")."""
+    ("have, 2" is not in "have 2 1/2", nor "have, two" in "have two hundred")."""
     f = fold(text)
-    numbers = whole_numbers(text)
+    numbers = numbers_in(text)
     seq, inside, end = " ", set(), 0
     for part, a, b in _tokens(f.text):
         start, stop = f.span(a, b)
@@ -292,7 +308,7 @@ def _net(text: str, start: int, end: int, index: Index) -> _Net:
     same, every = [], []
     bodies = zip(index.bodies, _words_of(index).seq, index.folded("tolerant"), strict=True)
     for body, seq, folded in bodies:
-        if pieces[0] in seq and _in_order(pieces, seq):
+        if pieces[0] in seq and _in_order(pieces, seq) and not _cuts_a_word(pieces, body.text):
             every.append(body.record_id)
             if _in_order(parts, _parts(folded)) and _held_whole(parts, body.text):
                 same.append(body.record_id)

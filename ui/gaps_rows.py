@@ -24,7 +24,7 @@ from core.selection.picks import Facts, folded_texts, same_message
 from core.timeline.check import fmt_delta
 from core.timeline.gaps import Gap, _stated_in
 from core.timeline.records import CaseRecords, Phone, Record, zone
-from core.timeline.stated import StatedTime, _years, read_paragraph
+from core.timeline.stated import StatedTime, _years, each_day, read_paragraph
 from ui import parts as k
 from ui import records as screen_records
 from ui.gaps_chart import day
@@ -133,8 +133,8 @@ def _phone_names(data: CaseRecords) -> dict[str, str]:
 
 
 def _to_a_week(st: StatedTime) -> bool:
-    """A date, a time or a period of up to a week, read plainly."""
-    return bool(st.compared and st.start and st.end and st.end - st.start <= WEEK)
+    """A date, a time or a period of up to a week, read plainly, or a list of days."""
+    return any(p.compared and p.start and p.end and p.end - p.start <= WEEK for p in each_day(st))
 
 
 def _dated_claims(conn: sqlite3.Connection) -> list[Dated]:

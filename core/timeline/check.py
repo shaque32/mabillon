@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from core.audit.checks._common import fold_text, holds_quote, sentence_aligned
@@ -38,7 +38,7 @@ from core.identity.aliases import stored as stored_aliases
 from core.ingest.govdoc import whole_paragraphs
 from core.timeline.records import CaseRecords, Record, zone
 from core.timeline.settings import Settings
-from core.timeline.stated import ABOUT_MINUTES, StatedTime, quotes
+from core.timeline.stated import StatedTime, quotes
 
 MAX_SHOWN = 4  # records shown per quote or number, nearest first
 MAX_NEARBY = 6
@@ -367,16 +367,8 @@ def clock_change(st: StatedTime, zones: Iterable[str]) -> str:
     """Why a stated time of day is no one time: the clocks changed over it in the zone it is read
     in, or in one of the phones' own zones when the document names none. "" when it is one time.
     A day is never in doubt: it runs from its first midnight to the next day's."""
-    about = timedelta(minutes=ABOUT_MINUTES if st.approx else 0)
-    ends = [
-        None if st.start is None else st.start + about,
-        None if st.end is None else st.end - about,
-    ]
-    if st.start and st.end and ends[1] - ends[0] <= timedelta(minutes=1):
-        del ends[1]  # one minute: its end is the tool's, not the document's
-    timed = [t for t in ends if t is not None and (st.kind == "moment" or t.time() != time.min)]
     for tz in [st.zone] if st.zone else sorted(zones):
-        came = {_came(t, tz) for t in timed} - {1}
+        came = {_came(t, tz) for t in st.clock} - {1}
         if came:
             return (
                 f"the clocks in {tz} were set back that day, so this time came twice and the "

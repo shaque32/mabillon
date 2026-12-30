@@ -87,7 +87,7 @@ _DAY_LIST = re.compile(
 )
 _HAS_MONTH = re.compile(rf"\b(?:{_MON})\b", re.IGNORECASE)
 _DAY_FIRST = re.compile(
-    rf"(?<![\w:/.,-])(?P<days>{_DAY_NO}(?:(?:\s*,\s*|{_TO_DAY}){_DAY_NO}){{0,30}})[\s-]+(?:of\s+)?"
+    rf"(?:\b(?:{_WD})\.?,?\s+)?(?:\bthe\s+)?(?<![\w:/.,-])(?P<days>{_DAY_NO}(?:(?:\s*,\s*|{_TO_DAY}){_DAY_NO}){{0,30}})[\s-]+(?:of\s+)?"
     # "Phone 3 may be his" is no date
     rf"(?!(?-i:may|march)\b)(?P<mon>{_MON})\b\.?(?:(?:,?\s+|-)(?P<year>\d{{4}})(?!\d))?",
     re.IGNORECASE,
@@ -95,9 +95,9 @@ _DAY_FIRST = re.compile(
 # What stands between the days of one phrase: a range's word or dash, or the marks of a list
 _TO = re.compile(r"\s*(?:to|through|thru|until|till|[-–—])\s*(?:the\s+)?", re.IGNORECASE)
 _LISTED = re.compile(r"\s*,?\s*(?:(?:and/or|and|or|[&/])\s*)?(?:the\s+)?", re.IGNORECASE)
-# and between dates written in full; ", and on March 20" opens a clause of its own
+# and between dates written in full; "and on March 20" opens a clause of its own
 _NEXT_DATE = re.compile(
-    r"\s*(?:,\s*(?:(?P<last>and/or|and|or)\s+)?|(?P<on>and/or|and|or)\s+(?:on\s+)?|(?P<mark>[&/])\s*)",
+    r"\s*(?:,\s*(?:(?P<last>and/or|and|or)\s+)?|(?P<and>and/or|and|or)\s+|(?P<mark>[&/])\s*)",
     re.IGNORECASE,
 )
 # "March 30, 31 and April 1, 2026": days of the first month on the way to the next
@@ -108,12 +108,17 @@ _DAY_FIRST_NEXT = re.compile(
     rf"\s+(?:of\s+)?(?:{_MON})\b",
     re.IGNORECASE,
 )
-# "Exhibit 2 February 2026 report": the number is the exhibit's
+# "Exhibit 2 February 2026 report", "iPhone 12 March 2026", "unit 4 March 2026": the number is the
+# exhibit's or the model's. Any word with a capital may name such a thing, but these do not.
 _NUMBERED = re.compile(
-    r"(?:\b(?:exhibits?|exh?s?|items?|nos?|counts?|phones?|pages?|pp?|para(?:graph)?s?|devices?"
+    r"(?:\b(?:(?!(?i:on|by|since|from|to|until|till|through|thru|and|or|between|before|after|about"
+    r"|around|of|dated|date|in|is|was|for|as|at|circa|during|late|early|mid|sent|beginning|starting"
+    r"|ending|when|the)\b)[^\W\d_]*[^\W\d_a-z][^\W\d_]*"
+    r"|exhibits?|exh?s?|items?|nos?|counts?|phones?|pages?|pp?|para(?:graph)?s?|devices?"
     r"|fig(?:ure)?s?|tables?|sec(?:tion)?s?|attachments?|appendix|parts?|vol(?:ume)?s?|subjects?"
-    r"|victims?|targets?|numbers?|lines?|calls?|messages?)\.?|[#§¶])\s*$",
-    re.IGNORECASE,
+    r"|victims?|targets?|numbers?|lines?|calls?|messages?|units?|tabs?|versions?|models?|cases?"
+    r"|groups?|rooms?|apartments?|floors?|days?|weeks?|steps?|levels?|zones?|series|batch(?:es)?)"
+    r"\.?|[#§¶])\s*$"
 )
 # After the last number of a list with no year: a small word that counts something with that number
 # ("On March 17 and 12 more texts"), so it is no day
@@ -209,6 +214,8 @@ class StatedTime:
     weekday_note: str | None = None
     weekday_ok: bool | None = None  # None when the document gave no weekday
     readings: tuple[date, ...] = ()  # both readings of an ambiguous numeric date
+    days: tuple[date, ...] = ()  # the days of a list that is not compared, for the Gaps page
+    clock: tuple[datetime, ...] = ()  # the times of day as written, before "about" or "after"
     note: str = ""  # why a statement was not read or not compared
 
     @property
@@ -249,6 +256,20 @@ class _Time:
     approx: bool
     zone_words: str | None
     end_at: time | None = None  # "between 8 and 9 p.m."
+
+
+def each_day(st: StatedTime) -> list[StatedTime]:
+    """The stated time, or a list of days that is not compared as one day after the other."""
+    return [
+        replace(
+            st,
+            kind="day",
+            start=datetime.combine(day, time(0, 0)),
+            end=datetime.combine(day + timedelta(days=1), time(0, 0)),
+            days=(),
+        )
+        for day in st.days
+    ] or [st]
 
 
 def quotes(text: str) -> list[Quote]:
@@ -321,6 +342,32 @@ def stop_in_doubt(before: str, after: str = "") -> bool:
     )
 
 
+# On the list above, and ordinary words too, or names ("Cash App"): only a number, a letter or a
+# month after them says that they are cut short
+_ALSO_WORDS = frozenset(
+    "App Apps Art Arts Miss Me Mass Wash Ill Par Pen Tab Fig Figs Off Op Ops Ed Com Del Fed Cal"
+    " Fri Sat Sun Mon Tue Tues Wed Thu Thur Thurs etc id max min art int temp al am mos pos".split()
+)
+_OPENER = re.compile(
+    r"(?:On|At|In|By|From|Between|After|Before|During|Since|The|Then|He|She|They|It|His|Her|Their"
+    r"|This|That|These|Those|When|While|However|There)\b"
+)
+
+
+def _ends_anyway(before: str, after: str) -> bool:
+    """A full stop that may be an abbreviation's still ends the sentence: after an amount, or where
+    what follows plainly opens another one ("Cash App. On March 18, ...")."""
+    if after[:1].isdigit():
+        return False
+    word = m[1] if (m := _LAST_WORD.search(before)) else ""
+    if word in _ALSO_WORDS:
+        month = re.match(rf"(?:{_MON})\b", after, re.IGNORECASE)
+        return not (month or _NUMBER_NEXT.match(after))
+    return bool(
+        _AMOUNT.search(before) or (_OPENER.match(after) and word.lower() not in ("v", "vs"))
+    )
+
+
 def sentences(text: str) -> list[tuple[int, int]]:
     """Sentence spans. A full stop after 'a.m.', a title, an initial ("R. Calder"), a short
     month before its day ("Feb. 20") or what may be any other abbreviation ("Ex. 4", "Lt. Col.
@@ -345,7 +392,7 @@ def sentences(text: str) -> list[tuple[int, int]]:
             if text[m.end()].isdigit():
                 continue
         elif stop_in_doubt(before := text[max(start, m.start() - 40) : m.end()]):
-            if text[m.end()].isdigit() or not _AMOUNT.search(before):
+            if not _ends_anyway(before, text[m.end() : m.end() + 24]):
                 continue
         if any(a <= m.start() < b for a, b in inside):
             continue
@@ -378,7 +425,7 @@ def _named_dates(text: str, quoted: list[tuple[int, int]]) -> list[_Date]:
     return out
 
 
-_LONG_NUMBER = re.compile(r"\d(?:[\s().+-]*\d){6,}")
+_PHONE_NUMBER = re.compile(r"\d(?:[\s().+-]*\d){9,}")  # as core/timeline/check.py ties calls
 _LIST_WITH_RANGE = "a list of days with a range in it; not read"
 
 
@@ -436,7 +483,7 @@ def _one_phrase(text: str, dates: list[_Date]) -> list[_Date]:
         elif join is None:
             break
         run.append(d)
-        if days or (join and (join["last"] or join["on"] or join["mark"])):
+        if days or (join and (join["last"] or join["and"] or join["mark"])):
             end = len(run)
     return run[:end]  # a comma alone lists nothing: "By March 17, March 20 ..."
 
@@ -650,15 +697,18 @@ def read_paragraph(
         """The sentence quotes a message or gives a number: a row for each day would measure one
         record against every one of them."""
         s, e = next((x for x in spans if x[0] <= d.s < x[1]), (0, len(text)))
-        return any(s <= a < e for a, _ in quoted) or bool(_LONG_NUMBER.search(text, s, e))
+        return any(s <= a < e for a, _ in quoted) or bool(_PHONE_NUMBER.search(text, s, e))
 
     used_times: set[int] = set()
     items: list[dict] = []
     i = 0
     while i < len(dates):
         d = dates[i]
+        between = _BETWEEN.search(text[max(0, d.s - 24) : d.s]) is not None
+        if between and len(d.more) == 1:  # "between March 17 and 19": its two ends
+            d = dates[i] = replace(d, day2=d.more[0], more=())
         run = _one_phrase(text, dates[i:])
-        listed_days = len(run) > 1 and not _BETWEEN.search(text[max(0, d.s - 24) : d.s])
+        listed_days = len(run) > 1 and not between
         if d.more or (listed_days and (names_record(d) or follow(run))):
             items.append({"kind": "days", "a": d, "run": run, "s": d.s, "e": run[-1].e})
             i += len(run)
@@ -732,6 +782,7 @@ def read_paragraph(
                     "kind": "unread",
                     "note": "several days that do not follow each other, and the document does not "
                     "say which one is meant",
+                    "days": tuple(read),
                 }
             else:
                 fields = {
@@ -787,6 +838,7 @@ def read_paragraph(
                         if t.end_at is not None
                         else start + timedelta(minutes=1)
                     )
+                    wrote = (start,) if t.end_at is None else (start, end)
                     if t.approx:
                         start -= timedelta(minutes=ABOUT_MINUTES)
                         end += timedelta(minutes=ABOUT_MINUTES)
@@ -794,6 +846,7 @@ def read_paragraph(
                         "kind": "moment",
                         "start": start,
                         "end": end,
+                        "clock": wrote,
                         "approx": t.approx,
                         "zone_words": t.zone_words,
                         "zone": _ZONES.get((t.zone_words or "").lower()),

@@ -423,18 +423,28 @@ _GAP = r"(?:[^\S\r\n]+|[-\u2010\u2011])"
 _UNITS = "one|two|three|four|five|six|seven|eight|nine"
 _TEENS = "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
 _TENS = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
-_NTHS = "first|second|third|fourth|fifth|sixth|seventh|eighth|ninth"
+_NTHS = "first|third|fourth|fifth|sixth|seventh|eighth|ninth"
 _SCALES = "hundred|thousand|million|billion|dozen|grand"
-_UNDER_100 = (
-    rf"(?:(?:(?:{_UNITS}|ten|eleven|twelve|1[0-2]|[1-9]){_GAP})?"  # "five thirty", "one twenty"
-    rf"(?:(?:{_TENS})(?:{_GAP}(?:{_UNITS}|{_NTHS}))?|{_TEENS})"
-    rf"|(?:{_UNITS}|[1-9]){_GAP}(?:oh|o){_GAP}(?:{_UNITS})|{_UNITS})"
+_TWO_DIGITS = (
+    rf"(?:(?:{_TENS})(?:{_GAP}(?:{_UNITS}|{_NTHS})|-second)?|{_TEENS})"  # not "twenty second wait"
 )
+# "five thirty" and "one twenty" are one number unless they go on to say what there are twenty of:
+# "the last one ten minutes ago"
+_ALONE = (
+    rf"(?!{_GAP}(?!(?:[ap]m|sharp|ish|tomorrow|tonight|today|bucks|dollars|and|or|on|in|at|for|to"
+    r"|ok|okay|then|but|so|if|when|because|cause|with|is|was|near|outside|my|your|the|here|there"
+    r"|please|pls)\b)[^\W\d_])"
+)
+_UNDER_100 = (
+    rf"(?:(?:{_UNITS}|ten|eleven|twelve|1[0-2]|[1-9]){_GAP}{_TWO_DIGITS}(?!\w){_ALONE}"
+    rf"|(?:{_UNITS}|[1-9]){_GAP}(?:oh|o){_GAP}(?:{_UNITS})|{_TWO_DIGITS}|{_UNITS})"
+)
+_DIGITS = r"\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+"
 _PARTS = r"half|halves|thirds?|quarters?"
 _SPELLED_RE = re.compile(
     rf"(?<![\w.,:])(?:(?:(?:half{_GAP}an?|couple(?:{_GAP}of)?|few|several|{_UNDER_100}"
-    rf"|\d+(?:[.,]\d+)*){_GAP})?(?:{_SCALES})(?:(?:{_GAP}and)?{_GAP}(?:{_UNDER_100}|\d+)\b"
-    rf"|{_GAP}(?:{_SCALES})\b)*|{_UNDER_100}|\d+(?:[.,]\d+)*)"
+    rf"|{_DIGITS}){_GAP})?(?:{_SCALES})(?:(?:{_GAP}and)?{_GAP}(?:{_UNDER_100}|\d+)\b"
+    rf"|{_GAP}(?:{_SCALES})\b)*|{_UNDER_100}|{_DIGITS})"
     rf"(?:{_GAP}and{_GAP}(?:an?|{_UNITS}){_GAP}(?:{_PARTS})|{_GAP}(?:{_PARTS}))?(?!\w)",
     re.IGNORECASE,
 )
@@ -442,8 +452,21 @@ _SPELLED_RE = re.compile(
 
 @lru_cache(maxsize=64)
 def _spelled_numbers(text: str) -> tuple[tuple[int, int], ...]:
-    """Where the numbers of a message written as words are, for the text as stored."""
-    return tuple(m.span() for m in _SPELLED_RE.finditer(text) if not m[0].isdecimal())
+    """Where the numbers of a message written as words are, for the text as stored. Digits alone
+    are whole_numbers' to read."""
+    return tuple(m.span() for m in _SPELLED_RE.finditer(text) if re.search(r"[^\W\d_]", m[0]))
+
+
+def numbers_in(text: str) -> tuple[tuple[int, int], ...]:
+    """Where every number of a message is, in digits or in words. Two may share a part."""
+    return (*whole_numbers(text), *_spelled_numbers(text))
+
+
+def word_endings(text: str) -> list[int]:
+    """Where a word ends in an apostrophe and its last letters ("can't", "car's")."""
+    return [
+        i + 1 for i in range(len(text)) if _in_a_word(text, i) and _ENDING_RE.match(text, i + 1)
+    ]
 
 
 encryption.on_lock(_spelled_numbers.cache_clear)

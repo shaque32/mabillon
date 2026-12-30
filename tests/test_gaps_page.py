@@ -500,6 +500,8 @@ def test_a_claim_is_linked_by_the_dates_in_its_own_words_and_never_by_a_guess(ch
 
     assert linked("Petrov wrote to Garage on March 21, 2026.")
     assert linked("Petrov wrote to Garage on March 21.")  # its document gives one year: 2026
+    # days that do not follow each other are not compared on the Timeline, but each is named
+    assert linked("Petrov wrote to Garage on March 21 and 28, 2026.")
     assert not linked("Petrov wrote to Garage on March 28, 2026.")  # another day
     assert not linked("Petrov wrote to Garage on March 21, 2025.")  # another year
     assert not linked("Petrov wrote to Garage from March 10 through March 31, 2026.")
