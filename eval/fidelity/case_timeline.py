@@ -329,7 +329,13 @@ class CaseTimeline:
         zone = s.zone or self.zone_of(f)
         if f.utc is None or zone is None:
             return Beside(f, None)
-        a, b = s.utc(zone)
+        if s.skipped(zone):
+            return Beside(f, None)
+        (off, _), (a, b) = min(
+            ((abs(x), k), at)
+            for k, at in enumerate((s.utc(zone), s.utc(zone, 1)))
+            for x in (_off(f.utc, *at),)
+        )
         off = _off(f.utc, a, b)
         near = abs(off) <= self.pad.total_seconds()
         out = Beside(f, off, near, printed=self._printed(s, f, near))
