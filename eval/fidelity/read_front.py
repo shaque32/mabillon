@@ -7,11 +7,14 @@ Part of the citation tracer (trace_citations.py); imports nothing from core/ or 
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from eval.fidelity.case_facts import utc
 from eval.fidelity.case_people import counted, listed
 from eval.fidelity.case_standing import (
+    GROUNDS,
     REVIEW,
+    SAVE,
     UNPROVEN,
     Standing,
     clock,
@@ -20,13 +23,12 @@ from eval.fidelity.case_standing import (
     stack,
 )
 from eval.fidelity.case_words import Claim
-from eval.fidelity.claim_state import CONFIRM, SUPPORT, UNTESTED
+from eval.fidelity.claim_state import CHECKED, CONFIRM, EXPERT, SUPPORT, UNTESTED
 from eval.fidelity.import_lines import lines
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import GO, PageReader, rule
 
 LISTED = 5  # the claims a step lists
-CHECKED = "Supported by the records (code checks)"
 ASK = "Draft a request for the full extractions"
 PARTS = (
     ("Summary", "How many claims got each verdict."),
@@ -153,7 +155,13 @@ def _head(s: Standing) -> str:
     if s.step == REVIEW:
         need = "needs" if k == 1 else "need"
         return f"{out}{counted(k, 'claim')} {need} you Review the next claim"
-    return f"{out}{counted(len(s.judged), 'verdict')} to confirm Confirm the next verdict"
+    if s.step == SAVE:
+        return out.replace("Not finished: ", f"Nothing waits on you: {_all_signed(s)}")
+    return f"{out}{counted(len(s.unsigned), 'verdict')} to confirm Confirm the next verdict"
+
+
+def _all_signed(s: Standing) -> str:
+    return f"{s.signed} of {counted(len(s.judged), 'verdict')} {s.did}"
 
 
 # ---------------------------------------------------------------- the steps before the last
@@ -163,8 +171,8 @@ def _steps(s: Standing) -> list[str]:
     """The steps left, each with how it stands, and the claims the first open one is on."""
     of, k = len(s.judged), len(s.waiting)
     all_ = counted(of, "claim" if of == len(s.claims) else "audited claim")
-    done = f"0 of {of} confirmed. The report prints your name and the time beside each verdict you"
-    done += " confirm."
+    done = f"{s.signed} of {of} {s.did}. The report prints your name and the time beside each"
+    done += " verdict you confirm."
     first = f"6 Review the records {k} of {all_} left {_claims(s, s.waiting, True)}"
     third = f"8 Confirm each verdict {done}"
     if s.zones:
@@ -172,10 +180,34 @@ def _steps(s: Standing) -> list[str]:
         first = first if k else "6 Review the records No claim waits for you now"
         return [again, first, "7 Re-run verdicts The audit sets each verdict", third]
     if s.step != REVIEW:
-        first = "Done Review the records Every record is decided."
-        third += f" {_claims(s, s.judged)}"
+        first = f"Done Review the records {_reviewed(s)}"
+        third += f" {_claims(s, s.unsigned)}"
+    if s.step == SAVE:
+        by = {c.verdict.confirmed_by or "" for c in s.judged if c.verdict}
+        who = listed([x.removeprefix("expert:") for x in sorted(by)])
+        third = f"Done Confirm each verdict {s.signed} of {of} {s.did} by {who}."
+        third += " The report prints the name and the time beside each."
     at = f"Up to date. Last updated {clock(s.w.run[1])}"
     return [first, f"Done Re-run verdicts {at}", third]
+
+
+def _reviewed(s: Standing) -> str:
+    """Nothing waits. A record on a claim that is settled without it can still be undecided."""
+    k = s.undecided
+    out = (
+        f"No claim waits for you. {counted(k, 'record')} on settled claims"
+        f" {'is' if k == 1 else 'are'} not decided, and the report shows"
+        f" {'it' if k == 1 else 'them'} so."
+        if k
+        else "Every record is decided."
+    )
+    none = [c.id for c in s.claims if s.s.untested(c)]
+    if none:
+        which = listed(none) if len(none) <= LISTED else counted(len(none), "claim")
+        one = len(none) == 1
+        out += f" {which} {'was' if one else 'were'} not tested: no check settles"
+        out += f" {'it' if one else 'them'}."
+    return out
 
 
 def _claims(s: Standing, claims: list[Claim], records: bool = False) -> str:
@@ -215,22 +247,62 @@ def _save(r: PageReader, box: Node, s: Standing) -> str:
 
 def _says(r: PageReader, n: Node, s: Standing) -> None:
     """Each verdict's name with its count and what it rests on, and who the report says made it."""
-    m = re.search(r" Prepared by (.+?)\. No record has been decided yet\.", r.said(n))
-    head = f"What it says now {counted(len(s.claims), 'claim')} Prepared by"
-    head += f" {m[1] if m else '(a name)'}. No record has been decided yet."
+    head = f"What it says now {counted(len(s.claims), 'claim')} {_prepared(r, n)}"
     kids = stack(r, n, [("div.k-gh", head), ("ul.rep-tally", None)])
     if len(kids) == 2:
         rows = [f"{len(cs)} {name} {_rests(s, name, cs)}" for name, cs in s.named()]
         stack(r, kids[1], [("li", x) for x in rows])
 
 
+def _prepared(r: PageReader, n: Node) -> str:
+    """Who the report says prepared it: the name in the settings, which the case does not hold.
+    Then who made the decisions on records, which it does."""
+    by = Counter(x[1] for it in r.words.items.values() for x in it.reviews)
+    m = re.search(
+        r" Prepared by (.+?)(?:\. No record |, who also made |\. The |\. Of the )", r.said(n)
+    )
+    me = m[1] if m else "(a name)"
+    total = sum(by.values())
+    if not total:
+        return f"Prepared by {me}. No record has been decided yet."
+    all_, own = f"the {counted(total, 'decision')} on records", by.pop(f"expert:{me}", 0)
+    others = sorted(
+        ((k, who.split(":", 1)[-1]) for who, k in by.items()), key=lambda x: (-x[0], x[1])
+    )
+    if own and not others:
+        return f"Prepared by {me}, who also made {all_}."
+    if own:
+        said = [f"{own:,} {'is' if own == 1 else 'are'} by {me}"]
+        said += [f"{k:,} by {who}" for k, who in others]
+        return f"Prepared by {me}. Of {all_}, {listed(said)}."
+    if len(others) == 1:
+        be = "is" if total == 1 else "are"
+        return f"Prepared by {me}. T{all_[1:]} {be} by {others[0][1]}."
+    each = ", ".join(f"{who} {k:,}" for k, who in others)
+    return f"Prepared by {me}. T{all_[1:]} are by others: {each}."
+
+
 def _rests(s: Standing, name: str, claims: list[Claim]) -> str:
     if name == "Contradicted":
-        k = sum(
-            any(x.outcome == "fail" and x.id in c.verdict.cited.get("checks", ()) for x in c.checks)
-            for c in claims
+        # how many rest on each thing that goes against one, or on several together
+        rests = Counter(tuple(s.grounds(c)) for c in claims)
+        named = {x for by in rests for x in by}
+        out = []
+        for by, k in sorted(
+            rests.items(), key=lambda x: (len(x[0]), [GROUNDS.index(w) for w in x[0]])
+        ):
+            both = len(by) == len(named) == 2 and all((x,) in rests for x in by)
+            out += [f"{k} by {'both' if both else listed(list(by))}"] if by else []
+        return ", ".join(out)
+    if name.endswith("(expert override)"):
+        return "An expert set this verdict, with a reason"
+    if name == EXPERT:
+        one = "it" if len(claims) == 1 else "each one"
+        return (
+            f"An expert accepted the records behind {one}"
+            if s.step == SAVE
+            else "An expert accepted the records. You confirm the verdict itself in step 8."
         )
-        return f"{k} by a check of the phone records" if k else ""
     if name == SUPPORT:
         held = {x.record for c in claims for x in s.open(c) if x.stance == "supports"}
         return f"Counts as Unproven until an expert accepts its record{'s' * (len(held) != 1)}"
@@ -319,7 +391,7 @@ def _each_limit(s: Standing) -> list[str]:
 def _links(r: PageReader, n: Node, s: Standing) -> None:
     end = "" if s.step == REVIEW else "#verdict"
     first = "Review the next claim" if s.step == REVIEW else "Confirm the next verdict"
-    claims = s.waiting or ([] if s.zones else s.judged)
+    claims = s.waiting or ([] if s.zones else s.unsigned)
     want = [("Read the report", "/report/read"), (first, f"/claim?id={s.next.id}{end}")]
     if s.zones:
         end, want[1] = "", (s.go, "/#zone-question")

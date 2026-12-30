@@ -93,10 +93,12 @@ class PhoneZones:
             for _, at, by, action, p, _ in words.log
             if action == "device.zone_answer"
         ]
-        began = words.run[1] if words.run else ""
+        began = words.history.audited
         self.covered = self._own_records()
         self.now = self._newest(given)
         self.at_audit = self._newest([x for x in given if x[2] <= began])
+        # the files of the phones that were in another zone than the one their file states
+        self.elsewhere = {facts.phones[i].source for i, x in self.now.items() if x[0] == "other"}
         # the zone the examiner gave a phone whose file states none; an entry without one clears it
         self.given = {
             d["device_id"]: d.get("zone") or ""
