@@ -18,7 +18,7 @@ from eval.fidelity import read_exhibits
 from eval.fidelity.case_timeline import moved
 from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
-from eval.fidelity.import_lines import headline, lines, zone_words
+from eval.fidelity.import_lines import headline, lines, many, see, zone_words
 from eval.fidelity.near_misses import steps
 from eval.fidelity.not_tested import NOT_SET_UP
 from eval.fidelity.page_tree import Node
@@ -332,6 +332,7 @@ def _limits(r: PageReader) -> list[Part]:
     out += _notices(r, {s.id for s in sources})
     for sid, p in sorted(w.coverage.items()):
         out += _import(r, f.sources[sid].file, p, zone_words(f.db, sid))
+        out += _dates(r, sid)
     return [[*out, *_meanings(r)]]
 
 
@@ -339,6 +340,26 @@ def _notices(r: PageReader, sources: set[str]) -> list[str]:
     """What the import said of the format of each of these files."""
     last = {d["source_id"]: d["notice"] for d in r.words.notices}
     return [f"{last[s]} File {r.file_of(s)}." for s in sorted(last) if s in sources]
+
+
+def _dates(r: PageReader, sid: str) -> list[str]:
+    """The file's messages and calls with a date that cannot be their own (usable.py)."""
+    odd = [
+        x
+        for kind in ("message", "call")
+        for x in r.facts.recs.values()
+        if x.kind == kind and x.source == sid and x.stored and not x.utc
+    ]
+    if not odd:
+        return []
+    kinds = Counter(x.kind for x in odd)
+    held = " and ".join(many(n, kind) for kind, n in kinds.items())
+    have, their = ("has", "its") if len(odd) == 1 else ("have", "their")
+    return [
+        f"In {r.facts.sources[sid].file}, {held} {have} a date before 1990 or more than two days"
+        f" after the import. Mabillon does not use it as {their} time, so a claim about a time can"
+        " stay open." + see([x.locator for x in odd])
+    ]
 
 
 def _import(r: PageReader, file: str, p: dict, zone: list[str]) -> list[str]:

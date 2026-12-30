@@ -50,6 +50,23 @@ def usable_sql(time: str, imported: str) -> str:
     return f"({time} >= '{FIRST:%Y-%m-%d}' AND {time} < {after_last})"
 
 
+def unusable_records(conn: sqlite3.Connection, source_id: str) -> dict[str, list[str]]:
+    """Where a file's messages and calls stand whose stored time is no usable one: the locators,
+    by table. One with no stored time at all is not among them."""
+    return {
+        table: [
+            where
+            for (where,) in conn.execute(
+                f"SELECT r.locator FROM {table} r JOIN sources s ON s.id = r.source_id"  # noqa: S608
+                " WHERE r.source_id = ? AND r.ts_utc IS NOT NULL"
+                f" AND NOT {usable_sql('r.ts_utc', 's.imported_at_utc')} ORDER BY r.rowid",
+                (source_id,),
+            )
+        ]
+        for table in ("messages", "calls")
+    }
+
+
 def usable_or_null(time: str, imported: str) -> str:
     """The stored time in SQL, NULL when it is no usable one."""
     return f"CASE WHEN {usable_sql(time, imported)} THEN {time} END"

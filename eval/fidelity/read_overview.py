@@ -45,6 +45,10 @@ DATES = (
     ("gives another order than the records", "give another order than the records"),
     ("names a weekday that is not its date's", "name a weekday that is not the date's"),
 )
+NOT_CLEARED = (
+    "Mabillon could not finish clearing a removed file from this case on this computer. Free some"
+    " disk space, close other programs and open the case again."
+)
 NAMES_SHOWN = 3  # names no person has yet that step 4 gives
 
 
@@ -69,6 +73,12 @@ def _formats(r: PageReader, n: Node) -> object:
     return r.hold(n, [("summary", head)])
 
 
+def _not_cleared(r: PageReader) -> bool:
+    """Whether the log has a file removed and no wipe after it."""
+    done = [x[3] for x in r.words.log if x[3] in ("case.remove_file", "case.wipe_removed")]
+    return done[-1:] == ["case.remove_file"]
+
+
 @rule("home", "div.pg-overview")
 def _overview(r: PageReader, n: Node) -> object:
     """Every part of the page in its place, and no other."""
@@ -77,6 +87,7 @@ def _overview(r: PageReader, n: Node) -> object:
         return GO  # no audit to speak of: this reader has no words for it
     want: list[tuple[str, str | None]] = [
         ("header.k-head", _head(s)),
+        *([("div.k-limit", NOT_CLEARED)] if _not_cleared(r) else []),
         ("div.ov-top", f"{_next(s)} {_results(s)}"),
     ]
     zones = [("section.zone-question", None)] * bool(r.zones.stated)

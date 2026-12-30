@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 
 from eval.fidelity.check_counts import Counts, Rec, number, plain, when, words
 from eval.fidelity.near_misses import CLAIM_DATE, is_date, near
+from eval.fidelity.usable import Usable
 
 N = r"(\d[\d,]*)"
 ABOUT_MINUTES = 8  # how a time the document calls approximate is read (case01's signed sheet)
@@ -51,6 +52,10 @@ _COUNT = re.compile(
     rf"(?<![\w.:/#¶$-])(\d[\d,]*)(?![\w:%/-])(?!\.\d)(?= (?:[a-z-]+ ){{0,3}}?{_NOUN}(?!\w))"
 )
 
+
+# "2 messages and 1 call have a date before 1990": how many of a file's records have a date that
+# cannot be their own (usable.py)
+_UNUSED_DATES = rf"(?:{N} messages?(?: and {N} calls?)?|{N} calls?) (?:has|have) a date before 1990"
 
 # Numbers that count nothing: places, ids, phone numbers, dates and lengths of time.
 NOT_COUNTS = re.compile(
@@ -124,6 +129,7 @@ READ = re.compile(
             rf"(?:\. {N} items? to review)?",
             rf"was not imported \({N} records?\)|{N} other artifacts in the LEAPP output",
             rf"^In ~ , {N} (?:records?|rows?) ",
+            _UNUSED_DATES,
             rf"Those holding records \({N}\)",
             rf"(?:^|, |· ){N} (?:entries|flags?)\b",
             r"Expert actions: .*?\. Pipeline runs: .*",
@@ -1111,6 +1117,23 @@ class Totals:
         self.each(
             page, "files with a notice", rf"Format notices for {N} files?", x, lambda _: len(cov)
         )
+        usable = Usable(self.k.c)
+        odd = []
+        for sid in sorted(usable.last):
+            n = [
+                sum(ts is not None and usable(sid, ts) is None for (ts,) in rows)
+                for rows in (
+                    self.k.c.execute(f"SELECT ts_utc FROM {t} WHERE source_id = ?", (sid,))  # noqa: S608
+                    for t in ("messages", "calls")
+                )
+            ]
+            odd += [tuple(x or None for x in n)] * any(n)
+        says = [
+            tuple(None if v is None else number(v) for v in (m[1], m[2] or m[3]))
+            for m in re.finditer(_UNUSED_DATES, x)
+        ]
+        if says:  # a report with no such line: read_report.py
+            self.k.same(page, "records with a date not used", says, odd, "a date before 1990")
         flat = plain(text)
         known = "|".join(re.escape(plain(f)) for f in sorted(self.coverage, key=len, reverse=True))
         named = rf"Mabillon did not read all of ({known or '(?!)'}|\S+) ?: "

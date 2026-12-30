@@ -14,10 +14,11 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from core.contracts import SourceCoverage
+from core.usable_time import unusable_records
 
 Level = Literal["attention", "info"]
 Segment = tuple[str, bool]  # (text, quoted from the report)
@@ -1067,6 +1068,11 @@ class CoverageSummary:
         return [i for i in self.items if i.level == "attention"]
 
     @property
+    def unusable_time(self) -> CoverageItem | None:
+        """The records whose date Mabillon does not use, when the file has some."""
+        return next((i for i in self.items if i.code == UNUSABLE_TIME), None)
+
+    @property
     def info(self) -> list[CoverageItem]:
         return [i for i in self.items if i.level == "info"]
 
@@ -1108,12 +1114,12 @@ def load_all(conn: sqlite3.Connection) -> list[SourceCoverage]:
 def summary(conn: sqlite3.Connection, source_id: str) -> CoverageSummary | None:
     """The summary for one source, or None when it has no coverage record (a govdoc)."""
     c = load(conn, source_id)
-    return summarize(c, _zone_words(conn, source_id)) if c is not None else None
+    return _dated(conn, summarize(c, _zone_words(conn, source_id))) if c is not None else None
 
 
 def summaries(conn: sqlite3.Connection) -> list[CoverageSummary]:
     """One summary per imported evidence source, in source id order."""
-    return [summarize(c, _zone_words(conn, c.source_id)) for c in load_all(conn)]
+    return [_dated(conn, summarize(c, _zone_words(conn, c.source_id))) for c in load_all(conn)]
 
 
 def _zone_words(conn: sqlite3.Connection, source_id: str) -> list[str]:
@@ -1126,6 +1132,27 @@ def _zone_words(conn: sqlite3.Connection, source_id: str) -> list[str]:
         "SELECT timezone FROM devices WHERE source_id = ? ORDER BY id", (source_id,)
     )
     return [tz for (tz,) in rows if tz and stated_zone(tz) is None]
+
+
+UNUSABLE_TIME = "unusable_time"
+
+
+def _dated(conn: sqlite3.Connection, s: CoverageSummary) -> CoverageSummary:
+    """The summary with how many records have a date Mabillon does not use (core/usable_time.py).
+    Counted from the case, so an earlier import has it too. The records were read, so it is no
+    item to review and the headline does not count it."""
+    found = {k: v for k, v in unusable_records(conn, s.source_id).items() if v}
+    if not found:
+        return s
+    n = sum(map(len, found.values()))
+    have, their = ("has", "its") if n == 1 else ("have", "their")
+    said = (
+        f"{' and '.join(_n(len(v), k) for k, v in found.items())} {have} a date before 1990 or "
+        f"more than two days after the import. Mabillon does not use it as {their} time, so a "
+        "claim about a time can stay open."
+    )
+    places = tuple(x for v in found.values() for x in v)
+    return replace(s, items=(CoverageItem("info", UNUSABLE_TIME, (_t(said),), places), *s.items))
 
 
 # ---------------------------------------------------------------- summarising

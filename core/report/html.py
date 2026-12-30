@@ -1153,6 +1153,9 @@ def _limitations(
                 "in the parts listed here are not in the evidence Mabillon reviewed, and times it "
                 f"could not read are not used.<ul>{lis}</ul></li>"
             )
+        if cov.unusable_time is not None:
+            said = import_coverage.render(cov.unusable_time, q, e)
+            items.append(f"<li>In {q(cov.file_name)}, {said}</li>")
     # the labels this report's claims carry are defined; the rule that AI review alone never
     # makes a claim supported is stated whatever labels occur
     supported = (

@@ -15,7 +15,8 @@ from core.audit.checks.absence import _coverage_gaps
 from core.audit.context import build_context, context_ids
 from core.contracts import TimeWindow
 from core.db import connect
-from core.report.html import record_line
+from core.ingest import coverage
+from core.report.html import record_line, render_report
 from core.restore.store import searched_sources
 from core.restore.view import thread_info
 from core.selection.audit import _Thread
@@ -201,3 +202,42 @@ def test_no_message_is_near_a_call_with_such_a_date(conn):
         conn.execute(add, (f"call:{n}", f"Calls!{n}", at, at))
     assert context_ids(conn, "call:0") == ()
     assert list(context_ids(conn, "call:1", 99)) == ids(conn, "ordinary message%")
+
+
+def test_the_import_lists_how_many_there_are(conn):
+    """So nobody wonders why a claim about a time stays open. They were read: the import has
+    nothing to review for them, and one with no time at all is not among them."""
+    conn.execute("UPDATE messages SET ts_utc = NULL WHERE body = 'ordinary message 2'")
+    add = (
+        "INSERT INTO calls (id, source_id, locator, app, direction, ts_utc)"
+        " SELECT 'call:0', id, 'Calls!2', 'WhatsApp', 'incoming', '1970-01-01T00:00:00Z'"
+        " FROM sources"
+    )
+    before = coverage.summary(conn, "phone")
+    assert before.unusable_time.plain == (
+        "4 messages have a date before 1990 or more than two days after the import. Mabillon does "
+        "not use it as their time, so a claim about a time can stay open."
+    )
+    assert coverage.where(before.unusable_time).startswith("see Chats!")
+    assert before.unusable_time not in before.attention
+    conn.execute(add)
+    (after,) = coverage.summaries(conn)
+    assert after.headline == before.headline
+    assert after.unusable_time.plain.startswith("4 messages and 1 call have a date before 1990")
+    assert "4 messages and 1 call" in coverage.format_text(after)
+    report = unescape(re.sub(r"<[^>]+>", "", render_report(conn)))
+    assert re.search(r"In \S*phone\.xlsx\S*, 4 messages and 1 call have a date before 1990", report)
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("DELETE FROM calls")
+    conn.execute("DELETE FROM messages WHERE ts_utc > '1970-01-02' OR ts_utc < '1970'")
+    one = coverage.summary(conn, "phone").unusable_time.plain
+    assert one.startswith("1 message has a date") and "as its time" in one
+    conn.execute("DELETE FROM messages")
+    assert coverage.summary(conn, "phone").unusable_time is None
+
+
+def test_set_up_says_it_beside_the_file(tmp_path, make_xlsx):
+    app = build(tmp_path, make_xlsx, "(UTC-05:00) New York (America)")
+    page = app.handle(Request("GET", "/setup", {"open": "files"}, dict(HOST))).text
+    assert "4 messages have a date before 1990 or more than two days after the import" in page
