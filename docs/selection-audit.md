@@ -80,8 +80,10 @@ copies of one message when their files give them:
   phones are two where nobody the first went to is in the second.
 
 Who is in a conversation is known only where a message sent from the phone lists who it went to,
-with an id for each, and nobody else wrote there. Many files list nobody, or in a group the phone's
-own user alone. Who wrote there is then only who happened to answer, and tells nothing apart.
+with an id for each. Everyone its other messages list is in it too, as somebody may join after the
+phone's user last wrote there. Where someone wrote there whom no message lists, the list may be a
+group's own id or an old one, and is not used. Many files list nobody, or in a group the phone's own
+user alone. Who wrote there is then only who happened to answer, and tells nothing apart.
 
 Two tools can write one account in two ways, such as a code on one phone and a user name on the
 other. So only ids of one kind (two phone numbers, or two user numbers, codes, email addresses or
@@ -95,6 +97,10 @@ expert stated on Set up that the same person used both, their two numbers are ne
 people's. Until that is stated, the two numbers count as two senders. Two conversations of that
 person are told apart only where nobody is in both, so the same words to Kim, and within two
 minutes from their other phone to Kim and Lee, are read as one message.
+
+One message held twice can still be read as two: where a phone has a second number that its file
+does not name, and where a sent message's list leaves out somebody who never wrote there, as a
+group's own id does.
 
 ## Exchanges and passages (`core/selection/audit.py`)
 

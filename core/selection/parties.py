@@ -14,8 +14,9 @@ tells nothing apart. One person may use two phones, which then hold their messag
 under its own number: the two phones are one person's where an expert stated so.
 
 Many files list nobody as who a message went to, or in a group the phone's own user alone. Who
-wrote in a conversation is then only who happened to answer, so everyone in it is known only where
-a message sent from the phone lists them.
+wrote in a conversation is then only who happened to answer, so who is in it is known only where a
+message sent from the phone lists them. Everyone its other messages list is in it too: somebody may
+join after the phone's user last wrote there.
 """
 
 from __future__ import annotations
@@ -75,11 +76,13 @@ def may_be_one_app(a: str, b: str) -> bool:
 
 
 class Id(NamedTuple):
-    """An account's id. Only two of one kind can be told to be two accounts."""
+    """An account's id. Only two of one kind can be told to be two accounts, and only two that
+    share one of their parts may be one's."""
 
     kind: str
     value: str
-    names: frozenset[str] = frozenset()  # what other marks set apart in it ("t.me/alex_s")
+    # what other marks set apart in a name ("t.me/alex_s"), or a number's `WrittenNumber.parts`
+    parts: frozenset[str]
     number: WrittenNumber | None = None  # a phone number, as its digits are compared
 
 
@@ -94,9 +97,10 @@ def _id(app: str, identifier: str) -> Id | None:
     if word.isdigit() and not names_an_app(app):
         return None
     if account_number(word, app) is not None:
-        return Id("number", word, number=written_number(word))
+        number = written_number(word)
+        return Id("number", word, frozenset(number.parts), number)
     value = norm_identifier(namespace(app), word).casefold().removeprefix("@")
-    names = frozenset(_NAME_RE.findall(value))
+    names = frozenset(_NAME_RE.findall(value) or [value])
     if word.isdigit():
         return Id("user number", value, names)
     # "Dana Kim", "Dana", "DANA": a user name has no space, and small letters where letters are all
@@ -115,8 +119,18 @@ def _one(a: Id, b: Id) -> bool:
     if a.kind != b.kind:
         return False
     if a.number and b.number:
-        return a.number.may_be(b.number)
-    return a.names <= b.names or b.names <= a.names
+        return a.value == b.value or a.number.may_be(b.number)
+    return a.parts <= b.parts or b.parts <= a.parts
+
+
+def _in(people: Iterable[Id]) -> Callable[[Id], bool]:
+    """Whether an id is, or may be, the account of one of these people. A group can hold a thousand
+    people, so only ids that share a part are compared."""
+    near: dict[str, list[Id]] = defaultdict(list)
+    for i in people:
+        for part in i.parts:
+            near[part].append(i)
+    return lambda i: any(_one(i, x) for part in i.parts for x in near.get(part, ()))
 
 
 def _apart(a: Ids, b: Ids) -> bool | None:
@@ -140,7 +154,7 @@ def _no_one_shared(a: Ids, b: Ids) -> bool:
     """Whether two groups of people, each by one id, are known to have nobody in both."""
     if not (a and b) or len({i.kind for i in a | b}) > 1:
         return False
-    return not any(_one(x, y) for x in a for y in b)
+    return not any(map(_in(b), a))
 
 
 # ---------------------------------------------------------------- conversations and messages
@@ -295,13 +309,16 @@ def _chat(
     mine |= {account for account, i in accounts.items() if _apart(i, every) is False}
     mine_here = frozenset(here.union(*(accounts[account] for account in mine)))
     received = took["to", "incoming"]
+    listed = took["to", "outgoing"] - mine
+    if listed:
+        listed |= (received | took["to", "unknown"]) - mine
     wrote = (took["by", "incoming"] | took["by", "unknown"]) - mine
     return Chat(
         app,
         mine_here,
         phone,
         mine_here if not received or received & mine else frozenset(),
-        _everyone(took["to", "outgoing"] - mine, wrote, accounts),
+        _everyone(listed, wrote, accounts),
         accounts,
         frozenset(mine),
         users,
@@ -309,13 +326,13 @@ def _chat(
 
 
 def _everyone(listed: set[str], wrote: set[str | None], accounts: dict[str, Ids]) -> Ids:
-    """Everyone in a conversation but the phone's user: who the messages sent from the phone list
-    as who they went to. None are known where one of them has no id, or where someone wrote who is
-    not listed: the list is then a group's own id, or an old one."""
+    """Everyone in a conversation but the phone's user: who its messages list as who they went to.
+    None are known where one of them has no id, or where someone wrote who is not listed: the list
+    is then a group's own id, or an old one."""
     others = frozenset().union(*(accounts[account] for account in listed))
+    is_listed = _in(others)
     named = all(accounts[account] for account in listed) and all(
-        account in listed or any(_one(i, x) for i in accounts.get(account, ()) for x in others)
-        for account in wrote
+        account in listed or any(map(is_listed, accounts.get(account, ()))) for account in wrote
     )
     return others if named else frozenset()
 

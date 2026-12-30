@@ -17,10 +17,12 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from html import unescape
+from itertools import combinations
 from typing import NamedTuple
 
 import pytest
 
+from core.audit.checks._common import WrittenNumber
 from core.db import apply_schema, connect
 from core.report.html import render_report
 from core.report.selection import totals
@@ -297,6 +299,18 @@ def test_a_list_that_may_leave_out_the_other_phones_user_tells_nothing_apart(to,
     assert not one(out("7001001", "7001044", app="Telegram"), b, own=own)
 
 
+def test_who_joined_later_is_in_the_conversation() -> None:
+    """Dana wrote to Kim before Alex joined them, so what Dana sent lists Kim alone. What Kim wrote
+    since lists both."""
+    before = out(DANA, KIM, file="p2", at=-86400, text="hi")
+    for way in ("incoming", "unknown"):
+        a, b = got(KIM, ALEX, DANA, file="p1"), Said("p2", way, KIM, (DANA, ALEX))
+        assert one(a, b, before)
+    # with no such list Dana and Kim are all there is
+    assert not one(got(KIM, ALEX, file="p1"), got(KIM, DANA), before)
+    assert not one(got(KIM, ALEX, file="p1"), got(KIM, DANA, LEE), before)
+
+
 def test_who_wrote_back_may_be_listed_in_another_form() -> None:
     back = got("(212) 555-0133", file="p1", at=600, text="ok")
     assert not one(out(ALEX, KIM), got(ALEX, DANA), back)
@@ -337,6 +351,8 @@ def test_the_same_words_on_two_apps_are_two_messages(a: str, b: str) -> None:
         (out(None, app="Telegram"), got("7001001", app="Telegram"), {}),
         # a number written the national way at one end
         (out("+447911123456"), got("07911 123456"), {"p1": [("SMS", "+447911123456")]}),
+        # an id that is no phone's number
+        (out("0000000000", DANA), got("0000000000"), {"p1": [("SMS", "0000000000")]}),
         # a phone with two numbers, whose file names the first as the sender
         (out(ALEX), got(LEE), {"p1": [("SMS", ALEX), ("Phone", LEE)], "p2": [("SMS", DANA)]}),
         # one app under two names, or under none
@@ -415,6 +431,11 @@ def test_a_user_name_written_with_its_sign_is_a_user_name() -> None:
     a, b = out("@alex_s", app="Telegram"), out("dana_k", app="Telegram", file="p2")
     assert not one(a, b, own={})
     assert one(a, out("alex@example.com", app="Telegram", file="p2"), own={})
+
+
+def test_a_user_name_of_no_letters_is_a_name_like_any_other() -> None:
+    assert one(out("\u2665", app="Instagram"), got("\u2665", app="Instagram"), own={})
+    assert not one(out("\u2665", app="Instagram"), got("alex.s", app="Instagram"), own={})
 
 
 @pytest.mark.parametrize(
@@ -513,6 +534,11 @@ def _on_both(*to: tuple[str, ...], more: tuple[Said, ...] = ()) -> bool:
 
 def test_one_person_who_wrote_to_two_people_sent_two_messages() -> None:
     assert not _on_both((KIM,), (LEE,))
+    # one account on two phones: that Alex is in both chats, as what they answered lists, is no news
+    own = {f: [("SMS", ALEX)] for f in ("p1", "p2")}
+    said = [out(ALEX, KIM), out(ALEX, LEE, file="p2")]
+    said += [got(m.to[0], ALEX, file=m.file, at=600, text="ok") for m in said]
+    assert not one(*said, own=own)
 
 
 def test_one_person_who_wrote_to_one_and_to_a_group_sent_two_messages() -> None:
@@ -521,10 +547,29 @@ def test_one_person_who_wrote_to_one_and_to_a_group_sent_two_messages() -> None:
     # a group kept in step, whether or not each phone names everyone in it
     assert _on_both((LEE, DANA), (LEE, DANA))
     assert _on_both((LEE,), (LEE, DANA))
+    assert _on_both(("22395",), ("22395",))  # a service
     # who is known by a name alone may be anyone, and so may who wrote with no name at all
     assert _on_both(("Kim",), (LEE, DANA))
     nobody = got(None, app="Native Messages", file="p1", at=600, text="ok")
     assert _on_both((KIM,), (LEE, DANA), more=(nobody,))
+
+
+def test_large_groups_are_not_compared_person_by_person(monkeypatch) -> None:
+    """The same words to three groups of 300, from one account on two phones, each file with who is
+    in them. Two hundred thousand pairs of people would take seconds."""
+    own = {f: [("WhatsApp", wa("+447700900001"))] for f in ("p1", "p2")}
+    said = [
+        out(None, *(wa(f"+4477{group}0{i:05}") for i in range(300)), app="WhatsApp", file=f,
+            at=group, chat=f"g{group}")
+        for f in ("p1", "p2") for group in (1, 2, 3)
+    ]  # fmt: skip
+    f = facts(case(*said, own=own), ids(said))
+    compared = []
+    may_be = WrittenNumber.may_be
+    monkeypatch.setattr(WrittenNumber, "may_be", lambda a, b: compared.append(a) or may_be(a, b))
+    copies = [(a, b) for a, b in combinations(f, 2) if same_message(f[a], f[b])]
+    assert copies == [("msg:0", "msg:3"), ("msg:1", "msg:4"), ("msg:2", "msg:5")]
+    assert len(compared) < 5000, len(compared)
 
 
 def test_a_group_message_is_one_message_on_every_phone_it_reached() -> None:
