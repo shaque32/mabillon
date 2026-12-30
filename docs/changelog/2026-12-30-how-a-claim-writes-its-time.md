@@ -22,7 +22,8 @@
      sealed documents are not used to test it.
   3. W17: the end that "before March 12", "since March 12" or "after 9 p.m." does not give was the
      model's guess, and a record past it contradicted the claim. An open date now runs to the
-     phone's own first or last record, an open time to its day's edge.
+     phone's own first or last record, an open time to its day's edge. One older test held the
+     guess to be right (`test_an_event_after_a_time_stays_on_that_day`) and now holds the edge.
   4. W18: "at midnight on March 12", "shortly after 9 p.m." and "on the night of March 12, at 1:30
      a.m." were read one way, so a record at the other midnight, 40 minutes later or that night
      contradicted the claim. Such a result now stays open and names the record. A record none of
