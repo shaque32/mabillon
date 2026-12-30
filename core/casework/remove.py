@@ -341,25 +341,26 @@ def remove_file(
                 {"device_id": device_id, "label": label, "zone": None, "removed_with": file_name},
             )
         gone = delete_rows(conn, source_id)
+        # in the same write: a file never leaves a case without the log saying so
+        audit_log.append(
+            conn,
+            _now(clock),
+            actor,
+            ACTION,
+            {
+                "source_id": source_id,
+                "file_name": file_name,
+                "kind": kind,
+                "sha256": sha256,
+                "copied_to": None if copy is None else str(copy.relative_to(case.folder)),
+                "reason": reason.strip()[:500],
+                **gone,
+            },
+        )
+        conn.commit()
     except BaseException:
         conn.rollback()
         raise
-    conn.commit()
-    _logged(
-        conn,
-        _now(clock),
-        actor,
-        ACTION,
-        {
-            "source_id": source_id,
-            "file_name": file_name,
-            "kind": kind,
-            "sha256": sha256,
-            "copied_to": None if copy is None else str(copy.relative_to(case.folder)),
-            "reason": reason.strip()[:500],
-            **gone,
-        },
-    )
     if copy is not None:
         discard(copy)
     wipe_removed(conn, clock)

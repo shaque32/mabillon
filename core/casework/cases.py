@@ -610,25 +610,25 @@ def _refuse_unusable_report(
         from core.casework.remove import ACTION, delete_rows, wipe_removed
 
         row = conn.execute("SELECT kind, sha256 FROM sources WHERE id = ?", (source_id,)).fetchone()
+        # The importer's own `import` entry is already in the log: the take-back is logged as
+        # a removal, in the same write, so the log never names a source the case no longer holds
+        # (verify-bundle reads it so).
         with conn:
             delete_rows(conn, source_id)
-        # The importer's own `import` entry is already in the log: the take-back is logged as
-        # a removal, so the log never names a source the case no longer holds (verify-bundle
-        # reads it so).
-        _logged(
-            conn,
-            _now(clock),
-            actor,
-            ACTION,
-            {
-                "source_id": source_id,
-                "file_name": name,
-                "kind": row[0] if row else None,
-                "sha256": row[1] if row else None,
-                "copied_to": None,
-                "reason": f"refused on import: {problem}"[:500],
-            },
-        )
+            audit_log.append(
+                conn,
+                _now(clock),
+                actor,
+                ACTION,
+                {
+                    "source_id": source_id,
+                    "file_name": name,
+                    "kind": row[0] if row else None,
+                    "sha256": row[1] if row else None,
+                    "copied_to": None,
+                    "reason": f"refused on import: {problem}"[:500],
+                },
+            )
         wipe_removed(conn, clock)
         raise _Unusable(problem)
 
