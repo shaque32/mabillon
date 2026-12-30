@@ -5,6 +5,7 @@ and a sent MMS whose export writes one receiver may have gone to others too
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -15,6 +16,8 @@ import pytest
 from core.contracts import CheckOutcome
 from core.ingest.leapp import LeappImporter
 from core.ingest.ufdr import UfdrImporter
+from core.report.html import MORE_RECEIVERS as MAY_HAVE_GONE
+from core.report.html import held_message_note
 from eval.synthetic.leapp import Lava
 from eval.synthetic.ufdr import field, many, model, one, party, report_xml, ts_field, write_package
 from tests.checks.helpers import check, stipulate, window
@@ -234,6 +237,121 @@ def test_an_unsent_message_never_passes_a_weekday(tmp_path: Path) -> None:
         conn.execute("UPDATE devices SET timezone = 'UTC'")
         r = check(conn, "weekday_date", window=friday, quoted_text="see you friday")
         assert r.outcome is want, (sent, r.detail)
+
+
+WORDS, AT = "see you friday", "2026-03-04T13:10:00Z"
+KEY = "messages_not_shown_as_sent"
+
+
+def from_ufdr(path: Path, *fields: tuple[str, str]) -> sqlite3.Connection:
+    """One WhatsApp message from the owner to Diaz with these fields."""
+    sides = [party(OWNER, None, True), party(DIAZ, None, False)]
+    held = model("InstantMessage", field("Source", "WhatsApp"), one("From", sides[0]),
+                 many("To", [sides[1]]), field("Body", WORDS), ts_field("TimeStamp", AT),
+                 *(field(k, v) for k, v in fields), id="m1")  # fmt: skip
+    chat = model(
+        "Chat",
+        field("Source", "WhatsApp"),
+        field("Id", "c1"),
+        many("Participants", sides),
+        many("Messages", [held], "InstantMessage"),
+    )
+    conn = _db()
+    UfdrImporter(source_id="s").import_source(
+        write_package(path / "p.ufdr", report_xml({"Chat": [chat]})), conn
+    )
+    return linked(conn)
+
+
+def from_leapp(path: Path, tool: str, table: str, **row: Any) -> sqlite3.Connection:
+    lv = Lava(leapp=tool)
+    lv.add(table, **row)
+    return imported(path, lv)
+
+
+SMS = {"Date": AT, "Address": DIAZ, "Body": WORDS, "MSG ID": "6", "Thread ID": "2"}
+MMS = {"Date": AT, "To Address": DIAZ, "Body": WORDS, "MSG ID": "7", "Thread ID": "2"}
+TEXT = {"Message Timestamp": AT, "Message": WORDS, "Chat ID": DIAZ, "Chat Participants": DIAZ,
+        "Message Row ID": "1", "Destination Caller ID": OWNER}  # fmt: skip
+GOOGLE = {"Message Timestamp": AT, "Message": WORDS, "Conversation ID": "1"}
+APP = {"Timestamp": AT, "Message": WORDS, "Chat ID": "7"}
+FLAGS, DUE = "Media and Action Details", "Metadata Field 226 (scheduled time, observed)"
+OUT = {**APP, "Direction": "Outgoing"}
+
+
+def state(table: str, cell: str, value: str) -> tuple[Any, ...]:
+    return ("iLEAPP", table, {**OUT, cell: value})
+
+
+# each message is one that never left, or whose record does not say whether it did
+STATE_OPEN: dict[str, tuple[Any, ...]] = {
+    **{f"ufdr {word}, Incoming": (("Status", word), ("Direction", "Incoming"))
+       for word in ("Draft", "Failed", "Outbox", "Scheduled", "Unsent", "Not sent")},
+    "ufdr Drafts, two directions": (
+        ("Folder", "Drafts"), ("Direction", "Incoming"), ("Direction", "Outgoing")),
+    "ufdr type Draft, Inbox": (("Type", "Draft"), ("Direction", "Outgoing"), ("Folder", "Inbox")),
+    "ufdr both ways": (("Folder", "Sent"), ("Direction", "Incoming")),
+    "ufdr Out Box, Incoming": (("Folder", "Out Box"), ("Direction", "Incoming")),
+    "sms blank": ("ALEAPP", "get_sms_mms", {**SMS, "Type": ""}),
+    "sms spaces": ("ALEAPP", "get_sms_mms", {**SMS, "Type": "  "}),
+    "sms missing": ("ALEAPP", "get_sms_mms", SMS),
+    "sms Draft": ("ALEAPP", "get_sms_mms", {**SMS, "Type": "Draft"}),
+    "mms blank": ("ALEAPP", "get_sms_mms_mms", {**MMS, "Direction": ""}),
+    "mms missing": ("ALEAPP", "get_sms_mms_mms", {**MMS, "From Address": OWNER}),
+    "google blank": ("ALEAPP", "get_googleMessages", {**GOOGLE, "Direction": ""}),
+    "google Draft": ("ALEAPP", "get_googleMessages", {**GOOGLE, "Direction": "Draft"}),
+    "iphone blank": ("iLEAPP", "sms", {**TEXT, "From Me": ""}),
+    "app blank": ("iLEAPP", "telegramMessages", {**APP, "Direction": ""}),
+    **{f"telegram {said}": state("telegramMessages", FLAGS, said) for said in (
+        "Message flags: Unsent", "Message flags: Failed", "Message flags: Sending",
+        "Media: photo\nMessage flags: Muted, Sending",
+        "Message namespace: 4 (ScheduledLocal)", "Message namespace: 3 (ScheduledCloud)")},
+    "whatsapp later": state("whatsAppMessages", DUE, "2026-03-05T09:00:00Z"),
+    "whatsapp later, a number": state("whatsAppMessages", DUE, "1772701200"),
+    "whatsapp not read": state("whatsAppMessages", DUE, "tomorrow"),
+}  # fmt: skip
+STATE_SENT: dict[str, tuple[Any, ...]] = {
+    "ufdr Sent": (("Status", "Sent"), ("Folder", "Sent"), ("Direction", "Outgoing")),
+    "sms Sent": ("ALEAPP", "get_sms_mms", {**SMS, "Type": "Sent"}),
+    "mms Sent": ("ALEAPP", "get_sms_mms_mms", {**MMS, "Direction": "Sent"}),
+    "iphone": ("iLEAPP", "sms", {**TEXT, "From Me": "1", "Message Sent": "Yes"}),
+    "app incoming": ("iLEAPP", "telegramMessages",
+                     {**APP, "Direction": "Incoming", FLAGS: "Message flags: Incoming"}),
+    "telegram": state("telegramMessages", FLAGS, "Message namespace: 0 (Cloud)"),
+    "telegram file": state("telegramMessages", FLAGS, "File: Unsent draft.pdf"),
+    "telegram, empty": state("telegramMessages", FLAGS, ""),
+    "whatsapp": ("iLEAPP", "whatsAppMessages", OUT),
+    "whatsapp, sent when due": state("whatsAppMessages", DUE, "2026-03-04T13:10:00Z"),
+    "whatsapp, due before": state("whatsAppMessages", DUE, "2026-03-04 09:00:00+00:00"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("name", [*STATE_OPEN, *STATE_SENT])
+def test_only_a_message_that_went_out_dates_a_claim(tmp_path: Path, name: str) -> None:
+    held = name in STATE_OPEN
+    case = STATE_OPEN[name] if held else STATE_SENT[name]
+    if name.startswith("ufdr"):
+        conn = from_ufdr(tmp_path, *case)
+    else:
+        conn = from_leapp(tmp_path, case[0], case[1], **case[2])
+    conn.execute("UPDATE devices SET timezone = 'UTC'")
+    ((mid, way, sender),) = conn.execute("SELECT id, direction, sender_account_id FROM messages")
+    ((payload,),) = conn.execute("SELECT payload_json FROM source_coverage").fetchall()
+    cov = json.loads(payload)
+    assert (mid in (cov.get(KEY) or {})) is held
+    assert cov["counts"].get(KEY, 0) == held
+    assert bool(held_message_note(conn, mid).replace(MAY_HAVE_GONE, "")) is held
+    if held:
+        assert (way, sender) == ("unknown", None)
+    friday = window(datetime(2026, 3, 6), datetime(2026, 3, 7), "Friday, March 6", tz="UTC")
+    for r in (check(conn, "record_time", person_ids=[], window=ON_4TH, quoted_text=WORDS),
+              check(conn, "weekday_date", window=friday, quoted_text=WORDS)):  # fmt: skip
+        assert r.outcome is (OPEN if held else PASS), r.detail
+        assert not (held and " sent 2026" in r.detail), r.detail
+        assert not held or "not shown as sent" in r.detail
+    for who in (["person:diaz"], WHO) if held else ():
+        r = check(conn, "record_time", person_ids=who, window=ON_4TH, quoted_text=WORDS)
+        assert r.outcome is OPEN, (who, r.detail)
 
 
 # ---------------------------------------------------------------- one receiver of several

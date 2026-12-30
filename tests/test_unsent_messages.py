@@ -61,10 +61,14 @@ STATED = {None: [], "out": [field("Direction", "Outgoing")], "in": [field("Direc
 CASES = list(itertools.product(WORDS, STATED, (None, "yes", "no"), (False, True)))
 
 
+def says_sent(word: tuple[str, str]) -> bool:
+    return word[1] in ("Sent Items", "Sent Box", "Sent (failed)", "Out Mail Box")
+
+
 def want(word: tuple[str, str], s: str | None, o: str | None, r: bool) -> tuple[str, bool, bool]:
     """(direction, the sender stored, the receivers stored) of docs/ingest/sides.md."""
     says = WORDS[word]
-    if word[1] in ("Sent Items", "Sent Box", "Sent (failed)", "Out Mail Box"):  # it states sent
+    if says_sent(word):
         if s == "in":
             return "unknown", False, False  # M1: one says sent, another received
         s = "out"
@@ -132,10 +136,12 @@ def test_every_status_word_beside_every_side(tmp_path):
         said = (p["direction"], p["party"]["sender"], p["party"]["recipients"])
         if said != sides:
             wrong.append((case, "import rules", said, sides))
-        held = direction == "unknown" and receivers and not sender
+        both_ways = direction == "unknown" and case[1] == "in" and says_sent(case[0])  # M1
+        held = direction == "unknown" and not sender
+        held = held and (receivers or WORDS[case[0]] != "sent" or both_ways)
         if (f"msg:u1:{loc}" in listed) != held:
             wrong.append((case, "listed", held))
-        elif held and list(case[0]) not in listed[f"msg:u1:{loc}"]:
+        elif held and list(case[0]) not in listed[f"msg:u1:{loc}"]:  # M1: both columns
             wrong.append((case, "its status", listed[f"msg:u1:{loc}"]))
     assert not wrong, wrong[:6]
     assert ufdr_check.run(path).shareable["differences"] == 0
@@ -144,7 +150,9 @@ def test_every_status_word_beside_every_side(tmp_path):
     flags = Counter()
     for t in payload["tables"]:
         flags.update(t["flag_counts"])
-    assert flags["not_shown_as_sent"] == n
+    # one whose columns only say both ways has row M1's flag
+    m1 = sum(c[1] == "in" and says_sent(c[0]) and WORDS[c[0]] == "sent" for c in CASES)
+    assert m1 and flags["not_shown_as_sent"] == n - m1
     # any other message with a status Mabillon does not know keeps its sides and is listed
     odd = sum(WORDS[c[0]] == "odd" and want(*c)[1] for c in CASES)
     assert odd and flags["status_not_read"] == odd

@@ -105,7 +105,7 @@
   "messages_direction_disagrees_with_owner_marks": "Messages whose stated direction disagrees with the phone owner's marks (for example Status Sent on a message whose sender is not the owner), imported with no direction and no sender or receiver",
   "calls_owner_marks_disagree": "Calls that mark the phone's owner on both sides, imported with no direction and no caller or callee",
   "calls_direction_disagrees_with_owner_marks": "Calls whose stated direction disagrees with the phone owner's marks (for example an Incoming call whose caller is marked as the owner), imported with no direction and no caller or callee",
-  "messages_not_shown_as_sent": "Messages the file does not show as sent (a draft, one that failed or is pending, a state Mabillon does not know, or a table that does not say), imported with no direction and no sender",
+  "messages_not_shown_as_sent": "Messages the file does not show as sent (a draft, one that failed or is pending, a state Mabillon does not know, an empty one, columns that disagree, or a table that does not say), imported with no direction and no sender",
   "messages_sender_also_receiver": "Messages whose sender is also listed among their receivers, imported with no direction and no sender or receiver (the package contradicts itself on who sent them)",
   "messages_direction_only_in_status": "Messages whose direction only the Status column states, with no owner mark saying the same, imported with no direction (on the public test phones Status Sent was written on messages the phone received)",
   "calls_one_party_both_sides": "Calls naming one party as both caller and callee, imported with no direction and no caller or callee",

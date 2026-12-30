@@ -197,8 +197,8 @@ _ATTENTION_COUNTERS = {
     ),
     "messages_not_shown_as_sent": (
         "Messages the file does not show as sent (a draft, one that failed or is pending, a state "
-        "Mabillon does not know, or a table that does not say), imported with no direction and "
-        "no sender"
+        "Mabillon does not know, an empty one, columns that disagree, or a table that does not "
+        "say), imported with no direction and no sender"
     ),
     "messages_sender_also_receiver": (
         "Messages whose sender is also listed among their receivers, imported with no "

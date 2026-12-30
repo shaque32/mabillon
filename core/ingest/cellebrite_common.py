@@ -970,6 +970,20 @@ def plain_state(value: str) -> str | None:
     return None if named else value
 
 
+_WAYS_DISAGREE = "direction_columns_disagree"
+
+
+def _both_ways(row: Row) -> list[list[str]]:
+    """Each [column, value] that states a direction, of a message whose columns say both sent and
+    received (row M1): which of them holds is not known, so nor is whether it went out."""
+    return [
+        [f.capitalize(), v]
+        for f in ("direction", "type", "folder", "status")
+        for v in row.texts(f)
+        if _message_word(f, v)
+    ]
+
+
 def not_shown_as_sent(
     row: Row, direction: MessageDirection | None, owner_said: str | None, to_owner: bool
 ) -> list[list[str]]:
@@ -1192,7 +1206,7 @@ def message_sides_disagree(
     in M12: a tool may mark every party it has not identified false (Claude review, #325)."""
     stated, _ = stated_message_direction(row)
     if stated is MessageDirection.UNKNOWN:
-        return "direction_columns_disagree"
+        return _WAYS_DISAGREE
     of = app or row.text("app") or "unknown"
     if sides_written_twice(row, row.parties("from"), of):
         return _SIDES_TWICE
@@ -3360,7 +3374,17 @@ def _messages(
         notice = app_notice(senders)
         status_out = alone and direction is MessageDirection.OUTGOING
         pending: tuple[MessageDirection, str] | None = None
-        unsent = [] if disagree else not_shown_as_sent(r, direction, owner_said, to_owner)
+        # what a record says of a draft holds whatever its sides say; where they do not agree, no
+        # side shows it was received either
+        unsent = (
+            unread_states(r)[0] or (_both_ways(r) if why == _WAYS_DISAGREE else [])
+            if disagree
+            else not_shown_as_sent(r, direction, owner_said, to_owner)
+        )
+        if unsent:
+            cov.counters["messages_not_shown_as_sent"] += 1
+            if why != _WAYS_DISAGREE or unread_states(r)[0]:  # else its own flag says it
+                w.flag(tc, "not_shown_as_sent", r.locator)
         if not disagree and not unsent and unread_states(r)[0]:
             w.flag(tc, "status_not_read", r.locator)
         if disagree:
@@ -3374,8 +3398,6 @@ def _messages(
         elif unsent:
             # row MU: nobody is stored as having sent it, whoever wrote it; its receivers stay
             direction, sender_id = MessageDirection.UNKNOWN, None
-            cov.counters["messages_not_shown_as_sent"] += 1
-            w.flag(tc, "not_shown_as_sent", r.locator)
         elif direction is None or alone:
             # rows M7, M8, M11-M14: the phone's own accounts settle it, decided again once
             # every record is read (settle_owner_directions); a Status alone saying received

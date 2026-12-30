@@ -1026,10 +1026,16 @@ def _not_shown_as_sent(
     and no sender, listed, and what its row says of its state is kept. The account of whoever
     wrote it is still recorded, as for a record whose sides are not read."""
     c.flag(reason, loc)
-    c.w.cov.counters["messages_not_shown_as_sent"] += 1
-    c.w.cov.not_sent[f"msg:{c.w.src}:{loc}"] = [[col, plain_state(v)] for col, v in says]
+    _state_open(c, loc, says)
     if who is not None and who.identifier:
         c.w.account(app, who, loc, scope)
+
+
+def _state_open(c: _Ctx, loc: str, says: list[list[str]]) -> None:
+    """List a message stored with no direction because its row does not show that it went out,
+    with what each column says of it ("" for an empty one): no check takes its time."""
+    c.w.cov.counters["messages_not_shown_as_sent"] += 1
+    c.w.cov.not_sent[f"msg:{c.w.src}:{loc}"] = [[col, plain_state(v)] for col, v in says]
 
 
 def _party(ident: str | None, owner: bool = False, name: str | None = None) -> Party:
@@ -1121,6 +1127,7 @@ def _ios_sms(c: _Ctx) -> None:
         else:
             direction, sender, recips = MessageDirection.UNKNOWN, None, []
             c.flag("direction_not_stated", loc)
+            _state_open(c, loc, [["From Me", from_me or ""]])
         chat = _text(r.get("Chat ID"))
         chat_key = f"chat:{chat}" if chat else f"row:{loc}"
         title = _text(r.get("Chat Name")) or _text(r.get("Chat Contact ID"))
@@ -1182,9 +1189,8 @@ def _android_sms(c: _Ctx) -> None:
             written.setdefault(row, loc)
         direction = _android_direction(c, r.get("Type"), loc)
         other = _ident(r.get("Address"))
-        if direction is MessageDirection.UNKNOWN and (said := _text(r.get("Type"))):
-            c.w.cov.not_sent[f"msg:{c.w.src}:{loc}"] = [["Type", plain_state(said)]]
-            c.w.cov.counters["messages_not_shown_as_sent"] += 1
+        if direction is MessageDirection.UNKNOWN:
+            _state_open(c, loc, [["Type", _text(r.get("Type")) or ""]])
         sender = _party(other) if direction is MessageDirection.INCOMING and other else None
         recips = [_party(other)] if direction is not MessageDirection.INCOMING and other else []
         thread = _text(r.get("Thread ID"))
@@ -1264,9 +1270,7 @@ def _android_mms(c: _Ctx) -> None:
             c.w.cov.more_receivers.append(f"msg:{c.w.src}:{loc}")
         if direction is MessageDirection.UNKNOWN:
             # neither sent nor received (a draft, a failed MMS): nobody is stored as its sender
-            if said := _text(r.get("Direction")):
-                c.w.cov.not_sent[f"msg:{c.w.src}:{loc}"] = [["Direction", plain_state(said)]]
-                c.w.cov.counters["messages_not_shown_as_sent"] += 1
+            _state_open(c, loc, [["Direction", _text(r.get("Direction")) or ""]])
             if sender is not None:
                 # it may be another party's, whatever box the phone keeps it in
                 c.w.cov.names_a_sender.append(f"msg:{c.w.src}:{loc}")
@@ -1752,6 +1756,7 @@ def _android_google_messages(c: _Ctx) -> None:
         else:
             sender, recips = None, []
             c.flag("direction_not_stated", loc)
+            _state_open(c, loc, [["Direction", _text(r.get("Direction")) or ""]])
         cid = _text(r.get("Conversation ID"))
         chat_key = f"bugle:{cid}" if cid else f"row:{loc}"
         _add_message(
@@ -1801,6 +1806,37 @@ class ChatSpec:
     state: tuple[str, frozenset[str]] | None = None
     # (header, value) of a row the app wrote itself (a notice, no person's message)
     system: tuple[str, str] | None = None
+    # (how a header begins, what its cell and the row's time say of a sent row that had not gone
+    # out, else None); a table without the column says nothing of it
+    waiting: tuple[str, Callable[[object, Timestamp], str | None]] | None = None
+
+
+_TELEGRAM_WAITING = re.compile(
+    r"(?im)message flags:.*?(?:unsent|failed|sending).*?$|message namespace:.*?scheduled.*?$"
+)
+
+
+def _telegram_waiting(cell: object, _at: Timestamp) -> str | None:
+    """The line of iLEAPP Telegram's "Media and Action Details" that says a message was unsent,
+    failed, being sent or scheduled."""
+    line = _TELEGRAM_WAITING.search(_text(cell) or "")
+    return line.group().strip() if line else None
+
+
+def _whatsapp_waiting(cell: object, at: Timestamp) -> str | None:
+    """The time iLEAPP's WhatsApp says a message was scheduled for, unless the message's own time
+    is that time or later: until then it had not gone out."""
+    said = _text(cell)
+    if said is None:
+        return None
+    due = _time(cell).utc
+    if due is None:
+        try:
+            due = datetime.fromisoformat(said)
+        except ValueError:
+            return said
+        due = due if due.tzinfo else due.replace(tzinfo=UTC)
+    return None if at.utc is not None and due <= at.utc else said
 
 
 # arroyo.db's own states: PREPARING, SENDING, COMMITTED, FAILED and the like. Every message on
@@ -1823,10 +1859,14 @@ CHAT_SPECS: dict[tuple[str, str], ChatSpec] = {
     ("iLEAPP", "instagram_threads"): ChatSpec("Instagram", "Sender ID", True),
     ("iLEAPP", "kikMessages"): ChatSpec("Kik Messenger"),
     ("iLEAPP", "get_signalIOSMessages"): ChatSpec("Signal", "Author"),
-    ("iLEAPP", "telegramMessages"): ChatSpec("Telegram"),
+    ("iLEAPP", "telegramMessages"): ChatSpec(
+        "Telegram", waiting=("Media and Action Details", _telegram_waiting)
+    ),
     ("iLEAPP", "tiktok_messages"): ChatSpec("TikTok", "Sender", True),
     ("iLEAPP", "viber_chats"): ChatSpec("Viber", "Sender (Phone)"),
-    ("iLEAPP", "whatsAppMessages"): ChatSpec("WhatsApp", "From ID"),
+    ("iLEAPP", "whatsAppMessages"): ChatSpec(
+        "WhatsApp", "From ID", waiting=("Metadata Field 226", _whatsapp_waiting)
+    ),
     # Added after #264, each checked against the UFDR import of the same public phone.
     ("ALEAPP", "get_telegramMessages"): ChatSpec(
         "Telegram",
@@ -1901,7 +1941,9 @@ def _chat_messages(c: _Ctx) -> None:
     wanted += [x[0] for x in (spec.live, spec.system) if x]
     if not _has_columns(c, [h for h in wanted if h]):
         return
-    has_state = spec.state is not None and spec.state[0] in c.lava.headers(c.art)
+    heads = c.lava.headers(c.art)
+    has_state = spec.state is not None and spec.state[0] in heads
+    h_waiting = sorted(h for h in heads if spec.waiting and h.startswith(spec.waiting[0]))
     for rowid, r in c.lava.rows(c.art):
         c.tc.rows_read += 1
         loc = f"{c.art.table}/rowid={rowid}"
@@ -1951,6 +1993,13 @@ def _chat_messages(c: _Ctx) -> None:
                     sender,
                 )  # fmt: skip
             if not has_state or said not in spec.state[1]:
+                direction, sender = MessageDirection.UNKNOWN, None
+        elif direction is MessageDirection.UNKNOWN:
+            _state_open(c, loc, [[h_dir, _text(r.get(h_dir)) or ""]])
+        elif spec.waiting and direction is MessageDirection.OUTGOING:
+            ts = _time(r.get(h_time))
+            if says := [[h, v] for h in h_waiting if (v := spec.waiting[1](r.get(h), ts))]:
+                _not_shown_as_sent(c, "not_shown_as_sent", loc, says, spec.app, chat_key, sender)
                 direction, sender = MessageDirection.UNKNOWN, None
         title = (_text(r.get(h_label)) if h_label else None) or convo
         media = _text(r.get(h_media)) if h_media else None
