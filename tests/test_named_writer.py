@@ -42,7 +42,6 @@ def _writers(text: str) -> set[str]:
         f"{Q}, DIAZ wrote on June 2, 2026.",
         f"The message {Q}, which DIAZ sent on June 2, 2026, was short.",
         f"By asking {Q}, DIAZ meant that ORLOV was late.",
-        f"{ON} DIAZ wrote {Q} from ORLOV's phone.",
         f"{ON} DIAZ, after a call, wrote {Q}.",
         f"{ON} DIAZ, an associate of ORLOV, wrote {Q}.",
         f"{ON} ORLOV's phone shows a message from DIAZ reading {Q}.",
@@ -246,3 +245,75 @@ def test_another_quoted_message_never_drops_the_claim():
     conn.execute("INSERT INTO persons VALUES ('person:c','THE COURIER','expert:t')")
     text = f'{ON} {REYES} wrote DIAZ, {Q} and "the courier is late".'
     assert audit(conn, text, who=BOTH)[0] is Verdict.CONTRADICTED
+
+
+# A second review of #404
+@pytest.mark.parametrize("what", ["phone", "Signal account"])
+def test_a_message_from_another_persons_phone_is_not_the_writers_to_test(what: str):
+    for text in (
+        f"{ON} DIAZ sent {REYES} {Q} from ORLOV's {what}.",
+        f"{ON} DIAZ wrote {REYES} from ORLOV's {what}, {Q}.",
+        f"{ON} DIAZ wrote {REYES} on ORLOV's {what}, {Q}.",
+        f"{ON} the message {Q} was sent to {REYES} from ORLOV's {what} by DIAZ.",
+    ):
+        for writer in ("diaz", "reyes", "orlov"):
+            for who in ((DIAZ, REYES), ("ORLOV", REYES)):
+                got = audit(_diaz_wrote_reyes(writer), text, who=who)[0]
+                assert got is Verdict.UNPROVEN, (text, writer, who)
+    text = f"{ON} DIAZ sent {REYES} {Q} from DIAZ's {what}."
+    assert audit(_diaz_wrote_reyes(), text, who=(DIAZ, REYES))[0] is not Verdict.CONTRADICTED
+    got = audit(_diaz_wrote_reyes("orlov"), text, who=(DIAZ, REYES))[0]
+    assert got is Verdict.CONTRADICTED
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"The message {Q} was not sent by DIAZ.",
+        f"{Q} was never sent by DIAZ.",
+        f"{ON} there was no message from DIAZ to {REYES} saying {Q}.",
+        f"{ON} DIAZ sent {REYES} no message saying {Q}.",
+        f"DIAZ told agents he did not write {Q}.",
+        f"The message {Q}, which DIAZ sent to agents, came from his supplier.",
+        f"The message {Q}, which DIAZ wrote back to, came from his supplier.",
+        f"DIAZ sent his lawyer the message {Q}, which he had received.",
+        f'DIAZ\'s reply to {Q} was "ok."',
+        f'DIAZ\'s answer to the question {Q} was "ok."',
+        f"DIAZ's incoming message read {Q}.",
+        f"DIAZ's question about the message {Q} went unanswered.",
+        f"{Q} was sent by the man DIAZ called.",
+        f"{Q} was sent by a person DIAZ knew.",
+    ],
+)
+def test_denied_or_received_words_have_no_writer(text: str):
+    for writer in ("diaz", "reyes", "orlov"):
+        for who in ((DIAZ,), (DIAZ, REYES)):
+            got = audit(case(DAY, None, writer=writer), text, who=who)[0]
+            assert got is Verdict.UNPROVEN, (text, writer, who)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{ON} a message from DIAZ said {Q}.",
+        f"{ON} a Signal message from DIAZ stated: {Q}.",
+        f"{ON} {REYES} received a message from DIAZ that stated {Q}.",
+        f"{ON} DIAZ (+12125552220) wrote {REYES}, {Q}.",
+        f"{ON} DIAZ ((212) 555-2220) wrote {REYES}, {Q}.",
+        f"{ON} {REYES} received {Q} from DIAZ at {OWN}.",
+        f"{ON} {REYES} received a message from DIAZ at {OWN} saying {Q}.",
+        f"{ON} DIAZ's phone sent {REYES} {Q}.",
+        f"{ON} DIAZ's number, {OWN}, sent {REYES} {Q}.",
+        f"The message {Q} was sent from DIAZ's phone.",
+        f'DIAZ, a/k/a "Tito," wrote {Q}.',
+        f"Target Subject DIAZ wrote {Q}.",
+    ],
+)
+def test_common_wordings_are_still_tested(text: str):
+    got = audit(_diaz_wrote_reyes("orlov"), text, who=(DIAZ, REYES))[0]
+    assert got is Verdict.CONTRADICTED
+    assert audit(_diaz_wrote_reyes(), text, who=(DIAZ, REYES))[0] is not Verdict.CONTRADICTED
+
+
+def test_a_later_clause_denies_nothing_about_the_quote():
+    assert _writers(f"{ON} DIAZ wrote {REYES}, {Q}, and ORLOV never replied.") == {DIAZ}

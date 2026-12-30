@@ -10156,6 +10156,13 @@ class LocalAssumptionFiller:
         found += [m.span() for m in _HANDLE_RE.finditer(outside)]
         for m in _PHONE_RE.finditer(outside):
             words = m.group(0).strip(" .,-")
+            # "DIAZ (+12125550199) wrote", "DIAZ ((212) 555-0199) wrote": the outer brackets
+            if words.startswith("(("):
+                words = words[1:]
+            if words.count(")") > words.count("("):
+                words = words.removesuffix(")")
+            if words.count("(") > words.count(")"):
+                words = words.removeprefix("(")
             if phone_digits(words) is not None:
                 start = m.start() + m.group(0).index(words)
                 found.append((start, start + len(words)))
@@ -10265,9 +10272,10 @@ class LocalAssumptionFiller:
                 }
                 if beside and not wrote:
                     return "the claim names an account beside the writer of the quoted words"
-                used = [
-                    text[slice(*sp)] for sp in parties if forms.get(sp) == "account" or sp in beside
-                ]
+                on = {sp for sp in parties if forms.get(sp) == "account" or sp in beside}
+                # "from ORLOV's phone"
+                whose = {pid for pid, spans in people.items() if on & set(spans)}
+                used = [text[slice(*sp)] for sp in on if not any(sp in x for x in people.values())]
                 named = {pid for pid, spans in people.items() if spans}
                 person = {sp for spans in people.values() for sp in spans}
                 for a, b in parties - person if wrote else ():
@@ -10279,10 +10287,10 @@ class LocalAssumptionFiller:
                         if not its_people or not its_people <= named:
                             return f"no assumption ties {text[a:b]} to a person the claim names"
                 for pid, spans in people.items():
-                    by_name = used and pid in (params.get("person_ids") or [])
+                    by_name = on and pid in (params.get("person_ids") or [])
                     if not wrote & set(spans) or (pid in tied and not by_name):
                         continue
-                    owned = self._owners(used) if used else {pid}
+                    owned = (self._owners(used) if used else set()) | whose or {pid}
                     if pid not in binders.get(i, {}) or owned != {pid}:
                         name = person_names(self.conn)[pid][0]
                         return f"the claim names {name} but no assumption ties them to the account"

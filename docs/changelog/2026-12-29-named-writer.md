@@ -14,12 +14,14 @@
   A number after "via", "on" or "at" must be the writer's or that of another person the claim names.
   Words that say only that two people were in contact ("DIAZ spoke with ORLOV, (quote)"), or that the
   quoted words were answered ("DIAZ replied to (quote)", "(quote), which DIAZ answered"), name no writer.
+  Nor does a claim that denies it ("(quote) was not sent by DIAZ"). A message sent from another
+  person's phone ("DIAZ sent (quote) from ORLOV's phone") is not tested by the sender's account.
   The testability step follows the filler (0.5.0), so a try made before is noted, not re-run.
 - Where: PR #404
 - Verified: `tests/test_named_writer.py`. Free replay (no model call, cloud container, 2026-12-30):
   663 stored claims and 181 signed ones, no verdict moved. 2,956 made-up claims with either side in
   the sender row: 0 wrong, the same 108 right ones supported.
-  Twelve further lists of made-up claims by an outside review: 0 wrong verdicts (main: 5,314) and 14,584
+  Twelve further lists of made-up claims by an outside review: 0 wrong verdicts (main: 5,314) and 14,410
   right ones (main: 15,621; the rest are now unproven, mostly wordings outside the list).
 - Open: a true wording outside the list is not tested ("DIAZ informed ORLOV, (quote)"). "ORLOV and
   DIAZ spoke by phone, (quote)" names no writer: it was supported by a text message, and is now

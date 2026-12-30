@@ -61,7 +61,12 @@ _LEAD = (
     rf"(?:(?:the|an?|his|her|their|co-?defendant|defendant|contact|user)\s+{_TITLE}"
     rf"(?:(?:displayed|shown|saved|listed|registered)\s+as\s+)?)?{_OPEN}"
 )
-_FROM_LEAD = rf"(?:(?:the|an?|his|her|their)\s+)?{_WORDS}{_OPEN}"
+# never "sent by the man DIAZ called"
+_FROM_LEAD = (
+    r"(?!(?:the|an?|his|her|their)\s+(?:[\w-]+\s+){0,2}?(?:man|woman|men|people|person|guy|friend|"
+    r"associate|relative|brother|sister|contact\s+of|someone|supplier)\b)"
+    rf"(?:(?:the|an?|his|her|their)\s+)?{_WORDS}{_OPEN}"
+)
 
 # -- the name before the act
 # what may stand right before the writer's name (another party is X): the start, a mark, a date or a
@@ -75,7 +80,9 @@ _OPENS_RE = re.compile(
     r"\bX['’]s\s+(?:(?!(?:to|from|by|and|or|with|for|of|than|as|not)\b)[\w-]+\s+){1,2}|"
     r"\b(?:when|that|said|stated|later|also|after|before|once|while|until|because|morning|"
     r"afternoon|evening|night|day|noon|midnight|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\s+)"
-    r"(?:(?:special\s+)?(?:agent|officer|detective|mr|mrs|ms|dr|sgt)\.?\s+)?" + _LEAD + "$",
+    r"(?:(?:(?:special\s+)?(?:agent|officer|detective|mr|mrs|ms|dr|sgt)\.?|(?:target\s+)?subject)\s+)?"
+    + _LEAD
+    + "$",
     re.IGNORECASE,
 )
 _ASIDE = (
@@ -83,7 +90,12 @@ _ASIDE = (
     r"speaking|writing|answering|responding)\s+[^,;:\"“”]{1,60},\s*)?"
 )
 _JR = r"(?:\s*,?\s+(?:jr|sr|ii|iii|iv)\b\.?)?"
-_ID = rf"{_JR}(?:\s*\([^()]*\))?(?:\s*,?\s*user\s+id\s+\d+)?\s*,?\s*"
+_BRACKETS = r"\((?:[^()]|\([^()]*\))*\)"
+_ALIAS = (
+    r"\s*,?\s+(?:a/?k/?a|(?:also\s+)?known\s+as|saved\s+as)\s+"
+    r"[\"“‘']?(?!X\b)\w[\w .-]{0,30}[,.]?[\"”’']?"
+)
+_ID = rf"{_JR}(?:\s*{_BRACKETS}|{_ALIAS})?(?:\s*,?\s*user\s+id\s+\d+)?\s*,?\s*"
 _BEFORE_ACT_RE = re.compile(rf"{_CLOSE}{_ASIDE}{_ID}(?:who\s+)?{_ADV}$", re.IGNORECASE)
 _USED_TO_RE = re.compile(
     rf"{_CLOSE}\s+{_ADV}used\s+[^,;:\"“”]{{1,60}}?\s+to\s+"
@@ -138,6 +150,16 @@ _FROM_ELSE_RE = re.compile(
     r"account)\b|X['’])",
     re.IGNORECASE,
 )
+_DEVICE = r"(?:[\w.-]+\s+){0,3}?(?:phone|iphone|cell|device|account|number|handset|tablet|laptop)\b"
+_THEIR_DEVICE_RE = re.compile(rf"{_CLOSE}{_OWNED}\s+{_DEVICE}", re.IGNORECASE)
+_DEVICE_SENT_RE = re.compile(
+    rf"{_CLOSE}{_OWNED}\s+{_DEVICE}(?:\s*,?\s*X\s*,?)?\s+{_ADV}$", re.IGNORECASE
+)
+_ON_DEVICE_RE = re.compile(rf"\b(?:from|via|using|through|on)\s+{_OPEN}$", re.IGNORECASE)
+# "DIAZ's reply to (quote)", "DIAZ's question about the message (quote)", "DIAZ's incoming message"
+_OWN_ANSWER_RE = re.compile(
+    rf"\bto\s+(?:{_WORDS}{_NOUN}\s*)?$|\b(?:about|regarding)\s+{_WORDS}{_NOUN}\s*$", re.IGNORECASE
+)
 _WAS_RE = re.compile(rf"[\s,]*(?:was|were|is)\s+{_LEAD}$", re.IGNORECASE)
 _THEIRS_RE = re.compile(rf"{_CLOSE}{_OWNED}(?:\s+{_KIND}{_NOUN}|\s*[.,;]|\s*$)", re.IGNORECASE)
 
@@ -165,7 +187,8 @@ VIA_RE = re.compile(rf"\b(?:via|on|through|over|at)\s+{_FROM_LEAD}$", re.IGNOREC
 _BY_RE = re.compile(rf"\bby\s+{_FROM_LEAD}$", re.IGNORECASE)
 _NUMBER_GAP_RE = re.compile(
     rf"{_CLOSE}(?:\s+(?:at|on|of)|,(?:\s+at)?)\s+(?:(?:the|his|her)\s+)?"
-    r"(?:(?:(?:cell|mobile|tele)\s*)?(?:phone|number|telephone)(?:\s+number)?\s+)?",
+    r"(?:(?:(?:cell|mobile|tele)\s*)?(?:phone|number|telephone)(?:\s+number)?\s+)?"
+    rf"|{_CLOSE}{_OWNED}\s+{_DEVICE}\s*,?\s+",
     re.IGNORECASE,
 )
 _WROTE_FROM_RE = re.compile(rf"\bfrom\s+{_FROM_LEAD}$", re.IGNORECASE)
@@ -195,17 +218,43 @@ _BY_ASKING_RE = re.compile(
 _ASIDE_END_RE = re.compile(r"[^\"“”.]*,\s*(?:was|were|is|came|had)\b", re.IGNORECASE)
 
 _JOIN_RE = re.compile(
-    rf"{_CLOSE}(?:\s*\([^()]*\))?{_JR}\s*,?\s*(?:and|or|&)\s+(?:then\s+|also\s+)?"
+    rf"{_CLOSE}(?:\s*{_BRACKETS})?{_JR}\s*,?\s*(?:and|or|&)\s+(?:then\s+|also\s+)?"
     rf"(?:(?:the|an?|his|her|their|co-?defendant|contact|user)\s+{_WORDS})?[\"“(]?",
     re.IGNORECASE,
 )
 _ACTED_ON_RE = re.compile(rf"(?<![\w@-])(?:{_ACT}|to)\s+{_LEAD}$", re.IGNORECASE)
-_COMMA_RE = re.compile(rf"{_CLOSE}(?:\s*\([^()]*\))?\s*,\s+[\"“]?")
+_COMMA_RE = re.compile(rf"{_CLOSE}(?:\s*{_BRACKETS})?\s*,\s+[\"“]?")
+
+
+# "was not sent by DIAZ", "no message from DIAZ": what the claim denies names no writer
+_DENIED_RE = re.compile(
+    rf"(?:\b(?:not|never|neither|nor|cannot|without)|n['’]t)\s+(?:[\w-]+\s+){{0,2}}?"
+    rf"(?:{_ACT}|writ\w+|send\w*|text\w*|say\w*|tell\w*|messag\w+|typ\w+|post\w*|author\w*|"
+    rf"compos\w+|ask\w*|from|by|{_NOUN})\b|\bno\s+(?:[\w-]+\s+){{0,3}}?{_NOUN}|\bden(?:y|ied|ies|ying)\b",
+    re.IGNORECASE,
+)
+# "(quote), which he had received", "(quote), which DIAZ sent to agents, came from his supplier"
+_RECEIVED_RE = re.compile(
+    r"[\s,]*(?:which|that)\s+(?:he|she|they|X)\s+(?:had\s+|has\s+)?(?:received|got|gotten)\b|"
+    r"[\s,]*(?:which|that)\b[^.;]*?,\s*(?:came|(?:was|were)\s+(?:from|sent|written|received))\b|"
+    r"[\s,]*(?:which|that)\s+X\s+(?:\w+\s+)?(?:sent|wrote|texted|messaged)\s+(?:back|about|on\s*[.,]|"
+    r"on\s+to|to\s+(?:the\s+)?(?:agents?|police|officers?|detectives?|investigators?))",
+    re.IGNORECASE,
+)
 
 
 def writers(text: str, quote: Span, parties: Sequence[Span]) -> dict[Span, str]:
     """The names that stand as the writer of the words quoted at `quote`, each with its form."""
     names = sorted(set(parties))
+    start = max((m.end() for m in _SENTENCE_RE.finditer(text, 0, quote[0])), default=0)
+    end = _SENTENCE_RE.search(text, quote[1])
+    after = _bare(text, names, quote[1], end.start() if end else len(text))
+    # of what follows, the quote's own clause: "(quote), and ORLOV never replied" denies nothing
+    own = re.split(r",?\s+(?:and|but|while|although|though|so)\s", _unquoted(after))[0]
+    if _DENIED_RE.search(_unquoted(text[start : quote[0]])) or _DENIED_RE.search(own):
+        return {}
+    if _RECEIVED_RE.match(after):
+        return {}
     joined = _joins(text, names)
     forms: dict[Span, str] = {}
     for at in names:
@@ -234,11 +283,29 @@ def writers(text: str, quote: Span, parties: Sequence[Span]) -> dict[Span, str]:
         for p, form in forms.items():
             forms[p] = "account" if form == "from" and p not in by else form
     numbers = _numbers(text, names)
+    for p, a in numbers.items():  # "a message from DIAZ at (212) 555-0199"
+        if forms.get(a, "account") != "account":
+            forms[p] = "account"
+    for p in names:  # "DIAZ sent ORLOV (quote) from REYES's phone"
+        if _THEIR_DEVICE_RE.match(text, p[1]) and (m := _ON_DEVICE_RE.search(text[: p[0]])):
+            act = any((f == "act" and w[1] <= p[0]) or w in by for w, f in forms.items())
+            if act and (p[0] > quote[1]) <= (not m.group(0).lower().startswith("on")):
+                forms[p] = "account"
     if any(form not in ("account", "from") or p in by for p, form in forms.items()):
         for p in names:  # "DIAZ at (212) 555-0199 wrote", "(quote) was sent by DIAZ using X"
             if (p not in forms and _USING_RE.search(text[: p[0]])) or numbers.get(p) in forms:
                 forms[p] = "account"
     return forms
+
+
+# a full stop that ends a sentence: a capital or a mark follows, and no title or initial is before
+_SENTENCE_RE = re.compile(
+    r"(?<![A-Z])(?<!\b(?:Mr|Dr|Ms|Jr|Sr|No))(?<!\bMrs)[.?!][\"”]?\s+(?=[A-Z\"“])"
+)
+
+
+def _unquoted(words: str) -> str:
+    return re.sub(r"[\"“][^\"“”]*[\"”]", " ", words)
 
 
 def _numbers(text: str, names: Sequence[Span]) -> dict[Span, Span]:
@@ -299,7 +366,8 @@ def _before(
     s, e = at
     q0 = quote[0]
     if m := _THAT_SAID_RE.search(text[:q0]):
-        q0 = m.end(1) if m.end(1) > e else q0
+        of = re.search(rf"\b(?:from|by)\s+{_FROM_LEAD}$", text[:s], re.IGNORECASE)
+        q0 = m.end(1) if m.end(1) > e or (of and m.end(1) == e) else q0  # "a text from DIAZ said"
     acts = [m.span() for m in _ACT_RE.finditer(text[:q0])]
     first = at
     for a, b in sorted(joined, reverse=True):
@@ -327,12 +395,18 @@ def _before(
     rest = _bare(text, names, closed.end() if closed else e, q0)
     acted = [m.group(0).lower() for m in _ACT_RE.finditer(rest)]
     if _OWNED_RE.match(text, e):
+        lead = _lead(text, q0, acts)
+        if opens and lead and lead[0] >= e and _WHICH_ACT_RE.fullmatch(text[slice(*lead)]):
+            if _DEVICE_SENT_RE.fullmatch(_bare(text, names, e, lead[0])):  # "DIAZ's phone sent"
+                return "act" if _leads_to(text, quote, lead, q0, names) else None
         if _OWNS_QUOTE_RE.fullmatch(text[e:q0]):
             return "owner"
         m = _OWNS_RE.match(text, e, q0)
         others = m and _FROM_ELSE_RE.match(_bare(text, names, m.end(), q0))
         # "DIAZ answered ORLOV's message, (quote)": may be either's words
         between = _bare(text, names, m.end(), q0) if m else ""
+        others = others or _OWN_ANSWER_RE.search(between)
+        others = others or re.search(r"\b(?:incoming|received)\b", rest, re.IGNORECASE)
         others = others or (between.strip() and any(_ANSWERED_RE.match(text, a) for a, _ in acts))
         if m and not others and not {*acted} - {"sent"} and not re.search(r"[\"“”;]", rest):
             return "owner"
@@ -378,6 +452,15 @@ def _after(text: str, quote: Span, at: Span, names: list[Span]) -> str | None:
     if re.search(r"[.;?!]\s|[\"“”]", said[:-1] if said[-1:] in _MARKS else said):
         return None
     if _OWNED_RE.match(text, e):
+        device = _THEIR_DEVICE_RE.match(text, e)
+        if (
+            device
+            and not re.match(r"[^.;]*\bby\b", text[device.end() :])
+            and re.fullmatch(
+                rf"[\s,]*(?:was|were)\s+{_SENT}\s+(?:to\s+X\s+)?from\s+", said, re.IGNORECASE
+            )
+        ):
+            return "from"  # "(quote) was sent from DIAZ's phone"
         return "owner" if _WAS_RE.fullmatch(gap) and _THEIRS_RE.match(text, e) else None
     if _QUOTE_FROM_RE.fullmatch(_bare(text, names, q1, s)):
         return "from"
@@ -411,6 +494,7 @@ def _after(text: str, quote: Span, at: Span, names: list[Span]) -> str | None:
     if which and not _WHICH_ACT_RE.fullmatch(act.group(0)):
         return None  # "(quote), which DIAZ answered"
     rest = _bare(text, names, act.end(), len(text))
+    rest = re.split(r"[.?!](?=\s)", rest)[0]  # "(quote)," DIAZ wrote. "OK," ORLOV replied.
     if not which and (re.search(r"[\"“]", rest) or _ASIDE_END_RE.match(rest)):
         return None  # "(quote)," DIAZ answered, "ok": and "(quote), DIAZ told agents, was from ..."
     return "after"
