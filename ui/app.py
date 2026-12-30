@@ -360,6 +360,7 @@ class App:
         self.path = ""  # the request being answered, so a page can mark its tab
         self._stand_in = ""  # the open case's demo or test-run banner, set per request
         self._open_conn: sqlite3.Connection | None = None  # the case, while a request reads it
+        self._busy = False  # this request found the open case busy: its page waits only once
         self._added: str | None = None
         self._correction: dict[str, str] | None = None  # a refused correction of an exhibit
         # the claims whose verdict the last re-run changed, for the next page only, so their
@@ -532,6 +533,7 @@ class App:
         except (CaseLocked, EncryptionError, audit_log.ChainBroken) as err:
             self._gone = None
             self._forget(gone.case)  # not opened, so its key does not stay in memory
+            self._typed = []  # nor a form sent to it
             unsaved = "Nothing was saved. " if req.method == "POST" else ""
             self.flash = (f"{unsaved}Not opened: {err}", True)
             return self._redirect("/cases")
@@ -592,6 +594,7 @@ class App:
         self.path = req.path
         self._stand_in = ""
         self._open_conn = None
+        self._busy = False
         self._said = (None, None)
         if req.headers.get("host") not in self.allowed_hosts():
             return self._plain(400, "This screen only answers requests from this computer.")
@@ -637,6 +640,9 @@ class App:
         try:
             if protect.is_locked(self.case):
                 shut = "The case is locked. Open it with its passphrase."
+                encryption.read_key_file(encryption.key_path(self.case.db))
+        except EncryptionError:  # no passphrase opens it: its row in the list says what to do
+            shut = "Case closed: its key file cannot be used."
         except OSError as err:  # e.g. its key file cannot be read
             shut = f"Case closed: it cannot be read ({err.strerror or err})."
         if shut:
@@ -660,6 +666,7 @@ class App:
         except db.Error as err:
             # It is there and does not open now. The case is not closed, so an audit on it goes
             # on; Cases still works.
+            self._busy = True
             if caseless:
                 return self._cases() if req.method == "GET" else self._post(None, req)
             return self._moved(req, self._case_name, self.case, "shut", said=str(err))
@@ -1913,6 +1920,7 @@ class App:
             here=here,
             job=job,
             key_shown=key_shown,
+            busy=here and self._busy,
         )
         if row.opens or row.blocked:  # why another did not open can end with no file changed
             self._listed[case.db] = (stamp, row)
@@ -2105,6 +2113,8 @@ class App:
             )
             with contextlib.suppress(OSError):  # it is closed all the same
                 if encryption.database_is_plain(case.db):
+                    if protect.has_encrypted_files(case):
+                        return f"{missing}. Put it back beside the database: some files need it."
                     return f"{missing} and its database is not encrypted: no passphrase needed."
             return f"{missing}. Put it back beside the database to open the case again."
         return f"Locked {case.name}. Its passphrase or recovery key opens it again."
@@ -2255,6 +2265,8 @@ class App:
         job = self._job("audit")
         if job is not None and job.running and job.cloud:
             return True  # the running audit keeps the choice it started with
+        if self._busy:
+            return False
         try:
             conn = connect_existing(self.case.db)
         except (*db.Error, OSError, CaseLocked, EncryptionError):

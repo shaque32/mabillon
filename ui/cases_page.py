@@ -144,9 +144,11 @@ def read(
     here: bool = False,
     job: jobs.Job | None = None,
     key_shown: bool = False,
+    busy: bool = False,
 ) -> Row:
     """One case as the list shows it. `here`: it is the open one. `job`: what runs on it now.
-    `key_shown`: its new recovery key waits to be written down, on Set up and run."""
+    `key_shown`: its new recovery key waits to be written down, on Set up and run. `busy`: this
+    request has already waited for its database in vain, so it does not wait again."""
     row = Row(case.folder.name, case.name, titled=bool(case.settings.get("name")), lock="")
     try:
         row = _start(case)
@@ -160,6 +162,8 @@ def read(
             )
         if row.lock in LOCKED:
             return _read_locked(case, row)
+        if busy:
+            return _busy(row)
         conn = connect_existing(case.db)
         try:
             audit_log.require_intact(conn, audit_log.anchors_path(case.db))
@@ -186,16 +190,20 @@ def read(
         )
     except (*db.Error, InvariantViolation, CaseLocked, EncryptionError) as err:
         if isinstance(err, db.OperationalError) and "locked" in str(err):
-            return _shut(
-                row,
-                "This case is busy: something is writing to it.",
-                "Wait a moment, then open this page again.",
-            )
+            return _busy(row)
         return _shut(row, "This case cannot be read.", WAY_OUT, str(err))
     except Exception as err:  # noqa: BLE001 - one case never keeps the others off the list
         support_errors.note("screen", err)  # for the bug report, as ui/server.py keeps the rest
         said = _stop("Where this case stands cannot be read.", "Open it to go on.")
         return replace(row, says=(*row.says, f"{said} <a href='/help'>Save a bug report</a>"))
+
+
+def _busy(row: Row) -> Row:
+    return _shut(
+        row,
+        "This case is busy: something is writing to it.",
+        "Wait a moment, then open this page again.",
+    )
 
 
 def _reads_encrypted() -> bool:

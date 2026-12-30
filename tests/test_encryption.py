@@ -631,6 +631,8 @@ def test_screen_drops_the_key_and_text_when_the_key_file_fails(
     assert r.status == 303 and r.header("Location") == "/cases"
     assert app.case is None and dropped
     assert encryption.unlocked_key(key_id) is None
+    # what the examiner reads never sends them to a passphrase that cannot open it
+    assert "Open it with its passphrase" not in get(app, "/cases").text
 
 
 @pytest.fixture
@@ -699,6 +701,15 @@ def test_screen_keeps_a_busy_case_open(app, open_case, inputs, monkeypatch, caps
     try:
         page = get(app, "/run")
         assert page.status == 500 and "locked" in page.text
+        opened: list[Path] = []
+        real = db.open_encrypted
+        with monkeypatch.context() as m:
+            m.setattr(db, "open_encrypted", lambda p, dek: opened.append(p) or real(p, dek))
+            for path in ("/run", "/cases"):
+                opened.clear()
+                page = get(app, path)
+                assert len(opened) == 1, path  # each open waits 10 seconds
+        assert page.status == 200 and "This case is busy" in page.text
         assert send_file(app, inputs["item1"], "report").status == 303
         assert app.flash is not None and "Not added: database is locked" in app.flash[0]
         assert cli_main(["verify-log", "--db", str(case.db)]) == 2
@@ -939,6 +950,31 @@ def test_screen_locks_a_half_encrypted_case_whose_key_file_is_gone(app):
     assert "no passphrase needed" in get(app, "/cases").text
 
 
+def test_screen_lock_says_when_copied_files_still_need_the_missing_key_file(
+    app, inputs, monkeypatch
+):
+    post(app, "/case/new", name="Synthetic half")
+    case = app.case
+    assert send_file(app, inputs["item1"], "report").status == 303
+
+    replace = protect._replace
+
+    def full(src: Path, dst: Path) -> None:
+        if dst == case.db:
+            raise OSError(28, "No space left on device")
+        replace(src, dst)
+
+    with monkeypatch.context() as m:  # it stopped at the database, after the copied files
+        m.setattr(protect, "_replace", full)
+        with pytest.raises(OSError, match="No space left"):
+            protect.encrypt_case(case, PASS, EXPERT)
+    assert protect.has_encrypted_files(case) and encryption.database_is_plain(case.db)
+    encryption.key_path(case.db).unlink()
+    post(app, "/case/lock")
+    page = get(app, "/cases").text
+    assert "some files need it" in page and "no passphrase needed" not in page
+
+
 @pytest.mark.parametrize("locked_by", ["the button", "its folder is gone", "its key file is gone"])
 def test_nothing_a_case_held_stays_in_memory_once_it_is_locked(app, inputs, tmp_path, locked_by):
     """What a page read in the case, and what was typed into it and refused, go with its key: also
@@ -976,6 +1012,10 @@ def test_nothing_a_case_held_stays_in_memory_once_it_is_locked(app, inputs, tmp_
     assert not overview_page._COUNTED
     post(app, "/exhibit/add", label=typed, text=typed)  # from a page still open in the browser
     assert [name for name, x in vars(app).items() if typed in repr(x)] == []
+    if locked_by == "its folder is gone":
+        (tmp_path / "unplugged").rename(case.folder)  # it is back, and still locked
+        post(app, "/exhibit/add", label=typed, text=typed)
+        assert [name for name, x in vars(app).items() if typed in repr(x)] == []
 
 
 def test_screen_encrypts_an_existing_case_on_request_only(app, inputs, tmp_path):
