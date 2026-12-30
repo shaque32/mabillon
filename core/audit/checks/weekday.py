@@ -22,6 +22,7 @@ from core.audit.checks._common import (
     local_str,
     messages_with_text,
     none_found,
+    not_shown_as_sent,
     parties,
     sentences,
     text_match,
