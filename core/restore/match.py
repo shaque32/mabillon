@@ -137,9 +137,22 @@ _WHOLE_RE = re.compile(f"{_ONE}(?:{_JOIN}{_ONE})*")
 # one to three digits, then groups of exactly three; but not a phone number's ("555 010 2233",
 # "1 555-010-2233")
 _SPACED_RE = re.compile(
-    r"(?<!\d)(?<!\d[.,:/'-])\d{1,3}(?:[ \u00a0]\d{3})+(?!\d|-\d|[.,]\d{3}|[ \u00a0]\d{3,4}(?!\d))"
+    r"(?<!\d)(?<!\d[.,:/'-])\d{1,3}(?:[ \u00a0]\d{3})+"
+    r"(?!\d|[-/]\d|[.,]\d{3}|[ \u00a0]\d{3,4}(?!\d))"
 )
 _MAY_BE_SPACED_RE = re.compile(r"\d\W+\d{3}")
+_GROUPS_RE, _HELD_GROUPS_RE = (
+    re.compile(rf"(?<!\d)(?<!\d[.,:/'-])\+?\d++(?:{gap}\d++)++") for gap in ("[ \u00a0]", "\u00a0")
+)
+# the mark behind a country code or a "1" or "8" in front ("+34-", "1-", "1."), with nine digits or
+# more in groups after it: a phone number is also quoted without them. "1.234.567.890" is none
+_CODE_RE = re.compile(
+    r"(?<![\w.,:/'-])(\+\d{1,3}|[18])[-.](?=(?:[-. \u00a0]?\d){9})"
+    r"(?=\d{2,4}[-. \u00a0]\d{2,4}[-. \u00a0]\d)(?!\d{3}(?:\.\d{3})+(?!\.?\d))"
+)
+_PRICED_RE = re.compile(rf"{_CUR}{_GAP}?$")
+_AMOUNT_ENDS_RE = re.compile(rf"[.,]\d|{_MEASURE}")
+_PHONE_DIGITS = 8
 _HOLDING_SPACES = "\u00a0\u2007\u2009\u202f"
 # an em dash and a horizontal bar, then the Arabic percent, decimal and thousands marks
 _PLAIN = {"\u2014": "\u2014", "\u2015": "\u2014", "\u066a": "%", "\u066b": ".", "\u066c": ","}
@@ -412,7 +425,11 @@ def whole_numbers(text: str) -> tuple[tuple[int, int], ...]:
     """Where the numbers of a message are, each as a reader takes it. For the text as stored: the
     fold makes every space an ordinary one."""
     plain, at = _plain_marks(text)
-    plain = _unlist(plain)
+    plain = _CODE_RE.sub(r"\1 ", _unlist(plain))
+    if "\u00a0" in plain:  # which holds an amount together, but not the parts of a phone number
+        plain = _HELD_GROUPS_RE.sub(
+            lambda m: m[0].replace("\u00a0", " ") if _is_phone(m) else m[0], plain
+        )
     return tuple((at[a], at[b - 1] + 1) for a, b in (m.span() for m in _WHOLE_RE.finditer(plain)))
 
 
@@ -426,10 +443,27 @@ def spaced_thousands(text: str) -> tuple[tuple[int, int], ...]:
     if not _MAY_BE_SPACED_RE.search(text):
         return ()
     plain, at = _plain_marks(text)
-    return tuple((at[a], at[b - 1] + 1) for a, b in (m.span() for m in _SPACED_RE.finditer(plain)))
+    amounts = [m.span() for m in _SPACED_RE.finditer(plain)]
+    if amounts:
+        phones = [m.span() for m in _GROUPS_RE.finditer(plain) if _is_phone(m)]
+        amounts = [(a, b) for a, b in amounts if not any(x <= a and b <= y for x, y in phones)]
+    return tuple((at[a], at[b - 1] + 1) for a, b in amounts)
 
 
 encryption.on_lock(spaced_thousands.cache_clear)
+
+
+def _is_phone(m: re.Match[str]) -> bool:
+    """Whether groups of digits read as a phone number ("+34 612 345 678", "8 800 555 35 35"),
+    which may be quoted without its first groups: they start with 0, or are eight digits or more
+    and no round amount ("20 000 000"). A currency, a measure or decimals make them an amount."""
+    groups, text = m[0], m.string
+    digits = sum(c.isdigit() for c in groups)
+    round_amount = groups.endswith("000") and groups[0] != "+"
+    if groups[0] != "0" and (digits < _PHONE_DIGITS or round_amount):
+        return False
+    before = text[max(0, m.start() - 2) : m.start()]
+    return not (_PRICED_RE.search(before) or _AMOUNT_ENDS_RE.match(text, m.end()))
 
 
 def cuts_short(text: str, start: int, end: int) -> bool:
@@ -458,6 +492,7 @@ class _Numbers(NamedTuple):
 
     text: str  # as written, with the marks between them
     least: int  # how many a message must have there to hold the same line but for them
+    mark: str = ""  # what stands behind them, if a label may end with it: the ")" of "2) call me"
 
 
 def _words(text: str, level: Level) -> list[_Word]:
@@ -731,7 +766,15 @@ class Index:
                     held, shape = self._split(i, level)
                     if not _in_shape(shapes, shape):
                         continue
-                    if _runs(pieces, held, lambda n, run: len(run) >= n.least) and not _runs(
+                    front = pieces[0][0]
+
+                    def another(
+                        n: _Numbers, run: list[_Word], i: int = i, front: _Word | _Numbers = front
+                    ) -> bool:
+                        alike = n is not front or not n.mark or self._opens(i, run, n.mark)
+                        return len(run) >= n.least and alike
+
+                    if _runs(pieces, held, another) and not _runs(
                         pieces,
                         held,
                         lambda n, run, i=i, level=level: self._as_one(i, level, run) == n.text,
@@ -740,6 +783,15 @@ class Index:
                         if refuses is not None and _words_before(excerpt, a, refuses):
                             return out
         return out
+
+    def _opens(self, i: int, run: list[_Word], mark: str) -> bool:
+        """Whether the numbers open a line of the message or have this mark behind them, as those of
+        a line that opens with "2) ". Others are no such line's: "after 5 call me"."""
+        text = self.bodies[i].text
+        line = re.split(f"[{_BREAKS}]", text[: run[0].at])[-1]
+        if not WORD_RE.search(line):
+            return True
+        return _mark_behind(text, run[0].end, run[-1].end) == mark
 
     def _as_one(self, i: int, level: Level, run: list[_Word]) -> str:
         """The numbers side by side in one place of a message, as compared; made once."""
@@ -778,7 +830,8 @@ def _piece(
                 if any(x.end < e <= y.at for e in ends)
             ]
             as_one = _written(text, level, run[0].at, run[-1].end)
-            out.append(_Numbers(as_one, max(after, default=0) + 1))
+            mark = _mark_behind(text, run[0].end, run[-1].end)
+            out.append(_Numbers(as_one, max(after, default=0) + 1, mark))
             run.clear()
 
     for w in _words(text[start:end], level):
@@ -790,6 +843,15 @@ def _piece(
             out.append(w)
     close()
     return out
+
+
+def _mark_behind(text: str, start: int, end: int) -> str:
+    """The first mark that a printed label may end with, from start to the first word after end,
+    or ""."""
+    word = WORD_RE.search(text, end)
+    upto = word.start() if word else len(text)
+    m = next((m for m in LABEL_END_RE.finditer(text, start) if m.end() <= upto), None)
+    return re.sub("[–—]", "-", m[0].strip()) if m else ""
 
 
 def _in(body: Body, spans: Sequence[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
