@@ -27,7 +27,7 @@
   practice claims and the 181 signed ones, each run on this branch and on its base: every verdict,
   reason, check and stored row the same but for the version numbers. Three practice phones
   audited again from stored answers: the same. The citation tracer on the phone that holds a
-  message dated 1972 (v5, 313 pages): 0 mismatches. Every test file but the held-out case's was run;
+  message dated 1972 (v5, 312 pages): 0 mismatches. Every test file but the held-out case's was run;
   the tests that name a changed sentence or version were updated. Eval numbers: from CI, in the PR.
   Wiping took 0.4 s on a made-up phone of 201,954 messages, 1.2 s on the same case encrypted
 - Open: the Gaps page's own count of such records is a separate change. No practice
