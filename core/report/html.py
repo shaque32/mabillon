@@ -98,6 +98,7 @@ from core.audit import (
     zone_hold,
 )
 from core.audit.assumption_filler import WIDER_APPS
+from core.audit.checks._common import account_key, name_only
 from core.contracts import (
     AssumptionKind,
     AssumptionParams,
@@ -341,10 +342,9 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   (zone_hold.zone_lines).
 # 0.56.0: under an exhibit line not found, the messages holding the same words with another symbol
 #   or number are shown.
-# 0.60.0: the Timeline does not compare a phone the examiner said was in another zone, and says
-#   when a phone's zone is stated by its file alone, or in words Mabillon does not read; a zone
-#   given to such a phone is listed in Limitations with the file's words.
-REPORT_VERSION = "0.60.0"
+# 0.61.0: an account the export shows by name only is named "(shown by name only)" and never
+#   joined with another account of the same shown name.
+REPORT_VERSION = "0.61.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1091,14 +1091,20 @@ def _limitations(
             f"that these words are the paragraph's own, not that the event happened then. {dated}"
             "</li>"
         )
-    for app, ident, person, by, at in conn.execute(
-        "SELECT a.app, a.identifier, p.name, l.decided_by, l.decided_at_utc"
+    for aid, app, ident, shown, person, by, at in conn.execute(
+        "SELECT a.id, a.app, a.identifier, a.display_name, p.name, l.decided_by, l.decided_at_utc"
         " FROM identity_links l JOIN accounts a ON a.id = l.account_id"
         " JOIN persons p ON p.id = l.person_id WHERE l.status = 'confirmed' ORDER BY l.id"
     ):
         items.append(
             "<li><strong>Who uses an account is an expert decision, not a finding.</strong> "
-            f"{e(by)} confirmed on {e(at)} that {q(f'{app} {ident}')} is used by {q(person)}. "
+            f"{e(by)} confirmed on {e(at)} that {q(f'{app} {ident}')}"
+            + (
+                f" (shown by name only, {e(aid)})"
+                if name_only(account_key(aid, app, ident, shown))
+                else ""
+            )
+            + f" is used by {q(person)}. "
             "Mabillon did not verify it. Every check that ties this person to that account rests "
             "on it.</li>"
         )

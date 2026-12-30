@@ -46,11 +46,11 @@ from zoneinfo import ZoneInfo
 
 from core.audit import about_a_day
 from core.audit.assumptions import CLAIM_ONLY_TEMPLATES, template_of
+from core.audit.channels import named_channels
 from core.audit.checks._common import (
     _MSG_SQL,
     CALL_CHANNEL,
     NOT_COPY,
-    TEXT_MATCH,
     CaseData,
     Row,
     _message_row,
@@ -72,11 +72,13 @@ from core.audit.checks._common import (
     parties,
     result,
     sentences,
+    text_match,
     tied_people,
     two_texts,
     window_str,
     writes_two_lengths,
 )
+from core.audit.checks._elsewhere import names_no_app
 from core.audit.checks.caller import CallerCheck
 from core.audit.checks.sender import someone_else
 from core.contracts import (
@@ -331,8 +333,9 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
     when = "; ".join(window_str(w) for w in windows)
     return _Found(
         row,
-        f'Messages in {", ".join(sources)} for "{p.quoted_text}" ({TEXT_MATCH}), then for a '
-        f"message at most {MOST_WORDS} words different" + _when(when, borrowed),
+        f'Messages in {", ".join(sources)} for "{p.quoted_text}" '
+        f"({text_match(p.quoted_text or '')}), then for a message at most {MOST_WORDS} words "
+        "different" + _when(when, borrowed),
         [
             "None has these words",
             "One message is close: " + _at(data, row),
@@ -358,15 +361,16 @@ def _no_app(row: Row) -> bool:
 
 
 def _on_app(row: Row, channels: list[str]) -> str:
+    said = ", ".join(named_channels(channels))
     if _no_app(row):
-        return f"The record does not name its app, and the claim says {', '.join(channels)}"
+        return f"The record does not name its app, and the claim says {said}"
     stored = f", stored as {row.service.upper()}" if row.service else ""
     if channel_maybe(row, channels):  # a phone's own message may be the iMessage or SMS claimed
         return (
             f"It is on {row.app}{stored}, which does not settle whether it was sent as the claim "
-            f"says ({', '.join(channels)})"
+            f"says ({said})"
         )
-    return f"It is on {row.app}{stored}, and the claim says {', '.join(channels)}"
+    return f"It is on {row.app}{stored}, and the claim says {said}"
 
 
 def _whose(
@@ -509,7 +513,7 @@ def _elsewhere(
     return _Found(
         row,
         f'Messages in {", ".join(data.sources_for(p.device_ids))} for "{p.quoted_text}" '
-        f"({TEXT_MATCH})" + _when(when, borrowed),
+        f"({text_match(p.quoted_text or '')})" + _when(when, borrowed),
         said,
         timed=windows[0] if other_time else None,
     )
@@ -684,6 +688,8 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
     if beside:
         return None
     channels = [c for c in p.channels if c.strip().lower() != CALL_CHANNEL]
+    if names_no_app({c.strip().lower() for c in channels}):  # said by the app its record names
+        channels = [] if names_no_app({first.app.strip().lower()}) else [first.app]
     length = p.duration_s
     kind = (f" lasting {length[0]} to {length[1]} s" if length else "") + (
         f" on {', '.join(channels)}" if channels else ""
@@ -818,9 +824,9 @@ class NearestRecordCheck:
     # that is close nothing is named (`two_texts`).
     # 1.1.3: two stored copies are one message only when everybody on either is matched, the copy
     # inside the claim's time is the one named, and a call that names neither side keeps it silent
-    # 1.1.4: a date outside 1990 to the import day plus two days is no usable time
-    # (core/usable_time.py).
-    version: ClassVar[str] = "1.1.4"
+    # 1.1.7: an account the export shows by name only is that one account (`account_key`); an app
+    # named beside every phone message service is named alone (`named_channels`)
+    version: ClassVar[str] = "1.1.7"
 
     def applies_to(self, assumption: Assumption) -> bool:
         return False

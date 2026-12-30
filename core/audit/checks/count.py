@@ -256,11 +256,10 @@ class CountCheck(TemplateCheck):
     # written with two lengths above 0 is read as connected, as one with a plain length is. A
     # record stored with no side for what it writes twice holds "exactly" and "at most" open where
     # it names both (`naming_both`).
-    # 1.6.8: a message stored with no words and no attachment is never counted; it holds "exactly"
-    # and "at most" open and is named. So does a sent MMS that names another receiver, where its
-    # source may leave out others (`may_name_more`). Calls the import lists as possible copies hold
-    # a count of calls open, as messages do.
-    version = "1.6.8"
+    # 1.6.10: an account the export shows by name only is that one account, never every account
+    # shown so (`account_key`), and one with two confirmed users never settles which of them it
+    # was (`_shared_accounts`).
+    version = "1.6.10"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:

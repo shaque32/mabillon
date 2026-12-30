@@ -201,4 +201,4 @@ def test_a_blank_contact_value_never_matches(phone):
 
 
 def test_the_check_says_its_version():
-    assert CHECKS["contact"].version == "1.1.0"
+    assert CHECKS["contact"].version == "1.1.4"

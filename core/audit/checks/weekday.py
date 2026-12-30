@@ -13,7 +13,6 @@ from datetime import date, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.audit.checks._common import (
-    TEXT_MATCH,
     CaseData,
     channel_maybe,
     channel_ok,
@@ -22,9 +21,10 @@ from core.audit.checks._common import (
     involves_all,
     local_str,
     messages_with_text,
-    not_shown_as_sent,
+    none_found,
     parties,
     sentences,
+    text_match,
     two_texts,
     why_unplaced,
 )
@@ -60,10 +60,9 @@ class WeekdayCheck(TemplateCheck):
     # services apart (`_common.py`).
     # 1.2.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.2.5: a record that holds two different texts leaves the day open (`two_texts`).
-    # 1.2.7: a sent MMS with the words that names another receiver, where its source may leave out
-    # others, keeps it from passing (`CaseData.more_receivers`).
-    # A message its source does not show as sent leaves the day open (`CaseData.not_sent`).
-    version = "1.2.7"
+    # 1.2.9: a claim's "text message" reads any phone message service on the app (`any_service`),
+    # and a quote of emoji alone is looked for (quote check 1.2.2).
+    version = "1.2.9"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:
@@ -73,8 +72,9 @@ class WeekdayCheck(TemplateCheck):
         party_ids = [data.account_ids(x.keys) for x in found]
         text = p.quoted_text
         searched = (
-            f"Messages containing {text!r} ({TEXT_MATCH}) in {', '.join(sources)}; the weekday it "
-            f'names, counted forward from the send date on the phone, against "{p.window.raw}".'
+            f"Messages containing {text!r} ({text_match(text)}) in {', '.join(sources)}; the "
+            "weekday it names, counted forward from the send date on the phone, against "
+            f'"{p.window.raw}".'
         )
         notes = [n for x in found for n in x.notes]
 
@@ -142,7 +142,9 @@ class WeekdayCheck(TemplateCheck):
             )
         rows = [r for r in rows if not party_ids or involves_all(r, party_ids)]
         if not rows:
-            return inconclusive("None found. Not found does not mean the message was never sent")
+            return inconclusive(
+                f"{none_found(p.quoted_text)}. Not found does not mean the message was never sent"
+            )
 
         if held := [r for r in rows if r.id in data.not_sent]:
             return inconclusive([not_shown_as_sent(r) for r in held], tuple(r.id for r in held))

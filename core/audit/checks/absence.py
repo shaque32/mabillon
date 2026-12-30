@@ -89,10 +89,10 @@ class AbsenceCheck(TemplateCheck):
     # 1.4.3: a call written with two different lengths, both above 0, was answered, though no
     # length of it is stored (`CaseData.two_lengths`). A record stored with no side for what it
     # writes twice holds it open where it names both (`naming_both`).
-    # 1.4.5: a message stored with no words and no attachment is never contact found; it leaves
-    # the absence open. So does a sent MMS that names another receiver, where its source may
-    # leave out others (`may_name_more`).
-    version = "1.4.5"
+    # 1.4.7: an account the export shows by name only is that one account, never every account
+    # shown so (`account_key`), and one with two confirmed users never settles which of them it
+    # was (`_shared_accounts`).
+    version = "1.4.7"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

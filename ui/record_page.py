@@ -28,7 +28,7 @@ from urllib.parse import quote as urlquote
 
 from core import encryption, pipeline
 from core.audit import about_a_day, challenge
-from core.audit.checks._common import CaseData, Key, in_window, key, parties
+from core.audit.checks._common import CaseData, Key, account_key, in_window, parties
 from core.audit.context import chat_members, context_ids
 from core.contracts import (
     Assumption,
@@ -553,18 +553,22 @@ def _people(
             # a title can be the account itself, or a list of who is there: it names nobody then
             if name and ident not in name and "\n" not in name and name not in names:
                 names.append(name)
-        accounts[aid] = _Account(key(app, ident), ident, phone or "", tuple(names))
+        accounts[aid] = _Account(
+            account_key(aid, app, ident, display), ident, phone or "", tuple(names)
+        )
     linked: dict[Key, dict[str, list[str]]] = {}
-    for app, ident, status, person in conn.execute(
-        "SELECT a.app, a.identifier, l.status, p.name FROM identity_links l"
+    for aid, app, ident, display, status, person in conn.execute(
+        "SELECT a.id, a.app, a.identifier, a.display_name, l.status, p.name FROM identity_links l"
         " JOIN accounts a ON a.id = l.account_id JOIN persons p ON p.id = l.person_id"
         " ORDER BY p.name"
     ):
-        linked.setdefault(key(app, ident), {}).setdefault(status, []).append(typed(person))
+        who = account_key(aid, app, ident, display)
+        linked.setdefault(who, {}).setdefault(status, []).append(typed(person))
     phones = {
-        key(app, ident): phone
-        for app, ident, phone in conn.execute(
-            "SELECT app, identifier, device_id FROM accounts WHERE device_id IS NOT NULL"
+        account_key(aid, app, ident, display): phone
+        for aid, app, ident, display, phone in conn.execute(
+            "SELECT id, app, identifier, display_name, device_id FROM accounts"
+            " WHERE device_id IS NOT NULL"
         )
     }
     owners = {

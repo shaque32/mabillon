@@ -34,6 +34,13 @@ from core.audit.checks._common import (
     writes_two_lengths,
     zone_notes,
 )
+from core.audit.checks._elsewhere import (
+    call_line,
+    calls_elsewhere,
+    far_from,
+    names_no_app,
+    on_apps,
+)
 from core.audit.checks.base import TemplateCheck
 from core.audit.checks.count import DUPLICATE_S, _sending_side
 from core.audit.checks.timing import _untied_calls
@@ -92,9 +99,12 @@ class CallerCheck(TemplateCheck):
     # 1.2.4: a call that writes two different lengths, both above 0, was answered (`length_fits`);
     # beside any other length the line says that it writes two. A call stored with no side for what
     # it writes twice holds the check open where it names both (`naming_both`).
-    # 1.2.5: a date outside 1990 to the import day plus two days is no usable time
-    # (core/usable_time.py).
-    version = "1.2.5"
+    # 1.2.8: when the claim names no app, a call with that person on any app is read before the
+    # check settles; a call another phone's log holds keeps a fail away (`_elsewhere.py`); and
+    # an account the export shows by name only is that one account, never every account shown so
+    # (`account_key`), and one with two confirmed users never settles which of them it was
+    # (`_shared_accounts`).
+    version = "1.2.8"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         return self._read(assumption_id, p, data)[0]
@@ -117,7 +127,7 @@ class CallerCheck(TemplateCheck):
         sources = data.sources_for(p.device_ids)
         found = parties(data, p)
         apps = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
-        on = ", ".join(sorted(apps)) if apps else "every app"
+        on = on_apps(apps)
         lasting = f" lasting {p.duration_s[0]} to {p.duration_s[1]} s" if p.duration_s else ""
         side = _sending_side(p, found[0], found[1]) if len(found) == 2 else None
         searched = (
@@ -164,6 +174,7 @@ class CallerCheck(TemplateCheck):
         own_only: list[str] = []
         one_side: list[str] = []
         twice: list[str] = []
+        other_length: list[str] = []
         for r in rows:
             if r["source_id"] not in sources:
                 continue
@@ -173,13 +184,14 @@ class CallerCheck(TemplateCheck):
                 continue
             fits = p.duration_s is None or length_fits(data, r["id"], r["duration_s"], p.duration_s)
             no_length = not fits and r["duration_s"] is None
-            if not fits and not no_length:
-                continue
+            wrong_length = not fits and not no_length
             phone_at = phone_side(data, r["device_id"], pids)
             ts = r["ts"]
             when_at[r["id"]] = ts
             if r["twice"]:
                 # a call that names one line twice: who was on it is not known (`_sides`)
+                if wrong_length:
+                    continue
                 if ts is None or in_window(ts, p.window):
                     twice.append(r["id"])
                 continue
@@ -190,8 +202,10 @@ class CallerCheck(TemplateCheck):
                     # A row that names only the phone's own side (a UFDR outgoing call with no
                     # caller and the owner as callee) may be this call with its other side
                     # left off, or one placed the other way (import check, 2026-12-16).
-                    if _own_side_only(data, r, ids[phone_at]) and (
-                        ts is None or in_window(ts, p.window)
+                    if (
+                        not wrong_length
+                        and _own_side_only(data, r, ids[phone_at])
+                        and (ts is None or in_window(ts, p.window))
                     ):
                         own_only.append(r["id"])
                     continue
@@ -199,11 +213,19 @@ class CallerCheck(TemplateCheck):
                 # With neither side the phone's, only a row both sides are on is a call between
                 # them. A row that sets one side only, and names only one party's accounts, may
                 # be this call with its other side left off (Claude duet on 6fe478e).
-                if _one_party_only(r, ids) and (ts is None or in_window(ts, p.window)):
+                if (
+                    not wrong_length
+                    and _one_party_only(r, ids)
+                    and (ts is None or in_window(ts, p.window))
+                ):
                     one_side.append(r["id"])
                 continue
             when = local_str(data, r["row"])
             if ts is not None and not in_window(ts, p.window):
+                continue
+            if wrong_length:
+                if ts is not None:
+                    other_length.append(f"{r['id']} at {when}, {r['duration_s']} s")
                 continue
             if ts is None:
                 unread.append(r["id"])
@@ -248,6 +270,46 @@ class CallerCheck(TemplateCheck):
                 unread.append(r["id"])
             else:
                 against.append(r["id"])
+        # A claim that names no app is searched on the phone's call log, and one about one phone on
+        # that phone: a call between the two on another app is read beside the log's, and one in
+        # another phone's log that the claimed caller may have placed holds a fail open.
+        labels = (a.label, b.label)
+        at = found.index(side)
+        read = {*agree, *against, *unread, *own_only, *one_side, *twice}
+        others = [
+            c
+            for c in calls_elsewhere(
+                data, p, (a.keys, b.keys), (ids[0], ids[1]), sources, apps, p.window, skip=read
+            )
+            if (
+                p.duration_s is None
+                or c.row.duration_s is None
+                or p.duration_s[0] <= c.row.duration_s <= p.duration_s[1]
+            )
+        ]
+        beside = [
+            c for c in others if names_no_app(apps) and c.row.source_id in sources and not c.lacks
+        ]
+        far = [c for c in others if c not in beside and c.placed in (None, at)]
+        logged_here = bool(agree or against or unread)
+        if beside:
+            lines.append(
+                "The claim names no app, and these calls on other apps are or may be between them: "
+                + "; ".join(call_line(data, c, labels) for c in beside[:SIDELESS_SHOWN])
+                + (f"; and {len(beside) - SIDELESS_SHOWN} more" if beside[SIDELESS_SHOWN:] else "")
+            )
+        for c in beside:
+            when_at[c.row.id] = c.row.ts_utc
+            if not logged_here or c.placed is None or c.row.ts_utc is None:
+                unread.append(c.row.id)
+            elif c.placed != at and not c.between:
+                continue  # maybe theirs, and not placed by the caller the claim names if so
+            elif c.placed == at and c.between:
+                agree.append(c.row.id)
+            elif c.direction == "missed" or not c.between:
+                unread.append(c.row.id)
+            else:
+                against.append(c.row.id)
         # A call that names neither side (an Android voicemail row) may be this call or one
         # placed the other way: it holds a pass and a fail open (overseer, 2026-12-15).
         both = naming_both(data, (a.keys, b.keys), (ids[0], ids[1]))
@@ -356,6 +418,13 @@ class CallerCheck(TemplateCheck):
                 "calls in the window or with no usable time",
                 "any of them may be this call or one placed the other way",
             )
+        if far and against and not agree and not unread:
+            unread += [c.row.id for c in far[:SIDELESS_SHOWN]]
+            when_at |= {c.row.id: c.row.ts_utc for c in far}
+            lines.append(
+                f"{far_from(far, sources)} is or may be between them, so it may be this call: "
+                + "; ".join(call_line(data, c, labels) for c in far[:SIDELESS_SHOWN])
+            )
         # only calls naming neither side, or only one side, or a form of a number: no call
         # between them was found (Claude review on #308)
         only_sideless = (
@@ -399,8 +468,14 @@ class CallerCheck(TemplateCheck):
                 unsettled = every - named - set(agree) - set(against)
                 other_way = (sorted(named), list(agree), sorted(unsettled))
         if not record_ids:
+            where = f" on {on}" if apps else ""
             return inconclusive(
-                "No call between them in the window. Not found does not mean it did not happen"
+                f"No call of that length between them{where} in the window; the calls there "
+                f"lasted another time: {'; '.join(other_length)}. Not found does not mean it did"
+                " not happen"
+                if other_length
+                else f"No call between them{where} in the window. Not found does not mean it did"
+                " not happen"
             )
         twins = _twins(times)
         if twins:
@@ -431,9 +506,10 @@ class CallerCheck(TemplateCheck):
             outcome, verdict = CheckOutcome.PASS, f"Every such call was placed by {side.label}"
         elif against and not agree and not unread:
             outcome = CheckOutcome.FAIL
+            named_app = f" on {on}" if apps and not names_no_app(apps) else ""
             verdict = (
-                f"No such call was placed by {side.label}: every call between them in the "
-                "window was placed by the other side. A call the log does not hold is not seen"
+                f"No such call was placed by {side.label}: every call between them{named_app} in "
+                "the window was placed by the other side. A call the log does not hold is not seen"
             )
         else:
             outcome = CheckOutcome.INCONCLUSIVE
@@ -442,6 +518,10 @@ class CallerCheck(TemplateCheck):
                 + " call between them in the window names both sides. Not found does not mean it"
                 " did not happen"
                 if only_sideless
+                else "This one call does not settle who placed the call the claim means"
+                if len(set(record_ids)) == 1
+                else "These calls do not settle who placed the call the claim means"
+                if (beside or far) and not (agree and against)
                 else "The calls in the window do not all say the same caller, or some do not say"
                 " who placed them"
             )

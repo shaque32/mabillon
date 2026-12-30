@@ -38,6 +38,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import ValidationError
 
+from core.audit.channels import named_channels
 from core.contracts import (
     Assumption,
     AssumptionKind,
@@ -160,7 +161,7 @@ def _when(p: AssumptionParams) -> str:
 
 
 def _on(p: AssumptionParams) -> str:
-    return f" on {', '.join(p.channels)}" if p.channels else ""
+    return f" on {', '.join(named_channels(p.channels))}" if p.channels else ""
 
 
 def _lasting(p: AssumptionParams) -> str:
