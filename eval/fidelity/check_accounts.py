@@ -17,6 +17,7 @@ from collections.abc import Callable
 from functools import cached_property
 from typing import TYPE_CHECKING
 
+from eval.fidelity.case_facts import BY_NAME, by_name_only
 from eval.fidelity.import_lines import several_on_a_side
 
 if TYPE_CHECKING:
@@ -24,7 +25,6 @@ if TYPE_CHECKING:
 
 PHONE_APPS = {"sms", "mms", "rcs", "imessage", "phone", "call", "calls"}  # printed as "tel"
 CALL_LOG = "unknown"  # the app of a call the source names none for
-BY_NAME = " (shown by name only)"
 APART = "\n‖\n"  # between the texts of a record that writes two
 _REPR = r"(?:'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
 _PERSON = r"person:[\w:.-]+?"
@@ -99,16 +99,7 @@ class Accounts:
 
     def by_name_only(self, i: str) -> bool:
         """The import gave the account a name for its id, as its file writes no identifier."""
-        _, _, _, ident, shown = self.rows[i]
-        x = ident.strip()
-        number = re.fullmatch(r"\+?[\d\s().-]+", x) and len(re.sub(r"\D", "", x)) >= 7
-        return (
-            ":name:" in i
-            and i.endswith(ident)
-            and (shown or "").strip() == x
-            and not number
-            and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", x)
-        )
+        return by_name_only(i, *self.rows[i][3:5])
 
     def users(self, name: str) -> set[str]:
         """Everyone confirmed on an account of this printed name."""

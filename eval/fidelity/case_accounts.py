@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from eval.fidelity.case_facts import Source
+from eval.fidelity.case_facts import BY_NAME, Source
 from eval.fidelity.case_people import listed
 from eval.fidelity.case_words import Claim, by_name
 from eval.fidelity.page_tree import fold
@@ -117,7 +117,12 @@ class Account:
 
     @property
     def label(self) -> str:
-        return f"{self.app} {self.ident}"
+        return f"{self.app} {self.ident}{BY_NAME if self.by_name else ''}"
+
+    @property
+    def by_name(self) -> bool:
+        """The files show it by a name alone (case_facts.by_name_only)."""
+        return "\0" in self.key[1]
 
     @cached_property
     def handle(self) -> list[str]:
