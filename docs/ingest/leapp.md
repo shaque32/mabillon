@@ -309,8 +309,9 @@ Direction and parties:
 - ALEAPP `Type` (SMS) or `Direction` (MMS) `Received` is incoming and `Sent` outgoing. Draft,
   Outbox, Queued, Failed and any other value are imported with direction unknown and flagged
   (`not_sent_or_received`), so none counts as sent. Such an MMS counts as written on the phone
-  only where its From is Android's own mark for the phone's line (`insert-address-token`), which
-  the coverage record lists beside its `Direction`: a failed one may have come in. A received SMS or MMS is stored with no
+  (ALEAPP keeps Draft, Outbox and Failed as the phone's own side), unless its `From Address` names
+  someone, the phone's own number too: it is then listed
+  (`messages_with_no_direction_that_name_a_sender`) and may be that party's. A received SMS or MMS is stored with no
   receivers: ALEAPP names the phone's own line only as a sent MMS's `From Address` (marked as
   the owner's under the guards in the importer's module docstring: a number of 7 or more digits
   that no message names as a party, at most two such numbers, every messages table read), never

@@ -1265,13 +1265,11 @@ def _android_mms(c: _Ctx) -> None:
         if direction is MessageDirection.UNKNOWN:
             # neither sent nor received (a draft, a failed MMS): nobody is stored as its sender
             if said := _text(r.get("Direction")):
-                # Android's own mark for the phone's line says who wrote it; a blank From or
-                # another party's does not, since a failed MMS may be one that came in
-                mark = [["From Address", frm]] if (frm or "").lower() == PHONES_LINE else []
-                state = [["Direction", plain_state(said)], *mark]
-                c.w.cov.not_sent[f"msg:{c.w.src}:{loc}"] = state
+                c.w.cov.not_sent[f"msg:{c.w.src}:{loc}"] = [["Direction", plain_state(said)]]
                 c.w.cov.counters["messages_not_shown_as_sent"] += 1
             if sender is not None:
+                # it may be another party's, whatever box the phone keeps it in
+                c.w.cov.names_a_sender.append(f"msg:{c.w.src}:{loc}")
                 c.w.account(NATIVE_MESSAGES_APP, sender, loc, chat_key)
                 sender = None
         body, media = _mms_parts(c, rows, loc)

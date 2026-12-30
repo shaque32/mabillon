@@ -40,10 +40,10 @@ from core.ingest.account_codes import decoder
 from core.ingest.cellebrite_common import (
     APPS_READ_KEY,
     MORE_RECEIVERS_KEY,
+    NAMES_A_SENDER_KEY,
     NO_SIDE_KEY,
     NOT_SENT_KEY,
     NUMBERED_COPIES_KEY,
-    PHONES_LINE,
     SEVERAL_ON_A_SIDE_KEY,
     TWO_LENGTHS_KEY,
     says_unsent,
@@ -199,19 +199,16 @@ def listed_messages(conn: sqlite3.Connection, key: str) -> set[str]:
 
 def written_not_sent(conn: sqlite3.Connection) -> set[str]:
     """The messages an import lists as not shown as sent by a word that says so (a draft, one
-    waiting or failed), with Android's own mark for the phone's line as their From: written on
-    the phone, whoever they were for."""
+    waiting or failed) and that name nobody else as their sender: written on the phone, whoever
+    they were for."""
     out: set[str] = set()
     for (payload_json,) in conn.execute("SELECT payload_json FROM source_coverage"):
         try:
             listed = json.loads(payload_json).get(NOT_SENT_KEY) or {}
-            for i, said in listed.items():
-                values = [v for _, v in said if v]
-                if any(v.lower() == PHONES_LINE for v in values) and any(map(says_unsent, values)):
-                    out.add(i)
+            out |= {i for i, said in listed.items() if any(v and says_unsent(v) for _, v in said)}
         except (ValueError, AttributeError, TypeError):
             continue
-    return out
+    return out - listed_messages(conn, NAMES_A_SENDER_KEY)
 
 
 # what a stored text can hold and still have no words: white space, marks with no width, and the

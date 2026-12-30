@@ -2142,6 +2142,7 @@ class Coverage:
     lengths_written: dict[str, list[str]] = field(default_factory=dict)  # LENGTHS_WRITTEN_KEY
     not_sent: dict[str, list[list[str | None]]] = field(default_factory=dict)  # NOT_SENT_KEY
     more_receivers: list[str] = field(default_factory=list)  # MORE_RECEIVERS_KEY
+    names_a_sender: list[str] = field(default_factory=list)  # NAMES_A_SENDER_KEY
     no_side: dict[str, list[str]] = field(default_factory=dict)  # NO_SIDE_KEY
     # forwarded message id -> its original author as the source wrote it, when it says
     forwarded_from: dict[str, str] = field(default_factory=dict)
@@ -3845,6 +3846,8 @@ LENGTHS_WRITTEN_KEY = "call_lengths_written"
 NOT_SENT_KEY = "messages_not_shown_as_sent"
 # what Android writes as an MMS's From where the phone's own line belongs
 PHONES_LINE = "insert-address-token"
+# messages stored with no direction and no sender whose record does name a sender (an MMS)
+NAMES_A_SENDER_KEY = "messages_with_no_direction_that_name_a_sender"
 # messages whose source writes one receiver and may have left others out (ALEAPP's sent MMS)
 MORE_RECEIVERS_KEY = "messages_that_may_have_more_receivers"
 # A source that imported only some apps' records (LEAPP output, core/ingest/leapp.py) lists the
@@ -4182,6 +4185,8 @@ def coverage_payload(
         payload[LENGTHS_WRITTEN_KEY] = dict(sorted(cov.lengths_written.items()))
     if cov.not_sent:
         payload[NOT_SENT_KEY] = dict(sorted(cov.not_sent.items()))
+    if cov.names_a_sender:
+        payload[NAMES_A_SENDER_KEY] = sorted(set(cov.names_a_sender))
     if cov.more_receivers:
         payload[MORE_RECEIVERS_KEY] = sorted(set(cov.more_receivers))
     if cov.numbered_copy_records:
