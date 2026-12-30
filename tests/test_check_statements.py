@@ -40,7 +40,8 @@ def checks(tmp_path: Path):
         INSERT INTO attachments VALUES ('at1', 'msg:p:2');
         CREATE TABLE source_coverage (payload_json TEXT);
         INSERT INTO source_coverage VALUES ('{"numbered_copy_records": ["call:p:1", "msg:p:1"],
-            "messages_that_may_have_more_receivers": ["msg:p:3"]}');
+            "messages_that_may_have_more_receivers": ["msg:p:3"],
+            "messages_not_shown_as_sent": {"msg:p:2": [["Status", "Draft"]]}}');
         INSERT INTO message_recipients VALUES ('msg:p:1', 'a2'), ('msg:p:2', 'a2'),
             ('msg:p:3', 'a1');
         INSERT INTO calls VALUES
@@ -105,6 +106,7 @@ EMPTY_HERE = (
     "between them in the window have no words and no attachment stored, so they are not shown to be"
     " contact"
 )
+HELD = "is not shown as sent by its source, so its time is not used."
 FEWER = (
     "are sent MMS whose source writes one receiver and may leave out others, so they may be among"
     " them"
@@ -214,6 +216,7 @@ FEWER = (
             f"1 messages between them {EMPTY}: msg:p:1.",
         ),
         (f"1 messages {EMPTY_HERE}: msg:p:3.", f"1 messages {EMPTY_HERE}: msg:p:2."),
+        (f"msg:p:2 {HELD}", f"msg:p:1 {HELD}"),
         (f"1 messages {FEWER}: msg:p:3.", f"1 messages {FEWER}: msg:p:2."),
         ("Counted 3; the claim says exactly 3.", "3 photos were found near them."),
     ],

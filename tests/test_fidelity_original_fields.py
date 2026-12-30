@@ -36,7 +36,7 @@ def _at(minute: int) -> str:
     return G.iso_local(datetime(2024, 1, 15, 19, minute, 0, tzinfo=UTC), 0)
 
 
-def _message(k: int, sender, to, body: str) -> str:
+def _message(k: int, sender, to, body: str, *more: str) -> str:
     return G.model(
         "InstantMessage",
         G.field("Source", "Signal"),
@@ -45,6 +45,7 @@ def _message(k: int, sender, to, body: str) -> str:
         G.field("Body", body),
         G.ts_field("TimeStamp", _at(k)),
         G.ts_field("DateRead", _at(k + 20)),
+        *more,
         id=f"m{k}",
     )
 
@@ -210,6 +211,56 @@ def test_a_paragraph_is_on_the_page_the_document_has_it_on(ufdr, tmp_path) -> No
     assert ["the document has it on page 1"] == [why for _, why in found]
 
 
+# ---- a message its file does not show as sent (PR #410)
+
+
+@pytest.fixture(scope="module")
+def draft(tmp_path_factory) -> tuple[Path, Path, Path]:
+    tmp = tmp_path_factory.mktemp("draft")
+    unsent = _message(4, A, B, "not yet", G.field("Status", "Draft"))
+    chat = _chat("c1", "Dinner", (A, B), _message(1, A, B, "hi Ben"), unsent)
+    meta = [
+        ("DeviceInfoSelectedManufacturer", "Acme"),
+        ("DeviceInfoSelectedDeviceName", "Phone 5"),
+    ]
+    pack = G.write_package(tmp / "p1.ufdr", G.report_xml({"Chat": [chat], "Call": []}, meta))
+    return _audited(tmp, UfdrImporter, pack)
+
+
+def test_a_draft_stored_as_one_has_none(draft, tmp_path) -> None:
+    c = sqlite3.connect(draft[0])
+    held = c.execute("SELECT direction, sender_account_id FROM messages WHERE body = 'not yet'")
+    assert held.fetchall() == [("unknown", None)]
+    c.close()
+    assert _wrong(draft, tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("why", "changes"),
+    [
+        (
+            "its row says it was not sent (status Draft)",
+            ("UPDATE messages SET direction = 'outgoing' WHERE body = 'not yet'",),
+        ),
+        (
+            "it is stored with a sender or a direction",
+            (f"UPDATE messages SET sender_account_id = {ANN} WHERE body = 'not yet'",),
+        ),
+        (
+            "no field of its row says so",
+            (
+                "UPDATE source_coverage SET payload_json ="
+                " replace(payload_json, '\"Draft\"', '\"Failed\"')"
+                " WHERE payload_json LIKE '%\"Draft\"%'",
+            ),
+        ),
+    ],
+)
+def test_a_draft_stored_as_something_else_is_named(draft, tmp_path, why, changes) -> None:
+    found = _wrong(draft, tmp_path, *changes)
+    assert any(why in detail for _, detail in found), found
+
+
 # ---- a LEAPP output, whose tables name their columns each in its own way
 
 
@@ -306,6 +357,21 @@ def test_the_named_columns_of_a_row() -> None:
     row = {"starting_timestamp": "1", "ending_timestamp": "2", "phone_number": B[0]}
     said = of.of_row("callhistory", row, "outgoing")
     assert (said.times, said.sender, said.to) == (("1",), None, {B[0]})
+
+
+@pytest.mark.parametrize(
+    ("cells", "want"),
+    [
+        ({"type": "Draft"}, "type Draft"),
+        ({"message_type": "Failed"}, "message_type Failed"),
+        ({"status": "Not Sent"}, "status Not Sent"),
+        ({"type": "Sent"}, ""),
+        ({"body": "the draft is pending"}, ""),  # its words, and not what it says of itself
+    ],
+)
+def test_what_a_row_says_of_a_message_that_was_not_sent(cells, want) -> None:
+    assert of.of_row("get_sms_mms", cells, None).unsent == want
+    assert of.of_row("get_calllog", cells, None).unsent == ""
 
 
 def test_a_missed_call_in_a_call_log_was_received() -> None:
