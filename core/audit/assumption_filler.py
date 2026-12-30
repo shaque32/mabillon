@@ -372,6 +372,9 @@ MAX_PROPOSALS = 8
 #      (`document_zone.py`), never in the phone's. A zone code does not read, one the claim
 #      names away from its time that is not the phone's, or a document's own words for its zone
 #      that code does not read, is refused: the claim is not tested (finds I4 and I5).
+#      An end the words do not give ("before March 12", "after 9 p.m.") is never the model's
+#      guess (W17); the claim's own loose words stay beside a range the model copied short
+#      (`loose_time.marked`); "and 1 a.m." is no day (W29); "March 3 and 4" is one range (W30).
 FILLER_VERSION = "43"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
