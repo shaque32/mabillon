@@ -22,6 +22,7 @@ from core.audit.checks._common import (
     involves_all,
     local_str,
     messages_with_text,
+    none_found,
     parties,
     sentences,
     two_texts,
@@ -59,7 +60,9 @@ class WeekdayCheck(TemplateCheck):
     # services apart (`_common.py`).
     # 1.2.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.2.5: a record that holds two different texts leaves the day open (`two_texts`).
-    version = "1.2.5"
+    # 1.2.9: a claim's "text message" reads any phone message service on the app (`any_service`),
+    # and a quote of emoji alone is looked for (quote check 1.2.2).
+    version = "1.2.9"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:
@@ -137,7 +140,9 @@ class WeekdayCheck(TemplateCheck):
             )
         rows = [r for r in rows if not party_ids or involves_all(r, party_ids)]
         if not rows:
-            return inconclusive("None found. Not found does not mean the message was never sent")
+            return inconclusive(
+                f"{none_found(p.quoted_text)}. Not found does not mean the message was never sent"
+            )
 
         if torn := [r for r in rows if two_texts(r)]:
             return inconclusive([str(two_texts(r)) for r in torn], tuple(r.id for r in torn))

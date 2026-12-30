@@ -359,7 +359,7 @@ MAPP = (on | by | via | using | in) either? THE? her? KIND* OWNER?
      | (on | via) (THE | her)? OWNER?
        (KIND? name+ phone? | item | KIN* (holder | contact) | address)
      | (on | via) OWNER KIN* phone
-QTY = (num | nth | no | about num | hedge num | at num)+
+QTY = (num | nth | no | about num | hedge num | at num | no more num | not more num)+
 COUNT = (THE | OWNER)? QTY?
 TEXTS = (OWNER QTY?)? NOTES
 NOTES = THE? NOTE

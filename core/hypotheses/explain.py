@@ -49,6 +49,7 @@ from core.audit.checks._common import (
     calls_for_accounts,
     channel_maybe,
     channel_ok,
+    fmt_key,
     in_window,
     involves_all,
     length_fits,
@@ -56,9 +57,12 @@ from core.audit.checks._common import (
     messages_by_id,
     messages_for_accounts,
     messages_with_text,
+    owners_calls,
+    owners_messages,
     parties,
+    phone_side,
 )
-from core.contracts import Assumption, Fidelity, TimeWindow
+from core.contracts import Assumption, AssumptionParams, Fidelity, TimeWindow
 from core.identity import links as idl
 from core.identity.links import cite
 
@@ -71,7 +75,9 @@ from core.identity.links import cite
 # 1.2.3: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's services
 # apart (`checks/_common.py`)
 # 1.2.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`)
-VERSION = "1.2.4"
+# 1.2.6: a call or a received text that names only the other side counts as the phone owner's, as
+# the checks read it: the count on other apps, the day boundary and the clock left them out
+VERSION = "1.2.6"
 MAX_FITS = 6  # records shown per alternative; the total is always given
 HANDOFF_DAYS = 2  # how far either side of a message the hand-off search looks, on its phone
 
@@ -369,7 +375,7 @@ def _account_label(case: Case, keys: Iterable[Key]) -> str:
     labels = []
     for k in sorted(set(keys)):
         g = case.ids.groups.get(k)
-        labels.append(cite(g.label if g else f"{k[0]} {k[1]}"))
+        labels.append(cite(g.label if g else fmt_key(k)))
     return ", ".join(labels) or "no account"
 
 
@@ -905,10 +911,13 @@ def _clock_rows(case: Case, a: Assumption, claimed: dict[str, list[Row]]) -> lis
         if p.duration_s:
             length = p.duration_s
             rows = [r for r in rows if length_fits(case.data, r.id, r.duration_s, length)]
+        owners = owners_calls(case.data, p, rows, party_ids) if len(party_ids) == 2 else set()
         return [
             r
             for r in rows
-            if r.source_id in sources and channel_ok(r, p.channels) and involves_all(r, party_ids)
+            if r.source_id in sources
+            and channel_ok(r, p.channels)
+            and (involves_all(r, party_ids) or r.id in owners)
         ]
     return []
 
@@ -1016,12 +1025,45 @@ def _between(case: Case, sets: list[set[str]]) -> list[Row]:
     return case.between[key]
 
 
-def _party_rows(case: Case, a: Assumption) -> tuple[list[Row], list[set[str]]] | None:
+def _party_rows(
+    case: Case, a: Assumption
+) -> tuple[list[Row], list[set[str]], frozenset[str]] | None:
+    """The records between a statement's sides, its sides' accounts, and which of the records
+    name the other side only and are read as the phone owner's by the confirmed stipulation, as
+    the count, absence, caller and time checks read them (`owners_calls`, `owners_messages`;
+    a LEAPP call log and its received texts)."""
     ps = parties(case.data, a.params)
     sets = [case.data.account_ids(p.keys) for p in ps]
     if len(sets) < 2 or not all(sets):
         return None
-    return _between(case, sets), sets
+    both = _between(case, sets)
+    owners = _owners_rows(case, a.params, sets) if len(sets) == 2 else []
+    ids = frozenset(r.id for r in owners) - {r.id for r in both}
+    return [*both, *(r for r in owners if r.id in ids)], sets, ids
+
+
+def _owners_rows(case: Case, p: AssumptionParams, sets: list[set[str]]) -> list[Row]:
+    """The records with a time that name the phone owner's other side alone."""
+    pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+    if len(pids) != 2:
+        return []
+    phones = p.device_ids or [d for (d,) in case.conn.execute("SELECT id FROM devices")]
+    owner_at = {phone_side(case.data, d, pids) for d in phones} - {None}
+    out: dict[str, Row] = {}
+    for at in sorted(x for x in owner_at if x is not None):
+        other = sets[1 - at]
+        for rows, mine in (
+            (calls_for_accounts(case.data, other), owners_calls),
+            (messages_for_accounts(case.data, other), owners_messages),
+        ):
+            ids = mine(case.data, p, rows, sets)
+            out |= {r.id: r for r in rows if r.id in ids and r.ts_utc is not None}
+    return list(out.values())
+
+
+_BY_OWNER = (
+    " It names only the other side, and is read as the phone owner's by the confirmed stipulation."
+)
 
 
 def _day_boundary(
@@ -1072,7 +1114,10 @@ def _day_boundary(
                 if r.id in stated
                 else f"outside them read in the stated zone {zone}, inside them in UTC"
             )
-            pairs.append((r, f"For the stated dates {cite(window.raw)}, this record is {side}."))
+            owned = _BY_OWNER if r.id in got[2] else ""
+            pairs.append(
+                (r, f"For the stated dates {cite(window.raw)}, this record is {side}.{owned}")
+            )
     fits = _collapse(case, pairs)  # a record two statements both move shows once
     if not fits and not (keep_empty and tried):
         return None
@@ -1153,7 +1198,7 @@ def _other_app(
                 (
                     r,
                     f"{what} between the same people inside {cite(window.raw)}, outside "
-                    f"{_joined(apps)}.",
+                    f"{_joined(apps)}." + (_BY_OWNER if r.id in got[2] else ""),
                 )
             )
         sides = frozenset(frozenset(s) for s in got[1])

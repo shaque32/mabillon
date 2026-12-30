@@ -20,8 +20,9 @@ from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from core.audit.channels import any_service, named_channels
 from core.audit.checks import _trace
-from core.audit.quotes import find_quote, find_quotes
+from core.audit.quotes import find_quote, find_quotes, searchable
 from core.contracts import (
     AssumptionParams,
     CallKind,
@@ -106,10 +107,25 @@ def namespace(app: str) -> str:
 def norm_identifier(ns: str, identifier: str) -> str:
     ident = unicodedata.normalize("NFC", identifier.strip())
     if ns == "tel":
-        return re.sub(r"[\s().\-]", "", ident)
+        # the spaces, dots and dashes of a number are only its layout; those of an address
+        # ("j.smith@icloud.com"), a name or a word id ("WELLS-FARGO") are part of it
+        return re.sub(r"[\s().\-]", "", ident) if _is_number(ident) else ident
     if ns == "skype":
         return _SKYPE_USER_RE.sub("", ident)
     return ident.lower() if ns in {"instagram", "email"} else ident
+
+
+def _is_number(ident: str) -> bool:
+    """True for a phone number as a phone app writes one, whatever follows it ("(919) 555-0102",
+    "919-555-0102 ext 4"), and a short code ("262-66")."""
+    if "@" in ident:
+        return False
+    return len(_DIGIT_RE.findall(ident)) >= (_LOCAL_DIGITS if _LETTER_RE.search(ident) else 1)
+
+
+_DIGIT_RE = re.compile(r"\d")
+_LETTER_RE = re.compile(r"[^\W\d_]")
+_LOCAL_DIGITS = 7  # a number written without its area code
 
 
 def key(app: str, identifier: str) -> Key:
@@ -117,8 +133,41 @@ def key(app: str, identifier: str) -> Key:
     return ns, norm_identifier(ns, identifier)
 
 
+# Between the name and the account's own id in the key of an account shown by name only.
+_NAME_ONLY = "\x1f"
+
+
+def shown_by_name_only(account_id: str, identifier: str, display_name: str | None) -> bool:
+    """True for an account the export shows by a name and no identifier: the import keeps one for
+    each chat ("acct:item1:snapchat:name:<chat>:Alex") and writes the name in both columns. A
+    name that is an address or a phone number is an identifier, whichever column holds it."""
+    name = identifier.strip()
+    return (
+        ":name:" in account_id
+        and account_id.endswith(identifier)
+        and _same_text(display_name, identifier)
+        and "@" not in name
+        and _LETTER_RE.search(name) is not None
+    )
+
+
+def account_key(account_id: str, app: str, identifier: str, display_name: str | None) -> Key:
+    """What makes two stored accounts one account: the app and the identifier (`key`). An account
+    shown by name only is itself alone: two people called "Alex" in two chats are two accounts."""
+    k = key(app, identifier)
+    if shown_by_name_only(account_id, identifier, display_name):
+        return k[0], f"{k[1]}{_NAME_ONLY}{account_id}"
+    return k
+
+
+def name_only(k: Key) -> bool:
+    """True for the key of an account shown by name only."""
+    return _NAME_ONLY in k[1]
+
+
 def fmt_key(k: Key) -> str:
-    return f"{k[0]} {k[1]}"
+    shown, by_name, _ = k[1].partition(_NAME_ONLY)
+    return f"{k[0]} {shown}" + (" (shown by name only)" if by_name else "")
 
 
 def _same_text(a: str | None, b: str) -> bool:
@@ -149,7 +198,7 @@ class Account:
 
     @property
     def key(self) -> Key:
-        return key(self.app, self.identifier)
+        return account_key(self.id, self.app, self.identifier, self.display_name)
 
     @property
     def is_owner(self) -> bool:
@@ -568,7 +617,6 @@ _NUMBER_APPS = {"native messages", "unknown"}
 # One North American number as a phone app writes it: "+1 919-888-7386", "19198887386" or
 # "9198887386" (area code and exchange start 2-9).
 _NANP_RE = re.compile(r"(?:\+?1)?([2-9]\d{2}[2-9]\d{6})", re.ASCII)
-_LOCAL_DIGITS = 7  # a number written without its area code
 
 
 def number_of(acc: Account) -> str | None:
@@ -618,6 +666,43 @@ def tied_people(data: CaseData) -> dict[Key, set[str]]:
         for acc in data.accounts.values():
             if acc.device_id == device_id:
                 out.setdefault(acc.key, set()).add(pid)
+    return out
+
+
+def several_users(k: Key, users: Iterable[str]) -> str:
+    """The line for an account confirmed facts tie to more than one person."""
+    who = sorted(users)
+    return (
+        f"{fmt_key(k)} has {len(who)} confirmed users, {', '.join(who[:-1])} and {who[-1]}, and the"
+        " record does not show which of them it was, so an expert must decide"
+    )
+
+
+def on_shared_accounts(
+    data: CaseData, person_ids: Iterable[str], record_ids: Iterable[str]
+) -> dict[Key, set[str]]:
+    """The accounts with several confirmed users that alone put one of these people on one of these
+    records, each with its users. The record shows the account and not which of them it was."""
+    shared = {k: who for k, who in _ties(data).items() if len(who) > 1}
+    if not shared:
+        return {}
+    theirs = [person_party(data, pid).keys for pid in person_ids]
+    out: dict[Key, set[str]] = {}
+    for (named,) in data.conn.execute(
+        "WITH cited(id) AS (SELECT value FROM json_each(?))"
+        " SELECT json_array(m.sender_account_id, (SELECT json_group_array(r.account_id)"
+        " FROM message_recipients r WHERE r.message_id = m.id)) FROM messages m JOIN cited"
+        " USING (id) UNION ALL SELECT json_array(c.from_account_id, json_array(c.to_account_id))"
+        " FROM calls c JOIN cited USING (id)",
+        (json.dumps(sorted(set(record_ids))),),
+    ):
+        first, others = json.loads(named)
+        if isinstance(others, str):
+            others = json.loads(others)
+        on = {data.accounts[x].key for x in (first, *others) if x in data.accounts}
+        for keys in theirs:
+            if (mine := on & keys) and mine <= shared.keys():
+                out.update({k: shared[k] for k in mine})
     return out
 
 
@@ -752,12 +837,36 @@ def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
     written any of those ways). They may be the same line or not; an absence or an "at most"
     count never passes over their rows. No spelling joins a party; this hold is loose on purpose.
     A party account of seven digits or more that gives no number at all (never, by the rule
-    above) holds every account of seven digits or more instead (runtime guard)."""
+    above) holds every account of seven digits or more instead (runtime guard).
+    With them, the accounts shown only by a name a party's account is shown by too
+    (`_same_shown_name`)."""
     held: dict[frozenset[Key], set[str]] = data.__dict__.setdefault("_other_forms", {})
     wanted = frozenset(keys)
     if wanted not in held:
-        held[wanted] = _other_forms(data, keys)
+        held[wanted] = _other_forms(data, keys) | _same_shown_name(data, keys)
     return set(held[wanted])
+
+
+def _same_shown_name(data: CaseData, keys: set[Key]) -> set[str]:
+    """The accounts on a party's app that carry a name one of the party's accounts does, where
+    the export shows one of the two by name only: nothing says they are one account, and nothing
+    tells them apart, so no check passes over the other's records."""
+    named = data.__dict__.get("_by_name")
+    if named is None:
+        named = {}
+        for a in data.accounts.values():
+            for name in {a.identifier, a.display_name or ""}:
+                if name := fold_text(name).strip().casefold():
+                    named.setdefault((a.key[0], name), []).append(a)
+        # a name only accounts with an identifier carry tells nothing here
+        named = {k: v for k, v in named.items() if any(name_only(a.key) for a in v)}
+        data.__dict__["_by_name"] = named
+    out = set()
+    for held in named.values():
+        mine = [a for a in held if a.key in keys]
+        alone = any(name_only(a.key) for a in mine)
+        out |= {a.id for a in held if mine and a.key not in keys and (alone or name_only(a.key))}
+    return out
 
 
 def _other_forms(data: CaseData, keys: set[Key]) -> set[str]:
@@ -982,6 +1091,9 @@ def form_lines(
     unsure = forms - own - others
     spelled = [r for r in rows if (r.accounts | set(r.same_line)) & unsure]
     seen = {r.id for r in spelled}
+    by_name = named_alike(data, unsure, own)
+    named = [r for r in spelled if not (r.accounts | set(r.same_line)) & (unsure - by_name)]
+    spelled = [r for r in spelled if r not in named]
     known = [r for r in rows if r.id not in seen and (r.accounts | set(r.same_line)) & others]
     seen |= {r.id for r in known}
     alike = [r for r in rows if r.id not in seen]
@@ -993,6 +1105,12 @@ def form_lines(
             f"digits, another country's prefix, or a chat app), so {so}: "
             + ", ".join(r.id for r in spelled)
         )
+    if named:
+        out.append(
+            f"{len(named)} {what} name {names_on(data, named, by_name)}, another account with the "
+            f"name a party's account is shown by, and the export does not say whether they are one,"
+            f" so {so}: " + ", ".join(r.id for r in named)
+        )
     out += _others_line(data, known, others, what)
     if alike:
         out.append(
@@ -1001,6 +1119,12 @@ def form_lines(
             f"rule them out: {', '.join(r.id for r in alike)}"
         )
     return out
+
+
+def named_alike(data: CaseData, forms: set[str], own: set[str]) -> set[str]:
+    """The accounts of `forms` held for a shown name (`_same_shown_name`) and for no number."""
+    keys = {data.accounts[x].key for x in own if x in data.accounts}
+    return (forms & _same_shown_name(data, keys)) - _other_forms(data, keys)
 
 
 def confirmed_others(data: CaseData, forms: set[str], own: set[str]) -> set[str]:
@@ -1074,12 +1198,22 @@ def why_held(calls: list[Row], kinds: Iterable[CallKind | str], what: str, so: s
     return out
 
 
+def two_words(row: Row, channels: Iterable[str]) -> bool:
+    """True when the row's stored service is SMS or MMS and a channel is one of the two, which
+    one word can mean on a record. False for a message stored as another service on the app
+    named: an iMessage an AXIOM or Cellebrite export files under "SMS"."""
+    either = {MessageService.SMS.value, MessageService.MMS.value}
+    return row.service in either and bool({c.strip().lower() for c in channels} & either)
+
+
 def why_service(rows: list[Row], channels: Iterable[str], what: str) -> list[str]:
     """What to say of messages that may be on a service named but are not certain to be
     (`channel_maybe`): those with no service stored apart from those stored as SMS or MMS, which
-    do state one, and can only be the other of the two (Claude review on #372)."""
+    do state one, and can only be the other of the two (Claude review on #372), and from those
+    on the app named but stored as another service."""
     unsaid = [r for r in rows if r.service is None]
-    stated = [r for r in rows if r.service is not None]
+    other = [r for r in rows if r.service is not None and not two_words(r, channels)]
+    stated = [r for r in rows if r.service is not None and two_words(r, channels)]
     out = []
     if unsaid:
         out.append(
@@ -1092,6 +1226,13 @@ def why_service(rows: list[Row], channels: Iterable[str], what: str) -> list[str
             f"{' or '.join(sorted({(r.service or '').upper() for r in stated}))}, and SMS and MMS"
             f" can be written for each other, so they may have gone by "
             f"{may_be_on(stated[0], channels)}: " + ", ".join(r.id for r in stated)
+        )
+    for kept in sorted({r.service or "" for r in other}):
+        on = [r for r in other if r.service == kept]
+        out.append(
+            f"{len(on)} {what} are on {' or '.join(sorted({r.app for r in on}))} but stored as"
+            f" {kept.upper()}, so they may not be what the claim means: "
+            + ", ".join(r.id for r in on)
         )
     return out
 
@@ -1165,7 +1306,7 @@ def parties(data: CaseData, p: AssumptionParams) -> list[Party]:
     out = [person_party(data, pid) for pid in p.person_ids]
     if p.account_ids or p.handles:
         party = account_party(data, p.account_ids)
-        apps = [c for c in p.channels if c.strip().lower() != CALL_CHANNEL]
+        apps = [c for c in named_channels(p.channels) if c.strip().lower() != CALL_CHANNEL]
         app = apps[0] if len(apps) == 1 else None
         unresolved = False
         for h in p.handles:
@@ -1185,8 +1326,8 @@ def parties(data: CaseData, p: AssumptionParams) -> list[Party]:
 
 
 def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
-    """Accounts a display name was seen on, and where. A handle is a name, not an identity:
-    this reports every account it was seen on, and how."""
+    """Accounts a display name was seen on, or whose own identifier the handle is, and where. A
+    handle is a name, not an identity: this reports every account it was seen on, and how."""
     out = Party(handle)
     ns_wanted = {namespace(app)} if app else None
     if app and app.strip().lower() in SERVICE_CHANNELS:
@@ -1211,6 +1352,9 @@ def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
     for acc in data.accounts.values():
         if _same_text(acc.display_name, handle):
             take(acc, f"account name in {acc.source_id}", acc.id)
+        elif key(acc.app, handle.strip().removeprefix("@")) == acc.key:
+            # "the Telegram accounts 'marcus_r' and ...": the handle is the account's own id
+            take(acc, f"account identifier in {acc.source_id}", acc.id)
     # A thread titled with the handle: its non-owner participants carry that name.
     for tid, title in data.conn.execute(
         "SELECT id, title FROM threads WHERE title IS NOT NULL ORDER BY id"
@@ -1377,6 +1521,31 @@ def _line_numbers(data: CaseData, acc: Account) -> frozenset[str]:
     if acc.id not in cache:
         cache[acc.id] = frozenset(_party_numbers(acc)[1] | _whole_group_numbers(acc))
     return cache[acc.id]
+
+
+def may_be_one_account(data: CaseData, a: Key, b: Key) -> str | None:
+    """Why two keys may be one account although the records write them apart, or None: a name with
+    no identifier, one spelling in two letter cases, one phone line written two ways, or a number
+    and an address on a phone's own messages, which one user can hold together."""
+    if name_only(a) or name_only(b):
+        return "the export shows at least one of them by name only, with no identifier"
+    if a[0] != b[0]:
+        return None
+    if a[1].casefold() == b[1].casefold():
+        return "they differ only in capital letters"
+    if a[0] == "tel" and ("@" in a[1]) != ("@" in b[1]):
+        return "one is a phone number and the other an address, which one user can hold together"
+    if data.account_ids({b}) & other_forms(data, {a}) or data.account_ids({a}) & other_forms(
+        data, {b}
+    ):
+        return "they may be one phone number written two ways"
+    # a saved contact's number need not be on any account
+    (x, x10, x7), (y, y10, y7) = (
+        _party_numbers(Account(k[1], "", None, k[0], k[1], None)) for k in (a, b)
+    )
+    if x10 & y10 or (not (x10 and y10) and x7 & y7):
+        return "they may be one phone number written two ways"
+    return None
 
 
 def may_be_same_line(data: CaseData, a: Account, b: Account) -> bool:
@@ -1717,6 +1886,14 @@ def _aligned_in(quote: str, body: str) -> bool:
     )
 
 
+def none_found(quoted: str | None) -> str:
+    """What a check that found no message with the words says first: that there is none, or that
+    a quote of punctuation alone ("?") was never looked for."""
+    if searchable(fold_text(quoted or "")):
+        return "None found"
+    return "Not searched: the quoted text has no letter, digit or emoji to look for"
+
+
 def messages_with_text(data: CaseData, text: str) -> list[Row]:
     """Messages whose original body contains the text word-aligned, verbatim but for the fold
     (fold_text). Embedded copies stay in: a copy carrying the words makes a quote-picked check
@@ -1995,7 +2172,8 @@ def channel_ok(row: Row, channels: Iterable[str]) -> bool:
         row.kind == "message"
         and row.service is not None
         and row.service in wanted
-        and row.service_sure  # one stored by a word that may mean another is `channel_maybe`
+        # one stored by a word that may mean another is `channel_maybe`, unless any will do
+        and (row.service_sure or any_service(given))
     ):
         return True
     app = row.app.strip().lower()

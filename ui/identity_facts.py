@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from core import pipeline
-from core.audit.checks._common import Key, key
+from core.audit.checks._common import Key, account_key
 from core.contracts import Fidelity
 from core.identity import aliases, set_aside
 from core.identity import links as L
@@ -136,10 +136,10 @@ def account_label(conn: sqlite3.Connection, account_id: str) -> str:
     """An account as the page names it ("SMS +12125550182"): its copies on every phone, and a
     number's under every phone app, are one account, named by the first of them."""
     keys: dict[Key, str] = {}
-    for aid, app, identifier in conn.execute(
-        "SELECT id, app, identifier FROM accounts ORDER BY id"
+    for aid, app, identifier, name in conn.execute(
+        "SELECT id, app, identifier, display_name FROM accounts ORDER BY id"
     ):
-        label = keys.setdefault(key(app, identifier), f"{app} {identifier}")
+        label = keys.setdefault(account_key(aid, app, identifier, name), f"{app} {identifier}")
         if aid == account_id:
             return label
     return account_id

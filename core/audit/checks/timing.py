@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
+from core.audit.channels import any_service, named_channels
 from core.audit.checks._common import (
     ANY_LENGTH_S,
     CALL_CHANNEL,
@@ -39,6 +40,7 @@ from core.audit.checks._common import (
     may_be_same_line,
     messages_with_text,
     names_on,
+    none_found,
     other_form_rows,
     owners_calls,
     owners_messages,
@@ -51,6 +53,14 @@ from core.audit.checks._common import (
     window_str,
     writes_two_lengths,
     zone_notes,
+)
+from core.audit.checks._elsewhere import (
+    call_line,
+    calls_elsewhere,
+    message_line,
+    messages_elsewhere,
+    names_no_app,
+    on_apps,
 )
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity, TimeWindow
@@ -116,7 +126,14 @@ class TimeCheck(TemplateCheck):
     # 1.6.7: a record that holds two different texts is never the message found (`two_texts`). A
     # call that writes two different lengths was answered when both are above 0 (`length_fits`);
     # beside any other length it is named and stays open.
-    version = "1.6.7"
+    # 1.6.11: a fail on a call's length also reads the calls on other apps, when the claim names
+    # none, and another phone's log (`_elsewhere.py`); a message that may be the one described
+    # keeps a fail away and is named; "None found" is said only when no message holds the words;
+    # a claim's "text message" reads any phone message service on the app (`any_service`); and
+    # an account the export shows by name only is that one account, never every account shown so
+    # (`account_key`), and one with two confirmed users never settles which of them it was
+    # (`_shared_accounts`).
+    version = "1.6.11"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -127,11 +144,19 @@ class TimeCheck(TemplateCheck):
         by_text = bool(p.quoted_text)
         length = None if by_text else p.duration_s
         if by_text:
-            rows = messages_with_text(data, p.quoted_text or "")
+            rows = with_words = messages_with_text(data, p.quoted_text or "")
             what = f"messages containing {p.quoted_text!r} ({TEXT_MATCH})"
+            if any_service(p.channels):
+                what += (
+                    f" on {', '.join(named_channels(p.channels))} or stored as any phone message"
+                    " service"
+                )
         else:
             rows = calls_for_accounts(data, set().union(*party_ids))
-            what = "calls"
+            with_words = []
+            # which app's calls: the lines below speak of those alone
+            called_on = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
+            what = f"calls on {on_apps(called_on)}" if called_on else "calls"
             if length is not None:
                 what += f" lasting {length[0]} to {length[1]} s"
         if found:
@@ -291,12 +316,20 @@ class TimeCheck(TemplateCheck):
                 [r.id for r in twice],
                 sources,
             )
-        if not rows and length is not None and two_sides:
+        # A call of the length on another day is another call: it settles nothing about those in
+        # the window (policy P1 reads them alone).
+        near = [r for r in rows if r.ts_utc is None or in_window(r.ts_utc, p.window)]
+        if not near and not held and not twice and length is not None and two_sides:
             failed = self._wrong_length(
                 data, p, length, pool, between, owner_rows, found, party_ids, sources, owner_note
             )
             if failed is not None:
                 outcome, lines, ids = failed
+                if rows:
+                    lines.append(
+                        "A call of that length is outside the window: "
+                        + "; ".join(f"{r.id} at {local_str(data, r)}" for r in rows)
+                    )
                 return self.done(
                     assumption_id,
                     outcome,
@@ -305,13 +338,66 @@ class TimeCheck(TemplateCheck):
                     ids,
                     sources,
                 )
+        # the calls between the two in the window that lasted another time are said, whatever the
+        # outcome rests on
+        short = [
+            r
+            for r in between
+            if length is not None
+            and r.ts_utc is not None
+            and in_window(r.ts_utc, p.window)
+            and r.duration_s is not None
+            and r not in rows
+            and r not in held
+            and r not in twice
+        ]
+        not_that_long = (
+            "Calls between them in the window that lasted another time: "
+            + "; ".join(f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in short)
+            if short
+            else ""
+        )
+        # a message with the words the search above passes over that may be the one described
+        maybe = (
+            messages_elsewhere(
+                data,
+                p,
+                with_words,
+                party_ids,
+                sources,
+                p.window,
+                [*(r.id for r in rows), *(r.id for r in unplaced), *(r.id for r in other_service)],
+            )
+            if by_text
+            else []
+        )
+        maybe_lines = [message_line(data, r, why) for r, why in maybe[:SIDELESS_SHOWN]]
+        if maybe[SIDELESS_SHOWN:]:
+            maybe_lines.append(f"{len(maybe) - SIDELESS_SHOWN} more messages may be it too")
         if not rows:
             return self.done(
                 assumption_id,
                 CheckOutcome.INCONCLUSIVE,
                 searched,
-                sentences("None found. Not found does not mean it did not happen", notes),
-                [],
+                sentences(
+                    *self._not_found(
+                        data,
+                        p,
+                        pool,
+                        unplaced,
+                        other_service,
+                        [r for r, _ in maybe],
+                        forms,
+                        party_ids,
+                    ),
+                    not_that_long,
+                    maybe_lines,
+                    "Not found does not mean it did not happen",
+                    notes,
+                ),
+                [r.id for r in [*unplaced, *other_service, *(m for m, _ in maybe)]]
+                if by_text
+                else [],
                 sources,
             )
 
@@ -358,7 +444,7 @@ class TimeCheck(TemplateCheck):
             outside
             and not (unknown or partial or torn)
             and by_text
-            and not (unplaced or other_service)
+            and not (unplaced or other_service or maybe)
         ):
             outcome = CheckOutcome.FAIL
         else:
@@ -379,12 +465,58 @@ class TimeCheck(TemplateCheck):
             if outside and other_service:
                 lines += why_service(other_service, p.channels, "messages with the words")
                 ids = list(dict.fromkeys(ids + [r.id for r in other_service]))
+            if outside and maybe:
+                lines += maybe_lines
+                ids = list(dict.fromkeys(ids + [r.id for r, _ in maybe]))
             if twice:  # a call in the window that may be the claim's, beside one outside it
                 lines.append(length_open)
                 ids += [r.id for r in twice]
+            if outside and not_that_long:
+                lines.append(not_that_long)
             if outside and not by_text:
                 lines.append("Calls are matched by their parties only, so these may be other calls")
         return self.done(assumption_id, outcome, searched, sentences(lines, notes), ids, sources)
+
+    def _not_found(
+        self,
+        data: CaseData,
+        p: AssumptionParams,
+        pool: list[Row],
+        unplaced: list[Row],
+        other_service: list[Row],
+        maybe: list[Row],
+        forms: set[str],
+        party_ids: list[set[str]],
+    ) -> list[list[str]]:
+        """What the check says when no record between the claim's sides was found: the records it
+        did find and why each is not one, never that there are none (1.6.11)."""
+        if not p.quoted_text:
+            return [["None found"]]
+        lines = why_unplaced(
+            data,
+            unplaced,
+            forms,
+            party_ids,
+            "messages with the words",
+            "one may be the message described",
+            "name no sender or no receiver",
+        ) + why_service(other_service, p.channels, "messages with the words")
+        named = {r.id for r in [*unplaced, *other_service]}
+        times = [f"{r.id} at {local_str(data, r)}" for r in [*unplaced, *other_service]]
+        if times:
+            shown = "; ".join(times[:SIDELESS_SHOWN])
+            lines.append(f"Their times: {shown}{'; and more' if times[SIDELESS_SHOWN:] else ''}")
+        others = {r.id for r in pool} - named - {r.id for r in maybe}
+        if others and party_ids:
+            n = f"{len(others)} message{'s' if len(others) > 1 else ''} with the words"
+            lines.append(
+                f"{n} {'are' if len(others) > 1 else 'is'} stored between others"
+                if all(party_ids)
+                else f"The files hold {n}, but no account of a side the claim names to match"
+            )
+        who = "the sides" if len(party_ids) > 1 else "the party"
+        first = f"No message with the words is stored as one with {who} the claim names"
+        return [[first], lines] if lines or maybe else [[none_found(p.quoted_text)]]
 
     def _wrong_length(
         self,
@@ -586,6 +718,36 @@ class TimeCheck(TemplateCheck):
                 ],
                 [r.id for r in untied],
             )
+        # On another app when the claim names none, and in a log the claim does not name: a call
+        # there that may be the claim's holds this open, and the rest are said.
+        others = calls_elsewhere(data, p, sides, side_ids, sources, apps, window)
+        far_odd = _not_connected(data, [c.row for c in others])
+        fitting = [c for c in others if may_fit(c.row) or c.row.id in far_odd]
+        labels = [x.label for x in found] if len(found) == 2 else [found[0].label, "the phone"]
+        if fitting:
+            return (
+                CheckOutcome.INCONCLUSIVE,
+                [
+                    owner_note,
+                    "No call between them in the window on "
+                    f"{on_apps(apps)} in {', '.join(sources)} has that length, but a call"
+                    f" {'on another app or ' if names_no_app(apps) else ''}in another phone's log "
+                    "may be the claim's: "
+                    + "; ".join(call_line(data, c, labels) for c in fitting[:SIDELESS_SHOWN]),
+                ],
+                [r.id for r in timed] + [c.row.id for c in fitting[:SIDELESS_SHOWN]],
+            )
+        timed = sorted(
+            [
+                *timed,
+                *(
+                    c.row
+                    for c in others
+                    if c.between and c.row.source_id in sources and c.row.ts_utc is not None
+                ),
+            ],
+            key=lambda r: (str(r.ts_utc), r.id),
+        )
         lines = [
             owner_note,
             f"Every call between them in the window has a recorded length outside {lo} to {hi} s: "

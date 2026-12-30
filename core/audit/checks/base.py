@@ -9,7 +9,16 @@ from zoneinfo import ZoneInfo
 
 from core.audit import about_a_day
 from core.audit.assumptions import template_of
-from core.audit.checks._common import CaseData, _ts, case_data, in_window, result, sentences
+from core.audit.checks._common import (
+    CaseData,
+    _ts,
+    case_data,
+    in_window,
+    on_shared_accounts,
+    result,
+    sentences,
+    several_users,
+)
 from core.contracts import Assumption, AssumptionParams, CheckOutcome, CheckResult, TimeWindow
 from core.ingest import forwarded
 
@@ -69,6 +78,7 @@ class TemplateCheck:
         r = self._near_a_day(
             self.evaluate(assumption.id, assumption.params, data), assumption.params, data
         )
+        r = self._shared_accounts(r, assumption.params, data)
         # Fail closed: an outcome resting on a forwarded message (or one carrying a forwarded
         # or quoted message) is inconclusive, since who first wrote the words is not recorded.
         note = forwarded.check_note(data.forwarded, r.record_ids)
@@ -77,6 +87,28 @@ class TemplateCheck:
                 update={"outcome": CheckOutcome.INCONCLUSIVE, "detail": f"{r.detail} {note}"}
             )
         return r
+
+    def _shared_accounts(self, r: CheckResult, p: AssumptionParams, data: CaseData) -> CheckResult:
+        """The result left open where it decides on a record that names a person only through an
+        account several people are confirmed to use: the record shows the account, not which of
+        them it was. A finding of no contact, or of no more than so many, cites none that count
+        against it, so it stands."""
+        if (
+            self.name not in _DATED
+            or r.outcome is CheckOutcome.INCONCLUSIVE
+            or (r.outcome is CheckOutcome.PASS and (self.name == "absence" or p.count_op == "le"))
+        ):
+            return r
+        shared = on_shared_accounts(data, p.person_ids, r.record_ids)
+        if not shared:
+            return r
+        lines = [several_users(k, who) for k, who in sorted(shared.items())]
+        return r.model_copy(
+            update={
+                "outcome": CheckOutcome.INCONCLUSIVE,
+                "detail": f"{r.detail} {sentences(lines)}".strip(),
+            }
+        )
 
     def _near_a_day(self, r: CheckResult, p: AssumptionParams, data: CaseData) -> CheckResult:
         """The result for a claim that dates its act near a day ("on or about March 13",

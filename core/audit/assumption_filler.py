@@ -156,6 +156,7 @@ from core.audit.checks._common import (
     CaseData,
     Key,
     key,
+    name_only,
     namespace,
     person_party,
     resolve_handle,
@@ -365,7 +366,14 @@ MAX_PROPOSALS = 8
 #      that its party wrote the quoted words, and that nobody else did (`named_writer.py`): not
 #      REYES in "REYES, DIAZ asked, (quote)", and neither of "DIAZ and REYES wrote (quote)". The
 #      sender code adds from the claim (`stated_sender`) must pass the same reading.
-FILLER_VERSION = "41"
+#  44: the number in a phone's, a person's or a number's name ("Item 1", "TARGET PHONE 2") is no
+#      count (`_count_words`). "No more than", "no fewer than", "up to", "a maximum of" and "or
+#      less" are read as "at most" or "at least", and a count that is a range, an estimate, a
+#      part of more or denied ("three or four", "or so", "13 more", "did not have five") is
+#      refused, where it was read as that exact number. "Texted" or "a text message" on an app
+#      called "SMS" reads every phone message service stored there (`_texts_by_any_service`).
+#      An account an export shows by name only is found by that name when it is the only one.
+FILLER_VERSION = "44"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -4564,7 +4572,7 @@ def _app_words(params: dict[str, Any]) -> set[str]:
 def sent_form(claim: str, value: int) -> tuple[str, str] | None:
     """(subject, rest) when the claim counts messages in the plain form "<subject> sent
     <rest>" with the count in <rest> and no other one-way word; else None."""
-    words = _unquoted(_flat(_nfc(claim)))
+    words = _plain_bounds(_unquoted(_flat(_nfc(claim))))
     if [w.casefold() for w in _ONE_WAY_RE.findall(words)] != ["sent"]:
         return None
     if _PASSIVE_SENT_RE.search(words) or _BOTH_WAYS_RE.search(words) or _DENIAL_RE.search(words):
@@ -4586,7 +4594,7 @@ def sent_form(claim: str, value: int) -> tuple[str, str] | None:
 def exchanged(claim: str) -> str | None:
     """The words between "exchanged" and "messages" when the claim says messages went each way
     ("exchanged Signal messages" gives " Signal ") and writes no one-way word; else None."""
-    words = _unquoted(_flat(_nfc(claim)))
+    words = _plain_bounds(_unquoted(_flat(_nfc(claim))))
     m = _EXCHANGED_RE.search(words)
     if m is None or _ONE_WAY_RE.search(words) or _DENIAL_RE.search(words):
         return None
@@ -4660,6 +4668,7 @@ def count_op(claim: str, value: int, *, one_way: bool = False) -> Literal["eq", 
     (validation fill f); the caller puts 'call' among the channels (`counts_calls`). With
     `one_way` the caller has read which side sent the messages (`sent_form`, ruling R2), so
     one-way words do not refuse."""
+    claim = _plain_bounds(claim)
     at, m = _count_match(claim, value)
     if re.fullmatch(r"times", m.group("noun"), re.I):
         raise Reject("the claim counts times; the count check counts messages or calls")
@@ -4678,17 +4687,36 @@ def count_op(claim: str, value: int, *, one_way: bool = False) -> Literal["eq", 
             "the claim counts messages one side sent or received; the count check counts both"
             " directions"
         )
+    start = max(claim.rfind(c, 0, at) for c in ".;")
+    ends = [i for c in ".;" if (i := claim.find(c, m.end())) >= 0]
+    if _COUNT_DENIED_RE.search(claim[start + 1 : min(ends, default=len(claim))]):
+        # "did not have five calls", "never exchanged 13 messages": no count is stated
+        raise Reject("the claim denies its count; the count check tests a count that is stated")
+    if _RANGE_BEFORE_RE.search(claim[:at]):
+        raise Reject("the claim's count is a range; it cannot be checked exactly")  # "3 or 4"
     before = claim[max(0, at - 24) : at].lower()
-    after = claim[m.end() : m.end() + 16].lower()
-    if any(_has_word(before, w) for w in _APPROX):
+    between = claim[m.start() : m.start("noun")]  # "five or more calls"
+    after = claim[m.end() : m.end() + 24]
+    if any(_has_word(before, w) for w in _APPROX_COUNT) or _ABOUT_SIGN_RE.search(claim[:at]):
         raise Reject("the claim's count is approximate or strict; it cannot be checked exactly")
-    if _has_word(before, "at least") or _has_word(after, "or more"):
-        return "ge"
-    if any(_has_word(before, w) for w in ("at most", "no more than")) or _has_word(
-        after, "or fewer"
-    ):
-        return "le"
-    return "eq"
+    said: set[Literal["ge", "le"]] = set()
+    if _has_word(before, "at least"):
+        said.add("ge")
+    if _has_word(before, "at most"):
+        said.add("le")
+    for words_after in (between, after):
+        if _OR_MORE_RE.match(words_after):
+            said.add("ge")
+        elif _OR_FEWER_RE.match(words_after):
+            said.add("le")
+        elif _OR_SO_RE.match(words_after):
+            raise Reject("the claim's count is approximate or strict; it cannot be checked exactly")
+    if _PART_OF_A_COUNT_RE.search(_OR_MORE_RE.sub("", between)):
+        # "13 more messages", "two of the calls": beside others the claim does not count
+        raise Reject("the claim counts some of the messages or calls, not all of them")
+    if len(said) > 1:
+        raise Reject("the claim gives its count two bounds")
+    return said.pop() if said else "eq"
 
 
 _NUMBER_WORDS = {
@@ -4795,6 +4823,50 @@ _NEXT_TO_A_NUMBER_RE = re.compile(
 _NUMBER_GOES_ON_RE = re.compile(
     rf"[\s-]+(?:and\s+)?(?:\d+|{_NUMBER_WORD}|{_MORE_NUMBER})(?![\w-])", re.IGNORECASE
 )
+# Another way to write "at least" or "at most" before a count's number: "no fewer than two
+# calls", "up to five calls" (filler 44).
+_COUNT_AHEAD = rf"(?=\s+(?:a\s+total\s+of\s+)?(?:\d|(?:{_NUMBER_WORD})\b))"
+_AT_LEAST_RE = re.compile(
+    rf"\b(?:(?:no|not)\s+(?:fewer|less)\s+than|a\s+minimum\s+of){_COUNT_AHEAD}", re.IGNORECASE
+)
+_AT_MOST_RE = re.compile(
+    rf"\b(?:(?:no|not)\s+more\s+than|a\s+maximum\s+of|up\s+to){_COUNT_AHEAD}", re.IGNORECASE
+)
+# "three or four calls", "3-4 calls", "3 to 4 calls": the number is one end of a range.
+_RANGE_BEFORE_RE = re.compile(
+    rf"(?<![\w.,-])(?:\d+|{_NUMBER_WORD})\s*(?:\b(?:or|to)\b|[-\u2013\u2014/])\s*$", re.IGNORECASE
+)
+_OR_MORE_RE = re.compile(
+    r"^\s*,?\s*(?:or\s+(?:more|greater)|at\s+least|at\s+(?:a|the)\s+minimum)\b", re.IGNORECASE
+)
+_OR_FEWER_RE = re.compile(
+    r"^\s*,?\s*(?:or\s+(?:fewer|less)|at\s+(?:the\s+)?most|at\s+(?:a|the)\s+maximum)\b",
+    re.IGNORECASE,
+)
+# "five or so calls", "five calls or thereabouts", "five or six calls", "five calls, maybe more"
+_OR_SO_RE = re.compile(
+    rf"^\s*[,(]?\s*(?:(?:or|to)\s+(?:so|thereabouts|\d|(?:{_NUMBER_WORD})\b)|plus\b|maybe\b|"
+    r"perhaps\b|possibly\b|give\s+or\s+take\b|approximately\b|roughly\b)",
+    re.IGNORECASE,
+)
+_ABOUT_SIGN_RE = re.compile(r"[~<>\u2264\u2265\u2248]\s*$")
+_PART_OF_A_COUNT_RE = re.compile(r"\b(?:more|other|further|additional|extra|of)\b", re.IGNORECASE)
+_APPROX_COUNT = (*_APPROX, *_ABOUT, *_ABOVE, *_BELOW, *_NEAR_WORDS[2:], "approx", "circa",
+                 "as many as", "as few as", "just over", "just under", "just short of", "shy of",
+                 "short of", "beyond", "past", "probably", "possibly", "perhaps", "maybe",
+                 "an estimated", "estimated", "an average of", "not quite")  # fmt: skip
+# Words that deny the count beside them, once "no more than five" is read as "at most five".
+_COUNT_DENIED_RE = re.compile(
+    r"\b(?:not|never|no|neither|nor|without|cannot|(?:failed|refused|declined)\s+to)\b|n['\u2019]t\b",
+    re.IGNORECASE,
+)
+
+
+def _plain_bounds(text: str) -> str:
+    """The text with each other way to write a count's bound as "at least" or "at most"."""
+    return _AT_MOST_RE.sub("at most", _AT_LEAST_RE.sub("at least", text))
+
+
 # One part of a length, with the precision its words state: "two minutes" to the minute,
 # "a minute and a half" or "half an hour" to the half.
 _HALF_PARTS = (
@@ -7956,15 +8028,12 @@ class LocalAssumptionFiller:
             if accounts:
                 params["account_ids"] = accounts
 
-        if (
-            p.count is not None
-            and tpl.id == "record_time"
-            and counts_calls(claim.text, p.count.value)
-        ):
+        counted = self._count_words(claim.text)
+        if p.count is not None and tpl.id == "record_time" and counts_calls(counted, p.count.value):
             pass  # a time range takes no count; code adds the count of calls (_add_call_count)
         elif p.count is not None:
             sent = sent_form(claim.text, p.count.value) if tpl.id == "message_count" else None
-            params["count_op"] = count_op(claim.text, p.count.value, one_way=sent is not None)
+            params["count_op"] = count_op(counted, p.count.value, one_way=sent is not None)
             params["expected_count"] = p.count.value
             if sent is not None:
                 # "SUBJECT-2 sent SUBJECT-1 three messages": only that side's (ruling R2)
@@ -7978,7 +8047,7 @@ class LocalAssumptionFiller:
                 self._plain_prefix(claim.text, lead + sent_at.start("subject"))
                 params["sent_by"] = self._sent_by(sent, params)
                 code_made = True
-            if tpl.id == "message_count" and counts_calls(claim.text, p.count.value):
+            if tpl.id == "message_count" and counts_calls(counted, p.count.value):
                 self._count_calls(claim, params)
                 # The phone it may read from the claim gives the window its zone (Codex on #169).
                 device_ids = list(params.get("device_ids", device_ids))
@@ -7986,13 +8055,13 @@ class LocalAssumptionFiller:
 
         between = exchanged(claim.text) if tpl.id == "message_count" else None
         if between is not None and not counts_calls(
-            claim.text, p.count.value if p.count is not None else -1
+            counted, p.count.value if p.count is not None else -1
         ):
             # "exchanged messages": at least one message each way (ruling R3). With no number,
             # that is at least two messages; a stated number is still compared.
             if p.count is None:
                 apps = _app_words(params)
-                if states_a_count(claim.text) or set(_words(between).split()) - apps - {"text"}:
+                if states_a_count(counted) or set(_words(between).split()) - apps - {"text"}:
                     # "exchanged exactly three ..." or "exchanged dozens of ...": a count the
                     # model did not give is not read as "at least two" (Codex on #172)
                     raise Reject("the claim states how many messages; the model gave no count")
@@ -8210,7 +8279,7 @@ class LocalAssumptionFiller:
         form the phone must stand as a side, at the clause's start or after "with" or "and":
         "X exchanged messages on the TARGET PHONE" names where, not with whom. Returns True
         when it added the side."""
-        if count is not None and counts_calls(claim_text, count.value):
+        if count is not None and counts_calls(self._count_words(claim_text), count.value):
             return False  # a count of calls reads its phone's side in _count_calls
         people = list(params.get("person_ids", []))
         if len(people) + bool(params.get("account_ids") or params.get("handles")) != 1:
@@ -8260,6 +8329,7 @@ class LocalAssumptionFiller:
         """The first word of the clause that says "exchanged" that is not a side, a phone, the
         count, the app or a plain joining word; None when there is none. The sides are the
         assumption's persons by name and its accounts by identifier, display name or number."""
+        claim_text = _plain_bounds(claim_text)
         words = _unquoted(_flat(_nfc(claim_text)))
         # The whole clause from "exchanged" to the end, commas and all: "... in Spanish, on
         # dev:p1." keeps "in Spanish" in it (Codex on #172). A side's name in quotation marks
@@ -8732,10 +8802,40 @@ class LocalAssumptionFiller:
             out = self._shaped(claim, self._bind_named_app(claim, out), call_id)
             out = self._add_meaning(claim, out, allowed_ids, call_id)
             out = self._add_unread_event(claim, out, allowed_ids, call_id)
-            return self._shaped(claim, self._tie_account_people(claim, out), call_id)
+            out = self._shaped(claim, self._tie_account_people(claim, out), call_id)
+            return self._texts_by_any_service(claim, out)
         except Reject as e:
             self._drop(claim, None, f"code could not read the claim's own words: {e}", call_id)
             return []
+
+    def _texts_by_any_service(self, claim: Claim, out: list[Proposal]) -> list[Proposal]:
+        """A quoted message the claim calls a text ("texted", "a text message") on an app named
+        for one service ("SMS", as AXIOM and Cellebrite name it), where the case stores another
+        service's messages on that app: a text may be an SMS, an MMS, an iMessage or an RCS
+        message, so the row reads the app beside all four (`channels.any_service`). A claim that
+        writes a service ("an SMS", "an iMessage") keeps the app alone, and so does every claim
+        of a case whose app holds only the service it is named for."""
+        bare = self._service_bare(claim.text)
+        if not _TEXT_MESSAGE_RE.search(bare) or _PHONE_APP_WORD_RE.search(bare):
+            return out
+        done: list[Proposal] = []
+        for p in out:
+            given = list(p.params.get("channels") or ()) if isinstance(p.params, dict) else []
+            if (
+                p.template_id in MESSAGE_TEXT_TEMPLATES
+                and p.params.get("quoted_text")  # type: ignore[union-attr]
+                and given
+                and all(c.strip().lower() in SERVICE_CHANNELS for c in given)
+                and not set(given) & SERVICE_CHANNELS
+                and any(self._stored_services(c) - {c.strip().lower()} for c in given)
+            ):
+                p = replace(
+                    p,
+                    params={**p.params, "channels": [*given, *sorted(SERVICE_CHANNELS)]},
+                    code_made=True,
+                )
+            done.append(p)
+        return done
 
     def _person_s_number(
         self, claim: Claim, out: list[Proposal], allowed_ids: set[str]
@@ -8926,7 +9026,7 @@ class LocalAssumptionFiller:
         (validation fill f). The phone's side is its exact owner (`_count_calls`)."""
         if "message_count" not in allowed_ids or any(p.template_id == "message_count" for p in out):
             return out
-        value = stated_call_count(claim.text)
+        value = stated_call_count(self._count_words(claim.text))
         bare = _unquoted(_nfc(claim.text))
         if time_mentions(bare) and _ONE_CALL_RE.search(bare):
             # "two calls ..., including a call at about 9:00 p.m.": the time range dates one
@@ -8944,7 +9044,10 @@ class LocalAssumptionFiller:
             return out
         allowed = TEMPLATES["message_count"].allowed
         params = {k: v for k, v in dict(times[0].params).items() if k in allowed}
-        params |= {"count_op": count_op(claim.text, value), "expected_count": value}
+        params |= {
+            "count_op": count_op(self._count_words(claim.text), value),
+            "expected_count": value,
+        }
         try:
             self._count_calls(claim, params)
         except Reject:
@@ -10501,6 +10604,23 @@ class LocalAssumptionFiller:
         except Reject:
             return []
 
+    def _count_words(self, claim_text: str) -> str:
+        """The claim with every name of a phone, a person or a number blanked out by letters,
+        same length: the "1" of "Item 1" and the "2" of "TARGET PHONE 2" count nothing
+        ("Item 1 exchanged WhatsApp messages", "Item 1 had calls"; filler 44)."""
+        text = _nfc(claim_text)
+        bare = _unquoted(text)
+        spans = self._party_name_spans(bare)
+        for named in (self._phone_spans, self._numbers_named):
+            try:
+                spans += [(st, en) for _, st, en in named(bare)]
+            except Reject:
+                pass  # a name in lower case, which the readers of each name refuse themselves
+        out = list(text)
+        for st, en in spans:
+            out[st:en] = "x" * (en - st)
+        return "".join(out)
+
     def _names_written(self, text: str) -> frozenset[str]:
         """The names the case's records give, as the claim writes them outside quotes: a
         person the expert created or an alias of theirs (`_person_spans`), and a phone's name
@@ -10933,6 +11053,17 @@ class LocalAssumptionFiller:
             if a.app.casefold() == app and (sources is None or a.source_id in sources)
         ]
         hits = {a.id for a in mine if a.key == want}
+        # An account shown by name only is itself alone (`account_key`): the name finds it when
+        # no other account on the app is written so.
+        shown = {a.id for a in mine if name_only(a.key) and key(a.app, a.identifier) == want}
+        if shown and len(shown) + bool(hits) > 1:
+            raise Reject(
+                f"{len(shown) + bool(hits)} accounts on {acc.app} are written"
+                f" {acc.as_written!r}, and the export shows no identifier for"
+                f" {'any of them' if not hits else 'at least one'}; which one the claim means is"
+                " not known"
+            )
+        hits |= shown
         number = phone_digits(ident) if named_ident is None else self._named_number(ident)
         named = app == NATIVE_CALL_APP or self._app_named(claim_text, acc.app)
         if number is None and named_ident is None and named:

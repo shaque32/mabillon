@@ -46,6 +46,7 @@ from zoneinfo import ZoneInfo
 
 from core.audit import about_a_day
 from core.audit.assumptions import CLAIM_ONLY_TEMPLATES, template_of
+from core.audit.channels import named_channels
 from core.audit.checks._common import (
     _MSG_SQL,
     CALL_CHANNEL,
@@ -359,15 +360,16 @@ def _no_app(row: Row) -> bool:
 
 
 def _on_app(row: Row, channels: list[str]) -> str:
+    said = ", ".join(named_channels(channels))
     if _no_app(row):
-        return f"The record does not name its app, and the claim says {', '.join(channels)}"
+        return f"The record does not name its app, and the claim says {said}"
     stored = f", stored as {row.service.upper()}" if row.service else ""
     if channel_maybe(row, channels):  # a phone's own message may be the iMessage or SMS claimed
         return (
             f"It is on {row.app}{stored}, which does not settle whether it was sent as the claim "
-            f"says ({', '.join(channels)})"
+            f"says ({said})"
         )
-    return f"It is on {row.app}{stored}, and the claim says {', '.join(channels)}"
+    return f"It is on {row.app}{stored}, and the claim says {said}"
 
 
 def _whose(
@@ -819,7 +821,9 @@ class NearestRecordCheck:
     # that is close nothing is named (`two_texts`).
     # 1.1.3: two stored copies are one message only when everybody on either is matched, the copy
     # inside the claim's time is the one named, and a call that names neither side keeps it silent
-    version: ClassVar[str] = "1.1.3"
+    # 1.1.7: an account the export shows by name only is that one account (`account_key`); an app
+    # named beside every phone message service is named alone (`named_channels`)
+    version: ClassVar[str] = "1.1.7"
 
     def applies_to(self, assumption: Assumption) -> bool:
         return False
