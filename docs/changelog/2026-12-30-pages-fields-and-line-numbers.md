@@ -1,4 +1,4 @@
-## 2026-12-30: The government's document: turned pages, form fields, line numbers and what was not read (reader govdoc-pdf/7, report 0.67.0, tracer 0.23.0) (#PR)
+## 2026-12-30: The government's document: turned pages, form fields, line numbers and what was not read (reader govdoc-pdf/7, report 0.67.0, tracer 0.23.0) (#409)
 - Changed: The reader lost words without saying so, or stopped, on six kinds of document. Now:
   - A scan with a stamp or a court's filing line on it is read by text recognition like any scan.
     Without Tesseract the rest of the document is imported and the scan is named by its page.
@@ -18,7 +18,7 @@
     does not show. It stands in the import message, on step 1, in the audit log, after claim
     proposal and in the report's Limitations. The citation tracer reads the report's line and works
     it out again from the audit log.
-- Where: PR #PR (draft)
+- Where: PR #409 (draft)
 - Verified: 2026-12-30, cloud container, $0, synthetic documents and the repository's own only.
   1,084 PDFs read by main 2342b3c6 and by this branch: 27 change in their paragraphs, all of them
   documents of the kinds above and each compared by hand; 125 change only in a space between the

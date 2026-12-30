@@ -284,6 +284,8 @@ def _limits(r: PageReader) -> list[Part]:
         )
     aside = []  # each given zone of a phone that its import found to have changed zone
     for d, (x, by, at) in sorted(said["device.timezone"].items()):
+        if not x["zone"]:  # cleared, as when its file was removed
+            continue
         phone = f"{f.phones[d].label} ({d})"
         if x["zone"] and moved(w.coverage.get(f.phones[d].source, {})):
             aside.append(
