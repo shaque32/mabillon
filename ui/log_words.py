@@ -384,9 +384,9 @@ def _timeline_settings(p: dict, n: Ids) -> Said:
 def _set_cloud(p: dict, n: Ids) -> Said:
     if p.get("csam") is True:
         why = f"The case was marked as concerning {MINOR_CONTENT}."
-        return Said("Kept this case's AI on this computer.", (why,))
+        return Said("Set this case's AI to run on this computer.", (why,))
     if p.get("allowed") is not True:
-        return Said("Kept this case's AI on this computer.")
+        return Said("Set this case's AI to run on this computer.")
     stated = _s(p, "attestation")
     more = (f"The statement made then: “{e(stated)}”",) if stated else ()
     return Said("Allowed cloud AI for this case: Claude, through Anthropic.", more=more)

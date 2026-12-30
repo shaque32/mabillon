@@ -26,6 +26,7 @@ from urllib.parse import quote as urlquote
 from core import pipeline
 from core.audit import challenge, invariants, near_miss, testability, zone_hold
 from core.audit.context import ContextLine, build_context
+from core.casework.cloud import SENT
 from core.contracts import (
     Assumption,
     AssumptionKind,
@@ -130,6 +131,7 @@ class Page:
         many_cases: bool = False,
         path: str = "",
         cloud: bool = False,
+        cloud_used: bool | None = False,
         case_key: str = "",
         stand_in: str = "",
         account: bool = False,
@@ -153,6 +155,7 @@ class Page:
         self.many_cases = many_cases  # the screen was started on a cases folder
         self.path = path  # the page's own path, to mark its tab
         self.cloud = cloud  # the open case runs its model steps on the cloud model
+        self.cloud_used = cloud_used  # a question of it was sent there; None when not known
         # the folded demo or test-run banner (stand_in_note), on every page of the case
         self.stand_in = stand_in
 
@@ -179,6 +182,22 @@ class Page:
         if not self.case_key:
             return ""
         return f'<input type="hidden" name="for_case" value="{e(self.case_key)}">'
+
+    def _where_the_ai_runs(self) -> str:
+        """In the bar: the cloud in use now, else whether it ever was. Every case page has it."""
+        if self.cloud or self.cloud_used:
+            title, says = (
+                ("One question at a time goes to Anthropic", "Fast: Opus")
+                if self.cloud
+                else (SENT, "Cloud AI used")
+            )
+            return f"<a class='pill' href='/setup?open=model#cloud' title='{title}'>{says}</a>"
+        if self.cloud_used is None:
+            return ""
+        return (
+            "<span class='pill' title='Every model step runs on this computer'>"
+            "On this computer</span>"
+        )
 
     def wrap(
         self,
@@ -227,13 +246,7 @@ class Page:
             f"{MARK}<span>Mabillon</span></a>{case}"
             f"<nav class='tabs' aria-label='Case'>{_nav(groups, _tab(self.path))}</nav>"
             "<div class='right'>"
-            + (
-                "<a class='pill' href='/setup?open=model#cloud' title='One question at a time "
-                "goes to Anthropic'>Fast: Opus</a>"
-                if self.cloud
-                else "<span class='pill' title='Every model step runs on this computer'>"
-                "On this computer</span>"
-            )
+            + self._where_the_ai_runs()
             + who
             + (
                 f"<a href='/account' class='help{' on' if self.path == '/account' else ''}'>"

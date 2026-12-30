@@ -129,10 +129,8 @@ say(
     "More(Claims|Case|Report|Timeline|Gaps|Selection|Identities)?",
     "CaseClaimsReportRequest letterIdentitiesExhibitsSelectionTimelineGapsSet up and runAudit"
     " logActivityAll cases",
-    "⟦Every model step runs on this computer⟧On this computer",
     "⟦Your name goes with every decision⟧",
-    "⟦Every model step runs on this computer⟧On this computer⟦Your name goes with every"
-    " decision⟧{expert}Help",
+    "⟦Your name goes with every decision⟧{expert}Help",
     "{expert}",
     "Help",
 )

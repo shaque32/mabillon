@@ -1116,7 +1116,7 @@ def test_the_demos_scripted_labels_are_never_called_the_ais(decided):
     page = words(run(app))
     assert "The demo's scripted labels read" in page and "The AI read" not in page
     assert "No AI ran in this demo: its labels are scripted" in page
-    assert "of the demo's 514 scripted answers could not be used." in page
+    assert "of the 516 questions put to the demo's script got no usable answer." in page
 
 
 # ---------------------------------------------------------------- names, long lists, no writes

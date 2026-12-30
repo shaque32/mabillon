@@ -14,6 +14,7 @@ from __future__ import annotations
 import sqlite3
 
 from core import pipeline
+from core.casework.cloud import SENT
 from core.enrich.local_time import parse_utc
 from core.report.fmt import e, q, typed
 from ui import parts as k
@@ -212,7 +213,8 @@ def _stated(s: Setup, now: int) -> str:
         title = "This case stays on this computer"
         said = (
             "<p>You said it concerns sexual material or conduct involving a minor, or someone "
-            "presented as a minor. The cloud is not offered.</p>"
+            "presented as a minor. The cloud is not offered."
+            f"{f' {SENT}' if s.cloud_used else ''}</p>"
         )
     else:
         return ""

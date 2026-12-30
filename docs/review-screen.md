@@ -40,7 +40,9 @@ One top bar stays at the top of every page (`Page.wrap` and `_nav` in `ui/pages.
   to look closer; set-up and record; All cases). It is a `<details>` element, so it opens with
   no script and from the keyboard, and a click outside it closes it. When the open page is one
   of the menu's, the button shows that page's name instead of "More";
-- where the model runs ("On this computer", or "Fast: Opus" for a case on cloud AI), the
+- where the model runs: "On this computer" for a case that sent no question to the cloud, "Fast:
+  Opus" for a case on cloud AI, "Cloud AI used" for a case that sent questions and would not send
+  the next one (no key, or moved back to this computer); nothing when no case is open; then the
   reviewer's name (or "Enter your name"), Account when there is one, and **Help**.
 
 In a window narrower than 1100px the three page links fold into the same menu, and under 820px

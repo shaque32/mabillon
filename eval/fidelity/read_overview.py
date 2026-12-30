@@ -221,10 +221,15 @@ def _ai(r: PageReader) -> str:
     """One of the lines the setting has."""
     li = _ai_step(r)
     said = r.said(li) if li is not None else ""
-    for line in ("On this computer", "In the cloud: Claude, by Anthropic"):
-        if _ai_set(r) and (m := re.search(rf"{line}(?: \(claude-[\w.\-]+\))?$", said)):
-            return m[0]
-    return "Not chosen yet. Needed only to propose claims or to run the audit again."
+    sent = any(action == "cloud.sent" for _, _, _, action, *_ in r.words.log)
+    was = " Questions from this case were sent to Anthropic." if sent else ""
+    here = "From now on, on this computer" if sent else "On this computer"
+    if _ai_set(r) and said.endswith(here + was):
+        return here + was
+    m = re.search(r"In the cloud: Claude, by Anthropic(?: \(claude-[\w.\-]+\))?$", said)
+    if _ai_set(r) and m:
+        return m[0]
+    return f"Not chosen yet. Needed only to propose claims or to run the audit again.{was}"
 
 
 def _steps(s: Standing) -> list[tuple[str, str, str]]:

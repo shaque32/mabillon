@@ -538,7 +538,7 @@ def test_nothing_found_says_where_help_looked_and_where_claims_are_found(app, no
     page = get(app, "/help", q="banana").text
     words = _words(page)
     assert "No question and no word for “banana”" in words
-    assert "Help looked in its 18 questions, their answers and its 103 words." in words
+    assert "Help looked in its 18 questions, their answers and its 104 words." in words
     assert "To find a claim by its name or wording, use" in words
     assert "use Claims" not in _words(get(no_case, "/help", q="banana").text)
 
@@ -586,13 +586,13 @@ def test_the_words_page_shows_every_word_once_with_nothing_shut(app):
     assert re.findall(r"<h2>([^<]+)</h2>", main) == [g.title for g in help_words.GROUPS]
     keys = re.findall(r"<div id='(w-[^']+)'><dt", main)
     assert keys == [w.key for g in help_words.GROUPS for w in g.words]
-    assert len(set(keys)) == len(keys) == help_words.COUNT == 103
+    assert len(set(keys)) == len(keys) == help_words.COUNT == 104
     whole = html.unescape(main)
     assert all(w.means in whole for g in help_words.GROUPS for w in g.words)
     # Help itself holds the same words, in folds; a shut one names the words in it
     text = html.unescape(get(app, "/help").text)
     assert all(w.means in text for g in help_words.GROUPS for w in g.words)
-    assert re.search(r"<h2[^>]*>What the words mean</h2>\s*<span[^>]*>103</span>", text)
+    assert re.search(r"<h2[^>]*>What the words mean</h2>\s*<span[^>]*>104</span>", text)
 
 
 class _Marks(HTMLParser):

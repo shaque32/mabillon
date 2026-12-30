@@ -24,7 +24,6 @@ SCREEN = (
     "⟦Case⟧ClaimsReportSet up and run",
     "More(",
     "CaseClaimsReportRequest",
-    "⟦Every model step runs on this computer⟧On this computer⟦",
 )
 ALWAYS: dict[str, tuple[str, ...]] = {
     "claim": (
@@ -214,6 +213,7 @@ def _blocks(r: PageReader) -> Iterator[Want]:
     """The blocks the page's own rules read, by the rule that reads each: a rule that found
     nothing to read checked nothing."""
     c, v = r.claim, r.claim.verdict if r.claim is not None else None
+    yield "_where_the_ai_ran", int(r.kind != "report")
     if r.kind == "home":
         yield "_overview", 1
         yield "_formats", int(bool(r.words.notices))

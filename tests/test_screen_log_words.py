@@ -415,11 +415,15 @@ def test_only_an_expert_is_named_by_name_alone() -> None:
             {"allowed": True, "csam": False},
             "Allowed cloud AI for this case: Claude, through Anthropic.",
         ),
-        ("set_cloud", {"allowed": False, "csam": False}, "Kept this case's AI on this computer."),
+        (
+            "set_cloud",
+            {"allowed": False, "csam": False},
+            "Set this case's AI to run on this computer.",
+        ),
         (
             "set_cloud",
             {"allowed": False, "csam": True},
-            "Kept this case's AI on this computer. The case was marked as concerning sexual "
+            "Set this case's AI to run on this computer. The case was marked as concerning sexual "
             "material or conduct involving a minor.",
         ),
         (

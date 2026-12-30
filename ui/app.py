@@ -360,6 +360,8 @@ class App:
         self.path = ""  # the request being answered, so a page can mark its tab
         self._stand_in = ""  # the open case's demo or test-run banner, set per request
         self._open_conn: sqlite3.Connection | None = None  # the case, while a request reads it
+        # what the open case's audit log said of questions sent to the cloud, for the bar
+        self._sent: tuple[Path | None, cloud_policy.Sent] = (None, cloud_policy.Sent())
         self._busy = False  # this request found the open case busy: its page waits only once
         self._added: str | None = None
         self._correction: dict[str, str] | None = None  # a refused correction of an exhibit
@@ -959,6 +961,7 @@ class App:
             }
             # Audit progress is about the audit: it says all of this itself
             notice = "" if busy and self.path == "/run" else what[job.kind]
+        on_cloud, used = self._where_the_ai_ran()
         return pages.Page(
             self.token,
             self.expert,
@@ -968,7 +971,8 @@ class App:
             busy=busy,
             many_cases=self.home is not None,
             path=self.path,
-            cloud=self._case_uses_cloud(),
+            cloud=on_cloud,
+            cloud_used=used,
             case_key="" if self.case is None else _case_key(self.case),
             stand_in=self._stand_in if self.case is not None else "",
             account=self._signin_on(),
@@ -2186,6 +2190,7 @@ class App:
                 records=cases.source_counts(conn),
                 inputs=str(case.inputs),
                 cloud=cloud,
+                cloud_used=bool(page.cloud_used),
                 choice=cloud_policy.case_cloud(conn),
                 key_problem=self._cloud_key_state(),
                 key_from=self._cloud_key_source(),
@@ -2260,21 +2265,29 @@ class App:
     def _cloud_choice(self, conn: sqlite3.Connection) -> cloud_policy.CloudChoice:
         return cloud_policy.choose(conn, self._cloud_load)
 
-    def _case_uses_cloud(self) -> bool:
-        """For the header pill: does the open case run its model steps on the cloud?"""
+    def _where_the_ai_ran(self) -> tuple[bool, bool | None]:
+        """For the bar on every page: whether the open case's next model step runs on the cloud,
+        and whether a question of it was ever sent there. None: no case is open, or its log could
+        not be read, and then the bar says nothing of it."""
         if self.case is None:
-            return False
+            return False, None
+        if self._sent[0] != self.case.db:
+            self._sent = (self.case.db, cloud_policy.Sent())
         job = self._job("audit")
         if job is not None and job.running and job.cloud:
-            return True  # the running audit keeps the choice it started with
+            return True, True  # the running audit keeps the choice it started with
         if self._busy:
-            return False
+            return False, None
         try:
             conn = connect_existing(self.case.db)
         except (*db.Error, OSError, CaseLocked, EncryptionError):
-            return False
+            return False, None
         try:
-            return self._cloud_choice(conn).use
+            on_cloud = self._cloud_choice(conn).use
+            try:
+                return on_cloud, self._sent[1].any(conn)
+            except db.Error:  # busy
+                return on_cloud, None
         finally:
             conn.close()
 
@@ -2324,15 +2337,15 @@ class App:
             return said
         if minor:
             return (
-                f"Saved: this case concerns {cloud_policy.MINOR_CONTENT}, so every model step "
-                "runs on this computer."
+                f"Saved: this case concerns {cloud_policy.MINOR_CONTENT}, so from now on "
+                "every model step runs on this computer."
             )
         if cloud:
             return (
                 "Saved: this case uses Claude, in the cloud. If it stops answering, the audit "
                 "pauses."
             )
-        return "Saved: this case uses the AI on this computer."
+        return "Saved: from now on this case uses the AI on this computer."
 
     def _cloud_key_remove(self) -> str:
         _ = self.actor

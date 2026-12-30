@@ -833,8 +833,8 @@ def test_the_setup_box_keeps_any_sexual_case_involving_a_minor_on_this_computer(
     post("/cloud/case", mode="local")
     post("/cloud/case", mode="local", csam="1")
     assert app.flash == (
-        "Saved: this case concerns sexual material or conduct involving a minor, so every model "
-        "step runs on this computer.",
+        "Saved: this case concerns sexual material or conduct involving a minor, so from "
+        "now on every model step runs on this computer.",
         False,
     )
 

@@ -109,6 +109,7 @@ class Setup:
     cloud: CloudChoice
     choice: Mapping[str, object]  # the saved choice, core/casework/cloud.py case_cloud
     key_problem: str | None = None  # why no AI key can be used; None when one can
+    cloud_used: bool = False  # a question of the case was sent to the cloud before
     key_from: str | None = None  # core/llm/cloud.py key_source
     model: Model = Model()
     job: jobs.Job | None = None  # at work on this case now

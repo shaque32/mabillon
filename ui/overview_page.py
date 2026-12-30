@@ -11,6 +11,7 @@ import sqlite3
 from collections import OrderedDict
 
 from core import encryption, pipeline
+from core.casework.cloud import SENT
 from core.contracts import Stance, StipulationStatus
 from core.enrich.local_time import parse_utc
 from core.identity.links import load_persons, unplaced_names
@@ -99,7 +100,7 @@ def overview(
     if early:
         out.append(zones)
     out.append(_withheld(st.states))
-    out.append(_steps(conn, st, held, cloud))
+    out.append(_steps(conn, st, held, cloud, bool(page.cloud_used)))
     if held.reports:
         out.append(_beyond(conn, held, timeline or Settings()))
     if not early:
@@ -537,12 +538,14 @@ def _withheld(states: tuple[ClaimState, ...]) -> str:
 # ---------------------------------------------------------------- the nine steps
 
 
-def _steps(conn: sqlite3.Connection, st: S.Standing, held: S.Held, cloud: object | None) -> str:
+def _steps(
+    conn: sqlite3.Connection, st: S.Standing, held: S.Held, cloud: object | None, used: bool
+) -> str:
     """Every step, done or not, with what it holds now. A step that needs the audit first is not
     a link before it: its page would be empty."""
     said = {
         S.FILES: _files(held),
-        S.AI: _ai(st, cloud),
+        S.AI: _ai(st, cloud, used),
         S.CLAIMS: _claims(st),
         S.PHONES: _phones(conn, st),
         S.AUDIT: _audited(conn, st),
@@ -597,7 +600,7 @@ def _files(held: S.Held) -> str:
     return "".join(out)
 
 
-def _ai(st: S.Standing, cloud: object | None) -> str:
+def _ai(st: S.Standing, cloud: object | None, used: bool) -> str:
     out = []
     line = next((r for r in st.ready if r.step == "model"), None)
     if line is not None and line.ok:
@@ -605,6 +608,8 @@ def _ai(st: S.Standing, cloud: object | None) -> str:
         out.append(
             f"In the cloud: Claude, by Anthropic{f' ({e(model)})' if model else ''}"
             if getattr(cloud, "use", False)
+            else "From now on, on this computer"
+            if used
             else "On this computer"
         )
     elif st.run is None:
@@ -613,6 +618,8 @@ def _ai(st: S.Standing, cloud: object | None) -> str:
         out.append(e(line.text))  # chosen, but it cannot run: why, and what to do
     else:
         out.append("Not chosen yet. Needed only to propose claims or to run the audit again.")
+    if used and not getattr(cloud, "use", False):
+        out.append(SENT)
     if pipeline.scripted_demo(st.run):
         out.append("No AI ran in this demo: its labels are scripted.")
     return "".join(f"<p>{x}</p>" for x in out)

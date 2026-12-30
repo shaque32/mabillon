@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from core.audit.rules import RULE_VERSION
+from core.casework.cloud import SENT
 from core.contracts import (
     Claim,
     ClaimStatus,
@@ -421,11 +422,20 @@ AI = Group(
             "the model",
             "The AI that proposes claims and labels records. It never sets a verdict.",
         ),
-        Word("On this computer", "Every AI step of this case runs on this computer."),
+        Word(
+            "On this computer",
+            "The AI steps of this case run on this computer. No question from it was sent to the "
+            "cloud.",
+        ),
         Word(
             "Fast: Opus",
-            "Every AI step of this case runs in the cloud, on Claude Opus by Anthropic, one "
+            "The AI steps of this case now run in the cloud, on Claude Opus by Anthropic, one "
             "question at a time.",
+        ),
+        Word(
+            "Cloud AI used",
+            f"{SENT} Its next AI step would not go there: the case was moved to this computer, or "
+            "the cloud cannot run now. Set up and run says which.",
         ),
         Word(
             "AI key",
