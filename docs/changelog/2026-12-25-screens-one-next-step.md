@@ -80,34 +80,39 @@
   holding a word Mabillon never prints was taken, and Claims and the report were then withheld; a
   name whose change the audit log could not take was used all the same.
 - Where: PR #397
-- Verified: the 20 pages drawn in Chromium at 1440 and 390 px on synthetic case01 and compared with
-  the accepted drawings, state by state. On 2026-12-29 and 30, with #396, #398, #399 and #403 taken
-  in, against the same code without this change: Claims, 400 claim pages and Timeline give the same
-  HTML in three saved cases, and the top bar is the same on 975 pages but one (`/report`, now a page
-  of its own). `packaging/first_case_ui.py`, from no case to a saved report with a stand-in for the
-  AI: 10 steps, 51 clicks, no page or console error. From that audit on (at edc69bf6), pressing
-  only the solid button of each page: 50 records decided, the 19 verdicts still open confirmed and
-  the report saved, no error. Six pages opened in 160 mixes of what can happen after an audit (a
-  phone report added, a record decided, a claim reworded, added or proposed, a phone's zone
-  answered): the same next step on each in 157; in the other three, one record was decided or
-  nothing waits, and a page leads to the same step from another place. 526 pages of four public
-  phones opened, none failed. axe-core on 140 drawn pages at both widths: 39 findings, 167 without
-  this change.
+- Verified: on synthetic cases and public phones, with no model, in one Linux container with 4
+  cores. Where no other commit or date is named: on 2026-12-30, at 7d863754 against main at
+  a80574c8, which is the same code without this change.
+  120 screens of the 20 pages drawn in Chromium at 1440 and 390 px: none is pushed sideways. 30 of
+  them, one or more of each page, held beside their accepted drawings by eye: the same, but for
+  words that #396, #398, #399 and #403, or a correction since, brought.
+  Claims, 400 claim pages, Timeline and the letter's text file give the same HTML in three saved
+  cases, and the top bar is the same on 975 pages but one (`/report`, now a page of its own).
+  `packaging/first_case_ui.py`, from no case to a saved report with a stand-in for the AI: 10 steps,
+  51 clicks, no page or console error. From that audit on (at edc69bf6, 2026-12-29), pressing only
+  the solid button of each page: 50 records decided, the 19 verdicts still open confirmed and the
+  report saved, no error.
+  Six pages opened in 160 mixes of what can happen after an audit (a phone report added, a record
+  decided, a claim reworded, added or proposed, a phone's zone answered): the same next step on each
+  in 157; in the other three, one record was decided or nothing waits, and a page leads to the same
+  step from another place. 432 pages of three cases made from four public phones opened, none
+  failed. Forms and addresses sent as they are and in wrong shapes, 41,545 times (at f3090e97): no
+  crash, and nothing saved by a form that was refused. axe-core 4.14.1 on 140 drawn pages at both
+  widths: 39 findings, 167 without this change.
   New tests for every page, `ui/standing.py`, `ui/visits.py` and `core/identity/set_aside.py`.
-  Speed on a phone of 200,000 messages (`eval/large_phone.py`'s case, a Linux container with 4
-  cores, 2026-12-25), first opening and again: `/report` 0.1 and 0.1 s, was 27 and 22 s, which the
-  report itself still takes at `/report/read`; Quoted messages about 4 and 1 s, was 8.7 and 4.1 s;
-  opened after a claim's page, one record 1.1 and 0.2 s, was 0.1 s, and one exhibit 1.7 and
-  1.5 s, was 0.8 s; Exhibits 2 to 3.5 and 0.3 s, was 0.5 s; Claims, one claim, Timeline, Gaps and
-  People as before (looked at again on 2026-12-29). The names an exhibit
-  may print are read once each (`core/restore/store.py`), with the same answers on 44,002 texts.
+  Speed on a phone of 200,000 messages (`eval/large_phone.py`'s case; at 55b4a410 against the same
+  code without this change), first opening and again, in seconds: `/report` 0.1 and 0.1, was 20 and
+  18 (the report itself, now at `/report/read`, takes as long as before: 2026-12-25); Quoted
+  messages 4.2 and 1.1, was 9.3 and 4.4; Exhibits 2.5 and 0.3, was 0.4 and 0.5; one record 1.1 and
+  0.1 after its claim's page, 3.2 and 0.1 as the first page opened, was 0.1; one exhibit 1.5 and
+  1.3, was 0.8 and 0.9; Audit progress 0.5, was 0.1; Set up and run 0.1, was 0.6; the other pages as
+  before. The names an exhibit may print are read once each (`core/restore/store.py`), with the same
+  answers on 44,002 texts.
   The identity links proposed before and after are the same, in the same order, with the same
   records for and against: 6,534 on the four practice phones (their own people and 760 more names
-  taken from the phones) and 712 on the five open synthetic cases (2026-12-30). Setting a name
-  aside leaves every stored row, verdict and check as it was, also in an audit made meanwhile
-  (test).
-  Audited again with no model, against the same code without this change (2026-12-30, the same
-  container): 663 stored claims on the practice phones and synthetic cases, with the same
+  taken from the phones) and 712 on the five open synthetic cases. Setting a name aside leaves every
+  stored row, verdict and check as it was, also in an audit made meanwhile (test).
+  Audited again: 663 stored claims on the practice phones and synthetic cases, with the same
   assumptions, checks and verdicts; 181 claims of the open synthetic cases with the simulated
   examiner, with the same verdicts and the same exported report but for its times, run ids and
   hashes.
@@ -119,8 +124,13 @@
   Activity page: every entry is on the Audit log page and in the CSV; that sentence needs a report
   version of its own.
 - Affects: capabilities (a name set aside, an exhibit corrected, the letter as a Word document),
-  performance (pages only, numbers above). Not verdicts, privacy, network use, the exported report
-  or customer-facing claims.
+  performance (pages only, numbers above) and privacy, on this computer only. What was typed in a
+  form that was not saved is shown again on a page that explains what happened, from a fixed list of
+  boxes (`TYPED_IN`, `ui/error_pages.py`), never a passphrase or a key. Locking a case drops it from
+  memory, with the counts the pages had worked out. A case whose key file alone went away or was
+  damaged was closed with its key still in memory; now it is locked, as when its folder goes away.
+  An AI key given with the choice of where the AI runs is saved only when that choice is. Not
+  verdicts, network use, the exported report or customer-facing claims.
 - Status doc: pending: §5 "Sign-in, built and off": replace "no Account page" with "the Settings
   page (`/account`) says this version has no accounts". §8 item 3: replace "a redacted summary
   download (on the Audit log page since #177)" with "a redacted summary download (on Help since
@@ -137,7 +147,10 @@
   of the report, which is at `/report/read` (#397). Every page that names the next step reads it
   from `ui/standing.py`." §8 item 4: add "a name in the claims can be set aside as nobody to place
   (audit log only), an exhibit's text can be corrected, the request letter can be saved as a Word
-  document, and Gaps gives words that ask about each gap (#397)". §8 item 7: replace "a Help tab
+  document, and Gaps gives words that ask about each gap (#397)". §8 item 5, after the first
+  sentence: add "An encrypted case is locked at its next page or button once its folder or its key
+  file is gone, and locking drops from memory its text, what was typed into a form that was refused
+  and the counts a page had worked out (`docs/encryption.md`, #397)." §8 item 7: replace "a Help tab
   on every screen page with the support contact, a short what-Mabillon-does, and a bug report"
   with "Help on every page with or without a case: the next step, answers to common questions,
   what every word means, Find, the support contact, and a bug report". The paragraph on CI: replace
