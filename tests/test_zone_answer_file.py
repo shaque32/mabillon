@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -135,31 +135,42 @@ def test_replacing_one_phone_leaves_the_other_phones_answer(tmp_path, phones):
         conn.close()
 
 
-def test_an_answer_that_names_no_file_counts_as_not_given(tmp_path, phones):
-    """An answer stored before 1.0.1 has no file hash."""
+def test_an_answer_that_names_no_file_stands_only_if_given_after_its_file_came_in(tmp_path, phones):
+    """An answer stored before 1.0.1 has no file hash. Given after the phone's file was imported,
+    it was given for that file (another comes in only after the old one is removed), so an audit
+    that used it is still reported with it; given before, it counts as not given."""
     case = _case(tmp_path, phones, "case01/item1")
     conn = connect(case.db)
     try:
+        imported = datetime.fromisoformat(
+            conn.execute("SELECT imported_at_utc FROM sources WHERE id = 'item1'").fetchone()[0]
+        )
         sha = zone_hold.file_of(conn, "dev:item1")
         assert sha == conn.execute("SELECT sha256 FROM sources WHERE id = 'item1'").fetchone()[0]
-        with conn:
-            audit_log.append(
-                conn,
-                LATER,
-                EXPERT,
-                zone_hold.ANSWER_ACTION,
-                {"device_id": "dev:item1", "label": "x", "zone": NY,
-                 "answer": zone_hold.KEPT},
-            )  # fmt: skip
+
+        def old_answer(at: datetime) -> None:
+            with conn:
+                audit_log.append(
+                    conn,
+                    at,
+                    EXPERT,
+                    zone_hold.ANSWER_ACTION,
+                    {"device_id": "dev:item1", "label": "x", "zone": NY,
+                     "answer": zone_hold.KEPT},
+                )  # fmt: skip
+
+        old_answer(imported - timedelta(minutes=1))  # before the file came in
         assert zone_hold.answers(conn) == {}
         assert zone_question_pending(conn)
-        actions.answer_zone_question(conn, "dev:item1", zone_hold.KEPT, EXPERT)
+        old_answer(imported + timedelta(minutes=1))
+        assert set(zone_hold.answers(conn)) == {"dev:item1"}
+        actions.answer_zone_question(conn, "dev:item1", zone_hold.OTHER, EXPERT)
         entry = conn.execute(
             "SELECT payload_json FROM audit_log WHERE action = ? ORDER BY seq DESC LIMIT 1",
             (zone_hold.ANSWER_ACTION,),
         ).fetchone()[0]
         assert json.loads(entry)[zone_hold.FILE_KEY] == sha
-        assert set(zone_hold.answers(conn)) == {"dev:item1"}
+        assert zone_hold.answers(conn)["dev:item1"].answer == zone_hold.OTHER
     finally:
         conn.close()
 
@@ -211,6 +222,22 @@ def test_a_file_whose_phone_was_given_a_zone_or_names_is_removed_only_once_they_
     conn.close()
     with pytest.raises(actions.ReviewError, match="document names for its phone"):
         _remove(case, "item1")
+    conn = connect(case.db)
+    actions.name_device(conn, "dev:item1", [], EXPERT)
+    actions.set_device_zone(conn, "dev:item1", "America/Chicago", EXPERT)
+    with conn:  # a zone the screen can't clear, as the file states one, never keeps the file
+        conn.execute("UPDATE devices SET timezone = ? WHERE id = 'dev:item1'", (NY,))
+    with pytest.raises(actions.ReviewError, match="no zone can be given|records this phone"):
+        actions.set_device_zone(conn, "dev:item1", "", EXPERT)
+    conn.close()
+    _remove(case, "item1")
+    _import(case, phones["case01/item1"], "report")
+    conn = connect(case.db)
+    with conn:
+        conn.execute("UPDATE devices SET timezone = NULL WHERE id = 'dev:item1'")
+    actions.set_device_zone(conn, "dev:item1", "", EXPERT)  # the old entry, cleared
+    actions.name_device(conn, "dev:item1", ["TARGET PHONE"], EXPERT)
+    conn.close()
     conn = connect(case.db)
     actions.name_device(conn, "dev:item1", [], EXPERT)
     conn.close()

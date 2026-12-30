@@ -105,7 +105,9 @@ def answers(conn: sqlite3.Connection, by: datetime | None = None) -> dict[str, A
     An answer is for the zone it named and the file it was given for: once the file states
     another zone for the phone, or the phone's file is another file (one removed and another
     added under its name: its SHA-256 differs), the question is asked again. An answer that
-    names no file (one given before 1.0.1) counts as not given."""
+    names no file (one given before 1.0.1) is read only when it was given after the phone's file
+    was imported, so it was given for that file: another file comes in only after the old one is
+    removed."""
     newest: dict[str, Answer] = {}
     files: dict[str, str] = {}
     try:
@@ -113,13 +115,12 @@ def answers(conn: sqlite3.Connection, by: datetime | None = None) -> dict[str, A
             "SELECT actor, at_utc, payload_json FROM audit_log WHERE action = ? ORDER BY seq",
             (ANSWER_ACTION,),
         ).fetchall()
-        stated = {
-            did: (zones.resolve_zone(tz), sha)
-            for did, tz, sha in conn.execute(
-                "SELECT d.id, d.timezone, s.sha256 FROM devices d"
-                " JOIN sources s ON s.id = d.source_id"
-            )
-        }
+        stated, since = {}, {}
+        for did, tz, sha, imported in conn.execute(
+            "SELECT d.id, d.timezone, s.sha256, s.imported_at_utc FROM devices d"
+            " JOIN sources s ON s.id = d.source_id"
+        ):
+            stated[did], since[did] = (zones.resolve_zone(tz), sha), _parse(imported)
     except db.OperationalError:  # a database without the audit log
         return {}
     for actor, at, payload in rows:
@@ -131,6 +132,10 @@ def answers(conn: sqlite3.Connection, by: datetime | None = None) -> dict[str, A
             did, str(p.get("label") or ""), str(p["zone"]), str(p["answer"]), actor, at
         )
         files[did] = str(p.get(FILE_KEY) or "")
+        if not files[did] and did in stated:  # given before 1.0.1: for the file then in the case
+            t, imported = _parse(at), since[did]
+            if t is not None and imported is not None and t >= imported:
+                files[did] = stated[did][1]
     return {did: a for did, a in newest.items() if stated.get(did) == (a.zone, files[did])}
 
 
