@@ -521,6 +521,8 @@ class CallerCheck(TemplateCheck):
                 if only_sideless
                 else "This one call does not settle who placed the call the claim means"
                 if len(set(record_ids)) == 1
+                else "These calls do not settle who placed the call the claim means"
+                if (beside or far) and not (agree and against)
                 else "The calls in the window do not all say the same caller, or some do not say"
                 " who placed them"
             )

@@ -4862,7 +4862,9 @@ _OR_SO_RE = re.compile(
 _TO_A_NUMBER_RE = re.compile(rf"^\s*to\s+(?:\d|(?:{_NUMBER_WORD})\b)", re.IGNORECASE)
 _ABOUT_SIGN_RE = re.compile(r"[~<>\u2264\u2265\u2248]\s*$")
 _PART_OF_A_COUNT_RE = re.compile(r"\b(?:more|other|further|additional|extra|of)\b", re.IGNORECASE)
-_BESIDE_OTHERS_RE = re.compile(r"\b(?:another|other|further|additional|extra)\s+$", re.IGNORECASE)
+_BESIDE_OTHERS_RE = re.compile(  # and not the "each other" and "one another" of two sides
+    r"(?<!\beach\s)(?<!\bone\s)\b(?:another|other|further|additional|extra)\s+$", re.IGNORECASE
+)
 _APPROX_COUNT = (*_APPROX, *_ABOUT, *_ABOVE, *_BELOW, *_NEAR_WORDS[2:], "approx", "circa",
                  "as many as", "as few as", "just over", "just under", "just short of", "shy of",
                  "short of", "beyond", "past", "probably", "possibly", "perhaps", "maybe",

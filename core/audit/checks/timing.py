@@ -16,7 +16,6 @@ from core.audit.checks._common import (
     ANY_LENGTH_S,
     CALL_CHANNEL,
     SIDELESS_SHOWN,
-    TEXT_MATCH,
     CaseData,
     Key,
     Party,
@@ -41,12 +40,14 @@ from core.audit.checks._common import (
     messages_with_text,
     names_on,
     none_found,
+    only_inside,
     other_form_rows,
     owners_calls,
     owners_messages,
     parties,
     sentence_aligned,
     sentences,
+    text_match,
     two_texts,
     why_service,
     why_unplaced,
@@ -146,7 +147,7 @@ class TimeCheck(TemplateCheck):
         length = None if by_text else p.duration_s
         if by_text:
             rows = with_words = messages_with_text(data, p.quoted_text or "")
-            what = f"messages containing {p.quoted_text!r} ({TEXT_MATCH})"
+            what = f"messages containing {p.quoted_text!r} ({text_match(p.quoted_text or '')})"
             if any_service(p.channels):
                 what += (
                     f" on {', '.join(named_channels(p.channels))} or stored as any phone message"
@@ -430,7 +431,7 @@ class TimeCheck(TemplateCheck):
             show("Outside the window", outside),
             show("No usable time", unknown),
             *(
-                f"{r.id} holds the words only inside a longer sentence, so it may not say what"
+                f"{r.id} {only_inside(p.quoted_text or '')}, so it may not say what"
                 f" the claim quotes, and its time is not used; the whole message reads"
                 f" {r.text!r}"
                 for r in partial
@@ -562,7 +563,8 @@ class TimeCheck(TemplateCheck):
                 return (
                     CheckOutcome.INCONCLUSIVE,
                     [
-                        "The phone's own call log holds no call between them in the window. The "
+                        "No call on the phone's own call log is shown to be between them in the "
+                        "window. The "
                         "claim names no app, and these calls between them are on other apps: "
                         + "; ".join(call_line(data, c, labels) for c in others[:SIDELESS_SHOWN]),
                     ],
@@ -733,7 +735,8 @@ class TimeCheck(TemplateCheck):
             )
         # On another app when the claim names none, and in a log the claim does not name: a call
         # there that may be the claim's holds this open, and the rest are said.
-        others = calls_elsewhere(data, p, sides, side_ids, sources, apps, window)
+        seen = [r.id for r in between]
+        others = calls_elsewhere(data, p, sides, side_ids, sources, apps, window, skip=seen)
         far_odd = _not_connected(data, [c.row for c in others])
         short = lo == 1 and hi < ANY_LENGTH_S  # "less than a minute" may be a call of 0 seconds
         fitting = [

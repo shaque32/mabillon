@@ -106,13 +106,14 @@ class TemplateCheck:
         if not shared:
             return r
         # the records on the person's own accounts may settle it alone, whoever used the others
-        rest = apart_from_shared(data, set(p.person_ids), set(shared))
+        rest, left = apart_from_shared(data, set(p.person_ids))
         alone = self._near_a_day(self.evaluate(r.assumption_id, p, rest), p, rest)
         if alone.outcome is r.outcome:
-            names = " and ".join(fmt_key(k) for k in sorted(shared))
+            names = ", ".join(fmt_key(k) for k in sorted(left))
             note = (
                 f"The records on {names} are left out, as more than one person is confirmed to use "
-                "it. Read as the named person's, they give the same answer."
+                f"{'each' if len(left) > 1 else 'it'}. Read as the named person's, they give the "
+                "same answer."
             )
             return alone.model_copy(update={"detail": f"{alone.detail} {note}".strip()})
         lines = [

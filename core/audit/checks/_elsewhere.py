@@ -18,12 +18,14 @@ from core.audit.checks._common import (
     calls_also_naming,
     calls_for_accounts,
     calls_with_no_side,
+    channel_maybe,
     channel_ok,
     fmt_key,
     in_window,
     incomplete,
     involves_all,
     local_str,
+    may_be_on,
     namespace,
     other_form_rows,
     phone_side,
@@ -165,8 +167,12 @@ def calls_elsewhere(
             both = at is not None and 1 - at in other
             if not both and at in other:
                 lacks = "names only the phone's own side"
-            elif not both and at is None and any(may_use(data, device, pids, 1 - y) for y in other):
-                lacks = "leaves the phone's own side blank, and no confirmed fact says who used it"
+            elif (
+                not both
+                and at is None
+                and any(may_use(data, device, pids, 1 - y, wide[1 - y]) for y in other)
+            ):
+                lacks = "leaves the phone's own side blank, and that phone may be a party's"
         if not both and not lacks and i not in seen:
             continue
         out.append(OtherCall(r, both and not lacks, _placed(data, r, at, device, direction, wide),
@@ -179,19 +185,29 @@ def own_lines(data: CaseData, device: str | None) -> set[str]:
     return {a.id for a in data.accounts.values() if device is not None and a.device_id == device}
 
 
-def may_use(data: CaseData, device: str | None, pids: Sequence[str | None], side: int) -> bool:
+def may_use(
+    data: CaseData,
+    device: str | None,
+    pids: Sequence[str | None],
+    side: int,
+    number: set[str],
+) -> bool:
     """Whether a side of the claim may be the user of a phone none of whose own lines is that
-    side's: a person, unless confirmed facts give the phone to others alone; a number, unless the
-    phone's own number is stored; never the phone the claim is about."""
+    side's: a person, unless confirmed facts give the phone to others alone; a number (its
+    accounts, `number`), when confirmed facts give both to one person or, where they do not say,
+    unless the phone's own number is stored; never the phone the claim is about."""
     if side >= len(pids):
         return False
     own = [data.accounts[x] for x in own_lines(data, device)]
-    if (pid := pids[side]) is None:
-        return not any(_NUMBER_RE.fullmatch(_LAYOUT_RE.sub("", a.identifier)) for a in own)
     tied = tied_people(data)
     users = {who for _, did, who, status in data.stipulations if did == device
              and status == "confirmed"}.union(*(tied.get(a.key, set()) for a in own))  # fmt: skip
-    return not users or pid in users
+    if (pid := pids[side]) is not None:
+        return not users or pid in users
+    theirs = set().union(*(tied.get(data.accounts[x].key, set()) for x in number))
+    if users and theirs:
+        return bool(users & theirs)
+    return not any(_NUMBER_RE.fullmatch(_LAYOUT_RE.sub("", a.identifier)) for a in own)
 
 
 def _placed(
@@ -266,13 +282,7 @@ def messages_elsewhere(
     one described, each with why: one with an account no confirmed fact ties to anyone where a
     person of the claim is missing, and one in the log of a phone the claim does not name."""
     tied, wanted, done = tied_people(data), set(sources), set(skip)
-    rejected = {
-        (data.accounts[aid].key, pid)
-        for aid, pid in data.conn.execute(
-            "SELECT account_id, person_id FROM identity_links WHERE status = 'rejected'"
-        )
-        if aid in data.accounts
-    }
+    rejected = rejected_links(data)
     phone = {
         a.key
         for a in data.accounts.values()
@@ -282,9 +292,8 @@ def messages_elsewhere(
     for r in with_words:
         if (
             r.id in done
-            or not channel_ok(r, p.channels)
+            or not (channel_ok(r, p.channels) or channel_maybe(r, p.channels))
             or not (r.ts_utc is None or in_window(r.ts_utc, window))
-            or two_texts(r)
         ):
             continue
         on = [data.accounts[x] for x in r.accounts if x in data.accounts]
@@ -315,10 +324,25 @@ def messages_elsewhere(
             why.append(f"no confirmed fact ties {names} to anyone")
         if other:
             why.append(f"it is in {r.source_id}, which the claim does not name")
+        if two_texts(r):
+            why.append("it holds two different texts")
+        if not channel_ok(r, p.channels):
+            why.append(f"it may have gone by {may_be_on(r, p.channels)}")
         if not sentence_aligned(p.quoted_text or "", r.text or ""):
             why.append(f"it holds them inside a longer message, {r.text!r}")
         out.append((r, " and ".join(why)))
     return out
+
+
+def rejected_links(data: CaseData) -> set[tuple[Key, str]]:
+    """The accounts and people an expert said do not go together."""
+    return {
+        (data.accounts[aid].key, pid)
+        for aid, pid in data.conn.execute(
+            "SELECT account_id, person_id FROM identity_links WHERE status = 'rejected'"
+        )
+        if aid in data.accounts
+    }
 
 
 def message_line(data: CaseData, row: Row, why: str) -> str:

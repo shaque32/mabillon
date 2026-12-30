@@ -408,7 +408,7 @@ def test_a_quote_of_only_bakers_words_or_a_placeholder_is_dropped(conn, other, q
     ("verifier", "recorded"),
     [
         (quotes.verify_quote, "1.2.2"),
-        (exact_substring, "1.2.1 and eval.pipeline_fakes.exact_substring"),
+        (exact_substring, "1.2.2 and eval.pipeline_fakes.exact_substring"),
     ],
 )
 def test_every_run_records_the_quote_check_that_ran(conn, verifier, recorded):

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from core.audit.channels import any_service, named_channels
 from core.audit.checks._common import (
-    TEXT_MATCH,
     CaseData,
     Key,
     Row,
@@ -17,14 +16,17 @@ from core.audit.checks._common import (
     named_alike,
     names_line_twice,
     none_found,
+    only_inside,
     parties,
     person_party,
     sentence_aligned,
     sentences,
     several_users,
+    text_match,
     two_texts,
     two_words,
 )
+from core.audit.checks._elsewhere import rejected_links
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, MessageDirection
 
@@ -128,8 +130,8 @@ class SenderCheck(TemplateCheck):
         if any_service(p.channels):
             on += " or stored as any phone message service"
         searched = (
-            f"Messages{on} containing {p.quoted_text!r} ({TEXT_MATCH}) in {', '.join(sources)}; "
-            f"expected sender {party.describe()}."
+            f"Messages{on} containing {p.quoted_text!r} ({text_match(p.quoted_text or '')}) in "
+            f"{', '.join(sources)}; expected sender {party.describe()}."
         )
         if not party.keys:
             return self.done(
@@ -151,7 +153,7 @@ class SenderCheck(TemplateCheck):
             )
 
         good, bad, unknown, lines = [], [], [], []
-        tied = _tied_people(data)
+        tied, rejected = _tied_people(data), rejected_links(data)
         # accounts that may write the party's number in another spelling or form, among them
         # another spelling of a phone's own line: who sent a copy from one is open unless a
         # confirmed fact ties it to someone else (Claude duet review on e4cd532)
@@ -193,7 +195,7 @@ class SenderCheck(TemplateCheck):
                 # 'text me about it' in 'dont text me about it, use telegram'
                 unknown.append(row.id)
                 lines.append(
-                    f"{row.id} on {row.app} holds the words only inside a longer sentence, so it"
+                    f"{row.id} on {row.app} {only_inside(p.quoted_text or '')}, so it"
                     f" may not say what the claim quotes; the whole message reads {row.text!r}"
                 )
                 continue
@@ -236,7 +238,10 @@ class SenderCheck(TemplateCheck):
             else:
                 unknown.append(row.id)
                 lines.append(
-                    f"{fmt_key(acc.key)} is a phone's own account, and no confirmed fact says "
+                    f"the link from {fmt_key(acc.key)} to {party.label} was rejected, and no "
+                    "confirmed fact says whose account it is, so who sent it is open"
+                    if people and all((acc.key, who) in rejected for who in people)
+                    else f"{fmt_key(acc.key)} is a phone's own account, and no confirmed fact says "
                     f"who used that phone, so it may be {party.label}'s"
                     if a_phones_own(data, acc.key)
                     else f"no confirmed link ties {fmt_key(acc.key)} to anyone, and the record "

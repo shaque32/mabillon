@@ -51,7 +51,6 @@ from core.audit.checks._common import (
     _MSG_SQL,
     CALL_CHANNEL,
     NOT_COPY,
-    TEXT_MATCH,
     CaseData,
     Row,
     _message_row,
@@ -74,6 +73,7 @@ from core.audit.checks._common import (
     parties,
     result,
     sentences,
+    text_match,
     tied_people,
     two_texts,
     window_str,
@@ -334,8 +334,9 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
     when = "; ".join(window_str(w) for w in windows)
     return _Found(
         row,
-        f'Messages in {", ".join(sources)} for "{p.quoted_text}" ({TEXT_MATCH}), then for a '
-        f"message at most {MOST_WORDS} words different" + _when(when, borrowed),
+        f'Messages in {", ".join(sources)} for "{p.quoted_text}" '
+        f"({text_match(p.quoted_text or '')}), then for a message at most {MOST_WORDS} words "
+        "different" + _when(when, borrowed),
         [
             "None has these words",
             "One message is close: " + _at(data, row),
@@ -513,7 +514,7 @@ def _elsewhere(
     return _Found(
         row,
         f'Messages in {", ".join(data.sources_for(p.device_ids))} for "{p.quoted_text}" '
-        f"({TEXT_MATCH})" + _when(when, borrowed),
+        f"({text_match(p.quoted_text or '')})" + _when(when, borrowed),
         said,
         timed=windows[0] if other_time else None,
     )

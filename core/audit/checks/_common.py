@@ -126,7 +126,8 @@ def _is_number(ident: str) -> bool:
 _DIGIT_RE = re.compile(r"\d")
 _LETTER_RE = re.compile(r"[^\W\d_]")
 _LOCAL_DIGITS = 7  # a number written without its area code
-_ADDRESS_RE = re.compile(r"[^\s@]+@[^\s@]+")
+_ADDRESS_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+_WHOLE_NUMBER_RE = re.compile(r"\+?[\d\s().\-]+")
 
 
 def key(app: str, identifier: str) -> Key:
@@ -152,8 +153,9 @@ def shown_by_name_only(
         and _same_text(display_name, identifier)
         and _ADDRESS_RE.fullmatch(name) is None
         and not (
-            _LETTER_RE.search(name) is None
-            and len(_DIGIT_RE.findall(name)) >= (1 if namespace(app) == "tel" else _LOCAL_DIGITS)
+            _WHOLE_NUMBER_RE.fullmatch(name)
+            and len(_DIGIT_RE.findall(name))
+            >= (1 if namespace(app) == "tel" else _LOCAL_DIGITS if name[0] == "+" else 10)
         )
     )
 
@@ -714,7 +716,14 @@ def on_shared_accounts(
             on |= {
                 a.key
                 for a in data.accounts.values()
-                if a.device_id in phones and a.key[0] == namespace(app)
+                if a.device_id in phones
+                and (
+                    a.key[0] == namespace(app)
+                    or not any(
+                        b.device_id in phones and b.key[0] == namespace(app)
+                        for b in data.accounts.values()
+                    )
+                )
             }
         for keys in theirs:
             if (mine := on & keys) and mine <= shared.keys():
@@ -722,16 +731,17 @@ def on_shared_accounts(
     return out
 
 
-def apart_from_shared(data: CaseData, people: set[str], shared: set[Key]) -> CaseData:
-    """The case read with none of these people using these accounts, which others use too: what it
-    holds if every record on them is another user's."""
+def apart_from_shared(data: CaseData, people: set[str]) -> tuple[CaseData, set[Key]]:
+    """The case read with none of these people using any account that others use too, and those
+    accounts: what it holds if every record on them is another user's."""
+    shared = {k for k, who in _ties(data).items() if len(who) > 1 and who & people}
     other = CaseData(data.conn)
     other.sources = data.sources  # with the zones this read puts on them (`zones.read_as`)
     held = {a.id for a in data.accounts.values() if a.key in shared}
     phones = {data.accounts[x].device_id for x in held} - {None}
     other.links = [x for x in data.links if not (x[1] in held and x[2] in people)]
     other.stipulations = [x for x in data.stipulations if not (x[1] in phones and x[2] in people)]
-    return other
+    return other, shared
 
 
 def _ties(data: CaseData) -> dict[Key, set[str]]:
@@ -889,11 +899,21 @@ def _same_shown_name(data: CaseData, keys: set[Key]) -> set[str]:
         # a name only accounts with an identifier carry tells nothing here
         named = {k: v for k, v in named.items() if any(name_only(a.key) for a in v)}
         data.__dict__["_by_name"] = named
-    out = set()
+    out: set[str] = set()
+    ties = _ties(data)
     for held in named.values():
         mine = [a for a in held if a.key in keys]
         alone = any(name_only(a.key) for a in mine)
-        out |= {a.id for a in held if mine and a.key not in keys and (alone or name_only(a.key))}
+        users = [ties.get(a.key, set()) for a in mine]
+        out |= {
+            a.id
+            for a in held
+            if mine
+            and a.key not in keys
+            and (alone or name_only(a.key))
+            # one confirmed as someone else's is told apart by that fact
+            and not (all(users) and (t := ties.get(a.key)) and not t & set().union(*users))
+        }
     return out
 
 
@@ -1134,7 +1154,7 @@ def form_lines(
             + ", ".join(r.id for r in spelled)
         )
     out += _named_line(data, named, by_name, what, so)
-    out += _others_line(data, known, others, own, what)
+    out += _others_line(data, known, others, what)
     if alike:
         out.append(
             f"{len(alike)} {what} are on a party's own number ({names_on(data, alike, forms)}), "
@@ -1169,28 +1189,15 @@ def only_on_others(data: CaseData, row: Row, own: set[str]) -> bool:
     return bool(row.accounts) and row.accounts <= confirmed_others(data, row.accounts, own)
 
 
-def _others_line(
-    data: CaseData, rows: list[Row], others: set[str], own: set[str], what: str
-) -> list[str]:
-    """What to say of rows held on a number of `confirmed_others` (Claude review on #372), or on
-    an account shown by a party's name."""
-    by_name = named_alike(data, others, own)
-    named = [r for r in rows if not (r.accounts | set(r.same_line)) & (others - by_name)]
-    numbers = [r for r in rows if r not in named]
-    out = []
-    if numbers:
-        out.append(
-            f"{len(numbers)} {what} are on a number confirmed as someone else's "
-            f"({names_on(data, numbers, others - by_name)}), written so like a party's number "
-            f"that the checks do not rule them out: {', '.join(r.id for r in numbers)}"
-        )
-    if named:
-        out.append(
-            f"{len(named)} {what} are on an account confirmed as someone else's "
-            f"({names_on(data, named, by_name)}), shown by the same name as a party's account, so "
-            f"the checks do not rule them out: {', '.join(r.id for r in named)}"
-        )
-    return out
+def _others_line(data: CaseData, rows: list[Row], others: set[str], what: str) -> list[str]:
+    """What to say of rows held on a number of `confirmed_others` (Claude review on #372)."""
+    if not rows:
+        return []
+    return [
+        f"{len(rows)} {what} are on a number confirmed as someone else's "
+        f"({names_on(data, rows, others)}), written so like a party's number that the checks do "
+        f"not rule them out: {', '.join(r.id for r in rows)}"
+    ]
 
 
 def _named_line(
@@ -1350,7 +1357,7 @@ def why_unplaced(
             f"{names_on(data, beside, forms)}, written so like a party's number that the checks "
             f"hold them open: {', '.join(r.id for r in beside)}"
         )
-    return out + _others_line(data, known, others, own, what)
+    return out + _others_line(data, known, others, what)
 
 
 def parties(data: CaseData, p: AssumptionParams) -> list[Party]:
@@ -1609,13 +1616,19 @@ def may_be_one_account(data: CaseData, a: Key, b: Key) -> str | None:
     )
     if x10 & y10 or (not (x10 and y10) and x7 & y7):
         return "they may be one phone number written two ways"
-    if a[0] != "tel" and (one := _id_kind(a)) != (other := _id_kind(b)):
+    if a[0] == "tel" and "@" in a[1]:
+        return "they are two addresses, which one user can hold together"
+    one, other = _id_kind(a), _id_kind(b)
+    if one == other == _USERNAME:
+        return "neither is a fixed id number, and one account can have had both"
+    if a[0] != "tel" and one != other:
         return f"one is {one} and the other {other}, and one account can have both"
     return None
 
 
 # The apps whose accounts are phone numbers, written with or without the "+".
 _NUMBER_IDS = frozenset({"whatsapp", "whatsapp business", "whatsappbusiness", "signal", "viber"})
+_USERNAME = "a username"
 _UUID_RE = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 
 
@@ -1630,8 +1643,10 @@ def _id_kind(k: Key) -> str:
         return "an address"
     if digits.removeprefix("+").isdigit():
         phone = digits.startswith("+") or host or k[0] in _NUMBER_IDS
+        # Telegram's id numbers are shorter than a phone number with its country code
+        phone = phone or (k[0] == "telegram" and len(digits) >= _NATIONAL_DIGITS + 1)
         return "a phone number" if phone and len(digits) >= _LOCAL_DIGITS else "an id number"
-    return "a username"
+    return _USERNAME
 
 
 def may_be_same_line(data: CaseData, a: Account, b: Account) -> bool:
@@ -1857,10 +1872,21 @@ def _incomplete_beside(data: CaseData, account_ids: set[str], also: Collection[s
 # checks' text match reads curly quotes as straight ones and any run of spaces as one space;
 # every other character must match exactly. Quote verification (core/audit/quotes.py) stays
 # exact: this fold is only for finding the record a claim quotes.
-_TYPOGRAPHIC = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+# An emoji's style mark (U+FE0F), which one phone stores and another leaves out, is left out.
+_TYPOGRAPHIC = str.maketrans(
+    {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\ufe0e": None, "\ufe0f": None}
+)
 _SPACES = re.compile(r"\s+")
-_FOLDED_AWAY = re.compile(r"[\s'\"\u2018\u2019\u201c\u201d]+")
+_FOLDED_AWAY = re.compile(r"[\s'\"\u2018\u2019\u201c\u201d\ufe0e\ufe0f]+")
 TEXT_MATCH = "verbatim, with curly quotes read as straight and runs of spaces as one"
+
+
+def text_match(quote: str) -> str:
+    """How the checks match a quote, to print."""
+    if any(_is_emoji(ch) or ch in "\ufe0e\ufe0f" for ch in quote):
+        spaces = "" if _has_words(quote) else ", with or without spaces between"
+        return f"{TEXT_MATCH}, and an emoji in either style as the same{spaces}"
+    return TEXT_MATCH
 
 
 def fold_text(text: str) -> str:
@@ -1930,12 +1956,22 @@ def _ends_sentence(quote: str, tail: str) -> bool:
     return not first or first in _SENTENCE_ENDS or _is_emoji(first)
 
 
+def _has_words(quote: str) -> bool:
+    return any(ch.isalnum() for ch in quote)
+
+
+def _signs(text: str) -> str:
+    """Text as a quote of emoji alone is matched: folded, and without the spaces between them."""
+    return fold_text(text).replace(" ", "")
+
+
 def holds_quote(quote: str, body: str) -> bool:
     """Whether the body contains the quote word-aligned, verbatim but for the fold (fold_text). A
     record that writes two texts is stored with both, a bar between them (TEXTS_APART): the quote
     must sit in one of them."""
-    want = fold_text(quote)
-    return any(find_quote(want, fold_text(t)) is not None for t in body.split(TEXTS_APART))
+    fold = fold_text if _has_words(quote) else _signs
+    want = fold(quote)
+    return any(find_quote(want, fold(t)) is not None for t in body.split(TEXTS_APART))
 
 
 def two_texts(row: Row) -> str | None:
@@ -1958,16 +1994,18 @@ def sentence_aligned(quote: str, body: str) -> bool:
     return any(_aligned_in(quote, t) for t in body.split(TEXTS_APART))
 
 
-def _bare_signs(text: str) -> str:
-    """Text without its spaces and the mark that only asks for an emoji's color form."""
-    return re.sub(r"[\s\ufe0e\ufe0f]", "", text)
+def only_inside(quote: str) -> str:
+    """How a message that fails `sentence_aligned` holds the quote, to print."""
+    if _has_words(quote):
+        return "holds the words only inside a longer sentence"
+    return "holds the quoted emoji beside something else"
 
 
 def _aligned_in(quote: str, body: str) -> bool:
-    want, text = fold_text(quote).strip(), fold_text(body)
-    if not any(ch.isalnum() for ch in want):
+    if not _has_words(quote):
         # an emoji sent alone is another message than one before or after other words
-        return _bare_signs(want) == _bare_signs(text)
+        return _signs(quote) == _signs(body)
+    want, text = fold_text(quote).strip(), fold_text(body)
     # The same fold with each run of spaces that holds a line break kept as one line break: one
     # character for each run either way, so a match in one sits at the same place in the other.
     breaks = _SPACES.sub(
@@ -1999,6 +2037,8 @@ def messages_with_text(data: CaseData, text: str) -> list[Row]:
 def _messages_with_text(data: CaseData, text: str) -> list[Row]:
     # The longest piece the fold never changes narrows the scan; it sits in every match as is.
     piece = max(_FOLDED_AWAY.split(text), key=len, default="")
+    if not _has_words(text):
+        piece = piece[:1]  # a record may write spaces between the emoji
     if piece:
         rows = data.conn.execute(_MSG_SQL + " WHERE instr(m.body, ?) > 0 ORDER BY m.id", (piece,))
     else:

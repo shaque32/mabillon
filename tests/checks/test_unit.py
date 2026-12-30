@@ -566,7 +566,9 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # The last bump of each: a Skype id is one id with and without its "8:" (2026-12-22).
     # same_account 1.0.2: a service channel finds its accounts on "Native Messages" too (#289)
     # 1.0.4: a name that is part of the other never tells two accounts apart
-    assert CHECKS["same_account"].version == "1.0.4"
+    # 1.0.8: a handle that is an account's own identifier names it, and two ids one account can
+    # have are never told apart
+    assert CHECKS["same_account"].version == "1.0.8"
     # absence 1.0.2: a row with no recorded receiver is unplaced, never "none found" (#264);
     # 1.1.0: a call naming only the other side is read through the phone's owner; 1.2.0: a
     # phone message service, and a call's side and kind (contracts 0.10.0); 1.2.1: a call that

@@ -13,7 +13,6 @@ from datetime import date, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.audit.checks._common import (
-    TEXT_MATCH,
     CaseData,
     channel_maybe,
     channel_ok,
@@ -25,6 +24,7 @@ from core.audit.checks._common import (
     none_found,
     parties,
     sentences,
+    text_match,
     two_texts,
     why_unplaced,
 )
@@ -72,8 +72,9 @@ class WeekdayCheck(TemplateCheck):
         party_ids = [data.account_ids(x.keys) for x in found]
         text = p.quoted_text
         searched = (
-            f"Messages containing {text!r} ({TEXT_MATCH}) in {', '.join(sources)}; the weekday it "
-            f'names, counted forward from the send date on the phone, against "{p.window.raw}".'
+            f"Messages containing {text!r} ({text_match(text)}) in {', '.join(sources)}; the "
+            "weekday it names, counted forward from the send date on the phone, against "
+            f'"{p.window.raw}".'
         )
         notes = [n for x in found for n in x.notes]
 

@@ -17,6 +17,7 @@ from core.audit.quotes import verify_quote
 from core.audit.rules import decide_verdict
 from core.contracts import Assumption, CheckOutcome, CheckResult, ClaimType, Verdict
 from core.db import apply_schema, connect
+from core.enrich.records import TEXTS_APART
 from core.hypotheses import explain
 from core.pipeline import load_stipulations
 from tests.checks.helpers import check, stipulate
@@ -223,6 +224,45 @@ def test_a_message_from_someone_elses_confirmed_number_leaves_the_fail() -> None
     assert one(got, "time").outcome is FAIL
 
 
+def test_the_sender_line_does_not_say_a_rejected_number_may_be_theirs() -> None:
+    msgs = (
+        ("m:p1:1", SPARE, MINE, "2026-06-02T16:00:00Z", WORDS),
+        ("m:p1:2", HIS, MINE, "2026-06-09T16:00:00Z", "hello"),
+    )
+    conn = case(msgs)
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('l:no', ?, ?, 'rejected', 'inferred', 't',"
+        " 'expert:test', '2026-12-01T00:00:00Z')",
+        (f"a:p1:Viber:{SPARE}", REYES),
+    )
+    r = one(texted(conn, REYES, DIAZ)[1], "sender")
+    assert r.outcome is OPEN
+    assert "was rejected" in r.detail and "may be" not in r.detail
+
+
+@pytest.mark.parametrize(
+    ("said", "app", "service"),
+    [
+        (WORDS + TEXTS_APART + "see you", "Viber", None),  # its record holds two texts
+        (WORDS, "SMS", "mms"),  # it may be the SMS the claim names
+        (WORDS, "Messages", None),
+    ],
+)
+def test_a_message_less_sure_than_the_claims_keeps_the_fail_away_too(
+    said: str, app: str, service: str | None
+) -> None:
+    own = ("Viber", None) if app == "Viber" else ("SMS", "sms")
+    msgs = (
+        ("m:p1:0", MINE, HIS, "2026-06-01T16:00:00Z", "first", *own),
+        ("m:p1:1", SPARE, MINE, "2026-06-02T16:00:00Z", said, app, service),
+        ("m:p1:2", HIS, MINE, "2026-06-09T16:00:00Z", WORDS, *own),
+    )
+    conn = case(msgs, links={HIS: (REYES,), MINE: (DIAZ,)}, owner=None)
+    verdict, got, *_ = texted(conn, REYES, DIAZ, app=own[0])
+    assert verdict is Verdict.UNPROVEN
+    assert "m:p1:1" in one(got, "time").detail
+
+
 def test_a_phone_with_no_confirmed_user_never_shows_who_wrote() -> None:
     msgs = (
         ("m:p1:1", MINE, HIS, "2026-06-02T16:00:00Z", WORDS),
@@ -260,11 +300,16 @@ def test_an_account_two_others_share_still_was_not_the_claimed_writers() -> None
 
 def test_accounts_shown_by_name_only_are_apart_and_say_so() -> None:
     # the import keeps one account for each chat that shows a name and no identifier
-    for name in ("Mike", "007", "Mom @ work", "\U0001f525\U0001f525"):
+    names = ("Mike", "007", "Mom @ work", "mike@work", "24/7", "1234567", "\U0001f525\U0001f525")
+    for name in names:
         a = account_key(f"acct:item1:signal:name:t1:{name}", "Signal", name, name)
         b = account_key(f"acct:item1:signal:name:t2:{name}", "Signal", name, name)
         assert a != b
-    for ident in ("+12125550111", "mike@example.com"):  # an id, whichever column holds it
+    for ident in (
+        "+12125550111",
+        "(212) 555-0111",
+        "mike@example.com",
+    ):  # an id, whichever column holds it
         a = account_key(f"acct:item1:signal:name:t1:{ident}", "Signal", ident, ident)
         assert a == key("Signal", ident)
     a = account_key("acct:item1:signal:name:t1:Mike", "Signal", "Mike", "Mike")
@@ -284,10 +329,37 @@ def _same(ids: list[tuple[str, str | None]], handles: list[str], app: str) -> Ch
 
 
 def test_a_handle_that_is_the_accounts_own_id_names_that_account() -> None:
-    r = _same([("ivan_o", "Ivan"), ("marcus_r", "Marcus")], ["@ivan_o", "Marcus"], "Telegram")
+    r = _same([("7001001", "Ivan"), ("7001002", "Marcus")], ["7001001", "Marcus"], "Telegram")
     assert r.outcome is FAIL, r.detail  # two accounts, both found
     r = _same([("ivan_o", "Ivan")], ["ivan_o", "Ivan"], "Telegram")
     assert r.outcome is PASS, r.detail
+
+
+@pytest.mark.parametrize(("whose", "outcome"), [(ORLOV, FAIL), (None, OPEN)])
+def test_a_name_only_account_confirmed_as_someone_elses_is_theirs(
+    whose: str | None, outcome: CheckOutcome
+) -> None:
+    # Reyes's number is shown as "Mike"; so is an account with no identifier, which wrote on June 2
+    conn = case((("m:p1:2", HIS, MINE, "2026-06-09T16:00:00Z", WORDS),))
+    conn.execute("UPDATE accounts SET display_name = 'Mike' WHERE identifier = ?", (HIS,))
+    conn.execute(
+        "INSERT INTO accounts VALUES ('x:name:t9:Mike','p1','x',NULL,'Viber','Mike','Mike')"
+    )
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('m:p1:1', 'p1', 'x', 't:p1:Viber', 'x:name:t9:Mike', 'incoming',"
+        " '2026-06-02T16:00:00Z', ?)",
+        (WORDS,),
+    )
+    conn.execute("INSERT INTO message_recipients (message_id, account_id) VALUES ('m:p1:1', ?)",
+                 (f"a:p1:Viber:{MINE}",))  # fmt: skip
+    if whose:
+        conn.execute(
+            "INSERT INTO identity_links VALUES ('l:mike', 'x:name:t9:Mike', ?, 'confirmed',"
+            " 'confirmed', 't', 'expert:test', '2026-12-01T00:00:00Z')",
+            (whose,),
+        )
+    assert one(texted(conn, REYES, DIAZ)[1], "time").outcome is outcome
 
 
 @pytest.mark.parametrize("other", ["2125550199", "(212) 555-0199"])
@@ -304,6 +376,9 @@ def test_one_number_with_and_without_its_country_code_is_never_told_apart(other:
         ("Telegram", "ivan_o", "7001001"),
         ("Telegram", "ivan_o", "+12125550199"),
         ("Telegram", "@ivan_o", "ivan_o"),
+        ("Telegram", "ivan_o", "marcus_r"),  # a username can be changed
+        ("Telegram", "12125550199", "7001001"),  # a number without its "+", and an id
+        ("iMessage", "mike@example.com", "marcus@example.com"),
         ("Signal", "+12125550199", "0f0e0d0c-1111-4222-8333-444455556666"),
         ("WhatsApp", "+12125550199", "99887766554433@lid"),
     ],
@@ -316,7 +391,6 @@ def test_two_kinds_of_id_may_be_one_account(app: str, one_id: str, other: str) -
 @pytest.mark.parametrize(
     ("app", "one_id", "other"),
     [
-        ("Telegram", "ivan_o", "marcus_r"),
         ("Telegram", "7001001", "7001002"),
         ("WhatsApp", "+12125550199", "13475550144@s.whatsapp.net"),
         ("WhatsApp", "+12125550199", "13475550144"),
@@ -413,6 +487,36 @@ def test_a_call_whose_record_leaves_a_side_out_keeps_both_fails_away(call: Row) 
     assert verdict is not Verdict.CONTRADICTED
 
 
+@pytest.mark.parametrize(
+    ("owner2", "verdict"), [(REYES, Verdict.UNPROVEN), (ORLOV, Verdict.CONTRADICTED)]
+)
+def test_a_phone_confirmed_as_the_numbers_user_may_be_the_numbers(
+    owner2: str, verdict: Verdict
+) -> None:
+    # the second phone's log leaves its own side blank, and stores its own Viber number, SPARE
+    call = ("c:p2:b", None, MINE, AT_5, 125, "unknown", "outgoing")
+    conn = case(calls=(OUT, call), second_phone=True, owner2=owner2)
+    conn.execute("UPDATE accounts SET device_id = NULL WHERE device_id = 'dev:p2'")
+    conn.execute(
+        "INSERT INTO accounts VALUES ('own2', 'p2', 'x', 'dev:p2', 'Viber', ?, NULL)", (SPARE,)
+    )
+    two = dict(accounts=[], duration={"as_written": "two minutes"})
+    assert called(conn, TWO_MINUTES, **two)[0] is verdict
+    assert called(conn, f"On June 2, 2026, {NUM} called Item 1.")[0] is verdict
+
+
+def test_two_calls_by_one_caller_on_another_app_are_not_said_to_differ() -> None:
+    calls = tuple(
+        (f"c:p1:{x}", HIS, MINE, f"2026-06-02T1{x}:00:00Z", 30, "FaceTime") for x in (5, 7)
+    )
+    earlier = ("c:p1:0", HIS, MINE, "2026-04-02T15:00:00Z", 30)
+    _, got, *_ = called(case(calls=(earlier, *calls)), f"On June 2, 2026, {NUM} called Item 1.")
+    r = one(got, "caller")
+    assert r.outcome is OPEN
+    assert "do not all say the same caller" not in r.detail
+    assert "These calls do not settle who placed the call the claim means" in r.detail
+
+
 def test_a_call_a_shared_side_or_another_app_leaves_out_does_not_open_a_pass() -> None:
     calls = (
         ("c:p1:a", HIS, MINE, "2026-06-02T15:00:00Z", 30),
@@ -487,7 +591,9 @@ def test_calls_on_other_apps_alone_are_said() -> None:
     two = dict(accounts=[], duration={"as_written": "two minutes"})
     verdict, got, *_ = called(case(calls=calls), TWO_MINUTES, **two)
     assert verdict is Verdict.UNPROVEN
-    assert "The phone's own call log holds no call between them" in one(got, "time").detail
+    assert (
+        "No call on the phone's own call log is shown to be between them" in one(got, "time").detail
+    )
     assert "c:p1:a on WhatsApp" in one(got, "time").detail
 
 
@@ -506,6 +612,38 @@ def test_records_on_a_persons_own_number_settle_what_a_shared_one_leaves_open() 
     assert "are left out, as more than one person is confirmed to use it" in r.detail
     _, got, *_ = called(case(calls=(shared,), links=links), text, **more)
     assert one(got, "caller").outcome is OPEN
+
+
+def test_an_answer_never_rests_on_another_shared_account() -> None:
+    # two numbers, each with two confirmed users: either alone would leave the other's calls in
+    links = {HIS: (REYES, ORLOV), SPARE: (REYES, ORLOV)}
+    calls = (
+        ("c:p1:a", HIS, MINE, "2026-06-02T15:54:10Z", 30),
+        ("c:p1:b", SPARE, MINE, "2026-06-02T15:51:00Z", 30),
+    )
+    more = dict(people=["Marcus Reyes"], accounts=[])
+    text = "On June 2, 2026, Marcus Reyes called Item 1."
+    _, got, *_ = called(case(calls=calls, links=links), text, **more)
+    assert one(got, "caller").outcome is OPEN
+    # a call on Reyes's own number, on another app than the shared one's calls that day
+    links = {HIS: (REYES, ORLOV), SPARE: (REYES,)}
+    calls = (
+        ("c:p1:a", MINE, SPARE, "2026-06-02T15:00:00Z", 30),
+        ("c:p1:b", MINE, HIS, AT_5, 30),
+        ("c:p1:w", MINE, HIS, "2026-05-09T17:00:00Z", 30, "WhatsApp"),
+    )
+    assert called(case(calls=calls, links=links), text, **more)[0] is Verdict.CONTRADICTED
+
+
+def test_a_shared_number_stored_on_one_app_is_the_phones_on_its_call_log_too() -> None:
+    links = {HIS: (REYES,), MINE: (ORLOV,)}
+    conn = case(calls=(("c:p1:a", None, HIS, AT_5, 30, "unknown", "outgoing"),), links=links)
+    conn.execute("DELETE FROM calls WHERE id IN ('c:p1:01', 'c:p1:12')")
+    conn.execute("DELETE FROM identity_links WHERE account_id = ?", (f"a:p1:unknown:{MINE}",))
+    conn.execute("DELETE FROM accounts WHERE id = ?", (f"a:p1:unknown:{MINE}",))
+    more = dict(people=["Luis Diaz", "Marcus Reyes"], accounts=[], phones=[])
+    verdict, *_ = called(conn, "On June 2, 2026, Marcus Reyes called Luis Diaz.", **more)
+    assert verdict is Verdict.UNPROVEN
 
 
 def test_a_blank_side_on_a_phone_two_people_use_does_not_show_which() -> None:
@@ -738,6 +876,26 @@ def test_an_emoji_beside_other_words_is_not_the_emoji_alone(said: str) -> None:
         _, got, *_ = texted(case(msgs), REYES, DIAZ, "\U0001f44d")
         assert {r.outcome for r in got} == {OPEN}
         assert repr(said) in one(got, "time").detail
+
+
+@pytest.mark.parametrize(
+    ("quote", "stored"),
+    [
+        ("\u2764\ufe0f", "\u2764"),  # one phone stores the style mark, another leaves it out
+        ("\u2764", "\u2764\ufe0f"),
+        ("love you \u2764\ufe0f", "love you \u2764"),
+        ("\U0001f44d \U0001f44d", "\U0001f44d\U0001f44d"),
+        ("\U0001f44d\U0001f44d", "\U0001f44d \U0001f44d"),
+    ],
+)
+def test_one_emoji_stored_two_ways_is_one_emoji(quote: str, stored: str) -> None:
+    msgs = (
+        ("m:p1:1", HIS, MINE, "2026-06-02T16:00:00Z", stored),
+        ("m:p1:2", HIS, MINE, "2026-06-09T16:00:00Z", quote),
+    )
+    _, got, *_ = texted(case(msgs), REYES, DIAZ, quote)
+    assert {r.outcome for r in got} == {PASS}, one(got, "time").detail
+    assert "an emoji in either style as the same" in one(got, "time").searched
 
 
 # ---------------------------------------------------------------- where an account is printed
