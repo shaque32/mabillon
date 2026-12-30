@@ -63,7 +63,7 @@
   - It writes no evidence item, assumption or verdict. Each round is logged (`claim_search.round`),
     then the answer (`claim_search.answer`). `mabillon verify-bundle` runs the searches and checks
     again on the stored replies with no model. A bundle without the phone's other records leaves
-    these entries out.
+    these entries out, and the step's prompts.
   - The claim page has a card, "What the records show for this claim", with Accept and Reject for each
     part (`claim_search.accept`, `claim_search.reject`). A decision is tied to a hash of the part and
     its records, and does not change the verdict. The report prints nothing new.
@@ -160,6 +160,15 @@
   four wordings. A filter name that the model made up is printed as its own words, never as markup.
   A name read as another ("Marco" told as "Mario") is still the examiner's to see: the page prints
   the message beside the part. None of the 2,327 stored searches changes.
+  Third review, 2026-12-30: three faults fixed, with tests (`tests/test_claim_search_narrowed.py`).
+  A count is now of every record the claim's own words fit: "There were 10 calls on Item 1" rested
+  on a search of the incoming ones, of 18. A search kept to a way, phone, person, app, length, word
+  or days that the claim does not name is widened over them. A date in the paragraph bounds a count
+  only when the claim speaks of "that period" or of an event the document dates; any other time
+  that code cannot read leaves the count over all records, so a right count "that spring" is open.
+  "1500 messages" with no comma was not read as a count, and is. A bundle with the prompts and not
+  the records no longer holds the claim search's prompts, which print messages. 0 of 384 made-up
+  counts on a narrower search pass, in 30 wordings. None of the 2,327 stored searches changes.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
