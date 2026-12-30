@@ -701,7 +701,7 @@ def test_a_long_conversation_says_how_much_of_it_is_not_drawn(app, conn):
     first = talk.split("msg:item1:Chats!9000", 1)[0].rsplit("<li class='cv-m", 1)[1]
     assert "Unknown sender" in first and "No words in this message" in first
     assert "no time" in first and 'Attachment: <span class="q">IMG &lt;1&gt;.jpg</span>' in first
-    assert "No date in the file" in talk
+    assert "No usable time" in talk
 
 
 # ---------------------------------------------------------------- the counts

@@ -265,8 +265,8 @@ def to_wipe(conn: sqlite3.Connection) -> bool:
 
 def wipe_removed(conn: sqlite3.Connection, clock: Clock | None = None) -> bool:
     """Rewrite the case's database without the rows of its removed files, once per removal, and
-    log it. False when there is nothing to wipe, or when the database is in use or the disk is
-    full: nothing changes then, and it is done the next time the case opens."""
+    log it. False when there is nothing to wipe, or when the database is in use, or the disk or the
+    memory is too small for it: nothing changes then, and it is tried each time the case opens."""
     if not to_wipe(conn):
         return False
     if conn.in_transaction:
@@ -274,7 +274,7 @@ def wipe_removed(conn: sqlite3.Connection, clock: Clock | None = None) -> bool:
     try:
         conn.execute("VACUUM")
         _logged(conn, _now(clock), "system", WIPED, {})
-    except casedb.OperationalError:
+    except (*casedb.OperationalError, MemoryError):  # an encrypted case is rewritten in memory
         return False
     return True
 

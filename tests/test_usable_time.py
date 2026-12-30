@@ -12,10 +12,13 @@ import pytest
 
 from core.audit.checks._common import CaseData, messages_for_accounts
 from core.audit.checks.absence import _coverage_gaps
+from core.audit.context import build_context, context_ids
 from core.contracts import TimeWindow
 from core.db import connect
+from core.report.html import record_line
 from core.restore.store import searched_sources
 from core.restore.view import thread_info
+from core.selection.audit import _Thread
 from core.timeline.gaps import strips
 from core.timeline.records import CaseRecords
 from core.usable_time import UsableTimes, usable_sql, usable_time
@@ -168,3 +171,33 @@ def test_a_check_reads_the_record_as_one_with_no_time(conn):
     # and names it with what the file prints
     assert {r.ts_raw for r in rows if r.ts_utc is None} == set(ODD)
     assert json.dumps([str(r.ts_utc)[:4] for r in rows if r.ts_utc]).count("2026") == 12
+
+
+def test_they_are_listed_after_the_messages_that_have_a_time(conn):
+    """As the report says of a picked one. By the stored date two of the four came first."""
+    timed, odd = ids(conn, "ordinary message%"), ids(conn, "message with an odd date%")
+    assert list(context_ids(conn, odd[2], 99, include_target=True)) == timed + odd
+    (thread,) = conn.execute("SELECT id FROM threads").fetchone()
+    assert [m.id for m in _Thread(conn, thread).msgs] == timed + odd
+    lines = build_context(conn, odd[2])
+    assert [ln.record_id for ln in lines] == timed + odd
+    assert lines[-2].local_time == f"time unknown (source shows '{ODD[2]}')"
+
+
+def test_the_report_gives_such_a_record_no_utc_time(conn):
+    for i, raw in zip(ids(conn, "message with an odd date%"), ODD, strict=True):
+        line = unescape(re.sub(r"<[^>]+>", "", record_line(conn, i)))
+        assert "no usable time, as printed" in line and raw in line and "UTC 1970" not in line
+    good = record_line(conn, ids(conn, "ordinary message 3")[0])
+    assert "UTC 2026-03-04T02:31:00Z, as printed" in good
+
+
+def test_no_message_is_near_a_call_with_such_a_date(conn):
+    add = (
+        "INSERT INTO calls (id, source_id, locator, device_id, app, direction, ts_utc, ts_raw)"
+        " SELECT ?, s.id, ?, d.id, 'WhatsApp', 'incoming', ?, ? FROM sources s, devices d"
+    )
+    for n, at in enumerate(("2150-01-01T00:00:00Z", "2026-03-05T00:00:00Z")):
+        conn.execute(add, (f"call:{n}", f"Calls!{n}", at, at))
+    assert context_ids(conn, "call:0") == ()
+    assert list(context_ids(conn, "call:1", 99)) == ids(conn, "ordinary message%")

@@ -39,7 +39,7 @@ class Fact:
     source: str
     locator: str
     utc: datetime | None  # None too for a date that cannot be the record's own (usable.py)
-    ts_utc: str | None  # as stored
+    ts_utc: str | None  # the same, in the stored form
     raw: str | None
     words: str  # a message's text, or the record line of a call, a contact or an attachment
     app: str = ""
@@ -58,6 +58,7 @@ class Fact:
     title: str = ""
     side: tuple[str, str, str | None] | None = None  # ("service", stored, as the source wrote it)
     carrier: str | None = None  # an attachment's message
+    dated: bool = True  # False when the stored date cannot be the record's own
     phone: str | None = None  # the device whose clock its time is read on
 
     @property
@@ -187,7 +188,8 @@ class Facts:
             " ts_raw, body, sender_raw FROM messages"
         ):
             app, title, dev, _ = self.threads.get(th, ("", "", None, src))
-            f = Fact(i, "message", src, loc, utc(usable(src, ts)), ts, raw, body, app, way)
+            f = Fact(i, "message", src, loc, utc(own := usable(src, ts)), own, raw, body, app, way)
+            f.dated = own == ts
             f.thread, f.title, f.phone, f.sender = th, title or UNTITLED, dev, snd
             f.to, f.shown_as = to[i], fold(shown or "")
             if snd in self.accounts:
@@ -200,7 +202,8 @@ class Facts:
             "SELECT id, source_id, locator, device_id, app, from_account_id, to_account_id,"
             " direction, ts_utc, ts_raw, duration_s FROM calls"
         ):
-            f = Fact(i, "call", src, loc, utc(usable(src, ts)), ts, raw, "", app, way)
+            f = Fact(i, "call", src, loc, utc(own := usable(src, ts)), own, raw, "", app, way)
+            f.dated = own == ts
             f.sender, f.phone, f.seconds = a, dev, dur
             f.two_lengths = i in twice
             f.sender_app, f.ident, f.name, f.own = self.accounts.get(a, ("", "", "", False))
@@ -225,6 +228,7 @@ class Facts:
                 f = Fact(i, "attachment", src, loc, None, None, None, name or "(no file name)")
                 if m is not None:
                     f.utc, f.ts_utc, f.raw, f.phone = m.utc, m.ts_utc, m.raw, m.phone
+                    f.dated = m.dated
                     f.carrier, f.app, f.thread, f.title = mid, m.app, m.thread, m.title
                     f.direction = m.direction
                 self.recs[i] = f
@@ -380,10 +384,8 @@ class Facts:
             head = f"«{f.words}»"
         else:
             return f"«{fold(f.words)}»"
-        return fold(
-            f"{head}; UTC {f.ts_utc or 'not given'}, as printed «{f.raw or 'not given'}»"
-            f"{f.seconds_note}{side}"
-        )
+        when = f"UTC {f.ts_utc or 'not given'}" if f.dated else "no usable time"
+        return fold(f"{head}; {when}, as printed «{f.raw or 'not given'}»{f.seconds_note}{side}")
 
     def place(self, f: Fact) -> str:
         return f"«{self.file(f.source)}», at {f.locator}"

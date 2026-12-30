@@ -168,3 +168,14 @@ def test_a_bundle_of_a_wiped_case_verifies(tmp_path):
     findings = verify_bundle(_export(conn, tmp_path))
     conn.close()
     assert not failed(findings), [f.detail for f in findings if f.level == "FAIL"]
+
+
+def test_a_case_too_large_to_rewrite_in_memory_still_opens(monkeypatch):
+    class Full:
+        in_transaction = False
+
+        def execute(self, sql: str) -> None:
+            raise MemoryError
+
+    monkeypatch.setattr(remove, "to_wipe", lambda conn: True)
+    assert not remove.wipe_removed(Full())

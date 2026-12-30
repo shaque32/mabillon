@@ -48,3 +48,8 @@ def usable_sql(time: str, imported: str) -> str:
     text with the date first, so they compare as text."""
     after_last = f"date({imported}, '+{DAYS_AFTER_IMPORT + 1} days')"
     return f"({time} >= '{FIRST:%Y-%m-%d}' AND {time} < {after_last})"
+
+
+def usable_or_null(time: str, imported: str) -> str:
+    """The stored time in SQL, NULL when it is no usable one."""
+    return f"CASE WHEN {usable_sql(time, imported)} THEN {time} END"

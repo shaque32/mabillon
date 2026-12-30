@@ -273,7 +273,7 @@ def test_a_message_with_no_time_says_what_the_file_gives(db, conn) -> None:  # n
     card = page.split("<section class='pl-card'", 1)[1].split("</section>", 1)[0]
     assert "earlier" not in card and re.search(r"<summary>\d+ other messages, ", card)
     assert finding(paragraph(db, conn, "15", 670)).startswith(
-        "The file gives this message no time, so what was sent around it cannot be told."
+        "The file gives this message no usable time, so what was sent around it cannot be told."
     )
 
 

@@ -419,6 +419,7 @@ def _own_line(conn: sqlite3.Connection, record_id: str, sources: Sources) -> Lin
         return None
     src, loc, app, ident, own_dev, shown, direction, ts_utc, ts_raw, body, dev = r
     sender = f"{app} {ident}" + (" (this phone)" if own_dev else "") if ident else "unknown"
+    dt = None
     try:
         dt = sources.usable(src, parse_utc(ts_utc))
         local = format_local(dt, sources.zones.get(dev or ""), ts_raw)
@@ -435,7 +436,7 @@ def _own_line(conn: sqlite3.Connection, record_id: str, sources: Sources) -> Lin
         utc=utc,
         local=local,
         raw=ts_raw,
-        raw_note=epoch_note(ts_raw, ts_utc),
+        raw_note=epoch_note(ts_raw, dt),
         body=body,
         tier=ProvenanceTier.OBSERVED,
     )

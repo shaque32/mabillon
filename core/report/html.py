@@ -1382,27 +1382,41 @@ def record_line(
         return f"{record_line(conn, record_id)}<br><strong class='warn'>{warning}</strong>"
     if record_id.startswith("msg:"):
         r = conn.execute(
-            "SELECT m.ts_utc, m.ts_raw, a.identifier, a.display_name, t.app, t.title"
+            "SELECT m.ts_utc, m.ts_raw, a.identifier, a.display_name, t.app, t.title, m.source_id"
             " FROM messages m LEFT JOIN accounts a ON a.id = m.sender_account_id"
             " LEFT JOIN threads t ON t.id = m.thread_id WHERE m.id = ?",
             (record_id,),
         ).fetchone()
         if r:
+            at = _usable(conn, r[6], r[0])
             sender = " ".join(x for x in (r[2], f"({r[3]})" if r[3] else None) if x)
             return (
                 f"{e(r[4])} message from {q(sender or 'unknown sender')} in thread "
-                f"{q(r[5] or '(untitled)')}; UTC {e(r[0] or 'not given')}, "
-                f"as printed {q(r[1] or 'not given')}{e(epoch_note(r[1], r[0]))}"
+                f"{q(r[5] or '(untitled)')}; {_utc_words(r[0], at)}, "
+                f"as printed {q(r[1] or 'not given')}{e(epoch_note(r[1], at))}"
                 f"{_side_note(conn, record_id, 'service')}"
             )
     text = invariants.record_text(conn, record_id)
     if text is not None and record_id.startswith("call:"):
-        r = conn.execute("SELECT ts_utc, ts_raw FROM calls WHERE id = ?", (record_id,)).fetchone()
+        r = conn.execute(
+            "SELECT ts_utc, ts_raw, source_id FROM calls WHERE id = ?", (record_id,)
+        ).fetchone()
+        at = _usable(conn, r[2], r[0])
         return (
-            f"{q(text)}; UTC {e(r[0] or 'not given')}, as printed {q(r[1] or 'not given')}"
-            f"{e(epoch_note(r[1], r[0]))}{_side_note(conn, record_id, 'kind')}"
+            f"{q(text)}; {_utc_words(r[0], at)}, as printed {q(r[1] or 'not given')}"
+            f"{e(epoch_note(r[1], at))}{_side_note(conn, record_id, 'kind')}"
         )
     return q(text) if text is not None else "record not found"
+
+
+def _usable(conn: sqlite3.Connection, source_id: str, ts_utc: str | None) -> str | None:
+    """A stored time as it stands; None when it is no usable one."""
+    at = datetime.fromisoformat(ts_utc) if ts_utc else None
+    return ts_utc if UsableTimes(conn)(source_id, at) else None
+
+
+def _utc_words(stored: str | None, usable: str | None) -> str:
+    return "no usable time" if stored and not usable else f"UTC {e(stored or 'not given')}"
 
 
 def _side_note(conn: sqlite3.Connection, record_id: str, what: str) -> str:

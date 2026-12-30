@@ -71,6 +71,7 @@ from core.review.status import (
     claim_state,
 )
 from core.selection.audit import gap_text, selection_audit
+from core.usable_time import usable_or_null
 from ui import parts as k
 from ui import records as screen_records
 from ui import standing
@@ -891,16 +892,19 @@ def _cautions(s: _Shown) -> str:
 
 def _turns(conn: sqlite3.Connection, st: ClaimState) -> list[tuple[str, str]]:
     """(record id, evidence id) of each record the claim's rules read, in time order, one with no
-    time last: what Previous and Next step through."""
+    usable time last: what Previous and Next step through."""
     first: dict[str, str] = {}
     for x in _in_order(st, (x for x in st.evidence if x.stance is not Stance.IRRELEVANT)):
         first.setdefault(x.record_id, x.id)
     times: dict[str, str | None] = {}
+    when = usable_or_null("m.ts_utc", "s.imported_at_utc")
     for sql in (
-        "SELECT id, ts_utc FROM messages WHERE id IN ({})",
-        "SELECT id, ts_utc FROM calls WHERE id IN ({})",
-        "SELECT a.id, m.ts_utc FROM attachments a JOIN messages m ON m.id = a.message_id"
-        " WHERE a.id IN ({})",
+        f"SELECT m.id, {when} FROM messages m JOIN sources s ON s.id = m.source_id"  # noqa: S608
+        " WHERE m.id IN ({})",
+        f"SELECT m.id, {when} FROM calls m JOIN sources s ON s.id = m.source_id"  # noqa: S608
+        " WHERE m.id IN ({})",
+        f"SELECT a.id, {when} FROM attachments a JOIN messages m ON m.id = a.message_id"  # noqa: S608
+        " JOIN sources s ON s.id = m.source_id WHERE a.id IN ({})",
     ):
         times.update(_each(conn, sql, first))
 
@@ -1452,7 +1456,7 @@ def _shows_sender(s: _Shown, a: Assumption) -> str:
 def _shows_time(rec: _Record) -> str:
     day, at = _day_of(rec.row.local), rec.at
     if day is None or at is None:
-        return "The file gives it no time that can be read."
+        return "The file gives it no usable time."
     out = f"{_did(rec)} {screen_records.when(rec.row.local)}"
     out += f", {_length(rec.seconds)} long." if rec.seconds else "."
     # An export that prints UTC can print the day before or after. Said here, so that the date
@@ -2110,7 +2114,7 @@ def _filed(conn: sqlite3.Connection, s: _Shown) -> str:
         lines.append("The case no longer holds this record")
     elif rec.noun != "contact":
         lead = "Its message: " if rec.noun == "attachment" else ""
-        time = "no time that can be read" if rec.raw else "no time given"
+        time = "no usable time" if rec.raw else "no time given"
         lines.append(lead + (e(k.utc(rec.utc)) if rec.at else time))
         if rec.raw:
             lines.append(f"Printed {q(rec.raw)}{e(epoch_note(rec.raw, rec.utc))}")

@@ -312,13 +312,14 @@ class _Thread:
             " FROM messages WHERE thread_id = ?",
             (thread_id,),
         ).fetchall()
-        # core/audit/context.py's order: known times first in UTC order, then source order.
-        rows.sort(key=lambda r: (r[1] is None, r[1] or "", _natural(r[2]), r[0]))
-        self.id = thread_id
         usable = UsableTimes(conn)
+        at = {r[0]: usable(r[6], parse_utc(r[1])) for r in rows}
+        # core/audit/context.py's order: usable times first in UTC order, then source order.
+        rows.sort(key=lambda r: (at[r[0]] is None, at[r[0]] and r[1], _natural(r[2]), r[0]))
+        self.id = thread_id
         self.msgs = [
             _Msg(
-                Facts(r[0], thread_id, r[6], folded_texts(r[5]), usable(r[6], parse_utc(r[1]))),
+                Facts(r[0], thread_id, r[6], folded_texts(r[5]), at[r[0]]),
                 r[3] or r[4] or "",
             )
             for r in rows

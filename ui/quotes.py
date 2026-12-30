@@ -402,7 +402,7 @@ def left_out(files: Files, passages: Sequence[Passage], total: int, v: Voice) ->
     quoted = sum(len(p.picked_ids) for p in once(passages))
     if not timed:
         this, it = ("this message", "it") if quoted == 1 else ("these messages", "them")
-        return f"The file gives {this} no time, so what was sent around {it} cannot be told."
+        return f"The file gives {this} no usable time, so what was sent around {it} cannot be told."
     said = _left_out(files, timed, total, v, one=quoted == 1)
     if n := len(once(passages)) - len(once(timed)):
         said += (

@@ -581,7 +581,7 @@ def _shows_sender(x: Record, a: Assumption) -> str:
 def _shows_time(r: PageReader, f: Fact) -> str:
     day = on_day(r, f)
     if day is None or f.utc is None:
-        return "The file gives it no time that can be read."
+        return "The file gives it no usable time."
     out = f"{_did(f)} {when(r, f)}"
     out += f", {length_words(f.seconds)} long." if f.seconds else "."
     there = f.utc.date()
@@ -988,7 +988,7 @@ def _filed(x: Record) -> str:
     sheet = _sheet(r, f)
     out = [f"{x.file}, {sheet[0]} sheet, row {sheet[1]}" if sheet else f"{x.file}, at {f.locator}"]
     if f.kind != "contact":
-        time = "no time that can be read" if f.raw else "no time given"
+        time = "no usable time" if f.raw else "no time given"
         time = stored_utc(f) if f.utc else time
         out.append(
             f"Its message: {time}" if f.kind == "attachment" else time[:1].upper() + time[1:]

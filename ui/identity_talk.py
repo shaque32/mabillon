@@ -17,12 +17,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 
-from core.enrich.local_time import parse_utc
 from core.identity import links as L
 from core.ingest.forwarded import copy_label
 from core.report.fmt import e, q, value
 from core.restore.view import Line
-from core.usable_time import usable_sql
+from core.usable_time import usable_or_null
 from ui import parts as k
 from ui.icons import icon
 from ui.identity_facts import Facts, names_on
@@ -41,6 +40,7 @@ CARDS = 6  # conversations drawn; the page says how many more there are
 MARKS = 6  # messages that use a name in view in one conversation; the others are in its folds
 FOLDED = 200  # messages drawn in one fold; the fold says how many more there are
 PARTIES = 3  # accounts a conversation's head names
+_WHEN = usable_or_null("m.ts_utc", "s.imported_at_utc")
 _DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
@@ -94,7 +94,7 @@ def _talks(f: Facts, group: L.AccountGroup) -> list[_Talk]:
         _Talk(tid, sid, did or "", app, title or "", n, first or "")
         for tid, sid, did, app, title, n, first in f.conn.execute(
             "SELECT t.id, t.source_id, t.device_id, t.app, t.title, COUNT(*),"  # noqa: S608
-            f" MIN(CASE WHEN {usable_sql('m.ts_utc', 's.imported_at_utc')} THEN m.ts_utc END)"
+            f" MIN({_WHEN})"
             " FROM messages m JOIN threads t ON t.id = m.thread_id"
             " JOIN sources s ON s.id = m.source_id WHERE m.thread_id IN"
             " (SELECT thread_id FROM messages WHERE sender_account_id IN"
@@ -223,8 +223,8 @@ def _messages(f: Facts, talk: _Talk, gives: dict[str, str], words: set[str]) -> 
     near = re.compile("|".join(map(re.escape, sorted(words)))) if words else None
     out = []
     for mid, sender, at, body in f.conn.execute(
-        "SELECT id, sender_account_id, ts_utc, body FROM messages WHERE thread_id = ?"
-        " ORDER BY ts_utc, id",
+        f"SELECT m.id, sender_account_id, {_WHEN}, body FROM messages m"  # noqa: S608
+        " JOIN sources s ON s.id = m.source_id WHERE thread_id = ? ORDER BY 3, m.id",
         (talk.id,),
     ):
         mark = ""
@@ -235,8 +235,7 @@ def _messages(f: Facts, talk: _Talk, gives: dict[str, str], words: set[str]) -> 
             if used:
                 said = k.listed(f'"{q(L.as_written(body, w))}"' for w in used)
                 mark = f"Uses the name{'s' if len(used) > 1 else ''} {said}"
-        timed = at and f.sources.usable(talk.source_id, parse_utc(at))
-        out.append(_Message(mid, sender, at if timed else "", mark))
+        out.append(_Message(mid, sender, at or "", mark))
     return out
 
 
@@ -327,7 +326,7 @@ def _part(
 def _day(line: Line) -> str:
     r = reading(line.local)
     if r is None:
-        return "No date in the file"
+        return "No usable time"
     return e(f"{_DAYS[date.fromisoformat(line.local[:10]).weekday()]}, {r.date}")
 
 
@@ -359,8 +358,9 @@ def _row(f: Facts, m: _Message, line: Line, files: list[str]) -> str:
     if marks:
         said += "<div class='g'>" + "".join(f"<span>{x}</span>" for x in marks) + "</div>"
     return (
-        f"<li class='cv-m{' out' if own else ''}'><span class='t'>{e(r.clock) if r else 'no time'}"
-        f"</span><span class='w'>{who}</span><div class='b'>{said}</div>{_fold(f, line)}</li>"
+        f"<li class='cv-m{' out' if own else ''}'>"
+        f"<span class='t'>{e(r.clock) if r else 'no usable time'}</span>"
+        f"<span class='w'>{who}</span><div class='b'>{said}</div>{_fold(f, line)}</li>"
     )
 
 
