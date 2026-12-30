@@ -118,6 +118,15 @@ class Unread:
 
 
 @dataclass(frozen=True)
+class ToRead:
+    """What the reader of the whole document (core/claims/whole/) leaves to the examiner in one
+    paragraph, or sets apart as nothing about phone evidence: the document's words, and why."""
+
+    paragraph_id: str
+    items: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
 class LeftOut:
     dropped: tuple[DroppedIn, ...] = ()
     unclaimed: tuple[Unclaimed, ...] = ()
@@ -125,6 +134,8 @@ class LeftOut:
     unread: tuple[Unread, ...] = ()
     withheld: tuple[Withheld, ...] = ()
     back: tuple[PointsBack, ...] = ()
+    ask: tuple[ToRead, ...] = ()
+    apart: tuple[ToRead, ...] = ()
 
 
 class Proposals:
@@ -196,6 +207,48 @@ def places_sent(
     return ()
 
 
+@dataclass(frozen=True)
+class Told:
+    """A place the reader of the whole document (core/claims/whole/) took a fact of a claim from."""
+
+    paragraph_id: str
+    name: str  # "paragraph 5"
+    words: str  # the document's own
+    gives: str  # date, person, number, app, record, other; rest: its own sentence goes on there
+    fact: str  # what the claim says of it
+
+
+def _told(
+    conn: sqlite3.Connection, log: Proposals, paragraph_id: str, text: str
+) -> tuple[dict, tuple[Told, ...]] | None:
+    """What the whole-document reader logged with this claim, and the places it names, their words
+    read from the document again. A claim the examiner has reworded has the places of every claim
+    from its paragraph. None for a paragraph the paragraph reader read last."""
+    entry = next(iter(log.entries.get(paragraph_id, ())), {})
+    if "whole_document" not in entry:
+        return None
+    of = [c for c in entry["whole_document"]["claims"] if c["paragraph_id"] == paragraph_id]
+    same = [c for c in of if c["text"] == text]
+    if not of:
+        return None
+    was = {r["claim_id"]: r["from"] for r in entry.get("retyped", ())}
+    claim = {"span": None, "marks": [], "was": None}
+    if same:
+        claim |= {**same[0], "was": was.get(same[0]["claim_id"])}
+    out: dict[Told, None] = {}
+    for x in (x for c in same or of for x in c["from"]):
+        there = whole_text(conn, x["paragraph_id"])
+        if there is None:
+            continue
+        label, page = conn.execute(
+            "SELECT label, page FROM govdoc_paragraphs WHERE id = ?", (x["paragraph_id"],)
+        ).fetchone()
+        name = f"paragraph {label}" if label else f"page {page}"
+        s, e = x["span"]
+        out[Told(x["paragraph_id"], name, there[s:e], x["gives"], x["fact"])] = None
+    return claim, tuple(out)
+
+
 def unwritten_names(
     conn: sqlite3.Connection, paragraph_id: str, text: str, sent: tuple[Place, ...] | None = None
 ) -> list[str]:
@@ -225,6 +278,8 @@ class Alone:
     # its dates, times, lengths, counts and numbers that seem to be of another record
     elsewhere: tuple[str, ...] = ()
     broken: tuple[str, ...] = ()  # its words that the document breaks across a line
+    told: tuple[Told, ...] = ()  # where the whole-document reader took its facts from
+    marks: tuple[str, ...] = ()  # what that reader could not settle about it
 
     def __bool__(self) -> bool:
         return self.unclear or bool(
@@ -234,6 +289,8 @@ class Alone:
             or self.quote_ends
             or self.elsewhere
             or self.broken
+            or self.told
+            or self.marks
         )
 
 
@@ -248,6 +305,19 @@ def why_alone(
     for a page that asks of many (`Proposals(conn)`)."""
     log = log or Proposals(conn, paragraph_id)
     paragraph = whole_text(conn, paragraph_id)
+    whole, told = _told(conn, log, paragraph_id, text) or (None, ())
+    if whole is not None and told:
+        # its places stand beside it, and a second reader has compared it with them (whole/).
+        # What follows compares it with its own paragraph alone, and would name each of them
+        given = " ".join(
+            [paragraph or "", *(x for t in told for x in (t.words, t.fact))]
+        ).casefold()
+        names = (
+            n
+            for n in extract.names_not_in(text, given)
+            if not all(w in given for w in _WORD.findall(n.casefold()))
+        )
+        return Alone(names=tuple(names), told=told, marks=tuple(whole["marks"]))
     model_text, ended = _quote_ends(log, paragraph_id, text)
     found: list[limits.Limit] = []
     sent = places_sent(conn, paragraph_id, log)
@@ -255,7 +325,11 @@ def why_alone(
     # names, but an absence asks for more of its limits, so those are read under both
     kinds = [ClaimType(claim_type)]
     if paragraph is not None:
-        span, model_type = _proposed_as(log, paragraph_id, model_text)
+        if whole is not None:
+            at, model_type = whole["span"], whole["was"]
+            span = paragraph[slice(*at)] if at else ""
+        else:
+            span, model_type = _proposed_as(log, paragraph_id, model_text)
         kinds = list(dict.fromkeys([ClaimType(model_type or claim_type), *kinds]))
         found = [x for k in kinds for x in limits.lost_limits(text, paragraph, k, span)]
     names = tuple(unwritten_names(conn, paragraph_id, text, sent))
@@ -282,6 +356,7 @@ def why_alone(
             )
         ),
         broken=tuple(w for w in broken if w not in names),
+        marks=tuple(whole["marks"]) if whole is not None else (),
     )
 
 
@@ -448,6 +523,7 @@ class _Read:
     run: str | None  # the model run its answers are stored under
     drops: list[tuple[int | None, str]]
     cut: list[tuple[int, int]]  # where the half sentences it did not send stand in the text
+    whole: dict | None = None  # what the whole-document reader logged of its reading
 
 
 def _removed(conn: sqlite3.Connection) -> dict[str, int]:
@@ -492,6 +568,7 @@ def _latest(conn: sqlite3.Connection) -> dict[str, _Read] | None:
                     for c in entry.get("cut_sentences", ())  # none in an older case's log
                     if c["paragraph_id"] == pid
                 ],
+                entry.get("whole_document"),
             )
     return out
 
@@ -510,6 +587,8 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
     unread: list[Unread] = []
     withheld: list[Withheld] = []
     back: list[PointsBack] = []
+    ask: list[ToRead] = []
+    apart: list[ToRead] = []
     for whole in whole_paragraphs(conn):
         pid, text = whole.first.id, whole.text
         read = [i for i in whole.part_ids if i in latest]
@@ -520,6 +599,12 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
         # a case from before paragraphs were read whole logged each part on its own; a later
         # reading of the whole stands under the first part's id and replaces them
         read = [i for i in read if latest[i].seq >= latest[read[0]].seq]
+        if (doc := latest[read[0]].whole) is not None:  # it says itself where each line went
+            for out, items, why_ in ((ask, doc["ask"], "what"), (apart, doc["apart"], "why")):
+                here = [(x["words"], x[why_]) for x in items if x["paragraph_id"] in read]
+                if here:
+                    out.append(ToRead(pid, tuple(here)))
+            continue
         why: list[str] = []
         kept: list[tuple[str, str]] = []
         for i in read:
@@ -562,4 +647,6 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
         tuple(unread),
         tuple(withheld),
         tuple(back),
+        tuple(ask),
+        tuple(apart),
     )

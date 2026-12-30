@@ -104,7 +104,8 @@ class Claims:
 
     def open_ends(self, id: str) -> tuple[Pointer, ...]:
         """Where the document gives what the claim leaves open (core/claims/pointers.py)."""
-        sent = {x.paragraph_id for x in self.why[id].places} if id in self.why else set()
+        why = self.why.get(id, Alone())
+        sent = {x.paragraph_id for x in (*why.places, *why.told)}
         claim = self.each[id]
         found = pointers(claim.text, claim.paragraph_id, *self._pointed)
         return tuple(p for p in found if p.paragraph_id not in sent)  # shown already
@@ -296,7 +297,7 @@ def missed(s: Setup) -> list[str]:
 def _start(page: Page, s: Setup, c: Claims) -> Shown:
     left = left_out(c.conn)
     none, unread = _without(c, left)
-    tried = bool(left.unread or left.unclaimed or left.dropped)
+    tried = bool(left.unread or left.unclaimed or left.dropped or left.ask or left.apart)
     said = ""
     if tried:
         read_ = f"{len(none):,} of " if unread else ""  # it stopped before the last one
@@ -351,9 +352,11 @@ def _propose(page: Page, s: Setup, words: str, lead: bool = False) -> str:
 
 
 def _progress(s: Setup) -> str:
-    """ "5 of 17 paragraphs read"."""
+    """ "5 of 17 paragraphs read", or what a reading of the whole document is doing."""
     if s.job is None or not s.job.total:
         return "Starting"
+    if s.job.stage:
+        return f"{s.job.stage} ({s.job.done + 1:,} of about {s.job.total:,})"
     return f"{s.job.done:,} of {k.count(s.job.total, 'paragraph')} read"
 
 
@@ -373,11 +376,14 @@ def _working(s: Setup, c: Claims) -> Shown:
     if so_far is not None:
         see = link("/setup", open=OPEN[S.CLAIMS], para=so_far.first.id)
         links += f"<a href='{e(see)}'>See the claims so far</a>"
+    whole = s.job is not None and bool(s.job.stage)
+    how = "It reads the document as a whole" if whole else "It works one paragraph at a time"
+    of = "Readings done" if whole else "Paragraphs read"
     return Shown(
         f"{e(s.ai)} is reading the document",
-        "<section class='k-card su-step' aria-label='Claims'><p>It works one paragraph at a time. "
+        f"<section class='k-card su-step' aria-label='Claims'><p>{how}. "
         "You then check each claim beside its paragraph.</p>"
-        f"<progress class='su-bar' max='{total or 1}' value='{done}' aria-label='Paragraphs read'>"
+        f"<progress class='su-bar' max='{total or 1}' value='{done}' aria-label='{of}'>"
         f"{done} of {total}</progress><p class='su-at'><b>{_progress(s)}</b>"
         "<span class='muted'>This page updates itself.</span></p>"
         + (f"<div class='su-go'>{links}</div>" if links else "")
@@ -668,7 +674,20 @@ def _claim_marks(why: Alone) -> str:
             "paragraph, or reword the claim to give the date with the time, number, account or "
             "exact words."
         )
+    marks += [f"{q(m[:1].upper() + m[1:])}." for m in why.marks]
     lines = [f"<span>{m}</span>" for m in marks]
+    for place in why.told:
+        what = (
+            "Its sentence goes on in"
+            if place.gives == "rest"
+            else f"\u201c{q(place.fact)}\u201d is from"
+            if place.fact
+            else "A detail is from"
+        )
+        lines.append(
+            f"<span>{what} {q(place.name)}:</span>"
+            f"<blockquote>{q(' '.join(place.words.split()))}</blockquote>"
+        )
     for place in why.places:  # last, each with its words right under it
         what = {"date": "Date", "row": "Row"}.get(place.kind, "Detail")
         lines.append(
@@ -679,7 +698,7 @@ def _claim_marks(why: Alone) -> str:
         return f"<div class='su-you'>{icon('ring')}<div>{lines[0]}</div></div>"
     return (
         f"<div class='su-you'>{icon('ring')}<div><span>Check {len(lines)} things against the "
-        f"paragraph:</span><ul>{''.join(f'<li>{x}</li>' for x in lines)}</ul></div></div>"
+        f"{'document' if why.told else 'paragraph'}:</span><ul>{''.join(f'<li>{x}</li>' for x in lines)}</ul></div></div>"
     )
 
 
@@ -943,7 +962,8 @@ def _left_fold(c: Claims, left: LeftOut) -> str:
     the list of those (_none_fold), so its sentences are not listed a second time."""
     bare = {p.first.id for p in c.paras if p.first.id not in c.of}
     unclaimed = [u for u in left.unclaimed if u.paragraph_id not in bare]
-    if replace(left, unclaimed=tuple(unclaimed)) == LeftOut():
+    apart = [a for a in left.apart if a.paragraph_id not in bare]
+    if replace(left, unclaimed=tuple(unclaimed), apart=tuple(apart)) == LeftOut():
         return ""
 
     def place(paragraph_id: str) -> str:
@@ -958,7 +978,11 @@ def _left_fold(c: Claims, left: LeftOut) -> str:
     n_said = sum(len(u.sentences) for u in unclaimed)
     n_part = sum(len(p.sentences) for p in left.partly)
     n_half = sum(len(w.sentences) for w in left.withheld)
+    n_ask = sum(len(a.items) for a in left.ask)
+    n_apart = sum(len(a.items) for a in apart)
     counts = [
+        *([f"{k.count(n_ask, 'place')} to read yourself"] if n_ask else []),
+        *([f"{k.count(n_apart, 'line')} set apart"] if n_apart else []),
         *([f"{k.count(n_drop, 'proposed claim')} left out"] if n_drop else []),
         *([f"{k.count(n_whole, 'paragraph')} with no usable answer"] if n_whole else []),
         *([f"{k.count(len(left.unread), 'paragraph')} not read"] if left.unread else []),
@@ -968,6 +992,34 @@ def _left_fold(c: Claims, left: LeftOut) -> str:
         *([f"{k.count(n_part, 'sentence')} claimed in part"] if n_part else []),
     ]
     out = ""
+    for items, heading, intro in (
+        (
+            left.ask,
+            "Places to read yourself",
+            "The document leaves something open here, a claim was held back, or no claim gives "
+            "these words. Read them in the document, and add or reword a claim if one is needed.",
+        ),
+        (
+            apart,
+            "Set apart",
+            "The AI found nothing about phone evidence in these words, so no claim gives them.",
+        ),
+    ):
+        if items:
+            out += (
+                f"<h3>{heading}</h3><p class='muted'>{intro}</p><ul class='su-left'>"
+                + "".join(
+                    f"<li>{place(a.paragraph_id)}"
+                    + "".join(
+                        f"<blockquote>{q(words)}</blockquote>"
+                        f"<p class='unsaid'>{q(why[:1].upper() + why[1:])}</p>"
+                        for words, why in a.items
+                    )
+                    + "</li>"
+                    for a in items
+                )
+                + "</ul>"
+            )
     if left.dropped:
         out += (
             "<h3>Proposed claims left out</h3><p class='muted'>Each failed a check against the "

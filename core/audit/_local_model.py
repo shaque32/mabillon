@@ -508,6 +508,7 @@ def open_cloud_run(
     reuse: bool = True,
     code_version: str | None = None,
     timeout: float | None = None,
+    max_tokens: int | None = None,
     drop_too_large: bool = False,
 ) -> OpenedRun:
     """A model run on the cloud model for one job of a case that opted in to cloud AI (CLAUDE.md:
@@ -515,14 +516,15 @@ def open_cloud_run(
     written to the case's audit log before it is sent (SentLog), a sticky failure pauses the
     audit (CloudPort), and an unusable stored answer is asked again rather than reused.
     `cloud` is the case's CloudConfig (core/llm/cloud.py); `cloud_model` stands in for the API
-    in tests and the eval. `timeout` (seconds) is for a job whose answers take longer than the
-    client's usual limit; `drop_too_large` as in CloudPort."""
+    in tests and the eval. `timeout` (seconds) and `max_tokens` are for a job whose answers take
+    longer, or are longer, than the client's usual limits; `drop_too_large` as in CloudPort."""
     if cloud_model is None:
         if cloud is None:
             raise ValueError("open_cloud_run needs the case's cloud config or a cloud model")
         from core.llm.cloud import ClaudeModel  # the network client is imported only here
 
-        cloud_model = ClaudeModel(cloud, **({} if timeout is None else {"timeout": timeout}))
+        limits = {"timeout": timeout, "max_tokens": max_tokens}
+        cloud_model = ClaudeModel(cloud, **{k: v for k, v in limits.items() if v is not None})
     up = open_run(
         conn,
         purpose,
@@ -548,6 +550,7 @@ def open_job_run(
     reuse: bool = True,
     code_version: str | None = None,
     timeout: float | None = None,
+    max_tokens: int | None = None,
     drop_too_large: bool = False,
 ) -> OpenedRun:
     """The run for one model job: on the cloud model when the case opted in (`cloud` or
@@ -563,6 +566,7 @@ def open_job_run(
             reuse=reuse,
             code_version=code_version,
             timeout=timeout,
+            max_tokens=max_tokens,
             drop_too_large=drop_too_large,
         )
     return open_run(

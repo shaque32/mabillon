@@ -529,13 +529,17 @@ class ClaudeModel:
     where = "cloud"
 
     def __init__(
-        self, cfg: CloudConfig, client: Any = None, timeout: float = REQUEST_TIMEOUT_SECONDS
+        self,
+        cfg: CloudConfig,
+        client: Any = None,
+        timeout: float = REQUEST_TIMEOUT_SECONDS,
+        max_tokens: int = CloudParams.max_tokens,
     ) -> None:
         self.cfg = cfg
         self.timeout = timeout
         self.name = cfg.model
         self.sha256 = f"{SHA_PREFIX}{cfg.model}"
-        self.params = CloudParams(cfg.model, cfg.effort, endpoint=cfg.base_url)
+        self.params = CloudParams(cfg.model, cfg.effort, max_tokens, endpoint=cfg.base_url)
         self._client = client
 
     def _get_client(self) -> Any:
