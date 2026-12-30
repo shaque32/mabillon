@@ -380,9 +380,26 @@ def test_one_persons_two_phones_hold_one_message(said, own) -> None:
     assert one(*said, own=own, users={"p1": "Alex Stone", "p2": "Alex Stone"})
 
 
+def _on_both(*to: tuple[str, ...], more: tuple[Said, ...] = ()) -> bool:
+    """Whether what one person sent from each of their two phones is read as one message."""
+    said = _texts(out, *((by, *who) for by, who in zip((ALEX, WORK), to, strict=True)))
+    return one(*said, *more, own=TWO_PHONES, users={"p1": "Alex Stone", "p2": "Alex Stone"})
+
+
 def test_one_person_who_wrote_to_two_people_sent_two_messages() -> None:
-    a, b = _texts(out, (ALEX, KIM), (WORK, LEE))
-    assert not one(a, b, own=TWO_PHONES, users={"p1": "Alex Stone", "p2": "Alex Stone"})
+    assert not _on_both((KIM,), (LEE,))
+
+
+def test_one_person_who_wrote_to_one_and_to_a_group_sent_two_messages() -> None:
+    assert not _on_both((KIM,), (LEE, DANA))
+    assert not _on_both((KIM, "+12125550166"), (LEE, DANA))
+    # a group kept in step, whether or not each phone names everyone in it
+    assert _on_both((LEE, DANA), (LEE, DANA))
+    assert _on_both((LEE,), (LEE, DANA))
+    # who is known by a name alone may be anyone, and so may who wrote with no name at all
+    assert _on_both(("Kim",), (LEE, DANA))
+    nobody = got(None, app="Native Messages", file="p1", at=600, text="ok")
+    assert _on_both((KIM,), (LEE, DANA), more=(nobody,))
 
 
 def test_a_group_message_is_one_message_on_every_phone_it_reached() -> None:

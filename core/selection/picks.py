@@ -337,7 +337,7 @@ def facts(
 def same_message(a: Facts, b: Facts) -> bool:
     """Two records are copies of one message: on different sources, the same text (either one of
     a record that writes two), times within COPY_WINDOW, and nothing the files say that makes them
-    two messages: another app, another sender, or in conversations of two, other people
+    two messages: another app, another sender or other people in the conversation
     (core/selection/parties.py). A record with no usable time is never called a copy."""
     return (
         a.source_id != b.source_id

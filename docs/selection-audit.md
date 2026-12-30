@@ -75,13 +75,14 @@ copies of one message when their files give them:
   "Facebook Messenger" may be one). A phone's own messages are one app under any name;
 - two senders. When both were sent from the phones they are on, the phones are two people's: their
   own accounts on the app differ, or, where the files name them in two ways, their phone numbers;
-- other people, in two conversations of two.
+- other people, in two conversations of two. For two messages sent from the phones they are on, a
+  group counts too: nobody the first went to is in the second, and each file gives everyone an id.
 
 Two tools can write one account in two ways, such as a code on one phone and a user name on the
 other. So only ids of one kind (two phone numbers, or two user numbers, codes, email addresses or
-user names of one app) are ever said to be two accounts, and two phone numbers only where neither
-can be the other written another way ("07911 123456" and "+447911123456" may be one). A person's
-name is not an id. What a file does not say tells nothing apart, so two records of the same words
+user names of one app) are ever said to be two accounts, and two phone numbers only where their
+last seven digits differ ("07911 123456" and "+447911123456" may be one), or the ten of two whole
+North American numbers. A person's name is not an id. What a file does not say tells nothing apart, so two records of the same words
 that name nobody are still read as copies.
 
 One person may use two phones, and each then holds their messages under its own number. Where the

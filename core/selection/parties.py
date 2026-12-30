@@ -3,8 +3,7 @@
 Two phones that wrote to each other each hold a message, so the same words at about the same time
 on both are read as one message (same_message, core/selection/picks.py). They can also be two
 people's words: sent on two apps, by two senders, or by one sender to two people. What the files
-say of a message tells those apart: its app, who wrote it, and in a conversation of two, who the
-two are.
+say of a message tells those apart: its app, who wrote it, and who is in the conversation.
 
 Two tools name one app differently ("Messenger", "Facebook Messenger"), and one account too: a
 phone's own Snapchat account is a code in its file and a user name in the file of the phone it
@@ -22,15 +21,17 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from functools import cache
 from typing import NamedTuple
 
 from core.audit.checks._common import (
-    may_be_one_number,
+    WrittenNumber,
     namespace,
     norm_identifier,
     phones_own_app,
+    written_number,
 )
 from core.review.account_names import account_number
 
@@ -73,6 +74,7 @@ class Id(NamedTuple):
 
     kind: str
     value: str
+    number: WrittenNumber | None = None  # a phone number, as its digits are compared
 
 
 type Ids = frozenset[Id]
@@ -86,7 +88,7 @@ def _id(app: str, identifier: str) -> Id | None:
     if word.isdigit() and not names_an_app(app):
         return None
     if account_number(word, app) is not None:
-        return Id("number", word)
+        return Id("number", word, written_number(word))
     value = norm_identifier(namespace(app), word).casefold().removeprefix("@")
     if word.isdigit():
         return Id("user number", value)
@@ -103,8 +105,8 @@ def _id(app: str, identifier: str) -> Id | None:
 def _one(a: Id, b: Id) -> bool:
     """Whether two ids are one account's, or may be: a phone number may be written without its
     country's code ("07911 123456", "+447911123456")."""
-    if a.kind == b.kind == "number":
-        return may_be_one_number(a.value, b.value)
+    if a.kind == b.kind and a.number and b.number:
+        return a.number.may_be(b.number)
     return a == b
 
 
@@ -129,6 +131,7 @@ class Chat:
     # in a conversation of two, the other one's account; empty where more took part or a message
     # names nobody
     other: Ids
+    others: Ids  # everyone else's accounts, in a group too; empty where one of them has no id
     accounts: dict[str, Ids]  # by account id, everyone who took part
     mine: frozenset[str]  # those of them that are the phone's own user's
     users: frozenset[str]  # who an expert stated used the phone
@@ -213,6 +216,7 @@ def _read(
     them."""
     asked = json.dumps(sorted(thread_ids))
     parts: dict[str, list[_Part]] = defaultdict(list)
+    id_of = cache(_id)  # one account may be in hundreds of them
     for sql in (
         "SELECT DISTINCT thread_id, direction = 'outgoing' AS sent, sender_account_id AS id"
         " FROM messages WHERE thread_id IN (SELECT value FROM json_each(?))",
@@ -228,7 +232,7 @@ def _read(
             parts[thread_id].append(tuple(part))
     return {
         thread_id: _chat(
-            app, own.get(source_id, []), parts[thread_id], users.get(source_id, frozenset())
+            app, own.get(source_id, []), parts[thread_id], users.get(source_id, frozenset()), id_of
         )
         for thread_id, source_id, app in conn.execute(
             "SELECT id, source_id, app FROM threads WHERE id IN (SELECT value FROM json_each(?))",
@@ -242,27 +246,36 @@ def _read(
 type _Part = tuple[int, str | None, str]
 
 
-def _chat(app: str, own: _Own, parts: list[_Part], users: frozenset[str]) -> Chat:
+def _chat(
+    app: str,
+    own: _Own,
+    parts: list[_Part],
+    users: frozenset[str],
+    id_of: Callable[[str, str], Id | None],
+) -> Chat:
     phone = frozenset(
         i if i.kind == "number" else Id(f"{app_key(its_app)} {i.kind}", i.value)
         for its_app, i in own
     )
     here = {i for its_app, i in own if names_an_app(app) and may_be_one_app(app, its_app)}
     accounts = {
-        account: frozenset([i] if (i := _id(app, identifier)) else [])
+        account: frozenset([i] if (i := id_of(app, identifier)) else [])
         for _, account, identifier in parts
         if account is not None
     }
     # the phone's own user: who sent a message from it, and who holds an account of its own
     mine = {account for sent, account, _ in parts if sent and account is not None}
-    mine |= {account for account, i in accounts.items() if _apart(i, phone | here) is False}
-    others = accounts.keys() - mine
+    every = phone | here
+    mine |= {account for account, i in accounts.items() if _apart(i, every) is False}
+    others = [accounts[account] for account in accounts.keys() - mine]
     nobody = any(account is None and not sent for sent, account, _ in parts)
+    named = all(others) and not nobody
     return Chat(
         app,
         frozenset(here.union(*(accounts[account] for account in mine))),
         phone,
-        accounts[others.pop()] if len(others) == 1 and not nobody else frozenset(),
+        others[0] if named and len(others) == 1 else frozenset(),
+        frozenset().union(*others) if named else frozenset(),
         accounts,
         frozenset(mine),
         users,
@@ -306,6 +319,9 @@ def told_apart(a: Who | None, b: Who | None) -> bool:
 def _told_apart(a: Who, b: Who) -> bool:
     if not may_be_one_app(a.chat.app, b.chat.app):
         return True
-    both_sent = a.sent and b.sent
-    two_senders = _users_apart(a.chat, b.chat) if both_sent else _apart(a.sender, b.sender)
-    return bool(two_senders) or between_others(a.chat, b.chat, (a.direction, b.direction))
+    if a.sent and b.sent:
+        # by one person from two phones it is one message only in one conversation
+        apart = _users_apart(a.chat, b.chat) or _apart(a.chat.others, b.chat.others)
+    else:
+        apart = _apart(a.sender, b.sender)
+    return bool(apart) or between_others(a.chat, b.chat, (a.direction, b.direction))
