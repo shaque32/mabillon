@@ -38,7 +38,7 @@
       now, a verdict to re-run too, and the count reaches zero.
     - "No expert or counsel has accepted supporting evidence on an observed phone record yet" is
       about a record "that counts for this claim": an expert may have accepted one the count check
-      does not name. The rules file's own sentence, under "Rules' working", needs Arsh's signature
+      does not name. The rules file's own sentence, in the report's appendix, needs Arsh's signature
       (`PROPOSED_CHANGES.md`).
     - "Every record is decided" is said only when it is; else how many on settled claims are not.
     - A decision is not said to be yours when another expert made it; an answer on a near miss is

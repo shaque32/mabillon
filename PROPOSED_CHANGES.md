@@ -2385,7 +2385,7 @@ record, which is not so: one has, on a record that does not count. No verdict ch
 stored reason, so `RULE_VERSION` stays or moves as Arsh decides. The page's own sentence for the
 same rule (`core/report/why.py`) already says "on an observed phone
 record that counts for this claim".
-The report prints this one under "Rules' working".
+The report prints this one word for word in its appendix.
 
 ```diff
 --- a/core/audit/rules.py
