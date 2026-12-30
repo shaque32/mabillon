@@ -1121,6 +1121,7 @@ def test_a_refused_line_is_not_found_by_its_last_words_in_another_message(conn) 
                 ("owe him -500", "owe him 500", "call now"),
                 ("owe him 50%", "owe him 50", "call now"),
                 ("owe him 5.50", "owe him 550", "call now"),
+                ("owe him -$500", "owe him $500", "call now"),
                 ("-$500", "$500", "call me now"),
                 ("нужно -500", "nuzhno 500", "pozvoni seychas"),
             )
