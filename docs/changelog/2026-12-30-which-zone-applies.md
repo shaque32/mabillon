@@ -31,7 +31,7 @@
   Citation tracer 0.16.0 (eval/fidelity) works out each of these again without the tool's code:
   the covered windows, the answers, both import lines and their count, the notes on the Timeline
   and the quiet stretches, and the report's line on a given zone.
-- Where: branch `claude/project-thread-igghd5`, draft PR, not merged
+- Where: PR #412 (draft), not merged
 - Verified: 48 new test cases; 24 of the 31 in `tests/test_phone_zone_finds.py` fail on the code
   before (the other 7 are neighbours that must not change). Replay of 663 practice claims (stored
   model answers, no model run), both LEAPP phone pairs imported fresh by each build, 2026-12-30,
