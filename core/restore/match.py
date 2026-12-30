@@ -495,12 +495,12 @@ _PHONE_PLUS = re.compile(r"([+\uff0b])\d[\d\s().-]{6,}")
 
 
 def cuts_short(text: str, start: int, end: int) -> bool:
-    """Whether words quoted from start to end of a text cut something of it short, so that they
-    are not what it says: a number or an amount ("5" in "5:30", "1" in "1,500", "$1" in "$1.5k",
-    "two" in "two hundred"), or a word at its apostrophe ("I can" in "I can't"). The words after an
-    elision are whole ("argent" in "l'argent"). The one rule for the audit (core/audit/quotes.py), the exhibits and
-    the claim search. start and end are places in the text as stored, not in a folded copy, and
-    lie at word edges as every caller checks."""
+    """Whether words quoted from start to end of a text cut something of it short, so that they are
+    not what it says: a number or an amount ("5" in "5:30", "1" in "1,500", "$1" in "$1.5k", "two"
+    in "two hundred"), or a word at its apostrophe ("I can" in "I can't"). The words after an
+    elision are whole ("argent" in "l'argent"). The one rule for the audit (core/audit/quotes.py),
+    the exhibits and the claim search. start and end are places in the text as stored, not in a
+    folded copy, and lie at word edges as every caller checks."""
     numbers = whole_numbers(text)
     for at in (start, end):
         k = bisect_left(numbers, (at,))  # the numbers from k on start at or after it
