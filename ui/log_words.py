@@ -27,7 +27,7 @@ from core.casework import jobs
 from core.casework.cloud import MINOR_CONTENT
 from core.identity.links import CITE_CLOSE, CITE_OPEN
 from core.report.fmt import e, q, said, typed
-from core.review import activity
+from core.review import activity, reworded
 from ui import parts as k
 from ui import records
 
@@ -37,6 +37,7 @@ DECIDED = {
     "dismissed": "Dismissed",
     "open": "Reopened",
 }
+ASKED = "Asked again about"  # an audit, once the claim was reworded (core/review/reworded.py)
 COUNTED = (("messages", "message"), ("calls", "call"), ("contacts", "contact"))
 # a flag's kind (core/review/flags.py KINDS), as the object of "Flagged ..."
 FLAGGED = {
@@ -631,6 +632,9 @@ def _cloud_received(p: dict, n: Ids) -> Said:
 
 
 def _evidence_decide(p: dict, n: Ids) -> Said:
+    if reworded.CHANGED in p:  # an audit's own step, with Mabillon's reason
+        more = (e(_s(p, "reason")),)
+        return Said(f"{ASKED} an evidence item{_claim(p, n, ' on ')}.", more=more)
     status = _s(p, "status")
     verb = DECIDED.get(status) or f"Set to {q(status or 'no status')}"
     return Said(f"{verb} an evidence item{_claim(p, n, ' on ')}.", reason=_s(p, "reason"))

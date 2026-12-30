@@ -63,6 +63,7 @@ from core.report.paired import claim_line
 from core.report.selection import anchor as selection_anchor
 from core.report.selection import claim_note, sender_words
 from core.review import flags as F
+from core.review import reworded
 from core.review import withheld as W
 from core.review.status import (
     AGAINST,
@@ -1150,6 +1151,8 @@ def review_words(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     if r is None or r[0] == "ai":
         return review_label(conn, item)  # not reviewed, or the AI reviewer: as the report says
     kind, who, status, reason = r
+    if (kind, status) == ("expert", "open") and (again := reworded.asked_again(conn, item.id)):
+        return _asked_again(again)
     words = f": \u201c{said(reason)}\u201d" if reason and reason.strip() else ""
     if kind == "counsel":
         # work product for the lawyer, never an expert's acceptance
@@ -1158,6 +1161,26 @@ def review_words(conn: sqlite3.Connection, item: EvidenceItem) -> str:
         return f"{what} by counsel {name}, not an expert{words}"
     what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
     return f"{what} by {typed(str(who).removeprefix('expert:'))}{words}"
+
+
+def _asked_again(again: reworded.Again) -> str:
+    """Why an item its claim's rewording reopened waits again: what was done to the claim, the
+    decision it had, and what the claim read then."""
+    name = typed(again.who.partition(":")[2])
+    who = {"ai": "the AI reviewer", "counsel": f"counsel {name}, not an expert,"}
+    why = f": \u201c{said(again.reason)}\u201d" if again.kind != "ai" else "."
+    return (
+        f"Asked again, because {again.since} after {who.get(again.kind, name)} {again.did} this"
+        f"{why} {claim_then(again)}"
+    ).strip()
+
+
+def claim_then(again: reworded.Again) -> str:
+    """What the claim said when an earlier decision was made; "" when that was not logged."""
+    said_ = [f"The claim read then: \u201c{q(again.text)}\u201d"] if again.text else []
+    if again.claim_type:
+        said_.append(f"It was listed as {e(again.claim_type.replace('_', ' '))} then.")
+    return " ".join(said_)
 
 
 def _neighbours(lines: list[ContextLine]) -> int:
@@ -1652,6 +1675,8 @@ def _review_state(conn: sqlite3.Connection, item: EvidenceItem, confirm: bool) -
         return f"<span class='badge b-counsel'>{e(COUNSEL_GROUP)}</span>"
     if item.status == EvidenceStatus.DISMISSED:
         return "<span class='badge b-ai'>Dismissed by the AI reviewer, not reviewed by you</span>"
+    if reworded.asked_again(conn, item.id):
+        return "<span class='badge b-todo'>Asked again</span>"
     if review_label(conn, item) != "Not reviewed":
         return "<span class='badge b-todo'>Reopened</span>"
     return "<span class='badge b-todo'>Not reviewed</span>"
@@ -1843,7 +1868,14 @@ def _viewer_item(
         form = (
             _confirm_form(page, item, back)
             if confirm
-            else _decide_form(page, item, st.last_reviewer.get(item.id) == "expert", back)
+            else _decide_form(
+                page,
+                item,
+                # asked again, it is open already: there is nothing to reopen
+                st.last_reviewer.get(item.id) == "expert"
+                and reworded.asked_again(conn, item.id) is None,
+                back,
+            )
         )
         review = (
             f"<div class='v-review'>{judged}"

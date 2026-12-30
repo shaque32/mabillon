@@ -59,7 +59,7 @@ from core.report.names import Names
 from core.report.restore import highlighted
 from core.report.selection import exhibit_name
 from core.restore.view import Line
-from core.review import actions, activity
+from core.review import actions, activity, reworded
 from core.review import flags as F
 from core.review import withheld as W
 from core.review.actions import ReviewError
@@ -83,6 +83,7 @@ from ui.pages import (
     _flag_fields,
     _vcls,
     _verdict_icon,
+    claim_then,
     link,
     name_form,
     needs_you,
@@ -146,6 +147,7 @@ class _Review:
     status: str
     reason: str
     at: str
+    asks: bool = False  # an audit asked again about it: the claim was reworded since
 
     @property
     def stamp(self) -> str:
@@ -163,6 +165,7 @@ class _Part:
     reviews: tuple[_Review, ...]  # oldest first
     confirm: bool  # a contradiction that waits for the examiner's confirm (rule 1b)
     withheld: W.Withheld | None
+    again: reworded.Again | None = None  # what it was decided for, when an audit asks again
 
     @property
     def last(self) -> _Review | None:
@@ -389,13 +392,14 @@ def _judged(conn: sqlite3.Connection, evidence_id: str) -> _Judged | None:
     ids = list(dict.fromkeys(x.assumption_id for x in items))
     rests = {a.id: a for a in pipeline.load_assumptions(conn, ids)}
     reviews: dict[str, list[_Review]] = {}
-    for eid, *r in _each(
+    asked = reworded.asked(conn)
+    for eid, rid, *r in _each(
         conn,
-        "SELECT evidence_id, seq, reviewer_kind, reviewer, status, reason, decided_at_utc"
+        "SELECT evidence_id, id, seq, reviewer_kind, reviewer, status, reason, decided_at_utc"
         " FROM evidence_reviews WHERE evidence_id IN ({}) ORDER BY evidence_id, seq",
         (x.id for x in items),
     ):
-        reviews.setdefault(eid, []).append(_Review(*r))
+        reviews.setdefault(eid, []).append(_Review(*r, asks=rid in asked))
     withheld = {w.evidence_id: w for w in W.for_items(conn, items)}
     names = Names(conn)
     parts = []
@@ -407,7 +411,9 @@ def _judged(conn: sqlite3.Connection, evidence_id: str) -> _Judged | None:
             quoted = names.for_claim(f"{st.claim.text}\n{a.params.quoted_text or ''}")
             words = quoted.html(a.text)
         confirm = current and st.contradiction_found and st.to_confirm(x)
-        parts.append(_Part(x, a, words, tuple(reviews.get(x.id, ())), confirm, withheld.get(x.id)))
+        told = tuple(reviews.get(x.id, ()))
+        again = reworded.asked_again(conn, x.id)
+        parts.append(_Part(x, a, words, told, confirm, withheld.get(x.id), again))
     return _Judged(item, st, tuple(parts), current)
 
 
@@ -745,6 +751,8 @@ def _whose(s: _Shown) -> str:
 def _review(r: _Review) -> str:
     """One decision as a sentence, by who made it: the AI reviewer's never reads as a person's,
     nor a lawyer's as an expert's."""
+    if r.asks:  # Mabillon's own words, though the row names the expert who changed the claim
+        return e(r.reason)
     if r.kind == "ai":
         if r.status == "ai_accepted":
             return f"Accepted by the AI reviewer: {ai_reason(r.reason)} Not confirmed by an expert."
@@ -762,15 +770,21 @@ def _told(p: _Part, lead: str = "") -> str:
     is, where the line does not stand beside that part."""
     if p.last is None:
         return ""
+    if p.again:  # the decision the audit asks again about, with the claim it was made for
+        *_, last, _asks = p.reviews
+        then = f"<br>{claim_then(p.again)}"
+        return f"<p class='rc-by'>{lead}{_review(last)}<br>{last.stamp}{then}</p>{_before(p, 2)}"
     tier = f" · <b>{_decision(p)[1]}</b>" if p.item.status is EvidenceStatus.ACCEPTED else ""
     return f"<p class='rc-by'>{lead}{_review(p.last)}{tier}<br>{p.last.stamp}</p>{_before(p)}"
 
 
-def _before(p: _Part) -> str:
-    """The decisions before the last one, newest first: none is ever dropped."""
-    if len(p.reviews) < 2:
+def _before(p: _Part, told: int = 1) -> str:
+    """The decisions before the last one, newest first: none is ever dropped. told: how many of
+    the last the lines above have said."""
+    earlier = p.reviews[:-told]
+    if not earlier:
         return ""
-    rows = "".join(f"<li>{_review(r)}<br>{r.stamp}</li>" for r in reversed(p.reviews[:-1]))
+    rows = "".join(f"<li>{_review(r)}<br>{r.stamp}</li>" for r in reversed(earlier))
     return f"<p class='rc-by'>Before that:</p><ol class='rc-past'>{rows}</ol>"
 
 
@@ -805,6 +819,9 @@ def _waits(s: _Shown, p: _Part) -> tuple[str, str]:
         support = p.item.stance is Stance.SUPPORTS
         more = "It counts only if you accept it." if support else "It waits for your decision."
         return "Not reviewed", more
+    if p.again:
+        since = p.again.since
+        return "Asked again", f"{since[:1].upper()}{since[1:]} after this was decided."
     if r.kind == "counsel" and r.status == "counsel_accepted":
         return e(COUNSEL_GROUP), "<b>counsel_reviewed</b>, not confirmed by an expert"
     if r.kind == "ai" and r.status == "ai_accepted":
@@ -833,7 +850,7 @@ def _alike(parts: Sequence[_Part]) -> bool:
 
     def stands(p: _Part) -> tuple:
         decisions = [(r.kind, r.who, r.status, r.reason, k.clock(r.at)) for r in p.reviews]
-        return p.item.stance, p.confirm, decisions
+        return p.item.stance, p.confirm, decisions, p.again and claim_then(p.again)
 
     return all(stands(p) == stands(parts[0]) for p in parts)
 

@@ -133,7 +133,7 @@ from core.report import timeline as timeline_html
 from core.report import why
 from core.report.fmt import e, q, said, typed
 from core.report.record_names import Labels, RecordNames
-from core.review import account_names, activity, audit_log, device_names
+from core.review import account_names, activity, audit_log, device_names, reworded
 from core.review.status import (
     AWAITING_EXPERT,
     CONTRADICTION_FOUND,
@@ -343,7 +343,8 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 # 0.63.0 (what is decided after an audit): once something the audit reads has changed (who used a
 #   phone, a person, a name, an account, a phone's time zone, an event, a phone report added), a
 #   banner names it and says to run the full audit again, and "Not current" says the same; "Re-run
-#   the verdicts" stands only where that is enough.
+#   the verdicts" stands only where that is enough. A record decided before its claim was reworded
+#   reads "Not reviewed", with who decided it and what was done to the claim since.
 REPORT_VERSION = "0.63.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
@@ -586,6 +587,8 @@ def review_label(conn: sqlite3.Connection, item: EvidenceItem) -> str:
         return "Not reviewed"
     kind, who, status, reason = r
     if kind == "expert":
+        if status == "open" and (again := reworded.asked_again(conn, item.id)):
+            return f"Not reviewed: {_not_for_these_words(again)} this item."
         what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
         return f"{what} by {typed(who)}: {said(reason)}"
     if kind == "counsel":
@@ -604,6 +607,16 @@ def review_label(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     what = {"ai_accepted": "Accepted", "dismissed": "Dismissed"}[status]
     tail = " Not confirmed by an expert." if status == "ai_accepted" else ""
     return f"{what} by the local AI reviewer: {ai_reason(reason)}{tail}"
+
+
+def _not_for_these_words(again: reworded.Again) -> str:
+    """Why an item's last decision no longer counts, up to the item: "the claim was reworded after
+    expert:Dana accepted"."""
+    who = {
+        "ai": "the local AI reviewer",
+        "counsel": f"{typed(again.who)} (counsel's work product, not an expert)",
+    }.get(again.kind, typed(again.who))
+    return f"{again.since} after {who} {again.did}"
 
 
 def ai_reason(reason: str) -> str:
@@ -636,6 +649,8 @@ def _expert_step(conn: sqlite3.Connection, x: EvidenceItem, decided_at: datetime
     at = datetime.fromisoformat(at.replace("Z", "+00:00"))
     later = " (after this verdict was decided)" if at > decided_at else ""
     if kind == "expert":
+        if status == "open" and (again := reworded.asked_again(conn, x.id)):
+            return f"Not reviewed: {_not_for_these_words(again)} it"
         what = {
             "accepted": "Expert confirmed",
             "dismissed": "Expert dismissed",

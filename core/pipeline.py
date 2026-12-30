@@ -24,6 +24,9 @@ only moves data between them, stores it, and refuses anything that breaks a rule
 - Each evidence item is reviewed once. After an expert decision, the AI never reviews the item
   again, so a human decision always overrides the AI reviewer (evidence_reviews is append-only
   and the latest row is the status).
+- A decision belongs to the claim's words it was made for. An item decided before its claim was
+  reworded, or given another type, is put back to open by the audit that reads the claim as it is
+  now, with the reason (core/review/reworded.py).
 - The verdict comes from the rule (core/audit/rules.py). While the rules are a stub, the claim
   is stored as unproven with a reason saying no verdict was decided.
 - core/audit/invariants.py re-checks every decision against the stored records. A violation
@@ -146,14 +149,15 @@ from core.contracts import (
 from core.enrich.records import get_record, kind_of, side_row
 from core.hypotheses import explain
 from core.ingest import forwarded
-from core.review import audit_log
+from core.review import audit_log, reworded
 
 # 0.2.0 (#104): the audit log records cloud.received per hosted answer, and pipeline.claim and
 # pipeline.run entries carry digests (model_calls and rows_sha256, hashes over per-item hashes;
 # claim_sha256, run_sha256) and decision times; each run's row stores this version, so a case
 # says which log format its runs wrote (core/bundle/verify.py). 0.2.1: pipeline.claim also
-# carries progress_sha256, a hash of the claim's run_claims row.
-PIPELINE_VERSION = "0.2.1"
+# carries progress_sha256, a hash of the claim's run_claims row. 0.2.3: an audit puts back to open
+# each record decided for other words of its claim (core/review/reworded.py).
+PIPELINE_VERSION = "0.2.3"
 RUN_ACTION = "pipeline.run"
 # The screen's labeled count is rewritten at most this often. Each write is a commit, and with a
 # fast labeler (model-free, rules-only, tests) per-item commits cost more than the labels did.
@@ -1567,6 +1571,7 @@ class _Run:
 
         self.flush_calls()  # calls a component made after the last label (the filler's)
         self._write_pending()  # the claim's write transaction starts here
+        reworded.ask_again(conn, claim, evidence_ids, self.now)
         evidence = load_evidence(conn, evidence_ids)
         invariants.check_challenge([e for e in evidence if e.id in set(challenged)])
         if c.rules_pending():

@@ -203,7 +203,11 @@ eval or re-decided.
    report prints them. An item the expert has
    decided is one row (stance, tier, quote, record; a dismissed item says "dismissed by an
    expert"); its "Details" fold holds the messages around it, the form to change the decision,
-   the exported values, the link to the item's own page and "Flag this label".
+   the exported values, the link to the item's own page and "Flag this label". A decision
+   belongs to the claim as it read when it was made. Once a claim is reworded, or its type set
+   back, the next full audit asks again about every record decided before that, whoever decided
+   it, and the page shows the earlier decision with the words it was made for
+   (`core/review/reworded.py`).
 4. **Re-run verdicts.** Decisions do not change a verdict by themselves. "Re-run verdicts" runs
    `core/audit/rules.py` and the invariants again on the stored evidence with the current review
    statuses (`core/review/redecide.py`, also `mabillon redecide`). No model is called, so it takes

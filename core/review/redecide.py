@@ -10,7 +10,8 @@ reviews evidence, so this re-decides instead:
 - Each item's status is read again (the latest evidence_reviews row), so expert decisions made
   since the run count, and so do the expert's confirms of a failed check on an assumption the
   testability step proposed (rules 0.4.0, core/audit/testability.py): such a failure counts once
-  confirmed.
+  confirmed. A decision an older version's audit kept for a claim that had been reworded is asked
+  again first (core/review/reworded.py); since pipeline 0.2.3 the audit itself does that.
 - Nothing else the audit read may have changed since it ran: who used a phone, a person, a name,
   an account's link, a phone's time zone, an event or the phone reports in the case
   (core/review/status.py changed_since_audit). The filler, the searches and the checks read all of
@@ -56,7 +57,7 @@ from core.contracts import (
     VerdictDecision,
     canonical_json,
 )
-from core.review import audit_log
+from core.review import audit_log, reworded
 from core.review.actions import ReviewError, _expert
 from core.review.status import changed_since_audit, edited_after, type_changed_after
 
@@ -342,6 +343,7 @@ def redecide(
                     continue
                 assumptions = pipeline.load_assumptions(conn, items["assumptions"])
                 checks = pipeline.load_checks(conn, items["checks"])
+                reworded.ask_again(conn, claim, items["evidence"], now)
                 evidence = pipeline.load_evidence(conn, items["evidence"])
                 decision = rules.decide_verdict(
                     claim,

@@ -22,7 +22,7 @@ from core.ingest import coverage
 from core.report.fmt import e, q, typed, value
 from core.report.selection import totals
 from core.report.timeline import compute
-from core.review import activity
+from core.review import activity, reworded
 from core.review.status import ClaimState
 from core.selection.audit import selection_audit
 from core.timeline.settings import Settings
@@ -637,11 +637,15 @@ def _prepared(conn: sqlite3.Connection, page: Page) -> str:
         if page.expert
         else "No name yet, so the report says &quot;examiner not named&quot;."
     )
-    rows = conn.execute(
-        "SELECT reviewer_kind, reviewer, COUNT(*) FROM evidence_reviews"
-        " WHERE reviewer_kind != 'ai' GROUP BY reviewer_kind, reviewer"
-        " ORDER BY COUNT(*) DESC, reviewer"
-    ).fetchall()
+    asked = reworded.asked(conn)  # rows an audit wrote, whoever they name
+    each_one = Counter(
+        (kind, who)
+        for rid, kind, who in conn.execute(
+            "SELECT id, reviewer_kind, reviewer FROM evidence_reviews WHERE reviewer_kind != 'ai'"
+        )
+        if rid not in asked
+    )
+    rows = [(*by, n) for by, n in sorted(each_one.items(), key=lambda x: (-x[1], x[0][1]))]
     own = [n for kind, who, n in rows if (kind, who) == ("expert", f"expert:{page.expert}")]
     others = [
         (("counsel " if kind == "counsel" else "") + typed(who.split(":", 1)[-1]), n)
