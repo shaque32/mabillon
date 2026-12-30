@@ -414,7 +414,8 @@ class CaseExhibits:
         near = {i for _, there in every for i in there if i not in out} - loose
         by = same if loose else every
         first = nets[0][0] if nets else 0
-        rest = (loose or near) - {i for at, there in by for i in there if at <= first}
+        compared = {i for i, at in behind.items() if at == cut.get(i)}
+        rest = (loose or near) - compared - {i for at, there in by for i in there if at <= first}
         before = next((text[:at].strip() for at, there in by if there & rest), "")
         out |= dict.fromkeys(sorted(loose), "loose") | dict.fromkeys(sorted(near), "near")
         return Look(out, core, before)

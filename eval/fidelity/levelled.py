@@ -22,6 +22,7 @@ _SAME = {
 _UNSEEN = frozenset([0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0xAD, *range(0xFE00, 0xFE10)])
 _BESIDE_A_SIGN = re.compile(r"(?<![^\W_]) | (?![^\W_])")
 _APART = re.compile(r"[^\W_]|[\n\r\v\f\x85\u2028\u2029]")  # a word, or the end of a line
+_OFFSET = re.compile(r"(?<![\w:])\d{1,2}(?::\d{2}){1,2}\s?\(?[+−-]\d{2}:?\d{2}\b")  # "20:14 +0000"
 _LETTER = re.compile(r".[\u0300-\u036f]*", re.DOTALL)  # with the accents that follow it
 
 
@@ -57,7 +58,8 @@ def number_in_front(quote: str, at: int) -> str:
     if spot is None or count_digits(quote[: spot[1]], True) >= 7:
         return ""
     label = quote[:at].rstrip(": \t\r\n")
-    if only_label(label) and any(a <= spot[0] < b for a, b in times(label)):
+    printed = [*times(label), *(m.span() for m in _OFFSET.finditer(label))]
+    if only_label(label) and any(a <= spot[0] < b for a, b in printed):
         return ""
     return as_compared(quote[slice(*spot)])
 

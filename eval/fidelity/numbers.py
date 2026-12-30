@@ -280,14 +280,19 @@ def count_digits(quote: str, behind: bool = False) -> int:
     return count
 
 
+@lru_cache(maxsize=4096)
+def _round(said: str) -> bool:
+    return re.search(rf"(?:^|\D)\d{{1,3}}(?:{_PART}\d{{3}})*(?:{_PART}000){{2}}$", said) is not None
+
+
 def parts_long(text: str, at: int, x: int, y: int) -> bool:
     """Whether a place inside the number text[x:y] is a break between two groups of its digits. A
     phone number is quoted without its first or last ones ("612 345 678" of "+34 612 345 678"), or
     without its "+"; an amount is not: one that ends in two groups of 000 has no such break."""
     said = text[x:y]
-    if re.search(rf"(?:^|\D)\d{{1,3}}(?:{_PART}\d{{3}})*(?:{_PART}000){{2}}$", said):
+    if said[-3:] == "000" and _round(said):
         return False
-    front = text[max(0, x - 1) : at]
+    front = text[max(0, x - 1, at - 60) : at]
     if _digit(text[at : at + 1]) and re.search(rf"(?:\d{_PART}|\){_DASHED}|\+|[\d)]\.)$", front):
         return True
     if re.match(rf"{_PART}\d", text[at:y]):

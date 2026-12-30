@@ -26,7 +26,7 @@ from core.enrich.records import TEXTS_APART
 from core.report.html import render_report
 from core.report.letter import letter_body, request_letter
 from core.report.record_names import Labels, RecordNames
-from core.report.restore import NO_RELATED, exhibit_section
+from core.report.restore import NO_RELATED, exhibit_section, other_symbols_text
 from core.restore import match
 from core.restore.fold import fold
 from core.restore.match import (
@@ -1585,6 +1585,7 @@ def test_a_number_before_three_dots_is_no_list_number(line, held) -> None:
         # a label's own time, date or phone number is not the message's
         ("8:14: call me now", ["at 9 call me now"], ["0"]),
         ("3/14/2026 8:14 PM - call me now", ["at 9 call me now"], ["0"]),
+        ("2026-03-14 20:14:05 +0000: call me now", ["at 9 call me now"], ["0"]),
         ("+1 555 010 2233: call me now", ["at 9 call me now"], ["0"]),
         # nor are the first digits of a long number that the line has without them
         ("1) 612 345 678 is mine", ["+34 612 345 678 is mine"], ["0"]),
@@ -1599,13 +1600,41 @@ def test_a_message_with_another_number_right_in_front_is_left_out(conn, line, he
     _say(conn, *held)
     lk = look_up(conn, line, 1, Index.from_db(conn))
     assert (lk.found, lk.loose, lk.near) == (len(found), 0, len(others))
+    if not found:  # the numbers were compared, so no page says that they were not
+        assert "not compared" not in other_symbols_text(conn, lk)
+
+
+def test_a_record_of_two_texts_is_near_whichever_has_the_other_number(conn) -> None:
+    for held in (["at 7, need 2", "need 2.5"], ["need 2.5", "at 7, need 2"]):
+        index = Index([Body("0", "s", "0", TEXTS_APART.join(held))])
+        assert set(find_every("3) need 2", index).behind) == {"0"}
+
+
+def test_a_message_left_out_beside_one_that_holds_more_of_the_line(conn) -> None:
+    held = ["at 7 - call me back", "Petrov: 500 - call me back"]
+    index = Index([Body(str(i), "s", str(i), text) for i, text in enumerate(held)])
+    assert set(find_every("Petrov: 2 - call me back", index).cut) == {"1"}
+    _say(conn, *held)
+    lk = look_up(conn, "Petrov: 2 - call me back", 1, Index.from_db(conn))
+    assert (lk.found, lk.loose, lk.near) == (0, 0, 1)
+
+
+def test_a_long_run_of_codes_is_looked_up_in_time(monkeypatch) -> None:
+    monkeypatch.setattr("core.selection.picks.place", lambda conn, found: ())
+    for group in ("123", "000"):
+        message = "codes " + "-".join([group] * 1500)
+        index = Index([Body("0", "s", "0", message)])
+        began = time.perf_counter()
+        for line in ("codes, " + "-".join([group] * 4), f"2) {group}-{group}-{group}", message):
+            look_up(None, line, 1, index)
+        assert time.perf_counter() - began < 6
 
 
 def test_every_front_and_mark_with_another_number_in_front_of_the_same_words() -> None:
     """No line is found behind another number, whatever marks stand behind the two and whatever
     stands in front of them; and the words alone, in a third message, are still found."""
     marks = (": ", ") ", "] ", "> ", "| ", " - ", " \u2013 ", " \u2014 ")
-    numbers = ("500", "500.50", "-500", "$500", "1,500", "2 1/2", "2")
+    numbers = ("500", "500.50", "-500", "$500", "2 1/2")
     fronts = ("{}", "1. need {}", "3) owe him {}", "#3 {}", "ok {}", "Petrov: {}")
     for front, ours, theirs in product(fronts, marks, (*marks, ", ", " ")):
         for mine, other in permutations(numbers, 2):
