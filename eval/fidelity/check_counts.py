@@ -17,7 +17,7 @@ import sqlite3
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -29,7 +29,6 @@ from eval.fidelity.usable import Usable
 
 HOUR = timedelta(hours=1)
 COPY = timedelta(minutes=2)  # "at most 2 minutes apart, so read as copies of one message"
-SET = datetime(1990, 1, 1, tzinfo=UTC)  # a record dated before it is of a clock nobody had set
 OTHERWISE = ("different punctuation", "other symbols or numbers")  # how else a quote is held
 AT_LEAST = 8  # "the series' pace would put at least 8 records in it"
 _TAG = re.compile(r"<[^>]+>")
@@ -179,12 +178,6 @@ class Counts:
                 " a.id = m.sender_account_id WHERE m.direction = 'outgoing'"
             )
         )
-        # the first and the last moment a file's record may be dated: before 1990 or two days
-        # after the import, it is a clock that was not set, and dates nothing
-        self.dates = {
-            s: (SET, when(at) + timedelta(days=2))  # type: ignore[operator]
-            for s, at in c.execute("SELECT id, imported_at_utc FROM sources")
-        }
         self.at_place = {(r.source, r.place): r for r in self.recs.values()}
         self.messages = [r for r in self.recs.values() if not r.call]
         # each message's words, one after the other, for each text its record writes
@@ -212,11 +205,6 @@ class Counts:
 
     def close(self) -> None:
         self.c.close()
-
-    def usable(self, source: str, at: datetime | None) -> bool:
-        """Whether a record's time says when it was."""
-        first, last = self.dates[source]
-        return at is not None and first <= at <= last
 
     def two_senders(self, a: str, b: str) -> bool:
         """Two phones each sent one, from two accounts: two messages, however alike."""
@@ -750,15 +738,11 @@ class Counts:
 
     def series(self) -> dict[tuple[str, str, str | None, str | None], list[Rec]]:
         """Records by phone, by app (the call log is one) and by conversation, in time order; one
-        whose time is not usable after them, with none."""
+        with no usable time (usable.py) after them."""
         if not hasattr(self, "_series"):
             last = datetime.max.replace(tzinfo=UTC)
             got: dict[tuple[str, str, str | None, str | None], list[Rec]] = defaultdict(list)
-            every = (
-                r if self.usable(r.source, r.at) else replace(r, at=None)
-                for r in self.recs.values()
-            )
-            for r in sorted(every, key=lambda r: (r.at or last, r.id)):
+            for r in sorted(self.recs.values(), key=lambda r: (r.at or last, r.id)):
                 got[(r.source, "phone", None, None)].append(r)
                 got[(r.source, "app", "Calls" if r.call else r.app, None)].append(r)
                 if r.thread:
