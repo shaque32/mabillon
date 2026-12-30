@@ -87,8 +87,8 @@ def _card(r: PageReader, n: Node) -> object:
             "div.v-review>p.hint",
             "Change your decision, under Already decided."
             if done
-            else f"{r.verb(it)} if this record is one of those the part above counts; Dismiss if it is"
-            " not."
+            else f"{r.verb(it)} if this record is one of those the part above counts;"
+            " Dismiss if it is not."
             if it.stance == "supports" and counts
             else f"{r.verb(it)} if this record {it.stance} the part above; Dismiss if it does not.",
         ),

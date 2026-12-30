@@ -504,7 +504,8 @@ class ClaimStates:
             f"{f'{len(ids)} records' if many else 'A record'} {verb[:-1] if many else verb}"
             f" {'a side point of the claim' if side else 'this'}: {text}."
             + {
-                "labelled": f" A model labelled {'them' if many else 'it'}; nobody has reviewed it.",
+                "labelled": f" A model labelled {'them' if many else 'it'};"
+                " nobody has reviewed it.",
                 "accepted": f" An expert accepted {'each' if many else 'it'}.",
             }.get(how, "")
             + (" Not dismissed yet." if verb == "complicates" else "")

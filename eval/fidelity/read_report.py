@@ -256,9 +256,9 @@ def _withheld_part(r: PageReader) -> list[Part] | None:
     return [
         f"{n} model rationale{'' if n == 1 else 's'} withheld: each uses a word Mabillon does not"
         " print, so the item shows a notice instead and needs expert review."
-        f" {done} acknowledged by the expert, {n - done} not yet. The expert acknowledges each one before"
-        " confirming or overriding the claim's verdict; each acknowledgment is an audit-log entry"
-        " naming the item, the word and the SHA-256 of the rationale, never its text.",
+        f" {done} acknowledged by the expert, {n - done} not yet. The expert acknowledges each one"
+        " before confirming or overriding the claim's verdict; each acknowledgment is an audit-log"
+        " entry naming the item, the word and the SHA-256 of the rationale, never its text.",
         (
             ["Claim", "Evidence item", "Stance", "Word", "Rationale SHA-256", "Acknowledged"],
             [

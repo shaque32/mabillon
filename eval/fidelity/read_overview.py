@@ -154,9 +154,9 @@ def _next(s: Standing) -> str:
         )
     if s.step == SAVE:
         return (
-            "Next: step 9 of 9 Save the report One file for the lawyer: every claim, its verdict and"
-            " the records behind it, with your name and the time you confirmed each one. Go to the"
-            f" report {see}"
+            "Next: step 9 of 9 Save the report One file for the lawyer: every claim, its verdict"
+            " and the records behind it, with your name and the time you confirmed each one."
+            f" Go to the report {see}"
         )
     at = f"{c.text} {c.id} is next: {s.r.place_of(c.paragraph)} of the government's document."
     if s.step == REVIEW:
