@@ -15,12 +15,29 @@ import pytest
 
 from core import pipeline
 from core.audit import near_miss
-from core.contracts import ClaimStatus, Verdict
+from core.audit.assumptions import Proposal
+from core.contracts import ClaimStatus, EvidenceStatus, Stance, Verdict
 from core.db import connect
 from core.review import activity
-from core.review.actions import confirm_verdict, override_verdict, set_claim_status
+from core.review.actions import (
+    confirm_verdict,
+    decide_evidence,
+    override_verdict,
+    set_claim_status,
+)
 from core.review.redecide import redecide
-from tests.test_near_miss import DATED, EXAMINER, NEAR, _answer, _case, _components, _state
+from eval.pipeline_fakes import PhraseLabeler
+from tests.test_near_miss import (
+    DATED,
+    EXAMINER,
+    NEAR,
+    QUOTE,
+    _answer,
+    _case,
+    _components,
+    _rows,
+    _state,
+)
 from ui import standing as S
 from ui import visits
 from ui.app import App, Request
@@ -117,6 +134,40 @@ def test_a_verdict_a_near_miss_decided_is_put_down_to_nothing_else(tmp_path, tex
     # Help shows a claim that was Contradicted before anyone decided anything: this one is none
     assert "Why is a claim Contradicted before I decided" in said["/help"]
     assert "An example: C12" not in said["/help"]
+
+
+class _Against(PhraseLabeler):
+    """The AI's stand-in, reading a record with the words asked about as going against them."""
+
+    def label(self, assumption, candidate):  # noqa: ANN001, ANN201
+        out = super().label(assumption, candidate)
+        return out.model_copy(update={"stance": Stance.CONTRADICTS})
+
+
+def test_a_record_against_a_part_that_is_not_key_is_no_ground(tmp_path):
+    """The rules decide on key parts alone (rule 1). An expert who accepts a record against another
+    part has not said that a key part is wrong, so the verdict is not put down to that."""
+    conn = _alone(tmp_path, NEAR)
+    aside = Proposal("meaning", {"quoted_text": "use telegram"}, is_core=False)
+    comps = _components(conn, rows=[*_rows(_state(conn).claim, QUOTE), aside])
+    comps.labeler = _Against()
+    pipeline.run_audit(conn, comps, claim_ids=["C12"])
+    st = _state(conn)
+    (part,) = (a.id for a in st.assumptions if not a.is_core)
+    item = next(x for x in st.evidence if x.assumption_id == part)
+    assert item.stance is Stance.CONTRADICTS
+    _answer(conn)
+    decide_evidence(conn, item.id, EvidenceStatus.ACCEPTED, EXAMINER, "Telegram is not meant.")
+    redecide(conn, EXAMINER)
+    d = _state(conn).decision
+    assert d.verdict is Verdict.CONTRADICTED and d.cited_check_ids and not d.cited_evidence_ids
+    app = _app(conn)
+    said = {path: _words(app, path) for path in ("/", "/run", "/report")}
+    conn.close()
+    for path in ("/", "/run"):
+        assert "A near miss an expert confirmed goes against a key part of the claim." in said[path]
+    assert "1 Contradicted 1 by a near miss an expert confirmed" in said["/report"]
+    assert not any("records an expert accepted" in words for words in said.values())
 
 
 def test_a_verdict_an_expert_set_is_put_down_to_that_expert(tmp_path):
