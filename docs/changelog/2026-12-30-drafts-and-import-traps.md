@@ -1,4 +1,4 @@
-## 2026-12-30: A draft is never read as sent, and import faults in UFDR and LEAPP
+## 2026-12-30: A draft is never read as sent, and import faults in UFDR and LEAPP (#410)
 - Changed: a check of every importer with made-up files (2026-12-30) found records stored as more
   than the file says. Fixed here (docs/ingest/sides.md row MU, ufdr.md, leapp.md):
   - A draft, failed or unsent message was stored as sent by the phone's owner, so "X sent Y" could be
@@ -23,7 +23,7 @@
   - Folder "Outbox" is no longer read as sent.
   UFDR and Cellebrite importers 0.5.5, LEAPP 0.4.6, AXIOM 0.4.5, ufdr-check 0.6.5, import check 1.4.5;
   absence check 1.4.5, count 1.6.8, time 1.6.9, weekday 1.2.7; report 0.59.0, citation tracer 0.15.0.
-- Where: branch `claude/project-thread-jc9qvd`
+- Where: PR #410
 - Verified: on 2026-12-30, cloud container, no model, against 9ef15870: 2,100 made-up messages with
   known answers in 7 formats, 50,244 check answers: 3,909 wrong before, 0 after. 154,800 answers on
   made-up ordinary calls, texts and chats: none changed. Five public phone files before and after:
