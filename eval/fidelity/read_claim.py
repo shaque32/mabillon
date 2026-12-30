@@ -100,6 +100,11 @@ def _card(r: PageReader, n: Node) -> object:
         after = "" if k == of else "⟦Next item⟧Next item"
         parts.append(("span.pager", f"⟦Item {k} of {of}⟧{before}{k} of {of}{after}"))
     r.hold(n, parts)
+    again = [x for x in n.find("button") if x.attrs.get("value") == "open"]
+    for x in again:  # an item somebody decided before can be opened again
+        r.same(x, "⟦open⟧Reopen" if it.reviews and not done else "")
+    if it.reviews and not done and len(again) != 1:
+        r.fault("missing text", n, "", "Reopen")
     r.messages(n, lines if drawn else [], target, is_msg)
     return GO
 

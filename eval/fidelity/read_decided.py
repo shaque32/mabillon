@@ -175,9 +175,11 @@ def part_state(c: Claim, a: Assumption, answered: set[str], overtaken: bool) -> 
     assert v is not None  # noqa: S101 - the caller has one
     cited = set(v.cited.get("checks", ()))
     on = [x for x in c.checks if x.assumption == a.id and x.id in cited]
-    covered, tier = v.coverage.get(a.id, (False, None))
     if overtaken:
         return "Not current", "na"
+    if a.id not in v.coverage:  # the rules weigh only what has to be true
+        return "Not computed", "na"
+    covered, tier = v.coverage[a.id]
     if v.verdict == "contradicted" and v.note is None and any(x.id in answered for x in on):
         return "Wrong, as an expert confirmed", "con"
     if covered:

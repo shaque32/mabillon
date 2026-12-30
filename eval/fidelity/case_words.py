@@ -17,7 +17,7 @@ from eval.fidelity.page_tree import fold
 
 # what a page says for the count operators a stored text holds ("holds ge 3 messages")
 _OPERATOR = re.compile(r"(?<=\bholds )(eq|ge|le|gt|lt) (?=\d)")
-_IN_WORDS = {
+IN_WORDS = {
     "eq": "exactly",
     "ge": "at least",
     "le": "at most",
@@ -29,7 +29,7 @@ AGAINST = ("contradicts", "complicates")
 
 def shown(text: str) -> str:
     """A stored text as a page words it, its ids left as ids."""
-    return fold(_OPERATOR.sub(lambda m: _IN_WORDS[m[1]] + " ", text))
+    return fold(_OPERATOR.sub(lambda m: IN_WORDS[m[1]] + " ", text))
 
 
 @dataclass(eq=False)

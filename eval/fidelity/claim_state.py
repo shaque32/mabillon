@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from eval.fidelity.case_facts import Fact, Facts, spoken
 from eval.fidelity.case_words import Assumption, CaseWords, Check, Claim, Item, by_name, shown
+from eval.fidelity.count_left import dismissed, unsettled
 from eval.fidelity.near_misses import CLAIM_DATE, DATE, near, steps
 
 R0, R1 = "\ufdd4", "\ufdd5"  # around a record's id that a link stands for
@@ -208,8 +209,7 @@ class ClaimStates:
 
     def to_confirm(self, c: Claim) -> int:
         """Labels against a part that has to be true, which the expert has to confirm."""
-        open_ = c.verdict is not None and c.verdict.verdict == "unproven"
-        return sum(self.confirms(x) and x.asks for x in c.items) if open_ else 0
+        return sum(self.confirms(x) and x.asks for x in c.items) if self.open(c) else 0
 
     @staticmethod
     def support(c: Claim) -> int:
@@ -371,6 +371,10 @@ class ClaimStates:
                     None,
                 )
                 line = self.failed(k, a) if k is not None else line
+            elif no in ("2d", "3g") and a is not None:
+                left = (dismissed if no == "3g" else unsettled)(self.facts, c, a)
+                if left is not None:
+                    line = left[0] + (f" {links(self.facts, left[1], 5)}." if left[1] else "")
             elif no == "1c":
                 line = self.near_line(c, reason) or line
                 if line in out:  # one record named on two parts is one line

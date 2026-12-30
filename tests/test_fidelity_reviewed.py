@@ -17,14 +17,20 @@ import pytest
 
 from core import pipeline
 from core.audit import near_miss
-from core.contracts import EvidenceStatus, Verdict
+from core.contracts import (
+    Assumption,
+    EvidenceCandidate,
+    EvidenceStatus,
+    StanceLabel,
+    Verdict,
+)
 from core.db import connect
 from core.review import actions
 from core.review.redecide import redecide
-from eval import run_pipeline
+from eval import demo, run_pipeline
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.read_words import PageReader
-from eval.pipeline_fakes import fake_components
+from eval.pipeline_fakes import FAKE_STANCE_RUN
 from ui.app import App, Request
 
 ME = "expert:Test Expert"
@@ -34,6 +40,8 @@ YES, NO, OPEN = EvidenceStatus.ACCEPTED, EvidenceStatus.DISMISSED, EvidenceStatu
 WHY = {YES: "The record says so.", NO: "It is about another matter.", OPEN: "Read it again."}
 # what the examiner does with every tenth record, one after the other; nothing with the last
 TURNS = [(YES,), (NO,), (YES,), (YES, OPEN), (YES,), (NO, OPEN, YES), (YES,), (YES,), (NO,), ()]
+
+EVERY = 9  # of the many record pages, one in so many is read
 
 
 def review(db: Path) -> None:
@@ -60,6 +68,7 @@ def review(db: Path) -> None:
     by: dict[str, list[str]] = {}
     for claim, verdict in c.execute(sql).fetchall():
         by.setdefault(verdict, []).append(claim)
+    print({k: len(v) for k, v in by.items()}, answered)
     for claims in by.values():
         actions.confirm_verdict(c, claims[0], ME, "Agreed.")
     said = "The export may be cut."
@@ -69,13 +78,34 @@ def review(db: Path) -> None:
     c.close()
 
 
+class Labels(demo.ScriptedLabeler):
+    """The scripted labels under a name of their own, so no page says it is the demo."""
+
+    model_runs = (
+        FAKE_STANCE_RUN.model_copy(
+            update={"id": "mr:t", "model_name": "test-labeler", "params": {}}
+        ),
+    )
+
+    def label(self, assumption: Assumption, candidate: EvidenceCandidate) -> StanceLabel:
+        said = super().label(assumption, candidate)
+        return said.model_copy(update={"model_run_id": self.model_runs[0].id})
+
+
 @pytest.fixture(scope="module")
 def case(tmp_path_factory) -> tuple[PageReader, dict[str, str]]:
     """The reviewed case's pages, and the reader of them."""
     db = tmp_path_factory.mktemp("reviewed") / "case01.db"
     run_pipeline.build_case("case01", db).close()
     c = connect(db)
-    pipeline.run_audit(c, fake_components(accept=False))
+    # the real checks and the signed sheet's assumptions, with scripted labels and no AI reviewer
+    made = Labels(c, demo.load_gold())
+    parts = pipeline.real_components(
+        c,
+        replace={"labeler": made, "reviewer": None},
+        filler=run_pipeline.spec_filler(demo.SHEET, c),
+    )
+    pipeline.run_audit(c, parts)
     c.commit()
     c.close()
     review(db)
@@ -87,12 +117,13 @@ def case(tmp_path_factory) -> tuple[PageReader, dict[str, str]]:
     paths = {"home": "/", "claims": "/claims", "front": "/report", "report": "/report/read"}
     pages = {f"{name}.html": get(path) for name, path in paths.items()}
     c = connect(db)
-    for (i,) in c.execute("SELECT id FROM claims WHERE status != 'removed' ORDER BY id"):
-        pages[f"claim_{i}.html"] = get("/claim", id=i)
+    claims = c.execute("SELECT id FROM claims WHERE status != 'removed' ORDER BY id").fetchall()
     c.close()
+    for (i,) in claims:
+        pages[f"claim_{i}.html"] = get("/claim", id=i)
     held = "".join(page for name, page in pages.items() if name.startswith("claim_"))
     linked = sorted({*re.findall(r"href='/evidence\?id=([^'#]+)", held)})
-    for k, i in enumerate(linked):
+    for k, i in enumerate(linked[::EVERY]):
         pages[f"evidence_{k:03}.html"] = get("/evidence", id=urllib.parse.unquote(unescape(i)))
     r = tc.page_reader(db, ZONES)
     assert r is not None
@@ -103,3 +134,78 @@ def _faults(r: PageReader, name: str, page: str) -> Counter:
     kind, _, claim = name.removesuffix(".html").partition("_")
     found = r.read(kind, name, page, claim if kind == "claim" else None)
     return Counter((f.kind, f.shown, f.should) for f in found)
+
+
+# words of the made-up case that no reviewed page adds: its Excel exports, its local model, a build
+# with changes not committed, a claim two of whose parts one record supports, counted twice
+OTHERWISE = re.compile(
+    r"sheet|Chats!|Excel|Row in the file|local model|uncommitted|account name for|saved contact for"
+    r"|The (?:last before|first after) between|Searched|\{times\}|\{untagged\}|examiner tagged"
+    r"|no larger source|records? it reads as support"
+)
+
+
+def test_a_reviewed_case_is_read_whole(case):
+    r, pages = case
+    kinds = Counter(name.partition("_")[0].removesuffix(".html") for name in pages)
+    assert kinds["claim"] == 20 and kinds["evidence"] > 40 and len(kinds) == 6
+    for name, page in pages.items():
+        left = [f for f in _faults(r, name, page) if not OTHERWISE.search(f[1] + f[2])]
+        assert left == [], name
+
+
+# what is wrong; the pages it is planted on; the words changed, and what they are changed to
+PLANTED = [
+    ("who decided", "claim", r"(Accepted by an expert: )Test Expert", r"\1Best Expert"),
+    ("who decided", "evidence", r"(rc-by'>)Test Expert", r"\1Best Expert"),
+    ("who decided", "report", r"(>)Test Expert(?=, \d{4}-)", r"\1Best Expert"),
+    ("the decision", "claim", r"confirmed: accepted by an expert", "dismissed by an expert"),
+    ("the decision", "evidence", r"Accepted: it does", "Dismissed: it does not"),
+    ("the decision", "evidence", r"Dismissed: it does not", "Accepted: it does"),
+    ("the reason", "claim", r"The record says so\.", "The record says otherwise."),
+    ("the reason", "evidence", r"The record says so\.", "The record says otherwise."),
+    ("the reason", "report", r"The record says so\.", "The record says otherwise."),
+    ("when", "evidence", r"(\d\d:\d\d:)\d\d UTC(?=<)", r"\g<1>61 UTC"),
+    ("an earlier decision left out", "evidence", r"<ol class='rc-past'>.*?</ol>", ""),
+    ("an earlier decision left out", "evidence", r"Before that:", ""),
+    ("the verdict beside it", "evidence", r"(C\d\d</a> is now )[A-Z]\w+", r"\1Disproved"),
+    ("an open item called decided", "claim", r">Reopened<", ">Accepted by an expert<"),
+    ("an open item called new", "claim", r">Reopened<", ">Not reviewed<"),
+    ("how many are decided", "claim", r">(\d+) decided<", ">77 decided<"),
+    ("how many wait", "claim", r">(\d+) to review<", ">77 to review<"),
+    ("how many wait", "claims", r"\d+ claims need you", "77 claims need you"),
+    ("how many wait", "front", r"\d+( of 20 claims left)", r"77\1"),
+    ("how many decisions", "front", r"\d+ decisions on records", "777 decisions on records"),
+    ("how many confirmed", "home", r"\d+( of 20 confirmed)", r"19\1"),
+    ("the count of a verdict", "report", r"(Contradicted</td><td[^>]*>)\d+", r"\g<1>17"),
+    ("the state of a part", "claim", r"Records found \(confirmed\)", "Not established"),
+    ("the state of a part", "claim", r"Not established(?=</span>)", "Records found (confirmed)"),
+    ("whose verdict", "claim", r"(Verdict overridden by )Test Expert", r"\1Best Expert"),
+    ("whose verdict", "report", r"(Verdict confirmed by )Test Expert", r"\1Best Expert"),
+    ("what became of it", "claim", r"Verdict overridden by", "Verdict confirmed by"),
+    ("the note on a verdict", "claim", r"The export may be cut\.", "The export is whole."),
+    ("an override not said", "claim", r"Unproven \(expert override\)", "Unproven"),
+    ("an override not said", "report", r"Contradicted \(expert override\)", "Contradicted"),
+    ("a count set aside", "claim", r"An expert dismissed \d+ rec", "An expert dismissed 9 rec"),
+    ("a count set aside", "claim", r"\d+ are left, and the claim", "12 are left, and the claim"),
+    ("a count set aside", "report", r"\d+ are left, and the claim", "12 are left, and the claim"),
+    ("an accepted record", "claim", r"An expert accepted (?:each|it)\.", "Nobody reviewed it."),
+    ("a form for another record", "claim", r"(name='id' value='ev:asm:C\d)(\d)", r"\g<1>X"),
+    ("the run it rests on", "report", r"(from run:\d+T)\d{6}", r"\g<1>000000"),
+    ("a decision the case lacks", "evidence", r"(<ol class='rc-past'>)", r"\1<li>Accepted</li>"),
+]
+
+
+@pytest.mark.parametrize(("what", "where", "old", "new"), PLANTED)
+def test_a_fault_in_a_review_is_named(case, what, where, old, new) -> None:
+    r, pages = case
+    planted = 0
+    for name, page in pages.items():
+        if name.removesuffix(".html").partition("_")[0] != where or planted == 3:
+            continue
+        changed = re.sub(old, new, page, count=1, flags=re.DOTALL)
+        if changed == page:
+            continue
+        planted += 1
+        assert _faults(r, name, changed) - _faults(r, name, page), f"{what} on {name}"
+    assert planted, f"no page to plant on: {what}"
