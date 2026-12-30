@@ -179,7 +179,20 @@ OTHER = (
     ("3) 437193 is your code", "3) 892734 is your code", True),
     ("he owes 5 - 6: call me now", "he owes 7 - 8: call me now", True),
     ("3: 500 - 600", "4: 500 - 700", False),  # no word that a message could be known by
+    # a number inside a message is no list's, unless the same mark stands behind it
+    ("500: call me now", "he owes 500.50: call me now", True),
+    ("500 - call me now", "he owes 700 \u2014 call me now", True),
+    ("3) call me now", "ok\n4) call me now", True),
 )
+
+
+@pytest.mark.parametrize("line", ["2) call me", "Petrov: 2) call me", "2 - call me", "[2] call me"])
+@pytest.mark.parametrize(
+    "held", ["after 5 call me", "it's 2:30 call me", "at 5, 6 call me", "at 7, call me"]
+)
+def test_a_lists_number_is_not_one_inside_a_message(monkeypatch, line, held) -> None:
+    assert not with_another(held, line, line.index("call"))
+    assert _differ(monkeypatch, line, ["call me", held]) == []
 
 
 @pytest.mark.parametrize(("line", "held", "other"), OTHER)

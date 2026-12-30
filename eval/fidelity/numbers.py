@@ -216,11 +216,41 @@ def _joined(t: str, k: int) -> bool:
     return t[k] == "'" or t[k] == _HOLD and re.match(r"\d{3}(?!\d)", t[k + 1 :]) is not None
 
 
+# the code in front of a phone number of nine digits or more in groups: "+34-", "1-", "1."
+_CODE = re.compile(
+    r"(?<![\w.,:/'-])(?:\+\d{1,3}|[18])[-.]"
+    r"(?=\d{2,4}[-. \u00a0]\d{2,4}[-. \u00a0]\d)(?=(?:[-. \u00a0]?\d){9})"
+    r"(?!\d{3}(?:\.\d{3})+(?!\.?\d))"  # "1.234.567.890" is an amount
+)
+
+
+def _phones(t: str, spaces: str) -> list[tuple[int, int]]:
+    """Where digits in groups, with these spaces between, read as a phone number: they start with
+    0, or are eight or more and no round amount ("20 000 000"). A currency sign, a measure or
+    decimals beside them make them an amount."""
+    out = []
+    for m in re.finditer(rf"(?<!\d)(?<!\d[.,:/'-])\+?\d++(?:[{spaces}]\d++)++", t):
+        a, b = m.span()
+        size = sum(map(_digit, m[0]))
+        if not (m[0][0] == "0" or size >= 8 and (m[0][0] == "+" or m[0][-3:] != "000")):
+            continue
+        front = t[:a][-2:]
+        if money(front[-1:]) or money(front[:1]) and _space(front[1:]):
+            continue
+        if not (_measured(t, b) or t[b : b + 1] in (".", ",") and _digit(t[b + 1 : b + 2])):
+            out.append((a, b))
+    return out
+
+
 @lru_cache(maxsize=4096)
 def numbers(text: str) -> tuple[tuple[int, int], ...]:
     """The first and last place of each number of a text."""
     t, at = plain(text)
     t = _no_list(t)
+    for m in _CODE.finditer(t):  # so a quote may begin behind it
+        t = t[: m.end() - 1] + " " + t[m.end() :]
+    for a, b in _phones(t, _HOLD):  # its groups are not held together as an amount's are
+        t = t[:a] + t[a:b].replace(_HOLD, " ") + t[b:]
     out, i = [], 0
     while i < len(t):
         if not (end := _one(t, i)):
@@ -235,9 +265,11 @@ def numbers(text: str) -> tuple[tuple[int, int], ...]:
 
 # "1 500", "20 000 000": one to three digits, then a space and three more, once or several times,
 # which may be one number or several. In a phone number ("555 010 2233", "1 555-010-2233") or
-# behind a clock or a date they are no such thing.
+# behind a clock or a date they are no such thing. Nor are they where the whole line of groups
+# is a phone number's ("+34 612 345 678").
 _IN_THREES = re.compile(
-    r"(?<!\d)(?<!\d[.,:/'-])\d{1,3}(?:[ \u00a0]\d{3})+(?!\d|-\d|[.,]\d{3}|[ \u00a0]\d{3,4}(?!\d))"
+    r"(?<!\d)(?<!\d[.,:/'-])\d{1,3}(?:[ \u00a0]\d{3})+"
+    r"(?!\d|[-/]\d|[.,]\d{3}|[ \u00a0]\d{3,4}(?!\d))"
 )
 
 
@@ -245,7 +277,12 @@ _IN_THREES = re.compile(
 def in_threes(text: str) -> tuple[tuple[int, int], ...]:
     """The first and last place of each run of groups of digits that spaces may hold together."""
     t, at = plain(text)
-    return tuple((at[m.start()], at[m.end() - 1] + 1) for m in _IN_THREES.finditer(t))
+    phones = _phones(t, " " + _HOLD)
+    return tuple(
+        (at[m.start()], at[m.end() - 1] + 1)
+        for m in _IN_THREES.finditer(t)
+        if not any(a <= m.start() and m.end() <= b for a, b in phones)
+    )
 
 
 def cuts(text: str, a: int, b: int) -> bool:
