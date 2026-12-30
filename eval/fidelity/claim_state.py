@@ -19,6 +19,8 @@ FORBIDDEN = re.compile(r"\b(guilty|innocent|leader|deleted)\b", re.I)
 CONFIRM = "Contradiction found, confirm to finalize"
 SUPPORT = "Support found: do you agree?"
 UNTESTED = "Unproven, not tested"
+EXPERT = "Supported (expert-confirmed)"
+CHECKED = "Supported by the records (code checks)"
 TOPIC = {
     "meaning": "Meaning of words",
     "identity": "Who is behind an account",
@@ -57,6 +59,12 @@ BACKED = {
     "observed": "the phone records",
     "confirmed": "evidence an expert accepted",
 }
+STALE = (
+    "Not current",
+    "Something this verdict rests on changed after the run. Re-run the verdicts, or the full audit"
+    " after a claim edit, an identity or person change or an answer about a phone's time zone, to"
+    " see what is still not established.",
+)
 CHECK_NAME = {"absence": "no-contact", "same_account": "same-account"}
 UNREADABLE = "(a reason this tracer cannot put in plain words)"
 NOTHING = "No check settles any part of this claim."
@@ -113,6 +121,17 @@ class ClaimStates:
         m = FORBIDDEN.search(it.rationale)
         return m[1].lower() if m else None
 
+    def unread(self, it: Item) -> bool:
+        """An examiner has yet to say they read the record a withheld reason is about."""
+        held = it.bears and self.withheld(it) is not None
+        return held and it.id not in self.words.history.read
+
+    @staticmethod
+    def overtaken(c: Claim) -> bool:
+        """An examiner decided one of its records after its verdict was reached."""
+        v = c.verdict
+        return v is not None and any(x[4] > v.at for it in c.items for x in it.reviews)
+
     # ---- the verdict's label
 
     def label(self, c: Claim) -> str:
@@ -123,8 +142,8 @@ class ClaimStates:
             return f"{v.verdict.capitalize()} (expert override)"
         if v.verdict == "supported":
             return {
-                "confirmed": "Supported (expert-confirmed)",
-                "checked": "Supported by the records (code checks)",
+                "confirmed": EXPERT,
+                "checked": CHECKED,
                 "counsel_reviewed": "Supported (reviewed by counsel)",
             }.get(v.basis or "", "Supported (AI-reviewed)")
         if v.verdict != "unproven":
@@ -139,6 +158,9 @@ class ClaimStates:
     def untested(c: Claim) -> bool:
         """No part that has to be true asks the records anything: the calendar, about the date
         the claim writes, does not."""
+        v = c.verdict
+        if v is not None and (v.verdict == "contradicted" or v.note is not None):
+            return False  # an examiner's word that the date is wrong, or a verdict of their own
         return not any(a.core and a.template != CLAIM_DATE for a in c.assumptions)
 
     @staticmethod
@@ -147,10 +169,17 @@ class ClaimStates:
         core = {a.id: (a.template, a.params.get("window")) for a in c.assumptions if a.core}
         return near(c.checks, core)
 
+    def answer(self, group: list[Check]) -> tuple[bool, str, str] | None:
+        """What an examiner said of a near miss: whether the claim is wrong about it, who, why."""
+        said = [self.words.history.answers.get(k.id) for k in group]
+        return said[0] if said and None not in said else None
+
     def near_waiting(self, c: Claim) -> list[list[Check]]:
         """Those that wait for the expert's answer: beside a verdict that is not settled."""
         v = c.verdict
-        return self.near(c) if v and v.verdict == "unproven" and v.note is None else []
+        if v is None or v.verdict != "unproven" or v.note is not None:
+            return []
+        return [g for g in self.near(c) if self.answer(g) is None]
 
     def failed_checks(self, c: Claim) -> list[Check]:
         """The failed checks whose records the claim's page lists: those that kept the evidence
@@ -169,16 +198,20 @@ class ClaimStates:
     def to_confirm(self, c: Claim) -> int:
         """Labels against a part that has to be true, which the expert has to confirm."""
         open_ = c.verdict is not None and c.verdict.verdict == "unproven"
-        return sum(self.confirms(x) for x in c.items) if open_ else 0
+        return sum(self.confirms(x) and x.asks for x in c.items) if open_ else 0
 
     @staticmethod
     def support(c: Claim) -> int:
-        return sum(x.stance == "supports" for x in c.items)
+        return sum(x.stance == "supports" and x.asks for x in c.items)
 
     def records(self, c: Claim, against: bool = False) -> int:
         """How many records those labels are on: one read for two parts of a claim is one."""
         return len(
-            {x.record for x in c.items if (self.confirms(x) if against else x.stance == "supports")}
+            {
+                x.record
+                for x in c.items
+                if x.asks and (self.confirms(x) if against else x.stance == "supports")
+            }
         )
 
     # ---- what is not established, and what the claim waits for
@@ -187,6 +220,8 @@ class ClaimStates:
         """The kinds of the core parts the verdict found not covered."""
         v = c.verdict
         if v is None or v.verdict != "unproven" or v.note is not None or self.untested(c):
+            return []
+        if self.overtaken(c):
             return []
         return list(
             dict.fromkeys(
@@ -197,12 +232,16 @@ class ClaimStates:
     def owner_only(self, c: Claim) -> bool:
         """The phone-owner stipulation alone holds the claim back."""
         v = c.verdict
-        if v is None or v.verdict != "unproven" or self.untested(c):
+        if v is None or v.verdict != "unproven" or v.note is not None or self.untested(c):
+            return False
+        if self.overtaken(c):
             return False
         rules = [m[1] for x in v.reasons if (m := re.match(r"Rule (\w+'*)", x))]
         return "3c''" in rules and not {"3d", "3e"} & set(rules)
 
     def gap_lines(self, c: Claim) -> list[tuple[str, str]]:
+        if self.overtaken(c) and c.verdict and c.verdict.note is None and not self.untested(c):
+            return [STALE]
         kinds = self.gaps(c)
         if kinds:
             return [(TOPIC[k], GAP[k]) for k in kinds]
@@ -219,7 +258,7 @@ class ClaimStates:
         if v is None:
             return [(8, "Not audited yet. Run the audit to check this claim.")]
         out: list[tuple[int, str]] = []
-        if self.untested(c):
+        if self.untested(c) and v.confirmed_by is None:  # their word on it is all it asks for
             out.append(
                 (
                     1,
@@ -227,7 +266,7 @@ class ClaimStates:
                     " yourself, then confirm or override the verdict.",
                 )
             )
-        if held := sum(self.withheld(x) is not None for x in c.items if x.stance != "irrelevant"):
+        if held := sum(self.unread(x) for x in c.items):
             out.append(
                 (
                     1,
@@ -256,12 +295,16 @@ class ClaimStates:
                     " accept the ones you agree with and dismiss the rest.",
                 )
             )
-        against = sum(x.stance in ("contradicts", "complicates") for x in c.items) - confirm
+        against = (
+            sum(x.asks and x.stance in ("contradicts", "complicates") for x in c.items) - confirm
+        )
         waits = v.verdict == "unproven" and yes > 0
         if self.owner_only(c) and not (self.gaps(c) or waits or confirm or against):
             out.append((2, OWNER_ONLY[1]))
         if against:
             out.append((3, f"{plural(against, 'contradicting or complicating item')} to review."))
+        if self.overtaken(c):
+            out.append((4, "You decided evidence after the last verdict run. Re-run verdicts."))
         if v.confirmed_by is None:
             out.append((6, "Verdict not yet confirmed or overridden by you."))
         return sorted(out)

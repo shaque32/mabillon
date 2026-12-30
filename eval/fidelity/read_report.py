@@ -539,6 +539,30 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
     return out
 
 
+DID = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}
+
+
+def _said_of(it: Item) -> str:
+    """An examiner's last word on a record, with their reason as they wrote it."""
+    if not it.reviews:
+        return "Not reviewed"
+    kind, by, status, reason, _ = it.reviews[-1]
+    if kind != "expert":
+        return UNREADABLE.format("a review that is not an expert's")
+    return f"{DID[status]} by {by}: {reason}"
+
+
+def _step(it: Item, decided: str) -> str:
+    """What became of a model's label, and whether that was after the verdict on the page."""
+    if not it.reviews:
+        return "Not reviewed: model proposed, no expert has decided it"
+    kind, by, status, _, at = it.reviews[-1]
+    if kind != "expert":
+        return UNREADABLE.format("a review that is not an expert's")
+    did = "confirmed" if status == "accepted" else DID[status].lower()
+    return f"Expert {did}: {by}{' (after this verdict was decided)' * (at > decided)}"
+
+
 def _item(r: PageReader, it: Item) -> list[str]:
     """One evidence row: the quote, its record as exported, the label and its place."""
     f = r.facts.recs[it.record]
@@ -548,8 +572,8 @@ def _item(r: PageReader, it: Item) -> list[str]:
     return [
         f"{it.quote} {r.facts.exported(f)}{r.beside(it)} {note}",
         it.stance,
-        it.tier,
-        "Not reviewed",
+        it.shown_tier,
+        _said_of(it),
         f"{f.source} {f.locator} {it.record}",
     ]
 
@@ -608,7 +632,7 @@ def _trace(r: PageReader, c: Claim) -> Cells:
                 lead,
                 f"Evidence {i}: {it.stance}, record {it.record}",
                 f"{who}: model proposed",
-                "Not reviewed: model proposed, no expert has decided it",
+                _step(it, v.at),
             ]
         if i in checks:
             k = checks[i]
@@ -617,7 +641,9 @@ def _trace(r: PageReader, c: Claim) -> Cells:
                 lead,
                 f"Check {k.name} {k.version}: {k.outcome}",
                 "Code (deterministic, no model)",
-                "None needed: a code result anyone can re-run",
+                f"Expert confirmed: {said[1]}"
+                if (said := r.words.history.answers.get(i)) and said[0] and i in used
+                else "None needed: a code result anyone can re-run",
             ]
         x = stips.get(i)
         if x is None:

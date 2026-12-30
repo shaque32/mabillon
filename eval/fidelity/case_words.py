@@ -70,6 +70,27 @@ class Item:
     run: str | None
     reviews: list[tuple[str, str, str, str, str]] = field(default_factory=list)
 
+    @property
+    def settled(self) -> str | None:
+        """An examiner's own last word on it: accepted, dismissed, or none (never asked, or
+        opened again)."""
+        kind, _, status = self.reviews[-1][:3] if self.reviews else ("", "", "")
+        return status if kind == "expert" and status in ("accepted", "dismissed") else None
+
+    @property
+    def bears(self) -> bool:
+        """A record the verdict rules read."""
+        return self.stance != "irrelevant"
+
+    @property
+    def asks(self) -> bool:
+        """It waits for the examiner."""
+        return self.bears and self.settled is None
+
+    @property
+    def shown_tier(self) -> str:
+        return "confirmed" if self.settled == "accepted" else self.tier
+
 
 @dataclass
 class Verdict:
@@ -222,9 +243,11 @@ class CaseWords:
         self.items: dict[str, Item] = {}
         if self.run is None:
             return
+        # verdicts run again after a review rest on the parts and records of the audit before them
+        audit = json.loads(self.run[5] or "{}").get("evidence_from_run") or self.run[0]
         for p in c.execute("SELECT payload_json FROM audit_log WHERE action = 'pipeline.claim'"):
             d = json.loads(p[0])
-            if d.get("run_id", self.run[0]) == self.run[0] and "claim_id" in d:
+            if d.get("run_id", audit) == audit and "claim_id" in d:
                 cited[d["claim_id"]] = d
         of: dict[str, Claim] = {}
         for i, cid, kind, text, core, tier, params, form in c.execute(

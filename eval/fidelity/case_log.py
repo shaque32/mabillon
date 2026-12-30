@@ -74,6 +74,18 @@ class CaseLog:
         ]
         self.person = dict(c.execute("SELECT id, person_id FROM stipulations"))
         self.signed = self._signed()
+        # each near miss an examiner answered: whether the claim is wrong about it, who, why
+        self.answers: dict[str, tuple[bool, str, str]] = {
+            p["check_id"]: (action == "near_miss.confirm", by, p.get("reason") or "")
+            for _, by, action, p in self.log
+            if action in ("near_miss.confirm", "near_miss.leave_open")
+        }
+        # the reasons with a word Mabillon never prints that an examiner has read in the record
+        self.read: set[str] = {
+            p.get("evidence_id", "")
+            for _, _, action, p in self.log
+            if action == "rationale.acknowledge"
+        }
 
     def since(self, at: str) -> bool:
         """Whether something was said after the last audit, which then did not use it."""
