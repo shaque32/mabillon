@@ -25,6 +25,7 @@
   the same conversation in the 24 hours before; otherwise it is the expert's, and the claim says why.
   Tests that pinned the old reading of "about", of a reply and of "half an hour" were changed for
   this (`tests/test_account_names.py`, `tests/test_assumption_filler.py`, `tests/test_written_to.py`).
+  `tests/test_agent_fail_confirm.py` now edits its claim with words that code reads.
   The phone a claim says a message was sent from must be the writer's.
   A claim on which Mabillon's own code fails is listed as not tested, and the audit goes on.
   New: `core/audit/whole_claim.py`, `core/audit/range_words.py`. Versions: report 0.62.0, filler 45,
