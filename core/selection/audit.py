@@ -308,13 +308,15 @@ class _Msg:
 class _Thread:
     """One thread's messages in order, and the exchange each one belongs to."""
 
-    def __init__(self, conn: sqlite3.Connection, thread_id: str, chats: Chats) -> None:
+    def __init__(
+        self, conn: sqlite3.Connection, thread_id: str, chats: Chats | None = None
+    ) -> None:
         rows = conn.execute(
             "SELECT id, ts_utc, locator, sender_account_id, sender_raw, body, source_id, direction"
             " FROM messages WHERE thread_id = ?",
             (thread_id,),
         ).fetchall()
-        chat = chats.of(conn, [thread_id])[thread_id]
+        chat = (chats or Chats()).of(conn, [thread_id])[thread_id]
         # core/audit/context.py's order: known times first in UTC order, then source order.
         rows.sort(key=lambda r: (r[1] is None, r[1] or "", _natural(r[2]), r[0]))
         self.id = thread_id
