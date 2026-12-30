@@ -8,8 +8,16 @@ import re
 import pytest
 
 from core.audit.named_writer import writers
-from core.contracts import Verdict
-from tests.test_told_or_typed import DAY, QUOTE, audit, case
+from core.contracts import ClaimType, Verdict
+from tests.test_told_or_typed import (
+    DAY,
+    QUOTE,
+    FakeModel,
+    LocalAssumptionFiller,
+    audit,
+    case,
+    claim,
+)
 
 Q = f'"{QUOTE}"'
 REYES, DIAZ = "Marcus Reyes", "DIAZ"
@@ -317,3 +325,58 @@ def test_common_wordings_are_still_tested(text: str):
 
 def test_a_later_clause_denies_nothing_about_the_quote():
     assert _writers(f"{ON} DIAZ wrote {REYES}, {Q}, and ORLOV never replied.") == {DIAZ}
+
+
+INNER = f"'{QUOTE}'"
+
+
+@pytest.mark.parametrize("writer", ["reyes", "diaz", "orlov"])
+@pytest.mark.parametrize("row", [BOTH, BOTH[::-1]])
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{ON} {REYES} wrote, 'DIAZ said {Q}'.",
+        f'{ON} {REYES} wrote, "DIAZ said {INNER}".',
+        f"{ON} {REYES} wrote, “DIAZ said ‘{QUOTE}’”.",
+        f"{ON} {REYES} wrote, “DIAZ said “{QUOTE}””.",
+        f"{ON} {REYES} wrote, 'DIAZ said {Q} and left'.",
+        f"{ON} {REYES} wrote DIAZ, 'he said {Q}'.",
+        f"{ON} {REYES} received from DIAZ the message 'he said {Q}'.",
+        f'{ON} DIAZ texted {REYES} on Signal, "you said {INNER}".',
+        f'DIAZ wrote "{QUOTE} later". Someone wrote {Q}.',
+        f'Someone wrote {Q}. DIAZ wrote "{QUOTE} later".',
+        f"DIAZ wrote '{QUOTE} later'. Someone wrote '{QUOTE}'.",
+        f"DIAZ wrote {Q}. Someone wrote {Q}.",
+        f'{ON} DIAZ wrote {REYES}, "{QUOTE} later".',
+        f'{ON} DIAZ wrote {REYES}, "ORLOV said {QUOTE}".',
+    ],
+)
+def test_words_in_a_second_quote_are_not_the_first_writers(text, row, writer):
+    """The bots' reviews of #404: the row on the outer quote's writer, or on the writer of the
+    other quote, stood and somebody else's message contradicted it."""
+    conn = case(DAY, None, writer=writer)
+    assert audit(conn, text, who=row, time_names=BOTH)[0] is Verdict.UNPROVEN
+
+
+def test_a_quote_that_holds_another_is_still_its_writers():
+    words = f"you said {INNER} twice"
+    conn = _diaz_wrote_reyes()
+    conn.execute("UPDATE messages SET body = ?", (words,))
+    text = f'{ON} DIAZ texted {REYES}, "{words}".'
+    filler = LocalAssumptionFiller(
+        FakeModel("{}"), conn, template="{claim} {paragraph} {templates} {channels}"
+    )
+    said = filler.stated_sender(claim(text, ClaimType.COMMUNICATION), words)
+    assert said == "person:diaz"
+
+
+def test_a_word_within_another_quotes_word_is_not_the_quote_again():
+    conn = _diaz_wrote_reyes()
+    conn.execute("UPDATE messages SET body = 'ok'")
+    text = f'{ON} DIAZ wrote {REYES}, "ok". ORLOV wrote, "look here".'
+    row = "{claim} {paragraph} {templates} {channels}"
+    filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=row)
+    said = claim(text, ClaimType.COMMUNICATION)
+    assert filler.stated_sender(said, "ok") == "person:diaz"
+    text = text.replace("look here", "ok then")
+    assert filler.stated_sender(claim(text, ClaimType.COMMUNICATION), "ok") is None

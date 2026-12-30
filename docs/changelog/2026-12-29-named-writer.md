@@ -16,6 +16,9 @@
   quoted words were answered ("DIAZ replied to (quote)", "(quote), which DIAZ answered"), name no writer.
   Nor does a claim that denies it ("(quote) was not sent by DIAZ"). A message sent from another
   person's phone ("DIAZ sent (quote) from ORLOV's phone") is not tested by the sender's account.
+  A row that reads only part of a quote ("(quote) later", "REYES wrote, 'DIAZ said (quote)'") names no
+  writer, and words the claim quotes twice need the same writer both times. Before, somebody else's
+  message of the same few words could contradict the claim.
   The testability step follows the filler (0.5.0), so a try made before is noted, not re-run.
 - Where: PR #404
 - Verified: `tests/test_named_writer.py`. Free replay (no model call, cloud container, 2026-12-30):
@@ -23,10 +26,11 @@
   the sender row: 0 wrong, the same 108 right ones supported.
   Twelve further lists of made-up claims by an outside review: 0 wrong verdicts (main: 5,314) and 14,410
   right ones (main: 15,621; the rest are now unproven, mostly wordings outside the list).
-- Open: a true wording outside the list is not tested ("DIAZ informed ORLOV, (quote)"). "ORLOV and
+- Open: a true wording outside the list is not tested ("DIAZ informed ORLOV, (quote)"),
+  nor is a quote repeated where the claim names no writer. "ORLOV and
   DIAZ spoke by phone, (quote)" names no writer: it was supported by a text message, and is now
   unproven.
 - Affects: capabilities (fewer wrong "supported" and wrong "contradicted").
 - Status doc: pending: section 2, filler 41: a quoted message is tied only to the person the claim's
-  own words name as its writer. Report version: 0.54.2 (0.54.1 came with #396, whose entry leaves
-  the number out).
+  own words name as its writer. "Other versions": testability step 0.5.0 (filler 41: a repair's
+  sender row must be the writer the claim's own words name).
