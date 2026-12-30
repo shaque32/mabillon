@@ -43,7 +43,8 @@
     - After an override of a claim a check had contradicted, its page printed the run's own note
       (a rule's name and a command) and dropped the check's records. The page and the report say
       in plain words what the check found and that an expert set the verdict instead; the page
-      keeps the records.
+      keeps the records. The report prints no command and no rule's name beside any claim a check
+      decided; the run's log and the appendix keep the exact words.
     - The report no longer fails to open on an account link confirmed with no saved time (a fault
       of this branch, never on main).
     - "No expert or counsel has accepted supporting evidence on an observed phone record yet" is

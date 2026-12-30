@@ -547,11 +547,6 @@ GROUPS = (
     ("sup", "Supported"),
     ("not", "Not audited"),
 )
-# why no record of a claim was sent to a model, while the verdict is the one the check gives it
-_CHECK_DECIDES = (
-    "A check on the phone records failed on a core part of this claim, so the verdict rules "
-    "contradict it whatever the evidence says."
-)
 NEEDS_YOU = 4  # needs() priority at or below this waits on the expert
 
 
@@ -2159,7 +2154,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         ch.id in counts and not have.issuperset(ch.record_ids) for ch in st.checks
     )
     if st.unlabeled:
-        # The run's own note (pipeline.settled_by_check) stays in the report; here, plainly
+        # ClaimState.settled_by_check: the run's own note names a rule and a command
         failed_checks = [
             ch for ch in st.checks if ch.outcome is CheckOutcome.FAIL and ch.record_ids
         ]
@@ -2185,7 +2180,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
                 where = "under its line, or below where it has none"
             verb = "are" if what == "The records that check cites" else "is"
             pointer = f"{what}, {where}, {verb} the evidence; the model was not asked to label any."
-        ev.append(f"<p class='muted'>{e(st.settled_by_check or _CHECK_DECIDES)} {pointer}</p>")
+        ev.append(f"<p class='muted'>{e(st.settled_by_check)} {pointer}</p>")
         ev.append(_failed_check_records(conn, st, nested=None if beside else under))
     elif count_records:
         ev.append(

@@ -101,6 +101,7 @@ from core.audit.assumption_filler import WIDER_APPS
 from core.contracts import (
     AssumptionKind,
     AssumptionParams,
+    CheckOutcome,
     EvidenceItem,
     Fidelity,
     Stance,
@@ -1656,9 +1657,12 @@ def _claim_block(
                 f"</td><td>{names.html(c.searched)}</td><td>{names.html(c.detail)}</td></tr>"
             )
         out.append("</table>")
-    if st.unlabeled:
-        note = e(st.settled_by_check) or names.html(st.unlabeled)
-        out.append(f"<p class='muted'>{note}</p>")
+    if st.settled_by_check:
+        cite = [c for c in st.checks if c.outcome is CheckOutcome.FAIL and c.record_ids]
+        what = "What each failed check cites" if len(cite) > 1 else "What that check cites"
+        asked = f"{what} is the evidence; the model was not asked to label any."
+        asked = asked if cite else "The model was not asked to label any evidence."
+        out.append(f"<p class='muted'>{e(st.settled_by_check)} {asked}</p>")
     if st.no_answer:
         ids, more = st.no_answer_shown
         lis = "".join(

@@ -458,12 +458,20 @@ def _claim(r: PageReader, n: Node) -> object:
     return GO
 
 
-def _overruled(by_expert: bool) -> str:
-    """Why no record went to the model, once the verdict is no longer the check's."""
-    return (
-        "A check on the phone records failed on a core part of this claim, so the audit"
-        " contradicted it." + " An expert set the verdict instead." * by_expert
-    )
+def _check_decided(c: Claim) -> str:
+    """Why no record went to the model: a failed check had decided the claim."""
+    v = c.verdict
+    said = "A check on the phone records failed on a core part of this claim, so the"
+    if v is not None and v.verdict == "contradicted":
+        said += " verdict rules contradict it whatever the evidence says."
+    else:
+        said += " audit contradicted it."
+        said += " An expert set the verdict instead." * (v is not None and v.note is not None)
+    cite = sum(k.outcome == "fail" and bool(k.records) for k in c.checks)
+    if not cite:
+        return f"{said} The model was not asked to label any evidence."
+    what = "What each failed check cites" if cite > 1 else "What that check cites"
+    return f"{said} {what} is the evidence; the model was not asked to label any."
 
 
 def _cited(c: Claim) -> list[Item]:
@@ -535,10 +543,8 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
                 ],
             )
         )
-    if why := (run.get("unlabeled") or {}).get(c.id):
-        v = c.verdict
-        kept = v is not None and v.verdict == "contradicted"  # the run's note still leads to it
-        out.append(shown(why) if kept else _overruled(v is not None and v.note is not None))
+    if (run.get("unlabeled") or {}).get(c.id):
+        out.append(_check_decided(c))
     if ids := r.unanswered(c):
         recs = [r.facts.recs[i] for i in ids[: no_answers.SHOWN]]
         out.append(no_answers.told(len(ids)))

@@ -437,22 +437,18 @@ class ClaimState:
 
     @property
     def settled_by_check(self) -> str:
-        """For a claim whose evidence the audit sent to no model, since a check had decided it, and
-        whose verdict is no longer that contradiction: what the check found and who changed it. The
-        run's own note (pipeline.settled_by_check) would still call the claim contradicted. "" for
-        any other claim. Plain text."""
+        """For a claim whose evidence the audit sent to no model, since a check had decided it: what
+        the check found, and who changed the verdict when it is no longer that contradiction. The
+        claim page and the report print this and never the run's own note, which names a rule and a
+        command (pipeline.settled_by_check). "" for any other claim. Plain text."""
         d = self.decision
-        if (
-            not self.unlabeled
-            or d is None
-            or (d.verdict == Verdict.CONTRADICTED and not self.stale)
-        ):
+        if not self.unlabeled or d is None:
             return ""
-        then = "An expert set the verdict instead. " if d.override_note is not None else ""
-        return (
-            "A check on the phone records failed on a core part of this claim, so the audit "
-            f"contradicted it. {then}"
-        ).strip()
+        failed = "A check on the phone records failed on a core part of this claim, so the "
+        if d.verdict == Verdict.CONTRADICTED and not self.stale:
+            return f"{failed}verdict rules contradict it whatever the evidence says."
+        then = " An expert set the verdict instead." if d.override_note is not None else ""
+        return f"{failed}audit contradicted it.{then}"
 
     @property
     def verdict_reviewed(self) -> bool:

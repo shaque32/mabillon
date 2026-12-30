@@ -30,7 +30,7 @@ from core.review.redecide import redecide
 from core.review.status import OWNER_ONLY, claim_state, claim_states
 from eval import demo
 from eval.fidelity import trace_citations as tc
-from eval.fidelity.read_report import _overruled
+from eval.fidelity.read_report import _check_decided
 from eval.run_pipeline import spec_filler
 from tests.test_fidelity_reader import ZONES
 from tests.test_fidelity_reader import case as traced  # noqa: F401
@@ -557,8 +557,14 @@ def test_the_tracer_reads_an_override_of_a_claim_a_check_decided(screen):
         ours = ("A check on the phone records", "stance model")
         return [f for f in found if any(x in f"{f.shown} {f.should}" for x in ours)]
 
-    now = _overruled(by_expert=True)
+    now = (
+        "A check on the phone records failed on a core part of this claim, so the audit "
+        "contradicted it. An expert set the verdict instead."
+    )
     assert now in page and not about(page)
     assert about(page.replace(now, note))
     # the tracer's list for the report (the sign-off beside it is not read there yet)
-    assert now in _read(app.handle(Request("GET", "/report/read", {}, dict(HOST))).text)
+    told = _check_decided(reader.words.claims[st.claim.id])
+    assert told.startswith(now) and told in _read(
+        app.handle(Request("GET", "/report/read", {}, dict(HOST))).text
+    )
