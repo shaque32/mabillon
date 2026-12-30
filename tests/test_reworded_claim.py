@@ -9,10 +9,12 @@ item's id, and with it the old decision, comes back too."""
 from __future__ import annotations
 
 import html
+import itertools
+import json
 import re
 import shutil
 import sqlite3
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import parse_qsl, quote
@@ -20,6 +22,7 @@ from urllib.parse import parse_qsl, quote
 import pytest
 
 from core import pipeline
+from core.audit.assumption_filler import LocalAssumptionFiller
 from core.bundle import export
 from core.bundle.verify import FAIL, verify_bundle
 from core.casework import cases, cloud, remove
@@ -30,6 +33,10 @@ from core.review import actions, activity, audit_log, reworded
 from core.review.redecide import redecide
 from core.review.status import SUPPORTED_EXPERT, claim_state, claim_states
 from eval import demo
+from eval.pipeline_fakes import FAKE_REVIEW_RUN, FAKE_STANCE_RUN, FakeReviewer, PhraseLabeler
+from eval.run_pipeline import build_case
+from tests.fake_model import FakeModel
+from tests.test_assumption_filler import DRAFT
 from ui.app import App, Request
 
 EXPERT = "expert:Test Expert"
@@ -370,8 +377,72 @@ def test_a_page_that_says_decisions_are_kept_says_where(root, conn):
     app = _app(root)
     for path in ("/setup", "/setup?open=run", "/identities", "/claim/new", "/request-letter"):
         said = re.findall(r"[^.:;]*decisions[^.:;]* kept[^.:;]*", _page(app, path))
-        where = " kept where the claim, its people and the records found are as before"
+        where = (
+            " kept wherever the audit asks the same question about the same record and gets the "
+            "same answer"
+        )
         assert said and all(x.endswith(where) for x in said), (path, said)
+
+
+class _Hesitates(PhraseLabeler):
+    """Another AI, which reads the same words of the same record otherwise."""
+
+    def label(self, assumption, candidate):  # noqa: ANN001, ANN202
+        x = super().label(assumption, candidate)
+        said = Stance.COMPLICATES if x.stance is Stance.SUPPORTS else x.stance
+        return x.model_copy(update={"stance": said})
+
+
+def test_a_decision_is_kept_where_question_record_and_answer_are_the_same(tmp_path):
+    """What those pages say, on a claim read by the app's own filler (its answer is canned)."""
+    words = "dont text me about it, use telegram"
+    blank = {"people": ["PETROV"], "quoted_text": words, "accounts": [], "handles": []}
+    blank |= {"phones": [], "channels": [], "count": None, "duration": None, "window": None}
+    day = {"as_written": "On March 19, 2026", "zone": "phone"}
+    day |= {"start": "2026-03-19T00:00", "end": "2026-03-20T00:00"}
+    rows = [blank | {"template_id": "sender"}]
+    rows.append(blank | {"template_id": "record_time", "window": day})
+    c = build_case("case01", tmp_path / "case.db")
+    nth = itertools.count(1)
+
+    def audit(labeler: PhraseLabeler) -> dict[str, set[str]]:
+        """By part of the claim, how the records the AI did not set aside stand."""
+        fills = FAKE_STANCE_RUN.model_copy(update={"id": f"run:fill:{next(nth)}"})
+        model = FakeModel(json.dumps({"assumptions": rows}), run_id=fills.id)
+        comps = pipeline.real_components(
+            c,
+            replace={"labeler": labeler, "reviewer": FakeReviewer(False)},
+            filler=LocalAssumptionFiller(model, c, template=DRAFT),
+        )
+        comps.reviewable = lambda item: False
+        comps.model_runs = (*comps.model_runs, fills, FAKE_STANCE_RUN, FAKE_REVIEW_RUN)
+        pipeline.run_audit(c, comps, claim_ids=["C12"])
+        st, out = claim_state(c, "C12"), defaultdict(set)
+        part = {a.id: a.template_id for a in st.assumptions}
+        for x in st.evidence:
+            if x.stance is not Stance.IRRELEVANT:
+                out[part[x.assumption_id]].add(x.status.value)
+        return dict(out)
+
+    def zone(name: str) -> None:
+        for phone in ("dev:item1", "dev:item2"):
+            actions.set_device_zone(c, phone, name, EXPERT)
+
+    with c:
+        c.execute("UPDATE devices SET timezone = NULL")  # the files give none
+    zone("America/New_York")
+    assert audit(PhraseLabeler()) == {"sender": {"open"}, "record_time": {"open"}}
+    for x in _supporting(c, "C12"):
+        actions.decide_evidence(c, x, EvidenceStatus.ACCEPTED, EXPERT, "Read it.")
+    kept = {"sender": {"accepted"}, "record_time": {"accepted"}}
+    assert audit(PhraseLabeler()) == kept
+    # March 19 is another span of time on a phone set to Chicago
+    zone("America/Chicago")
+    assert audit(PhraseLabeler()) == kept | {"record_time": {"open"}}
+    zone("America/New_York")
+    assert audit(PhraseLabeler()) == kept
+    assert audit(_Hesitates()) == {"sender": {"open"}, "record_time": {"open"}}
+    c.close()
 
 
 def test_the_report_says_it_too_and_never_as_a_decision(conn):

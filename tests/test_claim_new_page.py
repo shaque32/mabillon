@@ -276,7 +276,7 @@ def test_the_time_a_full_audit_takes_is_the_time_set_up_prints(app):
     words = _words(_get(app))
     assert f"A full audit checks every claim again: {setup[1]} for 23 claims, a rough" in words
     assert "Re-running the verdicts is not enough." in words
-    assert "Your decisions on records are kept where the claim, its people and the" in words
+    assert "Your decisions on records are kept wherever the audit asks the same question" in words
 
 
 def test_a_case_with_no_document_leads_to_the_import_and_draws_no_list(tmp_path):

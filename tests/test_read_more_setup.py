@@ -370,8 +370,8 @@ def test_running_a_finished_audit_again_says_what_it_costs_and_points_to_re_run_
         shown = in_view(opened(drawn(app, "run", choice)))
         assert re.search(
             r"This case was audited on [A-Z][a-z]{2} \d+, \d{4}\. Running it again sends every "
-            rf"claim through the AI again{long}; your decisions on records are kept where the "
-            r"claim, its people and the records found are as before\. "
+            rf"claim through the AI again{long}; your decisions on records are kept wherever the "
+            r"audit asks the same question about the same record and gets the same answer\. "
             r"To apply decisions you made since, use Re-run verdicts instead "
             r"\(rules only, no AI runs\)\.",
             shown,
