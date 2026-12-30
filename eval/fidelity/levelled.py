@@ -22,7 +22,9 @@ _SAME = {
 _UNSEEN = frozenset([0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0xAD, *range(0xFE00, 0xFE10)])
 _BESIDE_A_SIGN = re.compile(r"(?<![^\W_]) | (?![^\W_])")
 _APART = re.compile(r"[^\W_]|[\n\r\v\f\x85\u2028\u2029]")  # a word, or the end of a line
-_OFFSET = re.compile(r"(?<![\w:])\d{1,2}(?::\d{2}){1,2}\s?\(?[+−-]\d{2}:?\d{2}\b")  # "20:14 +0000"
+_OFFSET = re.compile(
+    r"(?<![\w:])\d{1,2}(?::\d{2}){1,2}\s?\(?([+−-]\d{2}:?\d{2})\b"
+)  # "20:14 +0000"
 _LETTER = re.compile(r".[\u0300-\u036f]*", re.DOTALL)  # with the accents that follow it
 
 
@@ -51,6 +53,13 @@ def _in_front(text: str, at: int) -> tuple[int, int] | None:
     return min((n for n in before if not _APART.search(text, n[1], at)), default=None)
 
 
+def _from_utc(shown: str) -> bool:
+    """Whether some clock is this far from UTC: whole quarters of an hour, -12:00 to +14:00."""
+    digits = re.sub(r"\D", "", shown)
+    minutes = int(digits[:2]) * 60 + int(digits[2:])
+    return int(digits[2:]) in (0, 15, 30, 45) and minutes <= (840 if "+" in shown else 720)
+
+
 def number_in_front(quote: str, at: int) -> str:
     """The number a quote has right in front of its words from this place on, as compared; none
     for the time and date of a printed label and for a sender's phone number."""
@@ -58,7 +67,8 @@ def number_in_front(quote: str, at: int) -> str:
     if spot is None or count_digits(quote[: spot[1]], True) >= 7:
         return ""
     label = quote[:at].rstrip(": \t\r\n")
-    printed = [*times(label), *(m.span() for m in _OFFSET.finditer(label))]
+    stamps = (m.span() for m in _OFFSET.finditer(label) if _from_utc(m[1]))
+    printed = [*times(label), *stamps]
     if only_label(label) and any(a <= spot[0] < b for a, b in printed):
         return ""
     return as_compared(quote[slice(*spot)])
