@@ -135,7 +135,7 @@ def test_a_scans_short_last_line_does_not_widen_the_paragraph(
     """The box of 'years.' has a low top, so the step down to it reads wide."""
     monkeypatch.setattr(g, "Tesseract", Boxes)
     monkeypatch.setattr(g, "_needs_ocr", lambda page, raw: True)
-    monkeypatch.setattr(g, "_invisible", lambda tp, i: True)  # the page is a picture here
+    monkeypatch.setattr(g, "_invisible", lambda *_: True)  # the page is a picture here
     monkeypatch.setattr(Boxes, "noise", noise)
     first = lines(
         "The owner then told the agents that a second phone had been sold to the same man, and he",

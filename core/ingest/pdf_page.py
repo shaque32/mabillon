@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+import re
 import sqlite3
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
@@ -33,12 +34,18 @@ SCAN, NO_WORDS, PICTURE = "scan", "no words", "picture"
 FAILED = "recognition failed"  # a scan that Tesseract could not read
 SIDEWAYS, STAMP, SIGNATURE = "sideways", "stamp", "signature"
 BOXES, HIDDEN = "check boxes", "hidden field"
+FIELD = "form field"  # one whose kind the file does not say
 WHOLE_PAGE = frozenset({SCAN, FAILED, NO_WORDS})  # nothing of the page but a stamp was read
 
 PICTURE_MIN = 0.05  # a picture this share of the page can hold words; a signature is smaller
 PICTURE_READ = 50  # with this many letters of text over it, a picture's own words are read
 INK_MIN = 0.003  # this share of a page's dots is dark where it shows more than specks
 LINES_TURNED = 4  # a page with words upright is read turned only for this many lines or more
+SMALL_WORD = (  # of the words a sentence is made of, and a label or a row of a table seldom
+    r"(?:the|a|an|of|to|in|on|at|by|for|from|with|and|or|but|that|this|which|who|is|are|was|were|be"
+    r"|been|has|have|had|did|not|as|his|her|their|its|he|she|they|it|between|about|after|before)"
+)
+SMALL_WORDS = re.compile(rf"\b{SMALL_WORD}\b", re.IGNORECASE)
 LINE_LETTERS = 20  # a line of words has this many letters or more, a label fewer
 UPRIGHT = 10.0  # letters within this many degrees of the page's lines stand on them
 
@@ -109,27 +116,40 @@ def turn_of(tp: pdfium.PdfTextPage, page: pdfium.PdfPage) -> Turn:
     way it is shown when it has none, or when no more than a line or two, such as a stamp up the
     margin, stands another way. The dates set sideways under a chart are letters, and no lines."""
     ways: Counter[int] = Counter()
-    feet: dict[int, Counter[int]] = {}  # where the lines that run each way stand, and their letters
+    feet: dict[int, dict[int, str]] = {}  # where the lines that run each way stand, and their text
+    line: tuple[dict[int, str], int] | None = None  # the line of the letter before
     x, y = ctypes.c_double(), ctypes.c_double()
     for i in range(tp.count_chars()):
-        if pdfium_c.FPDFText_IsGenerated(tp.raw, i) != 1:
+        if pdfium_c.FPDFText_IsGenerated(tp.raw, i) == 1:  # a blank PDFium puts between words
+            if line:
+                line[0][line[1]] += " "
+        else:
             angle = letter_angle(tp, i)
             quarter = round(angle / 90) * 90 % 360
             if off_line(angle, quarter) <= UPRIGHT:
                 ways[quarter] += 1
                 if pdfium_c.FPDFText_GetCharOrigin(tp.raw, i, x, y):
                     foot = x.value if quarter % 180 else y.value
-                    feet.setdefault(quarter, Counter())[round(foot / 6)] += 1
+                    line = feet.setdefault(quarter, {}), round(foot / 6)
+                    letter = chr(pdfium_c.FPDFText_GetUnicode(tp.raw, i))
+                    line[0][line[1]] = line[0].get(line[1], "") + letter
     as_shown = page.get_rotation()
     if ways[as_shown]:
         for way in [w for w in ways if w != as_shown and len(feet.get(w, ())) < LINES_TURNED]:
             del ways[way]
     if not ways.total():
         return shown(page)
-    lines = Counter({w: sum(n >= LINE_LETTERS for n in feet.get(w, {}).values()) for w in ways})
-    if lines.total():
-        most = max(lines.values())
-        ways = Counter({w: n for w, n in ways.items() if lines[w] == most})
+    # two lines of sentences, then lines of any words, tell more than labels
+    for small, times in ((2, 2), (0, 1)):
+        lines = Counter(
+            {w: sum(len("".join(t.split())) >= LINE_LETTERS
+                    and len(SMALL_WORDS.findall(t)) >= small for t in at.values())
+             for w, at in feet.items() if w in ways}
+        )  # fmt: skip
+        if max(lines.values(), default=0) >= times:
+            most = max(lines.values())
+            ways = Counter({w: n for w, n in ways.items() if lines[w] == most})
+            break
     most = max(ways.values())
     return turn_by(page, as_shown if ways[as_shown] == most else
                    next(way for way, n in ways.items() if n == most))  # fmt: skip
@@ -200,6 +220,26 @@ def joined(boxes: list[Box]) -> list[Box]:
     return out
 
 
+def covered(page: pdfium.PdfPage) -> frozenset[int]:
+    """The pieces of text with a picture drawn over them afterwards, by their address."""
+    kinds = [pdfium_c.FPDF_PAGEOBJ_IMAGE, pdfium_c.FPDF_PAGEOBJ_TEXT]
+    if not any(True for _ in page.get_objects(filter=kinds[:1])):
+        return frozenset()
+    text: list[tuple[int, float, float]] = []
+    out: set[int] = set()
+    for obj in page.get_objects(filter=kinds):
+        try:
+            left, bottom, right, top = _on_page(obj)
+        except pdfium.PdfiumError:
+            continue
+        if obj.type == pdfium_c.FPDF_PAGEOBJ_TEXT:
+            at = ctypes.cast(obj.raw, ctypes.c_void_p).value
+            text.append((at or 0, (left + right) / 2, (bottom + top) / 2))
+        else:
+            out |= {at for at, x, y in text if left <= x <= right and bottom <= y <= top}
+    return frozenset(out)
+
+
 def area(box: Box) -> float:
     return (box[2] - box[0]) * (box[3] - box[1])
 
@@ -266,7 +306,7 @@ def lay_down(page: pdfium.PdfPage, over: Sequence[Typed]) -> bool:
     """Make the fields, notes, stamps and signatures part of the page's own content, where their
     text is read once the page is opened again; False when there is none. A check box draws its
     mark as a letter, and a list all its choices, so neither is laid down."""
-    keep = {x.at for x in over if x.kind in (TYPED, STAMP, SIGNATURE)}
+    keep = {x.at for x in over if x.kind in (TYPED, STAMP, SIGNATURE, FIELD)}
     if not keep:
         return False
     for i in reversed(range(pdfium_c.FPDFPage_GetAnnotCount(page.raw))):
@@ -287,13 +327,13 @@ def _annotation(form: object, a: object) -> tuple[str, str]:
         return ("" if hidden else STAMP), ""
     if what != pdfium_c.FPDF_ANNOT_WIDGET:
         return "", ""
-    if form is None:  # a field that no form of the file names: what it draws is read
+    if form is None:  # a field that no form of the file names
         value = _words(lambda buf, n: pdfium_c.FPDFAnnot_GetStringValue(a, b"V", buf, n))
         sort = _words(lambda buf, n: pdfium_c.FPDFAnnot_GetStringValue(a, b"FT", buf, n))
-        kind = {"Btn": BOXES, "Sig": SIGNATURE}.get(sort, TYPED)
+        kind = {"Tx": TYPED, "Ch": TYPED, "Btn": BOXES, "Sig": SIGNATURE}.get(sort, FIELD)
         if hidden and (kind != TYPED or not value.strip()):
             return "", ""
-        return (HIDDEN if hidden else kind), (value if kind == TYPED else "")
+        return (HIDDEN if hidden else kind), (value if kind in (TYPED, FIELD) else "")
     field = pdfium_c.FPDFAnnot_GetFormFieldType(form, a)
     if field in _BUTTONS:
         return ("" if hidden else BOXES), ""
@@ -399,18 +439,22 @@ _LISTED = {
     STAMP: "a stamp laid over the page",
     SIGNATURE: "a signature field",
     BOXES: "which check boxes are checked",
+    FIELD: "a form field of a kind the file does not say",
     HIDDEN: "a form field the page does not show",
 }
 
 # what is said of one page, and of more
 _SAID: dict[str, tuple[str, str]] = {
     SCAN: (
-        "is a scan and was not read: this computer has no text recognition. Read it yourself.",
-        "are scans and were not read: this computer has no text recognition. Read them yourself.",
+        "is a scan, and its picture was not read: this computer has no text recognition. Read it"
+        " yourself.",
+        "are scans, and their pictures were not read: this computer has no text recognition. Read"
+        " them yourself.",
     ),
     FAILED: (
-        "is a scan and was not read: text recognition failed on it. Read it yourself.",
-        "are scans and were not read: text recognition failed on them. Read them yourself.",
+        "is a scan, and its picture was not read: text recognition failed on it. Read it yourself.",
+        "are scans, and their pictures were not read: text recognition failed on them. Read them"
+        " yourself.",
     ),
     NO_WORDS: (
         "shows a picture or drawing in which no words were found. Look at the page.",
@@ -441,6 +485,12 @@ _SAID: dict[str, tuple[str, str]] = {
     BOXES: (
         "has check boxes. Which of them are checked was not read.",
         "have check boxes. Which of them are checked was not read.",
+    ),
+    FIELD: (
+        "has a form field of a kind the file does not say. Its words are in no paragraph; the"
+        " audit log lists any the file holds.",
+        "have form fields of a kind the file does not say. Their words are in no paragraph; the"
+        " audit log lists any the file holds.",
     ),
     HIDDEN: (
         "has a form field the page does not show. Its words are in no paragraph; the audit log"

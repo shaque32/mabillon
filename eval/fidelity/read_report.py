@@ -344,6 +344,7 @@ NOT_READ = {
     "stamp": "a stamp laid over the page",
     "signature": "a signature field",
     "check boxes": "which check boxes are checked",
+    "form field": "a form field of a kind the file does not say",
     "hidden field": "a form field the page does not show",
 }
 

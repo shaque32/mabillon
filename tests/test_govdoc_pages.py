@@ -511,7 +511,7 @@ def test_the_import_message_and_the_log_name_the_unread_page(tmp_path, monkeypat
 
     conn, sid, _ = _scan_case(tmp_path, monkeypatch, typed(AGENT, SENT), scan)
     told = setup_forms._document(conn, Imported(sid, "a.pdf", "0" * 64, tmp_path, ""))
-    assert "Page 2 is a scan and was not read" in told
+    assert "Page 2 is a scan, and its picture was not read" in told
     entry = g.rows_digest.entry(conn, sid)
     shown = log_words._import_rows(entry, log_words.Ids())
     assert any("Page 2 is a scan" in line for line in shown.more)
@@ -845,6 +845,113 @@ def test_a_very_large_page_is_drawn_small_enough(tmp_path, monkeypatch):
     got = _drawn(monkeypatch)
     g.Tesseract().words(page)
     assert 0 < int.from_bytes(got["picture"][16:20]) <= g.OCR_MAX_SIDE  # a PNG's width
+
+
+@pytest.mark.parametrize("rise", [0, 3, 6])
+def test_a_field_set_high_on_a_scan_parts_its_line_once(tmp_path, monkeypatch, rise):
+    """The box of 'any' hangs lower than that of 'seen', so words were sorted to either side."""
+
+    def words(self, page) -> list[tuple]:
+        out = []
+        for m in re.finditer(r"[^\s~]+", "1. LUNA was ~~~~~~ seen by any agent that day."):
+            low = 104 if set(m.group()) & set("gjpqy") else 101
+            out.append((("1",), [72 + 6 * m.start(), 93, 71 + 6 * m.end(), low, m.group()]))
+        return out
+
+    monkeypatch.setattr(Reads, "words", words)
+    monkeypatch.setattr(g, "Tesseract", Reads)
+    path = write(tmp_path / "a.pdf", over(scan, _field("n", "not", 144, 100 - rise, 34)))
+    assert [x[2] for x in said(parse(path))] == ["1. LUNA was not seen by any agent that day."]
+
+
+def test_a_field_set_high_on_a_page_of_text_stays_on_its_line(tmp_path):
+    words = over(typed("1. LUNA was"), typed("seen by any agent.", x=180))
+    path = write(tmp_path / "a.pdf", over(words, _field("n", "not", 142, 95, 34)))
+    assert [x[2] for x in said(parse(path))] == ["1. LUNA was not seen by any agent."]
+
+
+def test_text_under_the_picture_of_a_scan_is_not_what_the_page_shows(tmp_path, monkeypatch):
+    _sees(monkeypatch, "2. REYES sent 11 texts on March 3.")
+    r = parse(
+        write(tmp_path / "a.pdf", over(_at(0, 0, "2. REYES sent 14 texts on March 8."), scan))
+    )
+    assert [x[2] for x in said(r)] == ["2. REYES sent 11 texts on March 3."]
+
+
+def test_the_row_numbers_of_two_tables_of_one_form_stay(tmp_path):
+    rows = [f"{i}  9:{i + 10} PM  REYES  DIAZ" for i in range(1, 26)]
+    page = typed(*rows, pitch=24)
+    r = parse(write(tmp_path / "a.pdf", page, page))
+    assert r.line_numbers == ()
+
+
+def test_the_numbers_of_items_that_open_with_an_article_stay(tmp_path):
+    items = [f"{i}  a black phone found in the coat of the owner of car {i}" for i in range(1, 13)]
+    assert parse(write(tmp_path / "a.pdf", typed(*items, pitch=20))).line_numbers == ()
+
+
+def test_the_fields_of_a_table_stay_with_their_rows(tmp_path):
+    head = over(
+        typed("Name", top=100), typed("Calls", top=100, x=250), typed("Texts", top=100, x=400)
+    )
+    names = over(typed("REYES", top=124), typed("DIAZ", top=148))
+    cells = [
+        ("a", "14", 250, 124),
+        ("b", "62", 400, 124),
+        ("c", "9", 250, 148),
+        ("d", "45", 400, 148),
+    ]
+    fields = [_field(n, v, x, y, 60) for n, v, x, y in cells]
+    text = " ".join(
+        t for _, _, t in said(parse(write(tmp_path / "a.pdf", over(head, names, *fields))))
+    )
+    assert "REYES 14 62 DIAZ 9 45" in text
+
+
+def test_a_field_in_a_wide_blank_under_a_longer_line_stays_in_its_sentence(tmp_path):
+    lines = over(typed("1. The call was made", "2. LUNA was"), typed("by REYES to DIAZ.", x=200))
+    page = over(
+        lines, typed("seen at the store.", top=128, x=300), _field("n", "not", 230, 128, 40)
+    )
+    got = said(parse(write(tmp_path / "a.pdf", page)))
+    assert got[1][2] == "2. LUNA was not seen at the store."
+
+
+def test_an_unread_scan_with_a_header_of_two_lines_is_a_scan(tmp_path, monkeypatch):
+    ocr(monkeypatch, None)
+    header = typed("Case 1:26-cr-00123-ABC Document 1 Filed 03/12/26 Page 2 of 3",
+                   "United States District Court, Eastern District of North Carolina",
+                   top=20, pitch=12)  # fmt: skip
+    r = parse(write(tmp_path / "a.pdf", typed(AGENT), over(scan, header)))
+    assert r.not_read == (NotRead(2, pdf_page.SCAN),)
+
+
+def test_long_labels_set_sideways_do_not_turn_a_page_of_sentences(tmp_path):
+    def chart(c: canvas.Canvas) -> None:
+        typed("2. REYES did not call her on March 9, the day of the robbery,",
+              "and she did not call him in the week after it.", pitch=14)(c)  # fmt: skip
+        c.setFont("Times-Roman", 8)
+        for i in range(12):
+            c.saveState()
+            c.translate(84 + 30 * i, 205)
+            c.rotate(90)
+            c.drawString(0, 0, f"(919) 555-01{i + 10} Raleigh, NC")
+            c.restoreState()
+
+    assert "REYES did not call her" in said(parse(write(tmp_path / "a.pdf", chart)))[0][2]
+
+
+@pytest.mark.parametrize(
+    ("sort", "kind"), [("Tx", None), ("Btn", "check boxes"), ("", "form field")]
+)
+def test_a_field_that_no_form_names_goes_by_its_own_kind(tmp_path, sort, kind):
+    path = write(tmp_path / "a.pdf", over(typed(AGENT, SENT), _field("n", "Reset", 72, 300, 90)))
+    held = path.read_bytes().replace(b"/AcroForm", b"/AcroGone")
+    held = held.replace(b"/FT /Tx", b"/FT /" + sort.encode() if sort else b"/XX /Tx")
+    path.write_bytes(held)
+    r = parse(path)
+    assert [x.what for x in r.not_read] == ([kind] if kind else [])
+    assert ("Reset" in " ".join(t for _, _, t in said(r))) is (kind is None)
 
 
 def test_the_report_and_the_tracer_go_by_the_last_import():
