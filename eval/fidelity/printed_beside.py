@@ -15,7 +15,7 @@ FEW = 4  # words of a name printed on a line of its own
 
 _MONTH = (
     "(?:january|february|march|april|may|june|july|august|september|october|november|december"
-    r"|(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.?)"
+    r"|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.?"
 )
 _ZONE = r"(?:(?:utc|gmt)(?: ?[+−-]\d{1,2}(?::?\d{2})?)?|[ecmp][sd]t)"
 _CLOCK = re.compile(
@@ -40,7 +40,10 @@ _WORD = re.compile(r"[^\W_]+")
 
 
 def words(text: str) -> list[str]:
-    """A text's words, letter case, the shape of a letter and every mark aside."""
+    """A text's words, letter case, the shape of a letter and every mark aside, and any character
+    nobody sees, which can stand inside a word."""
+    if not text.isascii():
+        text = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
     return _WORD.findall(unicodedata.normalize("NFKC", text).casefold().replace("’", "'"))
 
 

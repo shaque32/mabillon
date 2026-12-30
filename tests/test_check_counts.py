@@ -29,14 +29,14 @@ def pages(tmp_path: Path):
     c = sqlite3.connect(path)
     c.executescript(
         """
-        CREATE TABLE sources (id TEXT, file_name TEXT, kind TEXT);
+        CREATE TABLE sources (id TEXT, file_name TEXT, kind TEXT, imported_at_utc TEXT);
         CREATE TABLE devices (id TEXT, source_id TEXT);
         CREATE TABLE accounts (id TEXT, device_id TEXT, app TEXT, identifier TEXT,
             display_name TEXT);
         CREATE TABLE identity_links (account_id TEXT, person_id TEXT, status TEXT);
         CREATE TABLE threads (id TEXT, app TEXT, title TEXT);
         CREATE TABLE messages (id TEXT, source_id TEXT, thread_id TEXT, locator TEXT, ts_utc TEXT,
-            body TEXT, sender_account_id TEXT, sender_raw TEXT);
+            body TEXT, sender_account_id TEXT, sender_raw TEXT, direction TEXT);
         CREATE TABLE message_recipients (message_id TEXT, account_id TEXT);
         CREATE TABLE calls (id TEXT, source_id TEXT, app TEXT, locator TEXT, ts_utc TEXT,
             from_account_id TEXT, to_account_id TEXT);
@@ -46,7 +46,8 @@ def pages(tmp_path: Path):
             template_id TEXT, params_json TEXT);
         CREATE TABLE verdicts (id TEXT, claim_id TEXT, pipeline_run_id TEXT, decided_at_utc TEXT,
             verdict TEXT, supported_basis TEXT, override_note TEXT, reasons_json TEXT);
-        CREATE TABLE evidence_items (id TEXT, assumption_id TEXT, stance TEXT, rationale TEXT);
+        CREATE TABLE evidence_items (id TEXT, record_id TEXT, assumption_id TEXT, stance TEXT,
+            rationale TEXT);
         CREATE TABLE evidence_reviews (evidence_id TEXT, seq INTEGER, reviewer_kind TEXT,
             status TEXT);
         CREATE TABLE check_results (id TEXT, assumption_id TEXT, check_name TEXT,
@@ -56,12 +57,13 @@ def pages(tmp_path: Path):
         CREATE TABLE audit_log (seq INTEGER, at_utc TEXT, actor TEXT, action TEXT,
             payload_json TEXT);
 
-        INSERT INTO sources VALUES ('p', 'phone.zip', 'leapp');
+        INSERT INTO sources VALUES ('p', 'phone.zip', 'leapp', '2026-01-01T00:00:00Z');
         INSERT INTO threads VALUES ('t', 'Signal', 'Bo');
-        INSERT INTO messages VALUES
-            ('msg:p:1', 'p', 't', 'm/1', '2024-01-15T19:10:00Z', 'Bring the red bag', 'a1', NULL),
-            ('msg:p:2', 'p', 't', 'm/2', '2024-01-15T19:12:00Z', 'ok', 'a2', NULL),
-            ('msg:p:3', 'p', 't', 'm/3', '2024-01-15T19:15:00Z', 'Bring the red bag', 'a1', NULL);
+        INSERT INTO messages (id, source_id, thread_id, locator, ts_utc, body, sender_account_id)
+            VALUES
+            ('msg:p:1', 'p', 't', 'm/1', '2024-01-15T19:10:00Z', 'Bring the red bag', 'a1'),
+            ('msg:p:2', 'p', 't', 'm/2', '2024-01-15T19:12:00Z', 'ok', 'a2'),
+            ('msg:p:3', 'p', 't', 'm/3', '2024-01-15T19:15:00Z', 'Bring the red bag', 'a1');
         INSERT INTO claims VALUES ('C01', 'accepted'), ('C02', 'accepted'), ('C03', 'proposed');
         INSERT INTO assumptions VALUES
             ('asm1', 'C01', 'event', 1, 'It was sent',
@@ -71,8 +73,10 @@ def pages(tmp_path: Path):
             ('v1', 'C01', 'r1', '2024-02-01T00:00:00Z', 'unproven', NULL, NULL, '[]'),
             ('v2', 'C02', 'r1', '2024-02-01T00:00:00Z', 'unproven', NULL, NULL, '[]');
         INSERT INTO evidence_items VALUES
-            ('ev1', 'asm1', 'supports', ''), ('ev2', 'asm1', 'supports', ''),
-            ('ev3', 'asm2', 'complicates', ''), ('ev4', 'asm2', 'irrelevant', '');
+            ('ev1', 'msg:p:1', 'asm1', 'supports', ''),
+            ('ev2', 'msg:p:3', 'asm1', 'supports', ''),
+            ('ev3', 'msg:p:2', 'asm2', 'complicates', ''),
+            ('ev4', 'msg:p:2', 'asm2', 'irrelevant', '');
         INSERT INTO check_results VALUES
             ('chk1', 'asm2', 'absence', 'fail', '', '', '["msg:p:1", "msg:p:2", "msg:p:3"]');
         INSERT INTO pipeline_runs VALUES ('r1', 'complete');

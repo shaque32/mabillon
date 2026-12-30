@@ -223,6 +223,33 @@ def test_a_part_that_is_not_counted_is_said_in_the_draft_request_and_the_audit(c
         assert _new(case, name, old, new), old
 
 
+COUNTED = (
+    "In the 6 exchanges those quotes come from, 4 messages are not quoted anywhere in the document,"
+    " 2 of them between two quoted messages.",
+    "The government document puts 40 sets of words in quotation marks, in 10 paragraphs. 7 are"
+    " placed on a message; 5 not looked up (names, single words, redactions).",
+)
+
+
+@pytest.mark.parametrize("said", COUNTED)
+def test_a_count_of_the_document_can_not_stand_in_an_exhibits_part(case, said):
+    """The checks that count again what the document quotes do not read an exhibit's own part of
+    the Selection audit, so a sentence of theirs is no fixed sentence anywhere in it."""
+    name, page = "report.html", case[1]["report.html"]
+    parts = [
+        m.span()
+        for m in re.finditer(r"<section class='sel-unit' id='sel-exh:.*?</section>", page, re.S)
+    ]
+    assert parts
+    for a, b in parts:
+        part = page[a:b]
+        for end in ("</section>", "</article>", "</h3>"):
+            if end in part:
+                at = part.rindex(end) + (len(end) if end == "</h3>" else 0)
+                more = part[:at] + f"<p>{said}</p>" + part[at:]
+                assert _new(case, name, part, more), end
+
+
 def test_an_exhibit_missing_from_the_page_is_a_fault(case):
     assert _new(case, "report.html", _box(case[1]["report.html"]), "")
 
@@ -485,6 +512,43 @@ def test_an_exhibit_searched_in_a_file_no_longer_in_the_case_is_read(audited, tm
     assert "messages holding it are shown" in page
     found = _faults(r, "report.html", page)
     assert not _about(found, "Searched as it was then", "Searched the text of", "GX-1")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE exhibits SET label = 'GX-9'",
+        "UPDATE exhibits SET added_by = 'expert:Someone Else'",
+        "UPDATE exhibits SET added_at_utc = '2020-01-01T00:00:00Z'",
+    ],
+)
+def test_an_exhibit_that_is_not_the_one_the_log_says_was_pasted_is_a_fault(audited, tmp_path, sql):
+    pasted = [("GX-1", _bodies(audited)[0], ExcerptSplit.LINE)]
+    r, page = _changed(audited, tmp_path / "a.db", pasted, (sql,))
+    assert _about(_faults(r, "report.html", page), "not what the log says was pasted")
+
+
+def test_what_a_search_covered_is_counted_again_when_its_files_are_still_there(audited, tmp_path):
+    """Due again because a file was added: the files it did read have not changed."""
+    old = "UPDATE exhibit_excerpts SET searched = replace(searched, 'text of ', 'text of 9')"
+    new = "UPDATE exhibit_excerpts SET source_ids_json = json_remove(source_ids_json, '$[0]')"
+    pasted = [("GX-1", NOWHERE, ExcerptSplit.LINE)]
+    r, page = _changed(audited, tmp_path / "a.db", pasted, (new,), (old,))
+    assert "Sources were imported or removed" in page
+    assert _about(_faults(r, "report.html", page), "Searched the text of 9")
+
+
+def test_a_character_nobody_sees_inside_a_word_hides_no_match(audited, tmp_path):
+    a = _bodies(audited)[0]
+    db = tmp_path / "hidden.db"
+    shutil.copy(audited, db)
+    conn = connect(db)
+    conn.execute("UPDATE messages SET body = ? WHERE body = ?", (f"{a[:3]}\u200b{a[3:]}", a))
+    conn.commit()
+    conn.close()
+    r, pages = _drawn(db, tmp_path / "x.db", [("GX-1", a, ExcerptSplit.LINE)])
+    assert "1 of 1 quoted message found" in pages["report.html"]
+    assert not _about(_faults(r, "report.html", pages["report.html"]), "GX-1")
 
 
 def test_a_label_before_quotation_marks_is_named_with_the_first_mark(audited, tmp_path):

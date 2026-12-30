@@ -95,7 +95,8 @@ READ = re.compile(
             # claim pages and the report's claims: Totals.claim
             rf"Mabillon found {N} record",
             rf"{N} contradicting or complicating items? to review",
-            rf"supporting evidence: {N} item\(s\) accepted by the local AI reviewer and {N} not",
+            rf"supporting evidence: {N} item\(s\) accepted by the (?:local )?AI reviewer"
+            rf" and {N} not",
             rf"{N} retrieved records were labeled irrelevant",
             rf"{N} model rationale\(s\) withheld",
             rf"{N} to review\W*$",
@@ -258,6 +259,9 @@ class Tally:
     near_records: int = 0  # the records those name
     owner_only: bool = False  # only the rule on phone owners holds it unproven
     by_part: Counter[str] = field(default_factory=Counter)
+    # the records the open labels are on: one read for two parts of a claim is one record
+    support_on: set[str] = field(default_factory=set)
+    confirm_on: set[str] = field(default_factory=set)
 
     @property
     def undecided(self) -> int:
@@ -363,8 +367,9 @@ class Totals:
             )
         }
         self.withheld = self.acked = 0
-        for eid, aid, cid, stance, why, kind, status in c.execute(
-            "SELECT e.id, e.assumption_id, a.claim_id, e.stance, e.rationale, r.reviewer_kind,"
+        for eid, rid, aid, cid, stance, why, kind, status in c.execute(
+            "SELECT e.id, e.record_id, e.assumption_id, a.claim_id, e.stance, e.rationale,"
+            " r.reviewer_kind,"
             " r.status FROM evidence_items e JOIN assumptions a ON a.id = e.assumption_id"
             " LEFT JOIN evidence_reviews r ON r.evidence_id = e.id AND r.seq ="
             " (SELECT MAX(seq) FROM evidence_reviews x WHERE x.evidence_id = e.id)"
@@ -388,10 +393,14 @@ class Totals:
             if stance == "supports":
                 t.ai_accepted += status == "ai_accepted"
                 t.ai_dismissed += status == "dismissed"
-                t.open_support += status not in ("ai_accepted", "dismissed")
+                if status not in ("ai_accepted", "dismissed"):
+                    t.open_support += 1
+                    t.support_on.add(rid)
             elif status != "dismissed":
                 confirm = stance == "contradicts" and core[aid]
                 t.to_confirm += confirm
+                if confirm:
+                    t.confirm_on.add(rid)
                 t.open_against += not confirm
         self.coverage = {
             counts.file.get(s, s): json.loads(p)
@@ -572,18 +581,21 @@ class Totals:
             self.each(page, kind, rx, x, lambda _: true)
 
         say(
-            "support to review", rf"Mabillon found {N} records? it reads as support", t.open_support
+            "support to review",
+            rf"Mabillon found {N} records? it reads as support",
+            len(t.support_on),
         )
         say(
             "contradictions to confirm",
             rf"Mabillon found {N} record\(s\) it reads as contradicting a core",
-            t.to_confirm,
+            len(t.confirm_on),
         )
         against = t.open_against + (0 if t.held and t.to_confirm else t.to_confirm)
         say("items against", rf"{N} contradicting or complicating items? to review", against)
         say(
             "support found",
-            rf"supporting evidence: {N} item\(s\) accepted by the local AI reviewer and {N} not",
+            rf"supporting evidence: {N} item\(s\) accepted by the (?:local )?AI reviewer"
+            rf" and {N} not",
             (t.ai_accepted, t.open_support),
         )
         say("rationales withheld", rf"{N} model rationale\(s\) withheld", t.withheld)

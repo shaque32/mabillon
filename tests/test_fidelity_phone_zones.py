@@ -21,6 +21,7 @@ from core.db import connect
 from core.review import actions
 from eval import run_pipeline
 from eval.fidelity import trace_citations as tc
+from eval.fidelity.case_timeline import NOT_THERE
 from eval.fidelity.check_statements import Statements
 from eval.fidelity.phone_zones import reread
 from eval.fidelity.read_words import PageReader
@@ -75,8 +76,11 @@ def _faults(r: PageReader, kind: str, page: str) -> Counter:
 
 
 def _about(case: Case, kind: str) -> list[tuple[str, str, str]]:
+    """The faults about the question. The Timeline still compares a phone that was elsewhere in the
+    zone its file states, which the tracer names (test_fidelity_untrue.py): not these."""
     r, pages, _ = case
-    return [f for f in _faults(r, kind, pages[kind]) if OURS.search(f[1] + f[2])]
+    ours = [f for f in _faults(r, kind, pages[kind]) if OURS.search(f[1] + f[2])]
+    return [f for f in ours if NOT_THERE not in f[2]]
 
 
 def _new(case: Case, kind: str, old: str, new: str) -> Counter:

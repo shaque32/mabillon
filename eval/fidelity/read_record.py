@@ -3,16 +3,16 @@ the claim it was judged for with what it shows for each, the conversation around
 is known of it. Every number, name and time is worked out again from the case.
 
 Part of the citation tracer (trace_citations.py); imports nothing from core/ or ui/ on purpose.
-A record somebody reviewed or flagged says more than this knows: those words stay unread and fail.
+An expert's decisions are read (read_decided.py). Counsel's, the AI reviewer's and flags say more
+than this knows: those words stay unread and fail.
 """
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from itertools import groupby
 from urllib.parse import unquote
 
@@ -21,9 +21,10 @@ from eval.fidelity.case_people import People, counted, listed
 from eval.fidelity.case_quotes import pause
 from eval.fidelity.case_standing import goes
 from eval.fidelity.case_words import Assumption, Claim, Item, by_name
-from eval.fidelity.claim_state import CONFIRM
+from eval.fidelity.claim_state import CONFIRM, SUPPORT
 from eval.fidelity.near_misses import is_date
 from eval.fidelity.page_tree import Node, fold
+from eval.fidelity.read_decided import said_by_expert, tier_said
 from eval.fidelity.read_words import GO, PageReader, bare, fits, rule, steps
 
 NEAR = 5  # messages in view on each side of the record
@@ -36,6 +37,10 @@ TWO_LENGTHS = (  # a call's length when its record writes two
 NAMED = 6  # accounts named in a conversation's head
 VERB = {"supports": "support", "contradicts": "contradict", "complicates": "complicate"}
 COUNTS = ("message_count", "no_contact")
+REOPENED = (
+    "Reopened, it waits for a decision again. Every decision stays listed here with its reason,"
+    " name and time. The verdict changes only when you re-run the verdicts."
+)
 REASON = "Your reason, in one sentence. The report prints it with your name."
 FLAG = (
     "Optional. A flag goes into your flag summary for Mabillon's error log. It changes no verdict"
@@ -129,6 +134,20 @@ class Record:
         return [x for x in self.parts if x.stance != "irrelevant"]
 
     @property
+    def waiting(self) -> list[Item]:
+        return [x for x in self.parts if x.asks]
+
+    @property
+    def settled(self) -> list[Item]:
+        """Those an expert decided."""
+        return [x for x in self.asked if not x.asks]
+
+    @property
+    def now(self) -> list[Item]:
+        """What the page's question is about: the parts that wait, or all once none does."""
+        return self.waiting or self.asked
+
+    @property
     def aside(self) -> list[Item]:
         return [x for x in self.parts if x.stance == "irrelevant"]
 
@@ -146,18 +165,22 @@ class Record:
         return listed(f"part {self.parts.index(x) + 1}" for x in some)
 
     def confirms(self, x: Item) -> bool:
-        v = self.c.verdict
-        return self.r.states.confirms(x) and v is not None and v.verdict == "unproven"
+        return x.asks and self.r.states.confirms(x) and self.r.states.open(self.c)
 
     @property
     def alike(self) -> bool:
-        return len({(x.stance, self.confirms(x)) for x in self.asked}) == 1
+        """They stand the same way: one label, and the same decisions for the same reasons."""
+        return len({(x.stance, self.confirms(x), _decisions(x)) for x in self.now}) == 1
 
     def names(self, aid: str) -> list[str]:
         return self.people.names(aid, self.titles.get(aid, ""))
 
     def told(self, aid: str, head: bool = False) -> str:
         return self.people.told(aid, self.names(aid), head)
+
+
+def _decisions(x: Item) -> tuple:
+    return tuple((kind, by, did, why, at[:19]) for kind, by, did, why, at in x.reviews)
 
 
 def the_record(r: PageReader) -> Record | None:
@@ -219,7 +242,8 @@ def _page(r: PageReader, n: Node) -> object:
     ids = [i.attrs.get("value", "") for i in bound if i not in hidden]
     if any(v not in (x.item.id, x.c.id) for v in ids) or x.item.id not in ids:
         r.fault("wrong text", n, ", ".join(ids), x.item.id)
-    held = [p.id for p in x.parts if r.states.withheld(p) is not None]
+    read = r.words.history.read
+    held = [p.id for p in x.parts if r.states.withheld(p) is not None and p.id not in read]
     if [i.attrs.get("value", "") for i in hidden] != held:
         r.fault("wrong text", n, "the reasons to acknowledge", ", ".join(held) or "none")
     for form in n.find("form"):  # each choice is for the part it stands beside
@@ -229,10 +253,13 @@ def _page(r: PageReader, n: Node) -> object:
             r.fault("wrong text", form, ", ".join(sent), "the items of the parts it shows")
     _each_part_there(r, n, x)
     _links(r, n, x)
-    want = ["div.k-back", "h1", "div.rc-msg", "div.k-state"]
-    texts = [_back(x), _question(x), _box(x, n), _state(x)]
+    want = [("div.k-back", _back(x)), ("h1", _question(x)), ("div.rc-msg", _box(x, n))]
+    state, last = _state(x)
+    want.append(("div.k-state", state))
+    if last is not None:  # why, who and when, and every decision before it
+        want += _signed(last) if last.asks is False else _history(last)
     for head in n.find("header", "k-head"):
-        in_order(head, r, list(zip(want, texts, strict=True)))
+        in_order(head, r, want, "p.rc-said, p.rc-by, ol.rc-past")
     return GO
 
 
@@ -258,7 +285,7 @@ def _links(r: PageReader, n: Node, x: Record) -> None:
 def _each_part_there(r: PageReader, n: Node, x: Record) -> None:
     """The page has its question, its form, the conversation where there is one, and the facts,
     each once."""
-    cards = 1 + bool(x.asked and x.aside)
+    cards = 1 + bool(x.waiting and (x.settled or x.aside))
     for sel, k in (
         ("header.k-head", 1),
         (".k-ask", cards),
@@ -306,11 +333,11 @@ def _back(x: Record) -> str:
 
 
 def _question(x: Record) -> str:
-    n = len(x.asked)
+    n = len(x.now)
     if not n:
         return f"Does this {x.noun} matter to {x.c.id}?"
     of = f"{'this part' if n == 1 else f'these {n} parts'} of {x.c.id}"
-    stances = {p.stance for p in x.asked}
+    stances = {p.stance for p in x.now}
     if len(stances) > 1:
         return f"What does this {x.noun} show for {of}?"
     return f"Does this {x.noun} {VERB[stances.pop()]} {of}?"
@@ -343,11 +370,16 @@ def _box(x: Record, page: Node) -> str:
         body = words if f.words.strip() else ""
         files = files_of(r, f) if f.kind == "message" else ""
         body = f"{body or ('Attachment, no text.' if files else 'No text.')} {files}"
-    told = [_whose(x), when(r, f) if f.kind != "contact" else "", x.item.tier]
+    told = [_whose(x), when(r, f) if f.kind != "contact" else "", _tier(x)]
     line = " · ".join(t for t in told if t)
     if talk:
         line += " See the messages around it" if f.kind == "call" else " See it in its conversation"
     return " ".join([body, *lines, line])
+
+
+def _tier(x: Record) -> str:
+    """Beside the record while nothing about it was accepted; with the decision after."""
+    return "" if any(p.settled == "accepted" for p in x.parts) else x.item.tier
 
 
 def _whose(x: Record) -> str:
@@ -376,19 +408,73 @@ def _twice(r: PageReader, f: Fact) -> str:
 def _waits(x: Record, p: Item) -> str:
     if x.confirms(p):
         return f"{CONFIRM} Confirming it makes {x.c.id} Contradicted."
+    if p.reviews:  # an expert opened it again
+        return "Reopened It waits for a decision again."
     if p.stance == "supports":
         return "Not reviewed It counts only if you accept it."
     return "Not reviewed It waits for your decision."
 
 
-def _state(x: Record) -> str:
+def _when(at: str) -> str:
+    """When a decision was made, on this computer's clock and as the log keeps it."""
+    t = datetime.fromisoformat(at)
+    here = t.astimezone()
+    half = "AM" if here.hour < 12 else "PM"
+    return (
+        f"{short(here.date())}, {here.year}, {here.hour % 12 or 12}:{here:%M:%S} {half} ·"
+        f" {t.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC"
+    )
+
+
+def _history(p: Item, last: bool = True) -> list[tuple[str, str]]:
+    """An item's decisions, the newest first: the last in a line of its own if asked for, then
+    those before it."""
+    told = []
+    for k in range(len(p.reviews), 0, -1):
+        did, by, why = said_by_expert(p, k)
+        told.append(f"{did} by {by}{f': {why}' if why else ''} {_when(p.reviews[k - 1][4])}")
+    out = [("p.rc-by", told[0])] if last and told else []
+    if told[1:]:
+        out += [("p.rc-by", "Before that:"), ("ol.rc-past", " ".join(told[1:]))]
+    return out
+
+
+def _mark(p: Item) -> str:
+    return "dismissed by an expert" if p.settled == "dismissed" else tier_said(p)
+
+
+def _decided(p: Item) -> str:
+    """How an expert decided one part, in the words of the choice they had."""
+    did = "Confirmed: it does" if p.stance == "contradicts" else "Accepted: it does"
+    return f"{'Dismissed: it does not' if p.settled == 'dismissed' else did} {_mark(p)}"
+
+
+def _signed(p: Item) -> list[tuple[str, str]]:
+    """Why, by whom, when, and what was decided before."""
+    _, by, why = said_by_expert(p)
+    line = f"{by} {_when(p.reviews[-1][4])}"
+    return [("p.rc-said", why), ("p.rc-by", line), *_history(p, last=False)]
+
+
+def _told(parts: list[tuple[str, str]]) -> str:
+    return " ".join(text for _, text in parts)
+
+
+def _state(x: Record) -> tuple[str, Item | None]:
+    """How the decision on the record stands, and the part whose decision is told under it: any
+    of them, where they were all decided alike."""
     if not x.asked:
         out = "Labeled irrelevant It counts for nothing in the verdict"
         held = any(x.r.states.withheld(p) for p in x.parts)
-        return out + ("." if held else ", and nothing waits for you here.")
+        return out + ("." if held else ", and nothing waits for you here."), None
+    if not x.waiting:
+        yes = sum(p.settled == "accepted" for p in x.settled)
+        if not x.alike:
+            return f"Decided: {yes} accepted, {len(x.settled) - yes} dismissed", None
+        return _decided(x.settled[0]), x.settled[0]
     if not x.alike:
-        return f"{len(x.asked)} parts wait for your decision"
-    return _waits(x, x.asked[0])
+        return f"{len(x.waiting)} parts wait for your decision", None
+    return _waits(x, x.waiting[0]), x.waiting[0]
 
 
 # ---------------------------------------------------------------- what is asked
@@ -421,18 +507,51 @@ def _card(r: PageReader, n: Node) -> object:
     want: list[tuple[str, str]] = []
     if n is cards[0]:
         want = [("p.k-doc", x.c.text), ("p.k-src", _source(r, x.c))]
-        if x.asked:
-            want += [("div.part", _part(x, p)) for p in x.asked]
+        if x.settled and not x.waiting:
+            want += [("p.rc-now", _verdict_now(x)), *_changes(x, not x.alike)]
+        elif x.waiting:
+            want += [("div.part", _part(x, p)) for p in x.waiting]
             want += [("p.rc-fine", s) for s in _meaning(x)]
-            many = len(x.asked)
+            many = len(x.waiting)
             record = "Record decision" if many == 1 else f"Record {many} decisions"
             want += [("div.why", f"{REASON} {record}"), ("p.after", _next(x))]
         else:
             want += _aside_flag(x)
+    if x.settled and x.waiting and n is cards[-1]:
+        want += [("h2", "Already decided"), ("p.rc-now", _verdict_now(x)), *_changes(x, True)]
     if x.aside and n is cards[-1]:
         want += _aside(x)
-    in_order(n, r, want, "p.rc-fine, div.part, summary")
+    in_order(n, r, want, "p.rc-fine, p.rc-now, div.part, summary, h2")
     return GO
+
+
+def _verdict_now(x: Record) -> str:
+    """How the claim stands beside a decided record: as the last run left it, once a decision
+    was made after it."""
+    states = x.r.states
+    if not states.overtaken(x.c):
+        return f"{x.c.id} is now {states.label(x.c)}"
+    said = states.label(x.c)
+    then = "Unproven" if said in (SUPPORT, CONFIRM) else said
+    return f"When the verdicts last ran, {x.c.id} was {then}"
+
+
+def _changes(x: Record, each: bool) -> list[tuple[str, str]]:
+    """The parts an expert decided, each with its fold to change the decision. each: they stand
+    differently, or others wait, so each says how it was decided."""
+    out: list[tuple[str, str]] = []
+    for p in x.settled:
+        own = f"{_decided(p)} {_told(_signed(p))}" if each else ""
+        of = f" on part {x.parts.index(p) + 1}" if len(x.settled) > 1 else ""
+        out += [
+            ("div.part", f"{_words(x, p)} {own}"),
+            ("summary", f"Change this decision{of}"),
+            ("div.part", f"⟦Your decision⟧{_pick(p)}⟦open⟧Reopen it"),
+            *(("p.rc-fine", s) for s in _counted(x, [p])),
+            ("div.why", f"{REASON} Record decision"),
+            ("p.after", REOPENED),
+        ]
+    return out
 
 
 def _source(r: PageReader, c: Claim) -> str:
@@ -441,44 +560,58 @@ def _source(r: PageReader, c: Claim) -> str:
     return f"The government's document{title}, {r.place_of(c.paragraph)}"
 
 
-def _part(x: Record, p: Item) -> str:
-    own = "" if x.alike or p.stance == "irrelevant" else _waits(x, p)
+def _words(x: Record, p: Item) -> str:
+    """The part, what the record shows for it, and a day off the one the claim writes."""
     note = x.r.day_note(p)  # that it holds two texts stands over the form
+    return f"{x.lead(p)}{x.r.assumption_text(p.assumption)} {_shows(x, p)} {note}"
+
+
+def _part(x: Record, p: Item) -> str:
+    own = ""
+    if not (x.alike or p.stance == "irrelevant"):
+        own = f"{_waits(x, p)} {_told(_history(p))}"
+    return f"{_words(x, p)} {own} {_pick(p)}"
+
+
+def _pick(p: Item) -> str:
     yes, no = {
         "contradicts": ("Confirm: it does", "Dismiss: it does not"),
         "irrelevant": ("Accept", "Dismiss"),
     }.get(p.stance, ("Accept: it does", "Dismiss: it does not"))
-    said = x.r.assumption_text(p.assumption)
-    pick = f"⟦accepted⟧{yes}⟦dismissed⟧{no}"
-    return f"{x.lead(p)}{said} {_shows(x, p)} {note} {own} {pick}"
+    return f"⟦accepted⟧{yes}⟦dismissed⟧{no}"
 
 
 def _meaning(x: Record) -> list[str]:
     """What accepting does where it is not support, and where the part is a count."""
     out = []
-    if any(x.confirms(p) for p in x.asked):
+    if any(x.confirms(p) for p in x.waiting):
         out.append(
             f"Confirm it only if the {x.noun} shows that the part is wrong. Dismiss it if it does"
             " not."
         )
-    if any(p.stance == "complicates" for p in x.asked):
+    if any(p.stance == "complicates" for p in x.waiting):
         out.append(
             "Accept a complication if it bears on the part without settling it. Once accepted, it"
             f" keeps {x.c.id} from becoming Supported. Dismiss it if it has no bearing."
         )
-    if any(p.stance == "supports" and x.rests(p).params.get("count_op") for p in x.asked):
-        which = "This part" if len(x.asked) == 1 else "A part of the claim"
-        out.append(
-            f"{which} is a count. Accept the {x.noun} if it is one of those counted. Dismiss it if"
-            " it is not, and the count leaves it out."
-        )
-    return out
+    return out + _counted(x, x.waiting)
+
+
+def _counted(x: Record, some: list[Item]) -> list[str]:
+    """What a decision does where the part is a count."""
+    if not any(p.stance == "supports" and x.rests(p).params.get("count_op") for p in some):
+        return []
+    which = "This part" if len(some) == 1 else "A part of the claim"
+    return [
+        f"{which} is a count. Accept the {x.noun} if it is one of those counted. Dismiss it if"
+        " it is not, and the count leaves it out."
+    ]
 
 
 def _next(x: Record) -> str:
-    if any(x.confirms(p) for p in x.asked):
+    if any(x.confirms(p) for p in x.waiting):
         return f"This re-runs the verdicts, then takes you back to {x.c.id}."
-    others = {p.record for p in x.c.items if p.stance != "irrelevant"} - {x.f.id}
+    others = {p.record for p in x.c.items if p.asks} - {x.f.id}
     states = x.r.states
     if others and x.c.id in states.waiting:
         wait = "waits" if len(others) == 1 else "wait"
@@ -812,6 +945,8 @@ def _row(x: Record, f: Fact, target: Fact, many: bool, place: str) -> str:
     if on:
         its = "This record is its attachment" if x.f.kind == "attachment" else "This record"
         marks.append(its)
+        if x.settled and not x.waiting and x.alike:
+            marks.append(_mark(x.settled[0]))
     held = r.quotes.marks()
     cited = on and x.f.kind != "attachment"  # whose words the page quotes: a file's name is none
     twice = _twice(r, f) if cited else r.two_texts(f, quoted=f.id in held.words)
@@ -1018,7 +1153,7 @@ def _label(x: Record) -> str:
         out = x.parts[0].stance + (f", for {_all(len(x.parts))}" if len(x.parts) > 1 else "")
     else:
         out = "; ".join(f"{s}, for {x.which(some)}" for s, some in by.items())
-    if x.asked:
+    if x.waiting:
         out += ". A proposal until you decide."
     lines = list(dict.fromkeys(f"{_labeled(r, p)}." for p in x.parts))
     if not x.asked:
@@ -1028,7 +1163,7 @@ def _label(x: Record) -> str:
         ]
     for mark, on in (
         ("Needs expert review", [p for p in x.parts if r.states.withheld(p)]),
-        ("Found by the challenge step", [p for p in x.parts if p.id in found(r)]),
+        ("Found by the challenge step", [p for p in x.parts if p.id in r.words.challenged]),
     ):
         if on:
             lines.append(mark + (f", for {x.which(on)}" if len(on) < len(x.parts) else ""))
@@ -1037,18 +1172,6 @@ def _label(x: Record) -> str:
 
 def _labeled(r: PageReader, p: Item) -> str:
     return re.split(r"\. Model rationale|\.$", r.label_note(p))[0]
-
-
-def found(r: PageReader) -> set[str]:
-    """The items the challenge step stored in this run, as its log entries name them."""
-    run = r.words.run[0] if r.words.run else ""
-    out: set[str] = set()
-    for _seq, _at, _who, action, payload, _hash in r.words.log:
-        if action == "challenge.query":
-            d = json.loads(payload)
-            if d.get("run_id") == run:
-                out.update(d.get("stored", ()))
-    return out
 
 
 def _others(x: Record) -> str:
@@ -1063,11 +1186,16 @@ def _others(x: Record) -> str:
         for p in c.items:
             if p.record != rid:
                 continue
-            use = {
-                "supports": (4, "Waits for a decision as support for"),
-                "contradicts": (4, "Waits for a decision as a contradiction of"),
-                "complicates": (4, "Waits for a decision as a complication of"),
-            }.get(p.stance, (9, "Labeled irrelevant to"))
+            how = {
+                "supports": "as support for",
+                "contradicts": "as a contradiction of",
+                "complicates": "as a complication of",
+            }.get(p.stance)
+            place, did = {
+                "accepted": (1, "Accepted by an expert"),
+                "dismissed": (6, "Dismissed by an expert"),
+            }.get(p.settled or "", (4, "Waits for a decision"))
+            use = (place, f"{did} {how}") if how else (9, "Labeled irrelevant to")
             uses[i] = min(use, uses.get(i, use))
     cites = []
     for i in r.words.order:

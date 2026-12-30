@@ -15,7 +15,7 @@ from urllib.parse import quote as as_link
 
 from eval.fidelity.case_exhibits import Pasted
 from eval.fidelity.case_people import counted, listed
-from eval.fidelity.case_quotes import NAME, NO_WORDS, ONE_WORD, CaseQuotes, Quote
+from eval.fidelity.case_quotes import NAME, NO_WORDS, ONE_WORD, UNTIMED, CaseQuotes, Quote
 from eval.fidelity.case_standing import goes, stack
 from eval.fidelity.case_words import Paragraph
 from eval.fidelity.page_tree import Node
@@ -142,6 +142,8 @@ def _finding(q: CaseQuotes) -> str:
             f"{counted(k, 'message')} sent around the government's quotes"
             f" {'is' if k == 1 else 'are'} not quoted in its document."
         )
+    if q.blind:
+        return UNTIMED
     runs = [y for xs in q.exchanges.values() for x in xs for y in (x, *x.copies)]
     if all(len(x.run) == len(x.picks) for x in runs):
         return "No other message was found within an hour of the government's quotes."
