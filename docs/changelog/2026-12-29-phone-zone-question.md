@@ -34,32 +34,39 @@
   whose zone the examiner gave, one whose file states another zone and one with none stay as
   they are. The near miss moves only held windows and tries every held window's zones and pairs
   (`zone_hold.near_tries`). An answer changed after the audit is listed beside the one the audit
-  read.
+  read. Review fixes on #403: a phone answered "Yes" and a LEAPP phone whose own zone records
+  cover the window are each left out one at a time, so a mix of the two never holds the covered
+  one (Claude duet on e0e6013f); every rerun moves the phones of the assumption it reruns, not of
+  its reread window; the run's components record the hold (`core.audit.zone_hold@1.0.0`), and a
+  re-run of the verdicts over checks the hold did not judge says they are older; Limitations read
+  the zone answers of the audit the report shows (`pipeline.view_run`).
   Speed: the hold judges every zone and pair without running each one where a traced earlier run
   stands for it (`core/audit/checks/_trace.py`), and the checks read the case once per claim
   (`_common.reads_kept`). The eval and the scripted demo answer "Yes, it kept this zone" at setup
   (`eval/run_pipeline.run_once`, `eval/demo.build_scripted`); `make eval` prints one more line,
   what is decided with the question unanswered (`eval/zone_unanswered.py`).
 - Where: PR #403 (branch claude/project-thread-igghd5)
-- Verified: Intel Xeon @ 2.10GHz, 4 cores, Linux, Python 3.12, 2026-12-29, model-free. Signed
-  cases (case01 and case03 to case06, 181 claims): hold off and answered "kept" both give #394's
-  verdicts exactly (39 decided, 0 wrong); unanswered, 23 decided, 0 wrong, the same 16 waits as
-  the signed draft. The fast hold against the hold as first built, on the same tree: 0 of 587
-  claims differ (signed 181; a13 150, ios15 106, v5 150 replaying stored filler answers), and 0 of
-  2,000 invented logs (`eval/zone_hold_random.py`, 500 with the file on UTC). An independent
-  slow hold written from the signed words, which moves phones by rewriting a copy of the case's
-  devices table (`eval/zone_hold_signed.py`, logs with 2 and 3 phones, given zones, claims
-  naming no, one or two phones, every answer): 2,300 logs, 0 differences, 0 results decided
-  though a zone of a phone in question changes them, 0 held on a phone the check does not read
-  (53 held through the fallback for phones not searched, counted apart, as ruled); on the build
-  before the ruling it found 19 differences on 300 logs. Tests:
-  tests/test_zone_hold.py, _fast.py, _random.py (200 seeded logs and two UTC sets), _cases.py,
-  test_zone_question_ui.py, test_zone_answers_report.py, test_zone_answer_words.py (each answer
-  before and after the audit, on the claim page and in the report, two phones answered apart, a
-  dropped near miss); full suite (every file but case02's) passes. With "No" or "I don't know"
-  answered, 300 random logs each: 0 differ. Speed (2026-12-25, same machine): the hold's own work on a 200,000-message phone is
-  about 0.05 s a claim on the demo, 1.1 s on a month-long absence and 2.2 s on a month-long count.
-  `make eval`: see the PR description.
+- Verified: Intel Xeon @ 2.10GHz, 4 cores, Linux, Python 3.12, 2026-12-29 and 30, model-free.
+  On 3ca41b58 (main 6d869316 with this PR): signed cases (case01 and case03 to case06, 181
+  claims), hold off and answered "kept" both give main's verdicts exactly (39 decided, 0 wrong);
+  unanswered, 23 decided, 0 wrong, the same 16 waits as the signed draft. The fast hold against
+  the hold that runs every zone and pair directly, on the same tree: 0 of 587 claims differ
+  (signed 181; a13 150, ios15 106, v5 150 replaying stored filler answers). An independent slow
+  hold written from the signed words, which moves phones by rewriting a copy of the case's
+  devices table and models a phone's own zone records (`eval/zone_hold_signed.py`, logs with 2
+  and 3 phones, given zones, covered phones, claims naming no, one or two phones, every answer):
+  500 logs, 0 differences, 0 results decided though a zone of a phone in question changes them, 0
+  held on a phone the check does not read; with the rule before 3ca41b58 it finds 20 differences
+  and 12 such holds on 300 logs of the covered variants. Earlier, on the join with #398 (74b95d4f):
+  2,000 of its logs, 0, 0, 0. Invented logs (`eval/zone_hold_random.py`): 1,500 on 38acfd3e, 0
+  differ. Full suite (every file but case02's) on 07116fbc: 22,735 passed (one #396 test needs the
+  cloud client package, which that container lacks). Tests: tests/test_zone_hold.py, _fast.py,
+  _random.py, _cases.py, _signed.py, _no_side.py, test_zone_question_ui.py,
+  test_zone_answers_report.py, test_zone_answer_words.py. Speed (2026-12-25, same machine): the
+  hold's own work on a 200,000-message phone is about 0.05 s a claim on the demo, 1.1 s on a
+  month-long absence and 2.2 s on a month-long count. `make eval` (07116fbc): see the PR
+  description. Tracer 0.8.4 (fidelity thread): 0 mismatches on 959 pages at e0e6013f, and on v5's
+  311 pages at 471a9643.
 - Open: until Mabillon can read a zone per date range, "No" and "I don't know" keep those claims
   unproven. The trace notes what Python sees; a future check that hands a window end to C code
   without a Python call would need its run marked used. In case05, C30 (a count over the night

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -84,6 +85,7 @@ class PhoneZones:
             if action == "device.zone_answer"
         ]
         began = words.run[1] if words.run else ""
+        self.covered = self._own_records()
         self.now = self._newest(given)
         self.at_audit = self._newest([x for x in given if x[2] <= began])
         # the zone the examiner gave a phone whose file states none; an entry without one clears it
@@ -94,6 +96,39 @@ class PhoneZones:
             for d in (json.loads(p),)
         }
 
+    def _own_records(self) -> dict[str, tuple[datetime, datetime]]:
+        """Each LEAPP phone's first and last dated zone record, where it recorded one zone (or
+        names of one clock) and no change of zone: a window inside them never waits (signed)."""
+
+        def when(v: object) -> datetime | None:
+            try:
+                t = datetime.fromisoformat(str(v or "").replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            return t.astimezone(UTC) if t.tzinfo else t.replace(tzinfo=UTC)
+
+        by_source: dict[str, list[str]] = {}
+        for i, p in self.facts.phones.items():
+            by_source.setdefault(p.source, []).append(i)
+        out: dict[str, tuple[datetime, datetime]] = {}
+        try:
+            rows = self.facts.db.execute(
+                "SELECT source_id, payload_json FROM source_coverage WHERE importer = 'leapp'"
+            ).fetchall()
+        except sqlite3.OperationalError:  # an older case without the table: no phone is covered
+            return out
+        for source, payload in rows:
+            phone = (json.loads(payload).get("leapp") or {}).get("device") or {}
+            seen = phone.get("zones_seen") or []
+            if not phone.get("timezone") or not seen or "zone_spans" in phone:
+                continue
+            a = [t for t in (when(x.get("first")) for x in seen) if t]
+            b = [t for t in (when(x.get("last")) for x in seen) if t]
+            for i in by_source.get(source, ()):
+                if a and b:
+                    out[i] = (min(a), max(b))
+        return out
+
     def _newest(self, given: list[tuple[dict, str, str]]) -> dict[str, tuple[str, str, str]]:
         """Each phone's newest answer, with who gave it and when: an answer is for the zone the
         question named."""
@@ -103,16 +138,23 @@ class PhoneZones:
     # ---- a result that is not used
 
     def phones(self, params: dict, answers: dict[str, tuple[str, str, str]]) -> list[str]:
-        """The phones whose stated zone a window is read in, less those said to have kept it: the
-        named ones; where no named phone states that zone, every phone that does, or none if the
-        examiner gave a named phone that zone."""
+        """The phones whose stated zone a window is read in, less each one said to have kept it
+        and each LEAPP phone whose own zone records cover the window: the named ones; where no
+        named phone states that zone, every phone that does, or none if the examiner gave a named
+        phone that zone."""
         zone, named = (params.get("window") or {}).get("tz"), params.get("device_ids") or ()
         mine = [i for i, z in self.stated.items() if z == zone]
         if ours := [i for i in mine if i in named]:
             mine = ours
         elif zone and any(self.given.get(i) == zone for i in named):
             return []
-        return [i for i in mine if answers.get(i, ("",))[0] != "kept"]
+        at = ends(params)
+
+        def covered(i: str) -> bool:
+            span = self.covered.get(i)
+            return bool(at and span and span[0] <= at[0] and at[1] <= span[1])
+
+        return [i for i in mine if answers.get(i, ("",))[0] != "kept" and not covered(i)]
 
     @staticmethod
     def said(phones: list[str], answers: dict[str, tuple[str, str, str]]) -> str:

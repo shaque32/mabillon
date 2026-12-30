@@ -269,13 +269,10 @@ class ZoneHold:
                 mine = named
             elif any(self.given.get(d) == w.tz for d in a.params.device_ids):
                 mine = []
-        if not mine:
-            return []
-        if all(d in self.kept for d in mine):
-            return []
-        if all(self._covers(d, w) for d in mine):
-            return []
-        return mine
+        # never held, one phone at a time: a phone answered "Yes, it kept this zone", and a LEAPP
+        # phone whose own dated zone records cover the window (Claude duet on e0e6013f: a mix of
+        # the two held the covered phone)
+        return [d for d in mine if d not in self.kept and not self._covers(d, w)]
 
     def _covers(self, did: str, w: TimeWindow) -> bool:
         span = self.covered.get(did)

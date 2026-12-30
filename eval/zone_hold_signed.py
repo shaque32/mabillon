@@ -26,9 +26,13 @@ THE RULE AS THIS REFERENCE READS IT
   core.review.actions.set_device_zone refuses a phone whose file states a zone).
 - Never held: a window whose own words write a zone, read by
   core.audit.assumption_filler.written_zone (a window it rejects, for writing a zone code does
-  not read or more than one, writes a zone too); a LEAPP phone whose dated zone records cover
-  the window: not modelled, since these logs hold no LEAPP source (the script stops if one
-  appears).
+  not read or more than one, writes a zone too); and, one phone at a time, a phone whose own
+  dated zone records cover the window: a LEAPP import's list of the zones the phone recorded
+  (source_coverage, importer "leapp", payload leapp.device.zones_seen), one zone with no change
+  of zone (no zone_spans), whose first record is at or before the window's start and last at or
+  after its end. Variants with the roles "covered" and "covered_out" put such a list on a phone
+  (the duet on e0e6013f: a phone answered "kept" beside a covered one, and an unanswered one
+  beside it). A source whose kind is "leapp" still stops the script.
 - The near miss (NearestRecordCheck.after) of an assumption is kept only when every reading,
   run over the whole claim, gives the same record (same assumption id, same record_ids). A
   reading moves only the windows of assumptions that have phones in question, and the phones in
@@ -245,6 +249,8 @@ class Case:
     given: dict[str, str]  # device -> the zone the examiner gave
     kept: set[str]  # devices the examiner said kept their zone
     source_of: dict[str, str]  # device -> source
+    records: dict[str, tuple[datetime, datetime]] = field(default_factory=dict)
+    # device -> (first, last) of its own dated zone records, one zone and no change of zone
 
 
 def read_case(conn: sqlite3.Connection) -> Case:
@@ -264,7 +270,21 @@ def read_case(conn: sqlite3.Connection) -> Case:
         p = json.loads(payload)
         newest[str(p["device_id"])] = str(p.get("answer"))
     given = {did: g[0] for did, g in given_zones(conn).items()}
-    return Case(file_zone, given, {d for d, ans in newest.items() if ans == KEPT}, source_of)
+    records: dict[str, tuple[datetime, datetime]] = {}
+    for sid, payload in conn.execute(
+        "SELECT source_id, payload_json FROM source_coverage WHERE importer = 'leapp'"
+    ):
+        dev = (json.loads(payload).get("leapp") or {}).get("device") or {}
+        seen = dev.get("zones_seen") or []
+        if not dev.get("timezone") or "zone_spans" in dev or len({x["zone"] for x in seen}) != 1:
+            continue
+        span = (
+            min(datetime.fromisoformat(x["first"]) for x in seen),
+            max(datetime.fromisoformat(x["last"]) for x in seen),
+        )
+        records |= {d: span for d, s in source_of.items() if s == sid}
+    kept = {d for d, ans in newest.items() if ans == KEPT}
+    return Case(file_zone, given, kept, source_of, records)
 
 
 def in_question(a: Assumption, case: Case) -> tuple[frozenset[str], str]:
@@ -287,7 +307,10 @@ def in_question(a: Assumption, case: Case) -> tuple[frozenset[str], str]:
         phones, branch = set(), "named phone's given zone"
     else:
         phones, branch = stating, "fallback"
-    return frozenset(phones - case.kept - set(case.given)), branch
+    covered = {
+        d for d, (first, last) in case.records.items() if first <= w.start_utc and w.end_utc <= last
+    }
+    return frozenset(phones - case.kept - set(case.given) - covered), branch
 
 
 class Copies:
@@ -503,6 +526,9 @@ VARIANTS: tuple[tuple[tuple[str, ...], tuple[str, ...]] | None, ...] = (
     (("other", "same", "same"), ("one_other", "two", "none")),
     (("same", "none"), ("none", "one")),
     (("same", "same", "given_same"), ("none", "two", "one_given")),
+    (("same", "covered"), ("none", "one", "two")),
+    (("covered", "covered_out"), ("none", "one", "two")),
+    (("covered", "same", "other"), ("none", "two", "one")),
 )
 
 
@@ -539,8 +565,14 @@ def build(seed: int) -> tuple[sqlite3.Connection, list[Assumption], int, int]:
     devs = [d for (d,) in conn.execute("SELECT id FROM devices ORDER BY id")]
     given = []
     for did, role in zip(devs, roles, strict=True):
-        stated = {"same": zone, "other": rng.choice(others)}.get(role)
+        stated = {"same": zone, "covered": zone, "covered_out": zone}.get(role)
+        stated = stated or ({"other": rng.choice(others)}.get(role))
         conn.execute("UPDATE devices SET timezone = ? WHERE id = ?", (stated, did))
+    ws = [a.params.window for a in made if a.params.window is not None]
+    first, last = min(x.start_utc for x in ws), max(x.end_utc for x in ws)  # made[0] has one
+    for did, role in zip(devs, roles, strict=True):
+        if role.startswith("covered"):
+            _records(conn, did, zone, first, last, role == "covered")
     conn.commit()
     for did, role in zip(devs, roles, strict=True):
         if role.startswith("given"):
@@ -565,7 +597,7 @@ def build(seed: int) -> tuple[sqlite3.Connection, list[Assumption], int, int]:
         except (ValueError, KeyError):
             remade.append(a)
     for did, role in zip(devs, roles, strict=True):
-        if role in ("same", "other"):
+        if role in ("same", "other", "covered", "covered_out"):
             answer = rng.choice((None, None, *ANSWERS))
             if answer is not None:
                 try:
@@ -574,6 +606,37 @@ def build(seed: int) -> tuple[sqlite3.Connection, list[Assumption], int, int]:
                     pass
     conn.commit()
     return conn, remade, v, bs
+
+
+def _records(
+    conn: sqlite3.Connection, did: str, zone: str, first: datetime, last: datetime, cover: bool
+) -> None:
+    """A LEAPP import's list of the zones the phone recorded, on the phone's own source (a
+    source of its own, so that no other phone shares it): one zone, from two days before the
+    log's first window to two days after its last when `cover`, else ending a day before."""
+    (sid,) = conn.execute("SELECT source_id FROM devices WHERE id = ?", (did,)).fetchone()
+    if conn.execute("SELECT count(*) FROM devices WHERE source_id = ?", (sid,)).fetchone()[0] > 1:
+        new = f"{sid}:{did}"
+        conn.execute(
+            "INSERT INTO sources SELECT ?, kind, fidelity, extraction_type, file_name, ? || sha256,"
+            " tool_name, tool_version, extracted_at_utc, imported_at_utc FROM sources WHERE id = ?",
+            (new, did, sid),
+        )
+        conn.execute("UPDATE devices SET source_id = ? WHERE id = ?", (new, did))
+        sid = new
+    a, b = (first - timedelta(days=2), last + timedelta(days=2))
+    if not cover:
+        a, b = first - timedelta(days=10), first - timedelta(days=1)
+    seen = [{"zone": zone, "first": a.isoformat(), "last": b.isoformat(), "rows": 2}]
+    payload = {"leapp": {"device": {"timezone": zone, "zones_seen": seen}}}
+    old = conn.execute("SELECT payload_json FROM source_coverage WHERE source_id = ?", (sid,))
+    row = old.fetchone()
+    if row is not None:
+        payload = {**json.loads(row[0]), **payload}
+    conn.execute(
+        "INSERT OR REPLACE INTO source_coverage VALUES (?, 'leapp', 'reference', ?)",
+        (sid, json.dumps(payload)),
+    )
 
 
 # ---------------------------------------------------------------- comparing
