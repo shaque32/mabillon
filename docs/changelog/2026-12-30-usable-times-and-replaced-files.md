@@ -6,7 +6,11 @@
     usable time: kept, listed with the time as the file writes it ("time unknown (source shows
     ...)"), and out of every pace, span, chart and coverage. The checks read it as they already
     read a record with no time: it may belong to any range, so a count or an absence it could
-    change is inconclusive. The screens say "no usable time" where they said "no time".
+    change is inconclusive. It is listed after its conversation's records that have a time, and
+    no message is called near a call with such a date. The screens and the report say "no usable
+    time" for it. A phone whose clock really ran more than two days ahead of the import is read
+    the same way: its records are listed as the file prints them, and time checks they could
+    change stay open.
   - **A corrected file of the same size is read again.** The kept search index behind quotes and
     exhibits was told apart by how many messages the case held and how long they were, so a file
     removed and imported again with as many messages of the same lengths could show one message's
@@ -22,11 +26,11 @@
   tests/test_removed_file.py and tests/test_usable_time.py fail without the fixes. The 663 stored
   practice claims and the 181 signed ones, each run on this branch and on its base: every verdict,
   reason, check and stored row the same but for the version numbers. Three practice phones
-  audited again from stored answers: the same. Every test file but the held-out case's was run;
+  audited again from stored answers: the same. The citation tracer on the phone that holds a
+  message dated 1972 (v5, 313 pages): 0 mismatches. Every test file but the held-out case's was run;
   the tests that name a changed sentence or version were updated. Eval numbers: from CI, in the PR.
   Wiping took 0.4 s on a made-up phone of 201,954 messages, 1.2 s on the same case encrypted
-- Open: the order of a thread on the screens, and the local times a model is shown, still use the
-  time as stored. The Gaps page's own count of such records is a separate change. No practice
+- Open: the Gaps page's own count of such records is a separate change. No practice
   phone shows a removed file or, but for one record, an impossible date: tests cover both.
 - Affects: capabilities, privacy (a removed file's rows), customer-facing claims (none new)
 - Status doc: pending: in the version list, set the versions above. Section 8, after "a wrong file

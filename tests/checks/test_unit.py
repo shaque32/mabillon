@@ -26,7 +26,7 @@ def build(
     for sid in ("p1", "p2"):
         conn.execute(
             "INSERT INTO sources VALUES (?, 'synthetic', ?, 'file_system', 'f', '0', NULL, NULL,"
-            " NULL, '2026-05-01T00:00:00Z')",
+            " NULL, '2026-07-01T00:00:00Z')",
             (sid, fidelity),
         )
     conn.executemany(

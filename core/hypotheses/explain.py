@@ -1229,7 +1229,9 @@ def _days(spans: Iterable[tuple[datetime, datetime]]) -> set[str]:
 def _phone_row(case: Case, r: tuple) -> Row:
     # A call's callee is read here; a message's recipients only for the edges shown.
     to = (r[9],) if r[9] else ()
-    return Row(r[0], r[1], r[2], r[3], r[4], to, case.data.time(r[2], r[5]), r[6], r[7], r[8])
+    return Row(
+        r[0], r[1], r[2], r[3], r[4], to, case.data.usable(r[2], _parse(r[5])), r[6], r[7], r[8]
+    )
 
 
 def _phone_rows(case: Case, sid: str, spans: Iterable[tuple[datetime, datetime]]) -> list[Row]:
@@ -1265,7 +1267,7 @@ def _app_times(case: Case, sid: str, app: str) -> list[tuple[datetime | None, st
             if a.strip().casefold() == key[1]
         ]
         case.app_times[key] = [
-            (case.data.time(sid, ts), rid, kind)
+            (case.data.usable(sid, _parse(ts)), rid, kind)
             for ts, rid, kind in case.conn.execute(
                 "SELECT m.ts_utc, m.id, 'message' FROM messages m JOIN threads t"
                 " ON t.id = m.thread_id"
@@ -1457,7 +1459,7 @@ def _same_words(
                 m = pattern.search(body or "")
                 if m is None:
                     continue
-                at = case.data.time(sid, ts)
+                at = case.data.usable(sid, _parse(ts))
                 row = Row(mid, "message", sid, app, sender, to.get(mid, ()), at, raw, body)
                 if row.id in claimed_ids or _copy_key(case.data, row) in copies:
                     continue  # the claimed message, or its copy on the other phone

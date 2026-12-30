@@ -254,7 +254,8 @@ class _Record:
     way: str = ""  # outgoing, incoming, missed or unknown; "" for a contact
     sender: str | None = None  # the account that sent or placed it
     to: tuple[str, ...] = ()  # the accounts it went to
-    utc: str | None = None  # its time as stored
+    utc: str | None = None  # its time as stored; None too when that is no usable one
+    stored: str | None = None  # and whether usable or not
     raw: str | None = None  # and as the file prints it, with the offset printed there
     offset: int | None = None
     seconds: int | None = None  # a call's length
@@ -447,6 +448,7 @@ def _read(conn: sqlite3.Connection, item: EvidenceItem, sources: screen_records.
             sender=frm,
             to=(to,) if to else (),
             utc=_usable(sources, stored.ref.source_id, utc),
+            stored=utc,
             raw=raw,
             offset=offset,
             seconds=seconds,
@@ -493,6 +495,7 @@ def _read(conn: sqlite3.Connection, item: EvidenceItem, sources: screen_records.
         sender=m[1],
         to=tuple(to),
         utc=_usable(sources, stored.ref.source_id, m[2]),
+        stored=m[2],
         raw=m[3],
         offset=m[4],
         message=mid,
@@ -2019,7 +2022,7 @@ def _around_call(conn: sqlite3.Connection, s: _Shown) -> str:
         raw=rec.raw,
         body=rec.words,
         tier=s.item.tier,
-        raw_note=epoch_note(rec.raw, rec.utc),
+        raw_note=epoch_note(rec.raw, rec.stored),
     )
     t = replace(
         t,
@@ -2117,7 +2120,7 @@ def _filed(conn: sqlite3.Connection, s: _Shown) -> str:
         time = "no usable time" if rec.raw else "no time given"
         lines.append(lead + (e(k.utc(rec.utc)) if rec.at else time))
         if rec.raw:
-            lines.append(f"Printed {q(rec.raw)}{e(epoch_note(rec.raw, rec.utc))}")
+            lines.append(f"Printed {q(rec.raw)}{e(epoch_note(rec.raw, rec.stored))}")
         elif rec.at:
             lines.append("The time as the file prints it is not kept")
         # the service or the kind of call the checks read, with the source's own word for it

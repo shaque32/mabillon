@@ -128,7 +128,7 @@ def message_lines(conn: sqlite3.Connection, ids: list[str], target: str | None) 
                 body=body,
                 tier=ProvenanceTier.OBSERVED,
                 is_target=rid == target,
-                raw_note=epoch_note(ts_raw, at),
+                raw_note=epoch_note(ts_raw, ts_utc),
             )
         )
     return out

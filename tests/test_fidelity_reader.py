@@ -691,7 +691,9 @@ def test_the_timeline_names_the_phones_it_cannot_place(case, tmp_path):
 )
 def test_a_bare_count_of_seconds_is_named_only_when_it_gives_the_time(raw, note):
     utc = datetime(2024, 1, 15, 19, 13, 2, tzinfo=UTC)
-    f = Fact("msg:p:t/1", "message", "p", "t/1", utc, "2024-01-15T19:13:02Z", raw, "hello")
+    f = Fact(
+        "msg:p:t/1", "message", "p", "t/1", utc, "2024-01-15T19:13:02Z", raw, "hello", stored=utc
+    )
     assert f.seconds_note == note
 
 

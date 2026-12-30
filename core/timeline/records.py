@@ -71,6 +71,7 @@ class Record:
     offset_min: int | None
     tz: str | None  # the phone's zone
     parties: tuple[str, ...] = ()  # calls: both numbers as the source gave them
+    stored_utc: datetime | None = None  # its time as stored, usable or not
 
     def local(self) -> datetime | None:
         z = zone(self.tz)
@@ -129,10 +130,11 @@ class CaseRecords:
                     tid,
                     title,
                     body,
-                    usable(sid, parse_utc(ts)),
+                    usable(sid, at := parse_utc(ts)),
                     raw,
                     off,
                     self._tz(sid),
+                    stored_utc=at,
                 )  # fmt: skip
             )
         twice = set().union(*calls_with_two_lengths(conn).values())
@@ -161,11 +163,12 @@ class CaseRecords:
                     None,
                     None,
                     what,
-                    usable(sid, parse_utc(ts)),
+                    usable(sid, at := parse_utc(ts)),
                     raw,
                     off,
                     self._tz(sid),
                     tuple(x for x in (fi, ti) if x),
+                    stored_utc=at,
                 )  # fmt: skip
             )
         self.by_id = {r.id: r for r in self.records}

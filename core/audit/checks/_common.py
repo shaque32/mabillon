@@ -255,7 +255,7 @@ class CaseData:
         self.conn = conn
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.sources: dict[str, SourceInfo] = read_sources(conn)
-        self._usable = UsableTimes(conn)
+        self.usable = UsableTimes(conn)
         self.accounts: dict[str, Account] = {
             r[0]: Account(*r)
             for r in conn.execute(
@@ -354,7 +354,7 @@ class CaseData:
 
     def time(self, source_id: str, stored: str | None) -> datetime | None:
         """A record's stored time; None when it has none, or no usable one (core/usable_time.py)."""
-        return self._usable(source_id, _ts(stored))
+        return self.usable(source_id, _ts(stored))
 
     def tz_for(self, source_id: str) -> ZoneInfo | None:
         source = self.sources.get(source_id)

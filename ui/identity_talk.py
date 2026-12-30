@@ -359,7 +359,7 @@ def _row(f: Facts, m: _Message, line: Line, files: list[str]) -> str:
         said += "<div class='g'>" + "".join(f"<span>{x}</span>" for x in marks) + "</div>"
     return (
         f"<li class='cv-m{' out' if own else ''}'>"
-        f"<span class='t'>{e(r.clock) if r else 'no usable time'}</span>"
+        f"<span class='t'>{e(r.clock) if r else 'no time'}</span>"
         f"<span class='w'>{who}</span><div class='b'>{said}</div>{_fold(f, line)}</li>"
     )
 
