@@ -41,7 +41,8 @@ def pages(tmp_path: Path):
         CREATE TABLE assumptions (id TEXT, claim_id TEXT, kind TEXT, is_core INTEGER, text TEXT,
             template_id TEXT, params_json TEXT);
         CREATE TABLE verdicts (id TEXT, claim_id TEXT, pipeline_run_id TEXT, decided_at_utc TEXT,
-            verdict TEXT, supported_basis TEXT, override_note TEXT, reasons_json TEXT);
+            verdict TEXT, supported_basis TEXT, override_note TEXT, reasons_json TEXT,
+            confirmed_by TEXT);
         CREATE TABLE evidence_items (id TEXT, assumption_id TEXT, record_id TEXT,
             stance TEXT, rationale TEXT);
         CREATE TABLE evidence_reviews (evidence_id TEXT, seq INTEGER, reviewer_kind TEXT,
@@ -65,8 +66,8 @@ def pages(tmp_path: Path):
              'record_content', '{"count_op": "eq", "expected_count": 3, "channels": ["Signal"]}'),
             ('asm2', 'C01', 'time', 1, 'It was sent then', 'record_time', '{}');
         INSERT INTO verdicts VALUES
-            ('v1', 'C01', 'r1', '2024-02-01T00:00:00Z', 'unproven', NULL, NULL, '[]'),
-            ('v2', 'C02', 'r1', '2024-02-01T00:00:00Z', 'unproven', NULL, NULL, '[]');
+            ('v1', 'C01', 'r1', '2024-02-01T00:00:00Z', 'unproven', NULL, NULL, '[]', NULL),
+            ('v2', 'C02', 'r1', '2024-02-01T00:00:00Z', 'unproven', NULL, NULL, '[]', NULL);
         INSERT INTO evidence_items VALUES
             ('ev1', 'asm1', 'msg:p:1', 'supports', ''), ('ev2', 'asm1', 'msg:p:2', 'supports', ''),
             ('ev3', 'asm2', 'msg:p:1', 'complicates', ''),

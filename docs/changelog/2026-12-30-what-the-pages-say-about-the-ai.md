@@ -36,6 +36,16 @@
     - A claim no check could test stayed under "Needs you" after its verdict was confirmed or
       overridden, on Claims and the Case page but not in Report. Every page counts the same claims
       now, a verdict to re-run too, and the count reaches zero.
+    - A claim leaves the count once its verdict is confirmed or overridden, whatever else it
+      holds. Between a decision and the re-run, step 6 on the Case page and in Report left out
+      the verdicts to bring up to date: it gives the same number as Claims now, and says how many
+      claims wait only for the re-run.
+    - After an override of a claim a check had contradicted, its page printed the run's own note
+      (a rule's name and a command) and dropped the check's records. The page and the report say
+      in plain words what the check found and that an expert set the verdict instead; the page
+      keeps the records.
+    - The report no longer fails to open on an account link confirmed with no saved time (a fault
+      of this branch, never on main).
     - "No expert or counsel has accepted supporting evidence on an observed phone record yet" is
       about a record "that counts for this claim": an expert may have accepted one the count check
       does not name. The rules file's own sentence, in the report's appendix, needs Arsh's signature
@@ -56,9 +66,12 @@
   builds synthetic cases with irrelevant, refused, broken and made-up answers; its tests of each
   fix fail without it. `tests/test_where_the_ai_ran.py` (13 tests): sent and no key; sent, then
   moved to this computer; never sent, with and without a key; sent and key set.
-  `tests/test_lines_that_went_stale.py` (23 tests): a finished case, then each next step.
+  `tests/test_lines_that_went_stale.py` (33 tests): a finished case, then each next step;
+  one case walked through accept, dismiss, reopen, near miss, re-run, confirm and override, with one
+  number on every page after each.
   A reviewed copy of the Android 13 practice case (made-up examiner): Claims and the Case page
-  said 91 claims need you and Report said 89; all four pages say 89.
+  said 91 claims need you and Report said 89; all four pages say 89. The iOS 15 case two thirds
+  decided and not re-run: 76 on every page (step 6 said 74); all decided and confirmed: 0 (was 2).
   Three public development phones audited again from stored answers, main
   `2342b3c6` against this branch, 406 claims (v5 150, Android 13 150, iOS 15 106): every verdict,
   evidence item, check result and assumption is the same (run before the last wording changes,
@@ -67,8 +80,7 @@
 - Open: a claim's line "N retrieved records were labeled irrelevant" still counts only the stored
   ones, which quote words. The fixed checks (sender, time) still find a quoted message in those
   scripts only by its whole text: a claim quoting part of one reads "None found" and stays
-  Unproven. No test used a real Chinese or Japanese phone. A claim whose proposed check
-  (testability step, demo only) still waits stays under "Needs you" after its verdict is confirmed.
+  Unproven. No test used a real Chinese or Japanese phone.
 - Affects: capabilities (quotes in scripts without spaces; which records to read by hand)
 - Status doc: pending: in the version lists, report 0.65.0, quote check 1.2.4, pipeline 0.2.4 and
   citation tracer 0.21.0; in the pipeline table, step 9 (Quote check) add "an irrelevant answer

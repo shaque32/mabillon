@@ -242,6 +242,7 @@ class Tally:
     verdict: str = ""
     basis: str | None = None
     override: bool = False
+    signed: bool = False  # the expert confirmed the verdict, or set one
     open_support: int = 0
     ai_accepted: int = 0
     ai_dismissed: int = 0
@@ -272,8 +273,8 @@ class Tally:
     @property
     def needs(self) -> bool:
         waiting = self.ai_accepted + self.open_support
-        return bool(
-            (self.untested and not self.override)
+        return not self.signed and bool(
+            self.untested
             or self.withheld
             or self.open_against
             or self.to_confirm
@@ -337,13 +338,14 @@ class Totals:
             "SELECT id FROM claims WHERE status IN ('accepted', 'edited') ORDER BY id"
         ).fetchall():
             self.claims[cid[0]] = Tally()
-        for cid, verdict, basis, note, why in c.execute(
-            "SELECT claim_id, verdict, supported_basis, override_note, reasons_json FROM verdicts"
-            " WHERE pipeline_run_id = ?",
+        for cid, verdict, basis, note, why, by in c.execute(
+            "SELECT claim_id, verdict, supported_basis, override_note, reasons_json,"
+            " confirmed_by FROM verdicts WHERE pipeline_run_id = ?",
             run or ("",),
         ):
             if t := self.claims.get(cid):
                 t.verdict, t.basis, t.override = verdict, basis, note is not None
+                t.signed = by is not None
                 rules = {r.split(":", 1)[0] for r in json.loads(why)}
                 t.owner_only = {"Rule 3c''"} <= rules <= {"Rule 3c''", "Rule 3c"}
         logs = "SELECT payload_json FROM audit_log WHERE action = 'pipeline.claim' ORDER BY seq"

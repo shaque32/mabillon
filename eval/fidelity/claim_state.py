@@ -89,8 +89,13 @@ class ClaimStates:
                 (words.claims[i] for i in words.order),
                 key=lambda c: (self.priority(c), by_name(c.id)),
             )
-            if self.priority(c) <= 4
+            if self.priority(c) <= 4 and not self.signed(c)
         ]
+
+    @staticmethod
+    def signed(c: Claim) -> bool:
+        """The expert confirmed the verdict or set one: the claim waits for nothing more."""
+        return c.verdict is not None and c.verdict.confirmed_by is not None
 
     # ---- one item
 
@@ -207,7 +212,7 @@ class ClaimStates:
         if v is None:
             return [(8, "Not audited yet. Run the audit to check this claim.")]
         out: list[tuple[int, str]] = []
-        if self.untested(c):
+        if self.untested(c) and not self.signed(c):
             out.append(
                 (
                     1,
@@ -248,11 +253,13 @@ class ClaimStates:
             )
         against = sum(x.stance in ("contradicts", "complicates") for x in c.items) - confirm
         waits = v.verdict == "unproven" and yes > 0
-        if self.owner_only(c) and not (self.gaps(c) or waits or confirm or against):
+        if self.owner_only(c) and not (
+            self.signed(c) or self.gaps(c) or waits or confirm or against
+        ):
             out.append((2, OWNER_ONLY[1]))
         if against:
             out.append((3, f"{plural(against, 'contradicting or complicating item')} to review."))
-        if v.confirmed_by is None:
+        if not self.signed(c):
             out.append((6, "Verdict not yet confirmed or overridden by you."))
         return sorted(out)
 

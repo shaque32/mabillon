@@ -158,7 +158,10 @@ def _claim(r: PageReader) -> Iterator[Want]:
     if fails:
         yield "Records the failed check cites", 1
         yield "Exported values for", 1
-        yield "A check on the phone records failed", int(unlabeled)
+        kept = c.verdict is not None and c.verdict.verdict == "contradicted"
+        begins = "A check on the phone records failed on a core part of this claim, so the "
+        yield begins + "verdict rules", int(unlabeled and kept)
+        yield begins + "audit", int(unlabeled and not kept)
         yield "The count of the phone's records does not match", int(not unlabeled)
 
 

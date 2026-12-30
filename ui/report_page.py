@@ -328,6 +328,8 @@ def _review(st: S.Standing) -> str:
     if st.to_review:
         whole = len(st.judged) == len(st.states)
         of = k.count(len(st.judged), "claim" if whole else "audited claim")
+        if len(st.waiting) > len(st.to_review):  # a verdict to bring up to date needs them too
+            return f"{st.need}."
         return f"{len(st.to_review)} of {of} left"
     if not st.done(S.AUDIT):
         return "No claim waits for you now"

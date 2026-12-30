@@ -458,6 +458,14 @@ def _claim(r: PageReader, n: Node) -> object:
     return GO
 
 
+def _overruled(by_expert: bool) -> str:
+    """Why no record went to the model, once the verdict is no longer the check's."""
+    return (
+        "A check on the phone records failed on a core part of this claim, so the audit"
+        " contradicted it." + " An expert set the verdict instead." * by_expert
+    )
+
+
 def _cited(c: Claim) -> list[Item]:
     return [x for x in c.items if x.stance != "irrelevant"]
 
@@ -528,7 +536,9 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
             )
         )
     if why := (run.get("unlabeled") or {}).get(c.id):
-        out.append(shown(why))
+        v = c.verdict
+        kept = v is not None and v.verdict == "contradicted"  # the run's note still leads to it
+        out.append(shown(why) if kept else _overruled(v is not None and v.note is not None))
     if ids := r.unanswered(c):
         recs = [r.facts.recs[i] for i in ids[: no_answers.SHOWN]]
         out.append(no_answers.told(len(ids)))

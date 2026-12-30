@@ -16,6 +16,7 @@ import pytest
 from core import pipeline
 from core.casework import cases
 from core.contracts import (
+    CheckOutcome,
     ClaimStatus,
     ClaimType,
     EvidenceStatus,
@@ -23,19 +24,24 @@ from core.contracts import (
     Verdict,
 )
 from core.db import connect
-from core.report.html import _limitations
+from core.report.html import _limitations, render_report
 from core.review import actions
 from core.review.redecide import redecide
-from core.review.status import claim_state, claim_states
+from core.review.status import OWNER_ONLY, claim_state, claim_states
 from eval import demo
 from eval.fidelity import trace_citations as tc
+from eval.fidelity.read_report import _overruled
+from eval.run_pipeline import spec_filler
 from tests.test_fidelity_reader import ZONES
 from tests.test_fidelity_reader import case as traced  # noqa: F401
-from tests.test_near_miss import DATED, NEAR
+from tests.test_near_miss import DATED, NEAR, QUOTE
 from tests.test_near_miss import _answer as answer_near_miss
 from tests.test_near_miss import _case as near_miss_case
+from tests.test_near_miss import _components as near_miss_parts
+from tests.test_near_miss import _rows as near_miss_rows
 from tests.test_standing import _app
 from tests.test_start_case import inputs, send_file  # noqa: F401
+from ui import cases_page
 from ui import parts as k
 from ui import standing as S
 from ui.app import App, Request
@@ -263,14 +269,142 @@ def test_a_quoted_message_with_no_time_is_not_said_to_stand_alone(screen):
 
 
 def test_a_claim_no_check_could_test_is_done_once_its_verdict_is_signed(screen):
-    """Every page counts the claims that need the examiner alike, and the count reaches zero."""
-    conn, app = screen
-    # D03 also has a proposal of the testability step, which only the scripted demo runs
-    (st,) = [replace(s, agent_waiting=False) for s in claim_states(conn) if s.untested]
+    conn, _app_ = screen
+    (st,) = [s for s in claim_states(conn) if s.untested]
     assert needs_you(st) and S.to_review(st)
     actions.confirm_verdict(conn, st.claim.id, ME, "I checked it.")
-    st = replace(claim_state(conn, st.claim.id), agent_waiting=False)
-    assert st.untested and not needs_you(st) and not S.to_review(st) and not st.needs()
+    st = claim_state(conn, st.claim.id)
+    assert st.untested and not needs_you(st) and not S.to_review(st)
+    assert not any(words.startswith("Not tested") for _, words in st.needs())
+
+
+def _counts(conn, app: App) -> dict[str, int]:
+    """How many claims need the examiner, on each page that says it."""
+    pages = {path: _open(app, path) for path in ("/", "/claims", "/report", "/run", "/help")}
+    pages["All cases"] = _read(cases_page.needs(S.standing(conn)))
+    said = {}
+    for path, words in pages.items():
+        found = re.findall(r"(\d+) (?:of \d+ )?claims? needs? you|Needs you (\d+)", words)
+        found += re.findall(r"(\d+) of \d+ claims? left|to make, on (\d+) claims?()", words)
+        for n, each in enumerate(found):
+            said[f"{path} {n}"] = int("".join(each))
+    return said
+
+
+def test_every_page_counts_the_same_claims_after_every_step_of_a_review(tmp_path):
+    """Accept, dismiss, reopen, answer a near miss, re-run, confirm, override: one number."""
+    conn = near_miss_case(tmp_path, NEAR)
+    rest = spec_filler(demo.SHEET, conn)
+    comps = near_miss_parts(
+        conn, filler=lambda c, may: near_miss_rows(c, QUOTE) if c.id == "C12" else rest(c, may)
+    )
+    pipeline.run_audit(conn, comps)  # every claim of the case, one of them nearly right
+    app = App(tmp_path / "case01.db", "Dana Reyes", 8765, model_check=None)
+    accept = lambda x: actions.decide_evidence(conn, x, EvidenceStatus.ACCEPTED, ME, "Read.")  # noqa: E731
+    dismiss = lambda x: actions.decide_evidence(conn, x, EvidenceStatus.DISMISSED, ME, "No.")  # noqa: E731
+    seen: list[tuple[str, int]] = []
+
+    def step(name: str) -> None:
+        said, waiting = _counts(conn, app), len(S.standing(conn).waiting)
+        assert set(said.values()) <= {waiting}, (name, waiting, said)
+        assert waiting == 0 or "/claims 0" in said, (name, said)
+        seen.append((name, waiting))
+
+    step("audited")
+    items = {
+        st.claim.id: [x.id for x in S.open_items(st)]
+        for st in S.standing(conn).to_review
+        if S.open_items(st)
+    }
+    first, second = sorted(items, key=lambda c: len(items[c]))[:2]
+    accept(items[first][0])
+    step("accept one")
+    for x in items[first][1:]:
+        accept(x)
+    step("accept the rest")
+    for x in items[second]:
+        dismiss(x)
+    step("dismiss")
+    actions.decide_evidence(conn, items[second][0], EvidenceStatus.OPEN, ME, "Again.")
+    step("reopen")
+    assert claim_state(conn, "C12").near_waiting
+    answer_near_miss(conn)
+    step("near miss")
+    redecide(conn, ME)
+    step("re-run")
+    judged = [st.claim.id for st in S.standing(conn).judged]
+    for cid in judged[:-1]:
+        actions.confirm_verdict(conn, cid, ME, "I agree.")
+    step("confirm")
+    last = claim_state(conn, judged[-1]).decision.verdict
+    other = Verdict.UNPROVEN if last is not Verdict.UNPROVEN else Verdict.CONTRADICTED
+    actions.override_verdict(conn, judged[-1], other, ME, "I read it another way.")
+    step("override")
+    assert seen[-1] == ("override", 0), seen
+    assert len({n for _, n in seen}) > 2, seen  # the walk moved the number
+    conn.close()
+
+
+def test_a_claim_only_the_phones_owner_ties_to_a_person_is_done_once_signed(screen):
+    """Rule 3c'' leaves no record to decide: the examiner checks who used the phone and signs."""
+    conn, _app_ = screen
+    st = next(
+        x
+        for x in map(_bare_owner_rule, claim_states(conn))
+        if x is not None and x.owner_only and needs_you(x)
+    )
+    assert S.to_review(st)
+    signed = replace(st, decision=st.decision.model_copy(update={"confirmed_by": ME}))
+    assert signed.owner_only and not needs_you(signed) and not S.to_review(signed)
+    assert OWNER_ONLY[1] not in [words for _, words in signed.needs()]
+
+
+def _bare_owner_rule(st):
+    """A claim that rule 3c'' alone holds, with every record taken off, as tests/test_demo.py."""
+    if st.decision is None or not st.owner_only:
+        return None
+    none = {"open_support": 0, "ai_accepted": 0, "ai_dismissed": 0, "open_against": 0}
+    return replace(st, **none, open_contradicts=0, support_records=0, contradict_records=0)
+
+
+def test_an_override_of_a_claim_a_check_decided_shows_the_check_not_the_runs_note(screen):
+    conn, app = screen
+    st = next(
+        x
+        for x in claim_states(conn)
+        if x.unlabeled and any(c.outcome is CheckOutcome.FAIL and c.record_ids for c in x.checks)
+    )
+    before = app.handle(Request("GET", "/claim", {"id": st.claim.id}, dict(HOST))).text
+    shown = before.count("class='cited")
+    actions.override_verdict(conn, st.claim.id, Verdict.UNPROVEN, ME, "The export may be cut.")
+    after = app.handle(Request("GET", "/claim", {"id": st.claim.id}, dict(HOST))).text
+    said = _read(after)
+    assert "label-all" not in said and "rule 1a decides" not in said
+    assert (
+        "A check on the phone records failed on a core part of this claim, so the audit "
+        "contradicted it. An expert set the verdict instead. The records that check cites" in said
+    )
+    report = _read(render_report(conn))
+    assert "contradicted it. An expert set the verdict instead." in report
+    assert "so the verdict rules contradict it" not in said
+    assert shown and after.count("class='cited") == shown  # the records it cites stay in view
+
+
+@pytest.mark.parametrize(
+    ("waiting", "to_review", "said"),
+    [
+        (0, 0, ""),
+        (1, 1, "1 claim needs you"),
+        (3, 3, "3 claims need you"),
+        (1, 0, "1 claim needs you, only because its verdict is out of date"),
+        (3, 0, "3 claims need you, only because their verdicts are out of date"),
+        (3, 2, "3 claims need you: 2 with something to decide, 1 only because its verdict is out"),
+    ],
+)
+def test_the_count_says_which_claims_wait_for_the_re_run_alone(screen, waiting, to_review, said):
+    st = S.standing(screen[0])
+    st.__dict__.update(waiting=st.states[:waiting], to_review=st.states[:to_review])
+    assert st.need.startswith(said) and bool(st.need) == bool(said)
 
 
 def test_every_page_counts_the_same_claims_after_a_decision(screen):
@@ -405,3 +539,26 @@ def test_the_tracer_reads_the_line_on_a_quoted_message_with_no_time(traced, tmp_
     assert line in _read(page.text)
     found = reader.read("selection", "selection.html", page.text, None)
     assert not [f for f in found if line in f"{f.shown} {f.should}"]
+
+
+def test_the_tracer_reads_an_override_of_a_claim_a_check_decided(screen):
+    conn, app = screen
+    db = app.db_path
+    st = next(s for s in claim_states(conn) if s.unlabeled)
+    actions.override_verdict(conn, st.claim.id, Verdict.UNPROVEN, ME, "I read it another way.")
+    note = html.escape(st.unlabeled)
+    conn.commit()
+    reader = tc.page_reader(db, ZONES)
+    assert st.claim.id not in reader.states.waiting
+    page = app.handle(Request("GET", "/claim", {"id": st.claim.id}, dict(HOST))).text
+
+    def about(text: str) -> list:
+        found = reader.read("claim", f"claim-{st.claim.id}.html", text, st.claim.id)
+        ours = ("A check on the phone records", "stance model")
+        return [f for f in found if any(x in f"{f.shown} {f.should}" for x in ours)]
+
+    now = _overruled(by_expert=True)
+    assert now in page and not about(page)
+    assert about(page.replace(now, note))
+    # the tracer's list for the report (the sign-off beside it is not read there yet)
+    assert now in _read(app.handle(Request("GET", "/report/read", {}, dict(HOST))).text)

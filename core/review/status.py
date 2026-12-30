@@ -436,6 +436,25 @@ class ClaimState:
         return verdict_label(self.decision, self.awaiting_expert, self.contradiction_found)[1]
 
     @property
+    def settled_by_check(self) -> str:
+        """For a claim whose evidence the audit sent to no model, since a check had decided it, and
+        whose verdict is no longer that contradiction: what the check found and who changed it. The
+        run's own note (pipeline.settled_by_check) would still call the claim contradicted. "" for
+        any other claim. Plain text."""
+        d = self.decision
+        if (
+            not self.unlabeled
+            or d is None
+            or (d.verdict == Verdict.CONTRADICTED and not self.stale)
+        ):
+            return ""
+        then = "An expert set the verdict instead. " if d.override_note is not None else ""
+        return (
+            "A check on the phone records failed on a core part of this claim, so the audit "
+            f"contradicted it. {then}"
+        ).strip()
+
+    @property
     def verdict_reviewed(self) -> bool:
         return self.decision is not None and self.decision.confirmed_by is not None
 
@@ -487,7 +506,8 @@ class ClaimState:
                     "Check each one: accept the ones you agree with and dismiss the rest.",
                 )
             )
-        if self.owner_only and not (
+        # who used the phone is said where people are set up; a signed verdict took it into account
+        if (self.owner_only and not self.verdict_reviewed) and not (
             self.gaps() or self.awaiting_expert or self.contradiction_found or self.open_against
         ):
             out.append((2, OWNER_ONLY[1]))

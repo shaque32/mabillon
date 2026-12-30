@@ -290,6 +290,9 @@ say(
     "A check on the phone records failed on a core part of this claim, so the verdict rules"
     " contradict it whatever the evidence says. The records that check cites, below, are the"
     " evidence; the model was not asked to label any.",
+    "A check on the phone records failed on a core part of this claim, so the audit contradicted"
+    " it.( An expert set the verdict instead.|) The records that check cites, below, are the"
+    " evidence; the model was not asked to label any.",
     "The count of the phone's records does not match the number the claim states, so the verdict"
     " rules contradict it. These are the records that were counted. The items to review do not show"
     " them all.",

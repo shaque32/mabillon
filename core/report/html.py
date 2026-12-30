@@ -994,9 +994,9 @@ def _limitations(
     def used(label: str) -> bool:
         return labels is None or label in labels
 
-    def rests(at_utc: str, words: str) -> str:
+    def rests(at_utc: str | None, words: str) -> str:
         """What the audit did with something the expert said, or that it was said too late."""
-        at = _utc(at_utc)
+        at = _utc(at_utc) if at_utc else None  # a link of an old case may hold no time
         return _NOT_READ if started is not None and at is not None and at > started else words
 
     said_who = pipeline.load_stipulations(conn)
@@ -1657,7 +1657,8 @@ def _claim_block(
             )
         out.append("</table>")
     if st.unlabeled:
-        out.append(f"<p class='muted'>{names.html(st.unlabeled)}</p>")
+        note = e(st.settled_by_check) or names.html(st.unlabeled)
+        out.append(f"<p class='muted'>{note}</p>")
     if st.no_answer:
         ids, more = st.no_answer_shown
         lis = "".join(

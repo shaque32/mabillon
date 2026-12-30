@@ -88,7 +88,7 @@ def to_review(st: ClaimState) -> bool:
     """The claim waits on the examiner for more than a new run of the rules or of the audit: a
     record to decide, a near miss to answer, a proposed check, a withheld rationale, or a claim
     nothing could test whose verdict nobody has confirmed or set yet."""
-    if not needs_you(st):
+    if not needs_you(st) or st.verdict_reviewed:  # a signed verdict waits at most for a new run
         return False
     asks = any(0 < p < NEEDS_YOU for p, _ in st.needs())
     return asks or st.css == "v-supai" or st.ai_dismissed > 0
@@ -181,6 +181,21 @@ class Standing:
     @cached_property
     def to_review(self) -> tuple[ClaimState, ...]:
         return tuple(st for st in self.waiting if to_review(st))
+
+    @property
+    def need(self) -> str:
+        """ "3 claims need you", and how many of them wait only because the verdict is out of date.
+        The same number on every page, `waiting`; "" when none does. Plain text."""
+        n, old = len(self.waiting), len(self.waiting) - len(self.to_review)
+        if not n:
+            return ""
+        said = f"{count(n, 'claim')} {'needs' if n == 1 else 'need'} you"
+        if not old:
+            return said
+        late = f"only because {'its verdict is' if old == 1 else 'their verdicts are'} out of date"
+        if not self.to_review:
+            return f"{said}, {late}"
+        return f"{said}: {len(self.to_review):,} with something to decide, {old:,} {late}"
 
     @cached_property
     def judged(self) -> tuple[ClaimState, ...]:

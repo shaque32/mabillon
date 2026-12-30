@@ -703,6 +703,8 @@ def _review(st: S.Standing) -> str:
             f"No claim waits. {st.settled_open}" if st.settled_open else "Every record is decided"
         )
         return f"<p>{said}</p>" if st.audited else "<p>None waits now</p>"
+    if len(st.waiting) > len(st.to_review):  # a verdict to bring up to date needs them too
+        return f"<p>{st.need}</p>"
     if len(st.to_review) > 3:
         n = st.decisions
         return f"<p>{k.count(n, 'decision')} to make, on {k.count(len(st.to_review), 'claim')}</p>"

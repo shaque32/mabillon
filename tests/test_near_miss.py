@@ -70,11 +70,11 @@ def _rows(claim, quote: str) -> list[Proposal]:  # noqa: ANN001
     ]
 
 
-def _components(conn, quote: str = QUOTE, rows=None):  # noqa: ANN001, ANN202
+def _components(conn, quote: str = QUOTE, rows=None, filler=None):  # noqa: ANN001, ANN202
     comps = pipeline.real_components(
         conn,
         replace={"labeler": PhraseLabeler(), "reviewer": FakeReviewer(False)},
-        filler=lambda claim, _allowed: rows or _rows(claim, quote),
+        filler=filler or (lambda claim, _allowed: rows or _rows(claim, quote)),
     )
     comps.reviewable = lambda item: False
     comps.model_runs = (*comps.model_runs, FAKE_STANCE_RUN, FAKE_REVIEW_RUN)
