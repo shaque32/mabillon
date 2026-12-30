@@ -320,6 +320,8 @@ def test_the_partys_own_number_on_another_app_is_not_somebody_else() -> None:
         ("5215512340002", "55 1234 0002", "Native Messages", "5512340002"),
         ("79161230002", "8 916 123-00-02", "Native Messages", "89161230002"),
         ("553112340002", "(31) 91234-0002", "SMS", "+5531912340002"),
+        ("9745550103", "5555 0103", "SMS", "+97455550103"),
+        ("22997120002", "01 97 12 00 02", "SMS", "+2290197120002"),
         ("19195550102", "555-0102", "Native Messages", "5550102"),
         ("19195550102", "555-0102", "Native Messages", "+19195550102"),
         ("19195550102", "(919) 555-0102", "SMS", "Alex Sokolov <+19195550102>"),
@@ -440,6 +442,8 @@ def with_accounts(
         ("19195550102", "555-0103", "+442075550103", ["+17045550103", "+19195550103"]),
         # one of them as it is dialled at home
         ("19195550102", "555-0103", None, ["+12125550103", "020 7555 0103"]),
+        # both of one country, whose numbers are of two lengths
+        ("19195550102", "234-0002", None, ["+4915112340002", "+493012340002"]),
     ],
 )
 def test_two_numbers_that_end_alike_are_not_counted_together(shown, saved, silent, one, last):
@@ -583,6 +587,8 @@ MAY_BE = [
     ("9745550103@s.whatsapp.net", "SMS", "+97455550103"),
     ("22997120002@s.whatsapp.net", "SMS", "+2290197120002"),
     ("22507120002@s.whatsapp.net", "SMS", "+2250707120002"),
+    # Argentina: a 9 in front from abroad, a 15 inside at home
+    ("5491112340002@s.whatsapp.net", "SMS", "+54111512340002"),
 ]
 
 

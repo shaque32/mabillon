@@ -869,7 +869,8 @@ class WrittenNumber(NamedTuple):
         return inside | ends
 
     def _whole_ones(self, other: WrittenNumber) -> bool | None:
-        """Whether two whole numbers are one, or None where one of the two may not be whole."""
+        """Whether two whole numbers are one, or None where that is not known, as where one of the
+        two may not be whole."""
         if self.nanp and other.nanp:
             return self.nanp == other.nanp
         # with an extension after it ("+44 20 7555 0103 12") one ends otherwise
@@ -888,13 +889,16 @@ class WrittenNumber(NamedTuple):
         )
 
 
-def _one_whole(a: str, b: str) -> bool:
+def _one_whole(a: str, b: str) -> bool | None:
     """Whether two whole numbers that end alike are one: digit for digit, or with more digits in one
     of them: one, as Brazil, Mexico and Argentina have written mobile numbers, or two, which Benin
-    and Ivory Coast have since put before every number."""
+    and Ivory Coast have since put before every number. None for two of one country and of two
+    lengths otherwise ("+54 9 11 1234 0002", "+54 11 15 1234 0002")."""
     a, b = sorted((a, b), key=len)
     more = len(b) - len(a)
-    return more <= 2 and any(b[:i] + b[i + more :] == a for i in range(len(b)))
+    if more <= 2 and any(b[:i] + b[i + more :] == a for i in range(len(b))):
+        return True
+    return None if more and a[:2] == b[:2] else False
 
 
 def written_number(identifier: str) -> WrittenNumber:
