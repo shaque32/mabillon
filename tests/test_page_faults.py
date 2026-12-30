@@ -1399,3 +1399,18 @@ def test_no_message_text_stays_in_the_number_cache_once_a_case_is_locked() -> No
     encryption.forget_all()
     assert not whole_numbers.cache_info().currsize
     assert not spaced_thousands.cache_info().currsize
+
+
+@pytest.mark.parametrize(
+    ("quoted", "held"),
+    [
+        ("3) 1,500 call 900 ok \u2013 no... no", "500 call 3 ok no no"),  # a word said twice
+        ("3) me... 8:30 no... no \u2013 900 now", "me 8:30 no no 3 now"),
+        ("8:30... 8:30 \u2013 no no ok now 900 \u2013", "8:30 8:30 no no ok now 1,500"),
+    ],
+)
+def test_a_word_or_number_said_twice_with_another_number_is_not_found(quoted, held) -> None:
+    index = Index([Body("m0", "p", "0", held)])
+    assert not find(quoted, index).found
+    out = find_every(quoted, index)
+    assert (out.found, set(out.cut)) == ([], {"m0"})
