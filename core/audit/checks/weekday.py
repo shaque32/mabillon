@@ -22,6 +22,7 @@ from core.audit.checks._common import (
     involves_all,
     local_str,
     messages_with_text,
+    not_shown_as_sent,
     parties,
     sentences,
     two_texts,
@@ -61,6 +62,7 @@ class WeekdayCheck(TemplateCheck):
     # 1.2.5: a record that holds two different texts leaves the day open (`two_texts`).
     # 1.2.7: a sent MMS with the words that names another receiver, where its source may leave out
     # others, keeps it from passing (`CaseData.more_receivers`).
+    # A message its source does not show as sent leaves the day open (`CaseData.not_sent`).
     version = "1.2.7"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -142,6 +144,8 @@ class WeekdayCheck(TemplateCheck):
         if not rows:
             return inconclusive("None found. Not found does not mean the message was never sent")
 
+        if held := [r for r in rows if r.id in data.not_sent]:
+            return inconclusive([not_shown_as_sent(r) for r in held], tuple(r.id for r in held))
         if torn := [r for r in rows if two_texts(r)]:
             return inconclusive([str(two_texts(r)) for r in torn], tuple(r.id for r in torn))
 

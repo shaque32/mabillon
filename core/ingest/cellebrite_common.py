@@ -909,6 +909,14 @@ def _state_words(value: str) -> list[str]:
     return [w.casefold() for w in _LETTERS_RE.findall(_CAMEL_RE.sub(" ", value))]
 
 
+def _type_unsent(value: str) -> bool:
+    """Whether a Type, which may also name a kind of message, says the message was not sent."""
+    words = {*_state_words(value)}
+    return bool(
+        _UNSENT_TYPES & words or ({"not", "never"} & words and {"sent", "delivered"} & words)
+    )
+
+
 def _says_draft(value: str) -> bool:
     words = _state_words(value)
     return bool(_DRAFT_WORDS & {*words}) or (
@@ -934,7 +942,8 @@ def unread_states(row: Row) -> tuple[list[list[str]], bool]:
         for v in row.texts(f)
         if not _state_known(v)
     ]
-    odd += [["Type", v] for v in row.texts("type") if _UNSENT_TYPES & {*_state_words(v)}]
+    # a UFDR's Type comes as `service`: it states no direction (docs/ingest/ufdr.md)
+    odd += [["Type", v] for f in ("type", "service") for v in row.texts(f) if _type_unsent(v)]
     return odd, any(_says_draft(v) for _f, v in odd)
 
 
@@ -3436,13 +3445,13 @@ def _messages(
             )
         if w.keeps_copy_sig and others:
             w.copy_others[mid] = others
-        if w.keeps_copy_sig and (disagree or pending is not None):
+        if w.keeps_copy_sig and (disagree or unsent or pending is not None):
             # a copy is matched on what the record states, not on a side or direction stored
             # before every record is read, or left out because the record contradicts itself
             # (with its role-less parties: two SMS to different numbers are two messages)
             w.copy_sig[mid] = (written_sender, written_recips, stated_message_direction(r)[0],
                                status_only(r), owner_said, to_owner, disagree, others,
-                               owner_named, _slug(app))  # fmt: skip
+                               owner_named, _slug(app), repr(unsent))  # fmt: skip
         if deferred:
             dkey = (_slug(app), base_sender, owner_named)
             w.owner_deferred.setdefault(dkey, Counter()).update(deferred)

@@ -204,6 +204,16 @@ def test_an_unsent_message_never_dates_a_claim(tmp_path: Path) -> None:
         assert counted(conn, "ge", 1).outcome is want
 
 
+def test_an_unsent_message_never_passes_a_weekday(tmp_path: Path) -> None:
+    out = {"From Me": "1", "Sender": None}
+    friday = window(datetime(2026, 3, 6), datetime(2026, 3, 7), "Friday, March 6", tz="UTC")
+    for sent, want in (("Yes", PASS), ("", OPEN)):
+        conn = iphone(tmp_path, text(1, 4, "see you friday", **{**out, "Message Sent": sent}))
+        conn.execute("UPDATE devices SET timezone = 'UTC'")
+        r = check(conn, "weekday_date", window=friday, quoted_text="see you friday")
+        assert r.outcome is want, (sent, r.detail)
+
+
 # ---------------------------------------------------------------- one receiver of several
 
 
@@ -238,6 +248,21 @@ def test_a_sent_mms_to_another_may_have_gone_to_the_party_too(tmp_path: Path) ->
         r = counted(conn, op, n)
         assert r.outcome is want, (op, n, r.detail)
         assert ONE in r.detail
+
+
+def test_a_sent_mms_whose_sender_is_not_written_holds_the_same(tmp_path: Path) -> None:
+    """ALEAPP writes a placeholder for the phone's own line where the phone stored none."""
+    conn = android(tmp_path, {**mms(4), "From Address": "insert-address-token"})
+    r = absent(conn)
+    assert r.outcome is OPEN, r.detail
+    for more in ({}, {"sent_by": ["person:owner"]}):
+        for op in ("eq", "le"):
+            r = counted(conn, op, 0, **more)
+            assert r.outcome is OPEN, (op, r.detail)
+    assert (
+        absent(android(tmp_path, {**mms(5), "From Address": "insert-address-token"})).outcome
+        is PASS
+    )
 
 
 def test_a_received_mms_from_another_is_no_message_to_the_party(tmp_path: Path) -> None:

@@ -43,6 +43,11 @@ WORDS = {
     ("Status", "Sent (failed)"): "odd",
     ("Status", "Entwurf"): "odd",
     ("Folder", "Papierkorb"): "odd",
+    ("Type", "AppMessage"): "sent",
+    ("Type", "Draft"): "draft",
+    ("Type", "NotSent"): "draft",
+    ("Type", "Failed"): "odd",
+    ("Type", "Not delivered"): "odd",
 }
 STATED = {None: [], "out": [field("Direction", "Outgoing")], "in": [field("Direction", "Incoming")]}
 CASES = list(itertools.product(WORDS, STATED, (None, "yes", "no"), (False, True)))
@@ -180,3 +185,41 @@ def test_a_dropped_copy_is_not_listed(tmp_path):
     ids = {i for (i,) in conn.execute("SELECT id FROM messages")}
     assert set(payload[KEY]) == ids
     assert payload["counts"]["messages_not_shown_as_sent"] == len(ids)
+
+
+def test_a_type_says_so_on_a_text_of_its_own_too(tmp_path):
+    """A standalone SMS, read apart from a chat's messages."""
+    texts = [
+        model("SMS", field("Source", "SMS"), one("From", _p("me", True)), many("To", [_p("jo")]),
+              field("Body", kind), ts_field("TimeStamp", T), field("Type", kind), id=kind)
+        for kind in ("Sms", "Draft")
+    ]  # fmt: skip
+    path = write_package(tmp_path / "p.ufdr", report_xml({"SMS": texts}))
+    conn, payload = _import(path)
+    got = dict(conn.execute("SELECT body, direction FROM messages"))
+    assert got == {"Sms": "outgoing", "Draft": "unknown"}
+    assert payload[KEY] == {"msg:u1:SMS[2]": [["Type", "Draft"]]}
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def _held(sender: str, status: str) -> str:
+    """One message of a chat, with the same id, words, time and receiver each time."""
+    return model("InstantMessage", field("Source", "iMessage"), one("From", _p(sender)),
+                 many("To", [_p("jo")]), field("Body", "at nine"), ts_field("TimeStamp", T),
+                 field("Identifier", "0F8FAD5B-D9CB-469F-A165-70867728950E"),
+                 field("Status", status))  # fmt: skip
+
+
+@pytest.mark.parametrize("second", [("ann", "Failed"), ("bea", "Failed"), ("ann", "Draft")])
+def test_two_unsent_messages_are_one_only_when_they_say_the_same(tmp_path, second):
+    first = ("ann", "Failed")
+    chats = [
+        model("Chat", field("Source", "iMessage"), field("Id", f"c{i}"),
+              many("Messages", [_held(*said)], "InstantMessage"))
+        for i, said in enumerate((first, second))
+    ]  # fmt: skip
+    path = write_package(tmp_path / "p.ufdr", report_xml({"Chat": chats}))
+    conn, payload = _import(path)
+    kept = 1 if second == first else 2
+    assert conn.execute("SELECT count(*) FROM messages").fetchone() == (kept,)
+    assert len(payload.get("numbered_copy_records", [])) == (0 if kept == 1 else 2)

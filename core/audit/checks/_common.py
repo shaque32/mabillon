@@ -1569,11 +1569,11 @@ def incomplete(row: Row) -> bool:
 def may_be_between(row: Row, a: set[str], b: set[str]) -> bool:
     """True when a row that names no sender or no receiver (`incomplete`) may still be a
     message or call between a side in `a` and one in `b`: its known sender is on one side, or
-    it has none and its known receivers, if any, include a side."""
+    it has none and its known receivers, if any, include a side or may not be all of them."""
     if row.sender is not None:
         return row.sender in a or row.sender in b
     recips = set(row.recipients)
-    return not recips or bool(recips & (a | b))
+    return not recips or row.more_receivers or bool(recips & (a | b))
 
 
 def may_name_more(row: Row, party_accounts: list[set[str]]) -> bool:
@@ -1642,10 +1642,11 @@ def incomplete_beside(
     the set sent or received: a phone's own message in that chat often names neither side. Also
     every message in a chat where no message names any side (such as an iOS chat whose rows do
     not say who sent them): nothing places it, so it may be between anyone (CodeRabbit on #264).
-    And the messages in `also` (`naming_both`), whatever their chat holds."""
+    And the messages in `also` (`naming_both`), and a sent MMS that may leave out receivers and
+    names no sender, whatever their chat holds."""
     if not account_ids:
         return []
-    also = frozenset(also)
+    also = frozenset(also) | data.more_receivers
     return keep_rows(
         data,
         ("incomplete_beside", frozenset(account_ids), also),

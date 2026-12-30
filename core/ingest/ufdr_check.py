@@ -275,6 +275,7 @@ class MessageRec:
     kind: str = ""
     service: str | None = None  # the message service it states (package_service)
     service_said: tuple[str, ...] = ()  # all it says about one, read or not
+    types_written: tuple[str, ...] = ()  # the same, as written
     # stated senders, sorted recipients (as (identifier, name, says phone owner)), then other
     # parties with role
     parties_written: tuple[object, ...] = ()
@@ -808,6 +809,7 @@ class Tally:
             .lower(),
             service=package_service(_written(f, "type", "messagetype")),
             service_said=tuple(sorted(set(_every(f, "type", "messagetype")))),
+            types_written=tuple(_written(f, "type", "messagetype")),
             body_written=body is not None,
             # IsPhoneOwner false too, and the marks of parties naming no one: the importer's
             # copy key holds both (Claude review on #325)
@@ -1489,6 +1491,13 @@ _STATES = (
 _NEVER_LEFT = re.compile(r"\b(?:drafts?|unsent|outbox)\b|\b(?:not|never)\b.*\bsent\b")
 
 
+# a Type names the kind of message too, so only these words of it are read
+_TYPE_UNSENT = re.compile(
+    r"\b(?:drafts?|unsent|outbox|fail(?:ed|ure)|pending|queued|sending|unsendable|undelivered"
+    r"|scheduled)\b|\b(?:not|never)\b.*\b(?:sent|delivered)\b"
+)
+
+
 def _apart(value: str) -> str:
     """The words of a value in lower case, apart ("NotSent", "not_sent"), its digits left out."""
     return re.sub(r"[\W\d_]+", " ", re.sub(r"([a-z])([A-Z])", r"\1 \2", value)).lower().strip()
@@ -1503,8 +1512,10 @@ def _state_fits(value: str) -> bool:
 
 def not_shown_as_sent(x: MessageRec, stated: str | None, owner: str | None) -> bool:
     """Row MU: a value of the message's Direction, Folder or Status that no sent or received
-    message has. One the record shows as received is held only when it never left the phone."""
+    message has, or a Type that says it was not sent. One the record shows as received
+    is held only when it never left the phone."""
     odd = [v for v in (*x.directions, *x.folders, *x.statuses) if not _state_fits(v)]
+    odd += [v for v in x.types_written if _TYPE_UNSENT.search(_apart(v))]
     if not odd:
         return False
     came = stated == "incoming" or (

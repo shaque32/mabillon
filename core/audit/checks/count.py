@@ -449,7 +449,10 @@ class CountCheck(TemplateCheck):
             unplaced = [
                 r
                 for r in unplaced
-                if (r.sender is None and (not r.recipients or set(r.recipients) & theirs))
+                if (
+                    r.sender is None
+                    and (not r.recipients or r.more_receivers or set(r.recipients) & theirs)
+                )
                 or r.sender in mine
                 # a number in another spelling may be either side's (`other_form_rows`)
                 or r.id in form_ids

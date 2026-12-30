@@ -520,6 +520,14 @@ STATES = frozenset(
 )  # fmt: skip
 
 
+TYPE_UNSENT = frozenset(
+    {
+        "draft", "drafts", "unsent", "outbox", "failed", "failure", "pending", "queued", "sending",
+        "unsendable", "undelivered", "scheduled",
+    }
+)  # fmt: skip
+
+
 def state_words(v: str) -> list[str]:
     spaced = "".join(
         f" {ch}" if ch.isupper() and i and v[i - 1].islower() else ch if ch.isalpha() else " "
@@ -536,8 +544,15 @@ def unsent(row: dict[str, Any], chat: dict[str, Any] | None) -> bool:
     came = stated == "incoming" or (
         stated is None and o != "yes" and (o in ("no", "other") or to_marked_owner(row))
     )
-    for v in written(row, "direction", "folder", "status"):
+    said = [(v, False) for v in written(row, "direction", "folder", "status")]
+    said += [(v, True) for v in written(row, "type", "messagetype")]
+    for v, is_type in said:
         words = state_words(v)
+        if is_type and not (
+            set(words) & TYPE_UNSENT
+            or ({"not", "never"} & set(words) and {"sent", "delivered"} & set(words))
+        ):
+            continue  # a Type names the kind of message too
         if not any(ch.isalnum() for ch in v) or squeezed(v) in ("na", "n/a"):
             continue  # nothing stated
         if words and set(words) <= STATES:

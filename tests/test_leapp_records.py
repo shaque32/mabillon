@@ -270,6 +270,27 @@ def test_rows_of_one_whatsapp_group_call_are_one_call_with_no_side(tmp_path: Pat
     assert "rows_of_one_group_call" in flags(got)
 
 
+def test_everyone_on_a_group_call_is_listed_by_a_code_never_a_number(tmp_path: Path) -> None:
+    """The coverage record ships whole in every bundle (core/ingest/account_codes.py)."""
+    lv = Lava()
+    for who in (ALICE, BOB):
+        lv.add("whatsAppCallHistory", **_wa_call(who, "c-1", "Outgoing"))
+    cov = json.dumps(imported(tmp_path, lv)["cov"])
+    assert ALICE[1:] not in cov and BOB[1:] not in cov
+
+
+def test_one_call_written_twice_for_one_contact_keeps_its_sides(tmp_path: Path) -> None:
+    """Two rows with one id and one other party are no group call; either may be a copy."""
+    lv = Lava()
+    for _ in range(2):
+        lv.add("whatsAppCallHistory", **_wa_call(ALICE, "c-1", "Outgoing"))
+    got = imported(tmp_path, lv)
+    assert [d for d, *_ in got["calls"]] == ["outgoing"] * 2
+    assert "rows_of_one_group_call" not in flags(got)
+    assert "call_id_of_another_row" in flags(got)
+    assert len(got["cov"]["numbered_copy_records"]) == 2
+
+
 def test_whatsapp_calls_with_no_id_stay_apart(tmp_path: Path) -> None:
     lv = Lava()
     lv.add("whatsAppCallHistory", **_wa_call(ALICE, None))
@@ -381,3 +402,19 @@ def test_the_same_text_twice_under_one_id_may_be_one_text(tmp_path: Path) -> Non
     got = imported(tmp_path, lv)
     assert len(got["messages"]) == 2
     assert got["cov"]["numbered_copy_records"] == sorted(got["ids"])
+
+
+def test_a_google_messages_copy_names_the_sms_it_copies_when_two_share_an_id(
+    tmp_path: Path,
+) -> None:
+    lv = Lava(leapp="ALEAPP")
+    for body in ("one", "two"):
+        lv.add("get_sms_mms", **{"Date": T, "Type": "Received", "Address": ALICE, "Body": body,
+                                 "MSG ID": "5", "Thread ID": "1"})  # fmt: skip
+    lv.add("get_googleMessages", **{"Message Timestamp": T, "Direction": "Incoming",
+           "Message Sender": ALICE, "Other Participant/Conversation Name": ALICE,
+           "Message": "one", "Message Type": "text/plain", "Conversation ID": "1"})  # fmt: skip
+    got = imported(tmp_path, lv)
+    text = json.dumps(got["cov"])
+    assert "get_sms_mms/msg_id=5" not in text
+    assert '"same_as": "get_sms_mms/rowid=1"' in text
