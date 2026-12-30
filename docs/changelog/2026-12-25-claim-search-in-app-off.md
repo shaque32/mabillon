@@ -175,7 +175,7 @@
   of "a pound"), a place with a letter ("apt 6B" of "apt 5B"), a plate, "3 of them", or a pickup on
   another day than the message names. A name is held in full, by its initials or as an alias an
   expert entered: "Mario" no longer passes on "Marco". Slang stays open: "5 keys" is not "5 kilos".
-  33 kinds of figure are tested both ways round. None of the 2,327 stored searches changes.
+  32 kinds of figure are tested both ways round. None of the 2,327 stored searches changes.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
