@@ -45,6 +45,7 @@ from core.ingest.cellebrite_common import (
     NUMBERED_COPIES_KEY,
     SEVERAL_ON_A_SIDE_KEY,
     TWO_LENGTHS_KEY,
+    says_unsent,
 )
 from core.zones import device_zones, reading_as, reading_phones, resolve_zone
 
@@ -195,6 +196,19 @@ def listed_messages(conn: sqlite3.Connection, key: str) -> set[str]:
     return out
 
 
+def written_not_sent(conn: sqlite3.Connection) -> set[str]:
+    """The messages an import lists as not shown as sent by a word that says so (a draft, one
+    waiting or failed): written on the phone, whoever they were for."""
+    out: set[str] = set()
+    for (payload_json,) in conn.execute("SELECT payload_json FROM source_coverage"):
+        try:
+            listed = json.loads(payload_json).get(NOT_SENT_KEY) or {}
+            out |= {i for i, said in listed.items() if any(v and says_unsent(v) for _, v in said)}
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return out
+
+
 # what a stored text can hold and still have no words: white space, marks with no width, and the
 # character a phone puts where an attachment sits
 _NO_WORDS = "".join(map(chr, (*range(9, 14), 32, 160, *range(0x200B, 0x2010), 0xFEFF, 0xFFFC)))
@@ -310,6 +324,9 @@ class CaseData:
         # words went to nobody that a record shows, so no time or contact rests on it
         self.not_sent: set[str] = (
             listed_messages(conn, NOT_SENT_KEY) if "source_coverage" in tables else set()
+        )
+        self.written_not_sent: set[str] = (
+            written_not_sent(conn) if "source_coverage" in tables else set()
         )
         # messages whose source writes one receiver and may leave out others (ALEAPP's sent MMS)
         self.more_receivers: set[str] = (

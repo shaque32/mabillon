@@ -450,8 +450,9 @@ class CountCheck(TemplateCheck):
             other_side = owner_at is not None and (a, b)[owner_at] is not side
 
             def phones_own(r: Row) -> bool:
-                """An MMS the phone sent, where the phone is the side not counted."""
-                return other_side and r.more_receivers and r.direction == "outgoing"
+                """An MMS written on the phone, where the phone is the side not counted."""
+                here = r.direction == "outgoing" or r.id in data.written_not_sent
+                return other_side and r.more_receivers and here
 
             unknown_sender = [
                 r

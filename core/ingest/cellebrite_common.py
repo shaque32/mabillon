@@ -909,8 +909,9 @@ def _state_words(value: str) -> list[str]:
     return [w.casefold() for w in _LETTERS_RE.findall(_CAMEL_RE.sub(" ", value))]
 
 
-def _type_unsent(value: str) -> bool:
-    """Whether a Type, which may also name a kind of message, says the message was not sent."""
+def says_unsent(value: str) -> bool:
+    """Whether a value says, by a word of a closed list, that a message was not sent. All that is
+    read of a Type, which may also name a kind of message."""
     words = {*_state_words(value)}
     return bool(
         _UNSENT_TYPES & words or ({"not", "never"} & words and {"sent", "delivered"} & words)
@@ -943,7 +944,7 @@ def unread_states(row: Row) -> tuple[list[list[str]], bool]:
         if not _state_known(v)
     ]
     # a UFDR's Type comes as `service`: it states no direction (docs/ingest/ufdr.md)
-    odd += [["Type", v] for f in ("type", "service") for v in row.texts(f) if _type_unsent(v)]
+    odd += [["Type", v] for f in ("type", "service") for v in row.texts(f) if says_unsent(v)]
     return odd, any(_says_draft(v) for _f, v in odd)
 
 
