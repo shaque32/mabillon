@@ -11071,9 +11071,10 @@ class LocalAssumptionFiller:
         # An account shown by name only is itself alone (`account_key`): the name finds it when
         # no other account on the app is written so.
         shown = {a.id for a in mine if name_only(a.key) and key(a.app, a.identifier) == want}
-        if shown and len(shown) + bool(hits) > 1:
+        written = len({self.data.accounts[a].key for a in shown}) + bool(hits)
+        if shown and written > 1:
             raise Reject(
-                f"{len(shown) + bool(hits)} accounts on {acc.app} are written"
+                f"{written} accounts on {acc.app} are written"
                 f" {acc.as_written!r}, and the export shows no identifier for"
                 f" {'any of them' if not hits else 'at least one'}; which one the claim means is"
                 " not known"

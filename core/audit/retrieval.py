@@ -228,13 +228,11 @@ def same_identifier_accounts(conn: sqlite3.Connection, account_ids: Iterable[str
     if not ids:
         return []
     # an account the export shows by a name alone is not every account shown by that name
-    rows = [
-        (aid, app, ident)
-        for aid, app, ident, shown in conn.execute(
-            "SELECT id, app, identifier, display_name FROM accounts ORDER BY id"
-        )
-        if not name_only(account_key(aid, app, ident, shown))
-    ]
+    held = conn.execute(
+        "SELECT id, app, identifier, display_name FROM accounts ORDER BY id"
+    ).fetchall()
+    keys = {aid: account_key(aid, app, ident, shown) for aid, app, ident, shown in held}
+    rows = [(aid, app, ident) for aid, app, ident, _ in held if not name_only(keys[aid])]
     wanted = set(ids)
     named = {aid: (app.casefold(), ident) for aid, app, ident in rows if aid in wanted}
     out = list(ids)
@@ -244,7 +242,8 @@ def same_identifier_accounts(conn: sqlite3.Connection, account_ids: Iterable[str
             for napp, nident in named.values()
         ):
             out.append(aid)
-    return out
+    by_name = {k for aid in ids if (k := keys.get(aid)) and name_only(k)}
+    return out + [aid for aid, k in keys.items() if k in by_name and aid not in wanted]
 
 
 def _has_table(conn: sqlite3.Connection, name: str) -> bool:

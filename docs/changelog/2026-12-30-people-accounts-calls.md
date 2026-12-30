@@ -5,14 +5,16 @@
   account with two confirmed users never shows which of them wrote or called; the check names both
   and stays open, unless the person's own accounts give the same answer alone. A name shown with no
   identifier is one account for each chat, printed "(shown by name only)", and one confirmed link
-  covers that account alone. A phone number with and without its country code, two kinds of id on
+  covers that account alone; records in no chat, such as calls, that show one name on one app of one
+  file are one account. A phone number with and without its country code, two kinds of id on
   one app, two addresses on a phone's own messages, and two usernames no one file holds together are
   neither "the same account" nor "different". A handle that is an account's own identifier
   ("@dp_garage") now finds it.
   Calls: when the claim names no app, the caller and call-length checks look at calls on every app
   and in every phone's log before they contradict a claim or say "every call between them", and name
   a call that may be the one claimed. A call of the wrong length on the day claimed contradicts it
-  (signed policy P1) even when a call of the claimed length exists on another day.
+  (signed policy P1) even when a call of the claimed length exists on another day; one on the same day
+  as a stated clock time keeps it open.
   Messages: one with the claimed words from a number nobody is tied to, or in another phone's log,
   keeps a claim from being contradicted by a copy on another day, and is named, unless an expert
   rejected that link. "A text message" may be stored as SMS, MMS, RCS or iMessage. A quote of emoji
@@ -27,7 +29,7 @@
   time 1.6.11, count 1.6.10, absence 1.4.7, caller 1.2.8, weekday 1.2.9, nearest record 1.1.7,
   same_account 1.0.8, contact 1.1.4.
 - Where: PR #411
-- Verified: `tests/test_people_accounts_calls.py` (123 tests, each fault beside a neighbour that
+- Verified: `tests/test_people_accounts_calls.py` (126 tests, each fault beside a neighbour that
   must stay decided). Free replay (no model call, cloud container, 2026-12-30): 663 stored claims
   and 181 signed ones, no verdict moved. Made-up message and call logs compared with an answer
   worked out from the raw rows (1,200 logs, two seeds): 0 wrong verdicts. Two fresh sessions tried
@@ -35,7 +37,7 @@
 - Open: a claim about a phone whose own number has two confirmed users stays unproven. A message the
   owner sent the other way round still holds the time check's fail. "At most" and "no contact" can
   pass without naming messages from a number nobody is tied to, as before. Two usernames in one file
-  read as two accounts.
+  read as two accounts. Two people a phone shows by one name are one account in its calls.
 - Affects: capabilities (fewer wrong "supported" and wrong "contradicted"; some plain wordings are
   now tested).
 - Status doc: pending: section 2, other versions: the numbers above. Filler 44: a phone's name or

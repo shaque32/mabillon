@@ -137,6 +137,7 @@ def key(app: str, identifier: str) -> Key:
 
 # Between the name and the account's own id in the key of an account shown by name only.
 _NAME_ONLY = "\x1f"
+_NO_CHAT_RE = re.compile(r":name:(?:sms:)?row:.*", re.DOTALL)  # the record, then the name
 BY_NAME_ONLY = " (shown by name only)"  # after such an account's name, wherever one is printed
 
 
@@ -162,10 +163,13 @@ def shown_by_name_only(
 
 def account_key(account_id: str, app: str, identifier: str, display_name: str | None) -> Key:
     """What makes two stored accounts one account: the app and the identifier (`key`). An account
-    shown by name only is itself alone: two people called "Alex" in two chats are two accounts."""
+    shown by name only is itself alone: two people called "Alex" in two chats are two accounts. A
+    record in no chat (a call) has no chat to tell them apart by, and the import gives each such
+    record an account of its own, so those of one name on one app of one file are one account."""
     k = key(app, identifier)
     if shown_by_name_only(account_id, app, identifier, display_name):
-        return k[0], f"{k[1]}{_NAME_ONLY}{account_id}"
+        alone = _NO_CHAT_RE.sub(":name:row:", account_id) if ":row:" in account_id else account_id
+        return k[0], f"{k[1]}{_NAME_ONLY}{alone}"
     return k
 
 

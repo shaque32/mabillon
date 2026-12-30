@@ -335,6 +335,41 @@ def test_a_handle_that_is_the_accounts_own_id_names_that_account() -> None:
     assert r.outcome is PASS, r.detail
 
 
+def test_calls_shown_by_one_name_and_in_no_chat_are_one_account() -> None:
+    # the import gives each such call an account of its own, by its row
+    ids = [f"acct:p1:Viber:name:row:Calls!{n}:Kay R" for n in (2, 3, 4)]
+    kay = {account_key(i, "Viber", "Kay R", "Kay R") for i in ids}
+    assert len(kay) == 1 and fmt_key(kay.pop()) == "viber Kay R (shown by name only)"
+    for other in ("acct:p2:Viber:name:row:Calls!2:Kay R", "acct:p1:Viber:name:t1:Kay R"):
+        assert account_key(other, "Viber", "Kay R", "Kay R") not in {
+            account_key(i, "Viber", "Kay R", "Kay R") for i in ids
+        }
+    # so one confirmed link finds all three
+    calls = tuple(
+        (f"c:p1:{n}", i, MINE, f"2026-06-02T1{n}:00:00Z", 30, "Viber")
+        for n, i in zip((5, 6, 7), ids, strict=True)
+    )
+    conn = case(calls=calls, links={})
+    for i in ids:
+        conn.execute(
+            "INSERT INTO accounts VALUES (?, 'p1', 'x', NULL, 'Viber', 'Kay R', 'Kay R')", (i,)
+        )
+        conn.execute(
+            "UPDATE calls SET from_account_id = ? WHERE from_account_id = ?",
+            (i, f"a:p1:Viber:{i}"),
+        )
+    conn.execute(
+        "INSERT INTO identity_links VALUES ('l:kay', ?, ?, 'confirmed', 'confirmed', 't',"
+        " 'expert:test', '2026-12-01T00:00:00Z')",
+        (ids[0], REYES),
+    )
+    more = dict(channels=["Viber", "call"], people=["Marcus Reyes"], accounts=[])
+    r = one(
+        called(conn, "On June 2, 2026, Marcus Reyes called Item 1 on Viber.", **more)[1], "caller"
+    )
+    assert (r.outcome, r.record_ids) == (PASS, ("c:p1:5", "c:p1:6", "c:p1:7")), r.detail
+
+
 @pytest.mark.parametrize(("whose", "outcome"), [(ORLOV, FAIL), (None, OPEN)])
 def test_a_name_only_account_confirmed_as_someone_elses_is_theirs(
     whose: str | None, outcome: CheckOutcome
@@ -467,6 +502,24 @@ def test_a_call_of_the_wrong_length_that_day_fails_whatever_another_day_holds(
     r = one(got, "time")
     assert (r.outcome, verdict) == (FAIL, Verdict.CONTRADICTED), r.detail
     assert r.record_ids == ("c:p1:a",)
+
+
+@pytest.mark.parametrize(
+    ("day", "verdict"), [("02", Verdict.UNPROVEN), ("09", Verdict.CONTRADICTED)]
+)
+def test_a_redial_just_after_the_stated_minute_keeps_the_length_fail_away(
+    day: str, verdict: Verdict
+) -> None:
+    # 5 seconds at 9:00 p.m., then the two-minute call a minute later; the same call a week on is
+    # another call
+    calls = (
+        ("c:p1:a", MINE, HIS, "2026-06-03T01:00:20Z", 5),
+        ("c:p1:b", MINE, HIS, f"2026-06-{int(day) + 1:02}T01:01:05Z", 125),
+    )
+    text = f"On June 2, 2026, at 9:00 p.m., Item 1 had a call with {NUM} that lasted two minutes."
+    at = W("On June 2, 2026, at 9:00 p.m.", "2026-06-02T21:00:00", "2026-06-02T21:01:00")
+    two = dict(accounts=[], duration={"as_written": "two minutes"}, window=at)
+    assert called(case(calls=calls), text, **two)[0] is verdict
 
 
 def test_a_call_of_the_claims_length_on_another_app_keeps_the_length_fail_away() -> None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from core.audit.channels import any_service, named_channels
 from core.audit.checks._common import (
@@ -319,8 +320,9 @@ class TimeCheck(TemplateCheck):
                 sources,
             )
         # A call of the length on another day is another call: it settles nothing about those in
-        # the window (policy P1 reads them alone).
-        near = [r for r in rows if r.ts_utc is None or in_window(r.ts_utc, p.window)]
+        # the window (policy P1 reads them alone). One on the day of a stated clock time may be
+        # the claim's, its minute misstated (a redial after a call that dropped).
+        near = [r for r in rows if r.ts_utc is None or _on_a_day_of(r.ts_utc, p.window)]
         if not near and not held and not twice and length is not None and two_sides:
             failed = self._wrong_length(
                 data, p, length, pool, between, owner_rows, found, party_ids, sources, owner_note
@@ -784,6 +786,15 @@ class TimeCheck(TemplateCheck):
             ),
         ]
         return CheckOutcome.FAIL, lines, [r.id for r in timed]
+
+
+def _on_a_day_of(ts: datetime, window: TimeWindow | None) -> bool:
+    """Whether a time is in the window or on a day, in its zone, that the window touches."""
+    if window is None:
+        return in_window(ts, window)
+    zone = ZoneInfo(window.tz)
+    first, last = (t.astimezone(zone).date() for t in (window.start_utc, window.end_utc))
+    return in_window(ts, window) or first <= ts.astimezone(zone).date() <= last
 
 
 def _two_sides(
