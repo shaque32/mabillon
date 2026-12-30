@@ -34,8 +34,9 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections import defaultdict
-from collections.abc import Sequence
+from bisect import bisect_left
+from collections import defaultdict, deque
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import combinations, groupby
@@ -48,7 +49,9 @@ from core.enrich.local_time import device_zone, parse_utc
 from core.restore.match import Index, texts_of
 from core.restore.store import known_label, load_excerpts, load_matches, searched_statement, tally
 from core.restore.view import Line, ThreadInfo, message_lines, thread_info
+from core.selection.parties import chats, told_apart
 from core.selection.picks import (
+    COPY_WINDOW,
     MAX_PLACES,
     Facts,
     Lookup,
@@ -306,16 +309,19 @@ class _Thread:
 
     def __init__(self, conn: sqlite3.Connection, thread_id: str) -> None:
         rows = conn.execute(
-            "SELECT id, ts_utc, locator, sender_account_id, sender_raw, body, source_id"
+            "SELECT id, ts_utc, locator, sender_account_id, sender_raw, body, source_id, direction"
             " FROM messages WHERE thread_id = ?",
             (thread_id,),
         ).fetchall()
+        chat = chats(conn, [thread_id])[thread_id]
         # core/audit/context.py's order: known times first in UTC order, then source order.
         rows.sort(key=lambda r: (r[1] is None, r[1] or "", _natural(r[2]), r[0]))
         self.id = thread_id
         self.msgs = [
             _Msg(
-                Facts(r[0], thread_id, r[6], folded_texts(r[5]), parse_utc(r[1])),
+                Facts(
+                    r[0], thread_id, r[6], folded_texts(r[5]), parse_utc(r[1]), chat.who(r[3], r[7])
+                ),
                 r[3] or r[4] or "",
             )
             for r in rows
@@ -561,17 +567,47 @@ def _copies(x: _Built, p: _Built) -> bool:
 
 def not_copied(here: Sequence[Facts], there: Sequence[Facts]) -> tuple[int, int]:
     """How many messages of each of two exchanges have no copy in the other (`same_message`),
-    each message the copy of one at most. Pairs are made in time order, the earliest message
-    still free first, which leaves the fewest over: two blank messages half an hour apart are
-    two, and "ok" sent twice on both phones is two copies even when one clock is a minute off."""
-    free = sorted((m for m in there if m.utc is not None), key=lambda m: m.utc or _LAST)
-    copied = 0
-    for m in sorted(here, key=lambda m: m.utc or _LAST):
-        twin = next((k for k, x in enumerate(free) if same_message(m, x)), None)
-        if twin is not None:
-            del free[twin]
-            copied += 1
-    return len(here) - copied, len(there) - copied
+    each message the copy of one at most, in the pairs that leave the fewest over: two blank
+    messages half an hour apart are two, and "ok" sent twice on both phones is two copies even
+    when one clock is a minute off. A message takes the earliest copy still free, or one whose
+    own message can take another."""
+    timed: dict[str, list[tuple[datetime, int]]] = defaultdict(list)  # by text, in time order
+    for k, x in sorted(enumerate(there), key=lambda kx: kx[1].utc or _LAST):
+        for text in x.texts if x.utc is not None else ():
+            timed[text].append((x.utc, k))
+
+    def near(m: Facts) -> Iterator[int]:
+        for text in m.texts if m.utc is not None else ():
+            at = timed.get(text, [])
+            first = bisect_left(at, True, key=lambda x: m.utc - x[0] <= COPY_WINDOW)
+            for utc, k in at[first:]:
+                if utc - m.utc > COPY_WINDOW:
+                    break
+                yield k
+
+    copy: dict[int, int] = {}  # position in here -> position in there of its copy
+    of: dict[int, int] = {}  # and the other way
+    no_use: set[int] = set()  # in there: nothing that leads from these is free
+    for i in sorted(range(len(here)), key=lambda i: here[i].utc or _LAST):
+        asked: dict[int, int] = {}  # position in there -> who in here asked for it
+        asking = deque([i])
+        while asking:
+            j = asking.popleft()
+            for k in sorted(near(here[j]), key=of.__contains__):  # those still free first
+                if k in asked or k in no_use or not same_message(here[j], there[k]):
+                    continue
+                asked[k] = j
+                if k in of:
+                    asking.append(of[k])
+                    continue
+                while k is not None:  # free: each who asked takes it, and gives up its own
+                    j = asked[k]
+                    of[k], copy[j], k = j, k, copy.get(j)
+                asking.clear()
+                break
+        if i not in copy:
+            no_use |= asked.keys()
+    return len(here) - len(copy), len(there) - len(copy)
 
 
 def _merged(spans: tuple[tuple[int, int], ...]) -> tuple[tuple[int, int], ...]:
@@ -859,14 +895,15 @@ def quiet(p: Passage, stretches: list[Gap]) -> tuple[Quiet, ...]:
 def _same_messages(conn: sqlite3.Connection, units: list[Unit]) -> dict[str, str]:
     """For every message in the passages' exchanges that has a copy on another source
     (core/selection/picks.py same_message), the id that stands for all its copies. A group never
-    holds two messages of one source, so two like messages on one phone stay two."""
+    holds two messages of one source, so two like messages on one phone stay two, nor two that the
+    files tell apart (core/selection/parties.py)."""
     ids = sorted({r for u in units for p in u.passages for r in p.exchange_ids})
     by_text: dict[str, list[Facts]] = defaultdict(list)
     for f in facts(conn, ids).values():
         for text in f.texts:
             by_text[text].append(f)
     head = {i: i for i in ids}
-    sources = {i: {f.source_id} for fs in by_text.values() for f in fs for i in [f.id]}
+    groups = {f.id: [f] for fs in by_text.values() for f in fs}
 
     def root(x: str) -> str:
         while head[x] != x:
@@ -875,11 +912,16 @@ def _same_messages(conn: sqlite3.Connection, units: list[Unit]) -> dict[str, str
 
     for group in by_text.values():
         for a, b in combinations(sorted(group, key=lambda f: (f.utc or _LAST, f.id)), 2):
-            ra, rb = root(a.id), root(b.id)
-            if ra != rb and same_message(a, b) and not sources[ra] & sources[rb]:
-                keep, drop = min(ra, rb), max(ra, rb)
+            if not same_message(a, b):
+                continue
+            keep, drop = sorted((root(a.id), root(b.id)))
+            if keep != drop and not any(
+                x.source_id == y.source_id or told_apart(x.who, y.who)
+                for x in groups[keep]
+                for y in groups[drop]
+            ):
                 head[drop] = keep
-                sources[keep] |= sources.pop(drop)
+                groups[keep] += groups.pop(drop)
     return {i: root(i) for i in ids if root(i) != i}
 
 

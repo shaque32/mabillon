@@ -18,10 +18,10 @@ Placing a quote fails closed. Its words are looked for with every method of the 
 the first that finds something, and also as the same words with any punctuation between them
 (Lookup.loose), or with other symbols or numbers ("$500" and "€500", Lookup.near), which is never
 called other punctuation. It is placed only when every message they are found in is one message: a
-single message, or copies of it on different sources (the same text, within COPY_WINDOW of each
-other), at most MAX_PLACES of them. Otherwise Mabillon does not decide which message the document
-means and says how often the words were found. Every message the words were found in is kept
-(Lookup.hits), so a message that may be the one quoted is never counted as left out.
+single message, or copies of it on different sources (same_message), at most MAX_PLACES of them.
+Otherwise Mabillon does not decide which message the document means and says how often the words
+were found. Every message the words were found in is kept (Lookup.hits), so a message that may be
+the one quoted is never counted as left out.
 """
 
 from __future__ import annotations
@@ -56,6 +56,7 @@ from core.restore.match import (
     whole_numbers,
 )
 from core.restore.store import load_excerpts, load_exhibits, tally
+from core.selection.parties import Chat, Who, chats, told_apart
 
 MIN_WORDS = 2  # a single quoted word is a term or a name, not a quoted message
 SHORT_WORDS = 6  # a quote not looked up is still matched to messages of at most this many words
@@ -112,6 +113,7 @@ class Facts:
     source_id: str
     texts: frozenset[str]  # whitespace folded; two for a record that writes two
     utc: datetime | None
+    who: Who | None = None  # who it is between; None where that was not read
 
 
 def paragraph_quotes(text: str) -> list[tuple[int, int, str]]:
@@ -188,6 +190,7 @@ class _Words:
     # (quoted words, whole quote or not) -> where the matcher and same_words found them, so a
     # page that shows the same quotes again does not read every message for them again
     looked: dict[tuple[str, bool], tuple[Outcome, tuple[_Net, ...]]] = field(default_factory=dict)
+    chats: dict[str, Chat] = field(default_factory=dict)  # by thread id: who is in it, once read
 
 
 _WORDS: WeakKeyDictionary[Index, _Words] = WeakKeyDictionary()
@@ -304,36 +307,51 @@ def folded_texts(body: str) -> frozenset[str]:
     return frozenset(" ".join(t.split()) for t in body.split(TEXTS_APART))
 
 
-def facts(conn: sqlite3.Connection, record_ids: list[str]) -> dict[str, Facts]:
+def facts(
+    conn: sqlite3.Connection, record_ids: list[str], read: dict[str, Chat] | None = None
+) -> dict[str, Facts]:
+    """What decides whether these messages are copies of one another. read: the conversations
+    read so far, by thread id, to which this adds."""
     if not record_ids:
         return {}
+    read = {} if read is None else read
     marks = ",".join("?" * len(record_ids))
     rows = conn.execute(
-        f"SELECT id, thread_id, source_id, body, ts_utc FROM messages WHERE id IN ({marks})",  # noqa: S608
+        "SELECT id, thread_id, source_id, body, ts_utc, sender_account_id, direction"  # noqa: S608
+        f" FROM messages WHERE id IN ({marks})",
         record_ids,
-    )
-    return {r[0]: Facts(r[0], r[1], r[2], folded_texts(r[3]), parse_utc(r[4])) for r in rows}
+    ).fetchall()
+    if unread := {r[1] for r in rows} - read.keys():
+        read |= chats(conn, unread)
+    return {
+        r[0]: Facts(
+            r[0], r[1], r[2], folded_texts(r[3]), parse_utc(r[4]), read[r[1]].who(r[5], r[6])
+        )
+        for r in rows
+    }
 
 
 def same_message(a: Facts, b: Facts) -> bool:
     """Two records are copies of one message: on different sources, the same text (either one of
-    a record that writes two), and times within COPY_WINDOW. A record with no usable time is
-    never called a copy."""
+    a record that writes two), times within COPY_WINDOW, and nothing the files say that makes them
+    two messages: another app, another sender, or in conversations of two, other people
+    (core/selection/parties.py). A record with no usable time is never called a copy."""
     return (
         a.source_id != b.source_id
         and not a.texts.isdisjoint(b.texts)
         and a.utc is not None
         and b.utc is not None
         and abs(a.utc - b.utc) <= COPY_WINDOW
+        and not told_apart(a.who, b.who)
     )
 
 
-def place(conn: sqlite3.Connection, found: list[Found]) -> tuple[Place, ...]:
+def place(conn: sqlite3.Connection, found: list[Found], read: dict[str, Chat]) -> tuple[Place, ...]:
     """Where one quote lands, from every verified match: on all of them when they are one
     message (a single record, or copies on different sources), otherwise nowhere."""
     if not found or len(found) > MAX_PLACES:
         return ()
-    info = facts(conn, [f.record_id for f in found])
+    info = facts(conn, [f.record_id for f in found], read)
     if not all(
         same_message(info[x.record_id], info[y.record_id]) for x, y in combinations(found, 2)
     ):
@@ -393,7 +411,8 @@ def look_up(
     part = (
         whole and outcome.core is not None and any(ch.isalnum() for ch in words[: outcome.core[0]])
     )
-    places = () if part or loose or near or late else place(conn, outcome.found)
+    placed = not (part or loose or near or late)
+    places = place(conn, outcome.found, _words_of(index).chats) if placed else ()
     return Lookup(
         text,
         seq,

@@ -1001,7 +1001,8 @@ def test_no_leads_for_a_claim_edited_after_the_audit(conn):
     st.edited_after_run = True
     assert "Other explanations to check" not in _claim_block(conn, st, explain.load(conn))
     page = _alternatives(conn, st)
-    assert "id='alternatives'" not in page and "re-run" in page
+    assert "id='alternatives'" not in page
+    assert "changed after this audit, so they show again after the next one." in page
 
 
 def test_one_saved_name_on_two_accounts_shows_for_each(conn):

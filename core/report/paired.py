@@ -29,8 +29,8 @@ from core.selection.paired import (
     Pair,
     PairedCheck,
     Rec,
-    names_an_app,
 )
+from core.selection.parties import names_an_app
 
 SHOW = 25  # records listed per claim and pair; the rest are counted
 SHOW_RECORDS = 50  # report records not found or found more than once, listed per pair

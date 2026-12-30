@@ -62,16 +62,13 @@ from datetime import datetime, timedelta
 from functools import cached_property
 from typing import Literal
 
-from core.audit.checks._common import (
-    calls_with_two_lengths,
-    never_phone_service_app,
-    phone_like_app,
-)
+from core.audit.checks._common import calls_with_two_lengths
 from core.enrich.local_time import parse_utc
 from core.enrich.records import TEXTS_APART
 from core.review.account_names import account_number
 from core.review.status import ClaimState
 from core.selection.audit import EXCHANGE_GAP, SelectionAudit
+from core.selection.parties import OWN, app_key, names_an_app
 from core.zones import device_zones, resolve_zone
 
 MATCH_WINDOW = timedelta(seconds=60)  # the same record printed by two exports of one phone
@@ -298,27 +295,13 @@ def _dir_ok(a: str, b: str) -> bool:
     return a == b or "unknown" in (a, b)
 
 
-OWN = ""  # the app of a phone's own messages and calls
 ANY = "any app"  # what a record is filed under where the app's name does not tell it apart
-
-
-def names_an_app(app: str) -> bool:
-    """Whether a file says which app a message is of."""
-    return app.strip().casefold() not in ("", "unknown")
-
-
-def _app(app: str) -> str:
-    """The app as compared: OWN for every name tools give a phone's own messages and calls ("SMS",
-    "Native Messages", "Phone", none at all), and the name itself for any other."""
-    if phone_like_app(app) and not any(map(never_phone_service_app, app.split())):
-        return OWN
-    return norm(app).casefold()
 
 
 def _account(app: str, identifier: str) -> tuple[str, str]:
     """An account as two files' are compared: a phone number by its digits, however it is
     written."""
-    a = _app(app)
+    a = app_key(app)
     digits = account_number(identifier, "sms" if a == OWN else app)
     return a, norm(identifier).casefold() if digits is None else f"+{digits}"
 
@@ -485,7 +468,7 @@ def match(
 ) -> tuple[list[Match], dict[str, FullState], dict[str, str]]:
     """Every report record matched, ambiguous or unmatched; every full record in the report,
     may be in it, or not in it. Pure function of the two record lists."""
-    apps = {name: _app(name) for name in {r.app for r in (*report, *full)}}
+    apps = {name: app_key(name) for name in {r.app for r in (*report, *full)}}
     index = _filed((k, f) for f in full for k in f.keys(apps[f.app]))
     cands: dict[str, list[str]] = {}
     claimed: dict[str, list[str]] = defaultdict(list)  # full id -> report ids that could be it

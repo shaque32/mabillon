@@ -425,7 +425,7 @@ def _matched(r: _Paragraph) -> str:
         if any(len(lk.places) > 1 for lk in r.placed):
             said.append(
                 "A message in two files is read as one when its words are the same and its times "
-                "are at most 2 minutes apart."
+                "are at most 2 minutes apart, unless the app or the people differ."
             )
     for lk in r.unit.lookups:
         if quotes.state(lk) == "aside" and not (r.alone and lk is r.maybe):

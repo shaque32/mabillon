@@ -43,8 +43,9 @@ the same words with any punctuation between them, letter case aside.
 
 A quote is placed on a message only when every message its words are found in is one message:
 a single record, or copies of it on different sources (the same text, at most 2 minutes apart,
-as when both phones of a conversation were extracted). Otherwise the page says how often the
-words were found and places nothing:
+as when both phones of a conversation were extracted, and nothing in the files that makes them two
+messages; see Copies below). Otherwise the page says how often the words were found and places
+nothing:
 
 - found in two different messages: "Code cannot confirm they are one message seen on different
   phones, so it does not decide which one is meant";
@@ -64,6 +65,23 @@ shown, and is never counted as left out. A message counts as not quoted when no 
 document was found in it: a quote too far from the message's words for the matcher (spelled-out
 numbers, a paraphrase in quotation marks) is listed as not found, and the message it means
 counts as not quoted. The page says so next to the quotes not found.
+
+### Copies (`core/selection/parties.py`)
+
+Two people can write the same words within two minutes of each other. So two records are not
+copies of one message when their files give them:
+
+- two apps, each named, where neither name is the other with more words ("Messenger" and
+  "Facebook Messenger" may be one). A phone's own messages are one app under any name;
+- two senders. When both were sent from the phones they are on, the phones are two people's: their
+  own accounts on the app differ, or, where the files name them in two ways, their phone numbers;
+- other people, in two conversations of two.
+
+Two tools can write one account in two ways, such as a code on one phone and a user name on the
+other. So only ids of one kind (two phone numbers, or two user numbers, codes, email addresses or
+user names of one app) are ever said to be two accounts. A person's name is not an id. What a file
+does not say tells nothing apart, so two records of the same words that name nobody are still read
+as copies.
 
 ## Exchanges and passages (`core/selection/audit.py`)
 
@@ -106,7 +124,7 @@ holds 1 message that the exchange there does not").
 ## Totals
 
 The opening list and each heading count messages, not records: a message and its copies on other
-sources (the same text, at most 2 minutes apart, never two records of one source) count once,
+sources (see Copies above; never two records of one source) count once,
 and passages that share a message or a copy of one are one exchange. So an exchange on both
 phones counts once even when one phone lacks a quoted message and its passage is shown apart.
 

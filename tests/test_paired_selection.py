@@ -469,7 +469,10 @@ def test_a_quote_in_both_files_is_drawn_once_from_the_larger_one(db, conn) -> No
     # the report's copy of the quoted message keeps its own row and printed time
     said = " ".join(unescape(re.sub(r"<[^>]+>", " ", fold)).split())
     assert "The same message is also in item1.xlsx :" in said and "4:42:09 PM(UTC+0)" in said
-    assert "A message in two files is read as one when its words are the same" in said
+    assert (
+        "A message in two files is read as one when its words are the same and its times are at "
+        "most 2 minutes apart, unless the app or the people differ." in said
+    )
 
 
 def test_the_screen_of_a_pair_no_claim_rests_on_and_no_document_quotes(small, tmp_path) -> None:
