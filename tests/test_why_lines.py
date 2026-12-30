@@ -159,6 +159,26 @@ def test_contradicting_records_share_one_line(conn):
     assert "An expert accepted each." in got[0] and "Records: " in got[0]
 
 
+@pytest.mark.parametrize("stance", [Stance.CONTRADICTS, Stance.COMPLICATES])
+def test_a_record_whose_id_holds_a_space_reads_in_plain_words(conn, stance):
+    """A row of the "Call Log" sheet: call:item2:Call Log!19."""
+    core, side = asm(1), asm(2, core=False)
+    item = ev(19, side, stance, S.OPEN).model_copy(update={"record_id": "call:item2:Call Log!19"})
+    d = decide([core, side], evidence=[ev(1, core), item])
+    assert any("call:item2:Call Log!19" in r for r in d.reasons)
+    lines = plain(conn, d, [core, side], evidence=[ev(1, core), item])
+    no_rule_text(lines)
+    assert not any("Call Log!19 " in ln or "non-core" in ln for ln in lines)
+
+
+def test_a_claims_own_word_contradicts_is_not_read_as_a_record(conn):
+    a = asm(1).model_copy(update={"text": 'The message "that contradicts him" was sent'})
+    failed = chk(a, O.FAIL)
+    lines = plain(conn, decide([a], checks=[failed]), [a], checks=[failed])
+    no_rule_text(lines)
+    assert lines[0].startswith("The time check on the phone records does not match: The message")
+
+
 def test_unproven_reasons_say_what_is_missing(conn):
     meaning, event = asm(1, K.MEANING), asm(2)
     side = asm(3, core=False)

@@ -43,7 +43,8 @@ from core.review import device_names
 from core.review.owner_rule import owner_rule_alone
 
 _RULE = re.compile(r"^Rule (\w+'{0,2}): ")
-_RECORD = re.compile(r"^Rule \w+'{0,2}: (\S+) (contradicts|complicates) ")
+# a record's id may hold a space ("call:item2:Call Log!19"): it is known by its kind and a colon
+_RECORD = re.compile(r"^Rule \w+'{0,2}: ([a-z_]+:\S.*?) (contradicts|complicates) ")
 _COUNTED = re.compile(r"Counted (\d+) (\w+); the claim says ([^.]+)")
 _WAITING = re.compile(r"; (\d+) AI-accepted item\(s\) await (?:an expert|review)")
 _COVERED_AT = re.compile(r"covered at tier (\w+) by ")
