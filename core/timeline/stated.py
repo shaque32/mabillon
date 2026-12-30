@@ -673,6 +673,8 @@ def read_paragraph(
         y, why = year_for(d, partner)
         if y is None:
             return None, why
+        if y in (date.min.year, date.max.year):  # the day beside it may not exist
+            return None, f"the year {y:04d}; not read"
         if d.month is None or d.day is None:
             return None, "not a calendar date"
         got = _try_date(y, d.month, d.day)

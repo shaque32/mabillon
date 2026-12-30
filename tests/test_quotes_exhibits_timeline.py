@@ -322,6 +322,30 @@ def test_days_that_are_no_one_range_are_said_to_be_not_read(text: str, note: str
     assert not st.compared and note in st.note
 
 
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "9999-12-31",
+        "12/31/9999",
+        "December 31, 9999",
+        "December 30-31, 9999",
+        "December 30 and 31, 9999",
+        "December 30 to December 31, 9999",
+        "at about 11:59 p.m. on December 31, 9999",
+        "after 9999-12-31",
+        "0001-01-01",
+        "1/1/0001",
+        "at about 12:00 a.m. on January 1, 0001",
+        "before 0001-01-01",
+    ],
+)
+def test_the_first_and_last_year_of_the_calendar_are_not_read(phrase: str) -> None:
+    year = "9999" if "9999" in phrase else "0001"
+    found = _read(f'The account says {phrase}, and ALEX sent "bring the red bag".')
+    assert found and not any(st.compared for st in found)
+    assert any(f"the year {year}; not read" in st.note for st in found)
+
+
 def test_no_day_before_the_next_month_is_dropped() -> None:
     (st,) = _read("On March 30, 31 and April 1, 2026, ALEX left.")
     assert _days(st) == (date(2026, 3, 30), date(2026, 4, 2))
