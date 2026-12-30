@@ -159,6 +159,11 @@ def test_a_link_on_calls_shown_only_by_a_name_says_what_it_covers(app, conn):
     assert "overs all" not in answer(get(app, account=TELEGRAM, person=REYES))
     post(app, "/identity/link", account=ids[0], person=REYES, use="yes", note="Reyes says so.")
     assert f"It c{said}" in html.unescape(render_report(conn))
+    # every table and heading that prints the account says it is known by a name only
+    whole = html.unescape(re.sub(r"<[^>]+>", "", get(app, account=ids[0], person=REYES)))
+    printed = re.findall(r"WhatsApp [\"“]?Alex Q[\"”]?(.{0,22})", whole, re.S)
+    assert len(printed) >= 2
+    assert {x for x in printed if not x.startswith(" (shown by name only)")} == set(), printed
 
 
 def test_no_answer_is_filled_in_on_any_question(app, conn):
