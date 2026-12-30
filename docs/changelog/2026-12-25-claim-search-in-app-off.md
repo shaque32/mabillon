@@ -194,15 +194,18 @@
   Claude Code sessions) stood in for the app's model, no API. Through the whole step 0 of 200 wrong
   claims came out as shown and 137 were called differing; of the right ones 63 and 67 of 100 came
   out as shown, none as differing. The readers' keys did not say which claims the files can answer,
-  so this is no measure of the 75% bar, and both figures are under 75. The first set ran before
-  `claim_together.py`, which would turn 4 of its 63 back; one rule was taken out after the second,
-  because it only cost right answers. With the key in hand and told to get the wrong ones through,
-  agents got 34 of 100 past the code alone, 22 of the second set with the new rules in, and 26 on
-  replay without the one taken out. So the code alone does not stop every wrong answer.
-  Stored answers, no model run: of the 2,327, 21 end otherwise and 15 of 1,411 right ones are lost
-  (E0163, E0298, E0156, E0234, E0352, F0189, C0003, C0191, C0463, C0100, case4-C28, case5-C28,
-  case5-C30, case6-C28, case6-C30), so 1,396 of 1,768 answerable claims are right, 79.0%, where it
-  was 79.8%. Of the 880 none changes.
+  so this is no measure of the 75% bar, and both figures are under 75. With the key in hand and told
+  to get the wrong ones through, agents got 34 of 100 past the code alone in the first set and 22 in
+  the second. So the code alone does not stop every wrong answer.
+  Three things changed after those runs: a rule on the claim's days came out, because it only cost
+  right answers; the rule on one event no longer reads a sentence with two days or times; and digits
+  joined by hyphens ("439-895") are compared whole. The recorded answers of both sets replayed on
+  the final code: still 0 of 200 wrong ones shown, 60 and 67 right ones, 10 and 25 for the agents
+  with the key.
+  Stored answers, no model run: of the 2,327, 20 end otherwise and 14 of 1,411 right ones are lost
+  (E0163, E0298, E0156, E0234, F0189, C0003, C0191, C0463, C0100, case4-C28, case5-C28, case5-C30,
+  case6-C28, case6-C30), so 1,397 of 1,768 answerable claims are right, 79.0%, where it was 79.8%.
+  Of the 880 none changes.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
