@@ -276,3 +276,26 @@ def test_a_zone_given_to_a_phone_whose_file_now_states_one_never_keeps_the_file(
         assert zones._newest_given(conn) == {}
     finally:
         conn.close()
+
+
+def test_a_removal_that_fails_keeps_the_zone_given_for_its_phone(tmp_path, phones, monkeypatch):
+    """The zone is cleared in the same write as the file's rows: both or neither."""
+    case = _case(tmp_path, phones, "case01/item1")
+    conn = connect(case.db)
+    with conn:
+        conn.execute("UPDATE devices SET timezone = NULL WHERE id = 'dev:item1'")
+    actions.set_device_zone(conn, "dev:item1", "America/Chicago", EXPERT)
+    conn.close()
+
+    def broken(conn, source_id):  # noqa: ANN001, ANN202
+        raise RuntimeError("stopped halfway")
+
+    monkeypatch.setattr(remove, "delete_rows", broken)
+    with pytest.raises(RuntimeError, match="stopped halfway"):
+        _remove(case, "item1")
+    conn = connect(case.db)
+    try:
+        assert zones.given_zones(conn)["dev:item1"][0] == "America/Chicago"
+        assert conn.execute("SELECT 1 FROM sources WHERE id = 'item1'").fetchone()
+    finally:
+        conn.close()

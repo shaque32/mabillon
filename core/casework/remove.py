@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 from core.casework.cases import Case, _logged, _now, discard
+from core.review import audit_log
 from core.review.actions import ReviewError, _expert
 
 Clock = Callable[[], datetime]
@@ -274,20 +275,28 @@ def remove_file(
     copy = _copy_path(case, conn, source_id, file_name)
     given = _given_zones(conn, source_id)
     # A zone the expert gave the file's phone goes with the file, read or set aside: the phone's
-    # id comes from the file's name, so another file under it would be read in that zone. Cleared
-    # first, so a removal that stops halfway never leaves one behind.
+    # id comes from the file's name, so another file under it would be read in that zone. It is
+    # cleared in the same write as the rows, so both happen or neither does (taken before the log
+    # reads its last entry, as cases._logged does).
     from core.zones import GIVEN_ACTION
 
-    for device_id, label in given:
-        _logged(
-            conn,
-            _now(clock),
-            actor,
-            GIVEN_ACTION,
-            {"device_id": device_id, "label": label, "zone": None, "removed_with": file_name},
-        )
-    with conn:
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for device_id, label in given:
+            audit_log.append(
+                conn,
+                _now(clock),
+                actor,
+                GIVEN_ACTION,
+                {"device_id": device_id, "label": label, "zone": None, "removed_with": file_name},
+            )
         gone = delete_rows(conn, source_id)
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
     _logged(
         conn,
         _now(clock),

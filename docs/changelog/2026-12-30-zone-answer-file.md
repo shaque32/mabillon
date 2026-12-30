@@ -27,7 +27,8 @@
   counts as not given unless it came after its file's import (review fix on 80132738). After an
   audit, an answer for another file is not used and the phone is
   listed as not answered. Removing a file clears a zone given to its phone
-  first, including one the screen can't clear, and names keep the file until they are cleared.
+  first, including one the screen can't clear, in the same write as its rows (a removal that
+  stops keeps both), and names keep the file until they are cleared.
   The tracer and the reference read every answer case alike (review fixes on dac3911a). Without the fix, 4 of the answer tests fail. Signed cases (181 claims): hold off and
   "kept" give main's verdicts exactly; unanswered, the same as 3ca41b58 (23 decided, 0 wrong). The
   587 practice claims are identical to 3ca41b58's. The independent reference on 500 new logs (seed
