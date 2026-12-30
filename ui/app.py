@@ -594,7 +594,6 @@ class App:
         self.path = req.path
         self._stand_in = ""
         self._open_conn = None
-        self._busy = False
         self._said = (None, None)
         if req.headers.get("host") not in self.allowed_hosts():
             return self._plain(400, "This screen only answers requests from this computer.")
@@ -666,10 +665,13 @@ class App:
         except db.Error as err:
             # It is there and does not open now. The case is not closed, so an audit on it goes
             # on; Cases still works.
-            self._busy = True
-            if caseless:
-                return self._cases() if req.method == "GET" else self._post(None, req)
-            return self._moved(req, self._case_name, self.case, "shut", said=str(err))
+            self._busy = "locked" in str(err)
+            try:
+                if caseless:
+                    return self._cases() if req.method == "GET" else self._post(None, req)
+                return self._moved(req, self._case_name, self.case, "shut", said=str(err))
+            finally:
+                self._busy = False
         self._open_conn = conn  # whose names a page may hold (`_html`)
         try:  # the log may have changed since the case opened: every page checks it again
             audit_log.require_intact(conn, audit_log.anchors_path(self.case.db))

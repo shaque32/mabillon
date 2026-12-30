@@ -709,7 +709,7 @@ def test_screen_keeps_a_busy_case_open(app, open_case, inputs, monkeypatch, caps
                 opened.clear()
                 page = get(app, path)
                 assert len(opened) == 1, path  # each open waits 10 seconds
-        assert page.status == 200 and "This case is busy" in page.text
+        assert page.status == 200 and "This case is busy" in page.text and not app._busy
         assert send_file(app, inputs["item1"], "report").status == 303
         assert app.flash is not None and "Not added: database is locked" in app.flash[0]
         assert cli_main(["verify-log", "--db", str(case.db)]) == 2
@@ -720,6 +720,17 @@ def test_screen_keeps_a_busy_case_open(app, open_case, inputs, monkeypatch, caps
     assert app.case == case and encryption.unlocked_key(key_id) is not None
     assert not job.stop.is_set()
     assert get(app, "/setup").status == 200
+
+
+def test_screen_calls_no_case_busy_that_fails_to_open_for_another_reason(
+    app, open_case, monkeypatch
+):
+    def refused(path: Path, dek: bytes) -> None:
+        raise sqlite3.OperationalError("unable to open database file")
+
+    monkeypatch.setattr(db, "open_encrypted", refused)
+    page = get(app, "/cases").text
+    assert "nable to open database file" in page and "This case is busy" not in page
 
 
 def test_a_claim_proposal_leaves_no_words_in_pythons_pattern_cache(tmp_path):
