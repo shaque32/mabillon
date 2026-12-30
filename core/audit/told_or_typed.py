@@ -180,7 +180,8 @@ def _calls(
 ) -> list[str]:
     """The calls in the time range that are, or may be, between two of the parties, one of them the
     speaker (the claim's sender row) where it names one: each side the row gives is a party's
-    account, or one that may write the same phone number on another app. A call whose import lists
+    account, or one that may write the same phone number on another app, or one the case gives a
+    name the claim writes (`Party.also`). A call whose import lists
     both counts too (`_listed`). A blank side may be anyone, but not on a phone that is only a
     third person's, and a row that names nobody shows no call between two parties (Android logs
     hold many). With one party in all, any call of theirs, whoever's phone holds it, and any call
@@ -188,7 +189,10 @@ def _calls(
     call under way in the range counts, and one with no usable time."""
 
     def accounts(q: AssumptionParams) -> list[set[str]]:
-        return [data.account_ids(x.keys) | other_forms(data, x.keys) for x in parties(data, q)]
+        return [
+            data.account_ids(x.keys | x.also.keys()) | other_forms(data, x.keys)
+            for x in parties(data, q)
+        ]
 
     sides = accounts(p)
     if not sides:

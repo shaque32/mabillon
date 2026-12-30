@@ -116,7 +116,9 @@ class TimeCheck(TemplateCheck):
     # 1.6.7: a record that holds two different texts is never the message found (`two_texts`). A
     # call that writes two different lengths was answered when both are above 0 (`length_fits`);
     # beside any other length it is named and stays open.
-    version = "1.6.7"
+    # 1.6.13: where a name the claim writes may be on another account too, by a saved contact or in
+    # other letters, the answer stands only if that account gives the same (`Party.also`).
+    version = "1.6.13"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

@@ -93,7 +93,9 @@ class CallerCheck(TemplateCheck):
     # 1.2.4: a call that writes two different lengths, both above 0, was answered (`length_fits`);
     # beside any other length the line says that it writes two. A call stored with no side for what
     # it writes twice holds the check open where it names both (`naming_both`).
-    version = "1.2.4"
+    # 1.2.10: where a name the claim writes may be on another account too, by a saved contact or in
+    # other letters, the answer stands only if that account gives the same (`Party.also`).
+    version = "1.2.10"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         return self._read(assumption_id, p, data)[0]

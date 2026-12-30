@@ -44,6 +44,7 @@ from core.ingest.cellebrite_common import (
     SEVERAL_ON_A_SIDE_KEY,
     TWO_LENGTHS_KEY,
 )
+from core.review import account_names
 from core.zones import device_zones, reading_as, reading_phones, resolve_zone
 
 # Accounts are matched across phones by (namespace, identifier). SMS and phone calls share a
@@ -514,6 +515,10 @@ class Party:
     keys: set[Key] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)  # how each key was found
     record_ids: list[str] = field(default_factory=list)  # rows a handle resolution relied on
+    # other accounts a name the claim writes may be on, each with the name and where the case
+    # gives it (`also_named`). Never read as the party's: a check whose answer they would change
+    # stays open (`TemplateCheck._other_accounts`)
+    also: dict[Key, tuple[str, str]] = field(default_factory=dict)
 
     def describe(self) -> str:
         ids = ", ".join(sorted(fmt_key(k) for k in self.keys)) or "no accounts"
@@ -1172,16 +1177,32 @@ def parties(data: CaseData, p: AssumptionParams) -> list[Party]:
             r = resolve_handle(data, h, app)
             party.notes += r.notes
             party.record_ids += r.record_ids
+            party.also |= r.also
             if len(r.keys) == 1:
                 party.keys |= r.keys
             else:
                 unresolved = True
                 party.notes.append(f'"{h}" does not resolve to exactly one account')
+        party.also = {k: v for k, v in party.also.items() if k not in party.keys}
         if unresolved:
             party.keys.clear()
         party.label = "/".join((*p.account_ids, *p.handles))
         out.append(party)
     return out
+
+
+def _on_thread(data: CaseData, thread_id: str) -> list[str]:
+    """The accounts that wrote or got a message on a chat, but for copies inside other messages."""
+    found = data.conn.execute(
+        "SELECT sender_account_id FROM messages WHERE thread_id = ?"  # noqa: S608  (constant SQL; values are bound)
+        " AND sender_account_id IS NOT NULL AND "
+        + NOT_COPY.replace("m.", "")
+        + " UNION SELECT r.account_id FROM message_recipients r"  # noqa: S608  (constant SQL; values are bound)
+        " JOIN messages m ON m.id = r.message_id WHERE m.thread_id = ?"
+        f" AND {NOT_COPY} ORDER BY 1",
+        (thread_id, thread_id),
+    )
+    return [aid for (aid,) in found if aid in data.accounts]
 
 
 def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
@@ -1217,18 +1238,8 @@ def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
     ):
         if not _same_text(title, handle):
             continue
-        for (aid,) in data.conn.execute(
-            "SELECT sender_account_id FROM messages WHERE thread_id = ?"  # noqa: S608  (constant SQL; values are bound)
-            " AND sender_account_id IS NOT NULL AND "
-            + NOT_COPY.replace("m.", "")
-            + " UNION SELECT r.account_id FROM message_recipients r"  # noqa: S608  (constant SQL; values are bound)
-            " JOIN messages m ON m.id = r.message_id WHERE m.thread_id = ?"
-            f" AND {NOT_COPY} ORDER BY 1",
-            (tid, tid),
-        ):
-            acc = data.accounts.get(aid)
-            if acc is not None:
-                take(acc, f"participant of thread {tid}, titled {title!r}", tid)
+        for aid in _on_thread(data, tid):
+            take(data.accounts[aid], f"participant of thread {tid}, titled {title!r}", tid)
     # The sender text a report printed on each row, where the importer kept it.
     if data.has_sender_raw:
         for mid, aid, raw in data.conn.execute(
@@ -1253,7 +1264,110 @@ def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
                 out.keys.add(k)
                 out.record_ids.append(cid)
     if not out.keys:
-        out.notes.append(f'"{handle}" matched no account, thread, sender or contact')
+        saved = [
+            f"{cid} ({ident})"
+            for cid, name, ident in data.conn.execute(
+                "SELECT id, name, identifier FROM contacts ORDER BY id"
+            )
+            if _same_text(name, handle)
+        ]
+        out.notes.append(
+            f'"{handle}" matched no account, thread or sender. Only the contact list has it: '
+            f"{first_few(saved)}"
+            if saved
+            else f'"{handle}" matched no account, thread, sender or contact'
+        )
+    out.also = {
+        k: (handle, how)
+        for k, how in also_named(data, handle, out.keys).items()
+        if ns_wanted is None or k[0] in ns_wanted
+    }
+    return out
+
+
+def also_lines(party: Party) -> list[str]:
+    """What to say of the other accounts a name may be on (`Party.also`), a line for each name."""
+    given: dict[str, list[str]] = {}
+    for k, (name, where) in sorted(party.also.items()):
+        given.setdefault(name, []).append(f"{fmt_key(k)} ({where})")
+    return [f'"{name}" -> also {first_few(on)}' for name, on in given.items()]
+
+
+def also_apart(party: Party) -> list[set[Key]]:
+    """The other accounts a name may be on (`Party.also`), those on one phone number together, but
+    for those on a number of the party's own: a claim that means one of these means the party."""
+
+    def number(k: Key) -> str | None:
+        ns, identifier = k
+        return account_names.account_number(identifier, ns)
+
+    own = {number(k) for k in party.keys} - {None}
+    out: dict[object, set[Key]] = {}
+    for k in sorted(party.also):
+        n = number(k)
+        if n not in own:
+            out.setdefault(n or k, set()).add(k)
+    return list(out.values())
+
+
+def first_few(items: list[str], most: int = 3) -> str:
+    more = len(items) - most
+    return ", ".join(items[:most]) + (f" and {more} more" if more > 0 else "")
+
+
+def name_form(name: str) -> str:
+    """A name as two are compared to see whether they may be one: any letter case, curly quotes as
+    straight ones and runs of spaces as one."""
+    return fold_text(unicodedata.normalize("NFC", name)).strip().casefold()
+
+
+def also_named(data: CaseData, name: str, taken: Collection[Key]) -> dict[Key, str]:
+    """The accounts of the case a name may be on beside those `taken`, each with where the case
+    gives it. A contact saved by the name gives every account that holds its number or id, however
+    either is written (`account_names.Holders`); and an account, or a chat with one other person,
+    may show the name in other letters. Never a phone's own account."""
+    out: dict[Key, str] = {}
+
+    def put(ids: Iterable[str], how: str) -> None:
+        for acc in (data.accounts[x] for x in ids if x in data.accounts):
+            if not acc.is_owner and acc.key not in taken:
+                out.setdefault(acc.key, how)
+
+    for table, rid in keep(data, ("names_given",), lambda: _names_given(data)).get(
+        name_form(name), ()
+    ):
+        if table == "accounts":
+            put([rid], f"account name in {data.accounts[rid].source_id}")
+        elif table == "threads":
+            on = _on_thread(data, rid)
+            if len({data.accounts[x].key for x in on if not data.accounts[x].is_owner}) == 1:
+                put(on, f"participant of thread {rid}")
+        else:
+            for (ident,) in data.conn.execute(
+                "SELECT identifier FROM contacts WHERE id = ?", (rid,)
+            ):
+                holders = keep(data, ("holders",), lambda: _holders(data))
+                put(holders.of(ident), f"saved contact {rid}")
+    return out
+
+
+def _names_given(data: CaseData) -> dict[str, list[tuple[str, str]]]:
+    """Every name the case gives an account, a chat or a saved contact (`name_form`), with the
+    table and id of each row that gives it."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    for table, column in (("accounts", "display_name"), ("threads", "title"), ("contacts", "name")):
+        for rid, name in data.conn.execute(
+            f"SELECT id, {column} FROM {table} WHERE {column} IS NOT NULL ORDER BY id"  # noqa: S608
+        ):
+            if form := name_form(name):
+                out.setdefault(form, []).append((table, rid))
+    return out
+
+
+def _holders(data: CaseData) -> account_names.Holders[str]:
+    out = account_names.Holders[str]()
+    for acc in data.accounts.values():
+        out.add(acc.id, acc.identifier, acc.app)
     return out
 
 

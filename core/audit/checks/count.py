@@ -253,7 +253,9 @@ class CountCheck(TemplateCheck):
     # written with two lengths above 0 is read as connected, as one with a plain length is. A
     # record stored with no side for what it writes twice holds "exactly" and "at most" open where
     # it names both (`naming_both`).
-    version = "1.6.6"
+    # 1.6.12: where a name the claim writes may be on another account too, by a saved contact or in
+    # other letters, the answer stands only if that account gives the same (`Party.also`).
+    version = "1.6.12"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:

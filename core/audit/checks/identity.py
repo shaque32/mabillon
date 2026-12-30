@@ -7,6 +7,7 @@ import re
 from core.audit.checks._common import (
     SERVICE_CHANNELS,
     CaseData,
+    also_lines,
     fmt_key,
     fold_text,
     key,
@@ -54,7 +55,9 @@ class SameAccountCheck(TemplateCheck):
     # 1.0.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.0.4: a handle that is part of the other never tells two accounts apart (missing-record
     # check, 2026-12-24)
-    version = "1.0.4"
+    # 1.0.10: a handle the case gives another account too, by a saved contact or in other letters,
+    # is not on one account for certain (`Party.also`)
+    version = "1.0.10"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         (app,) = p.channels
@@ -107,6 +110,23 @@ class SameAccountCheck(TemplateCheck):
                     f"The handles resolve to {', '.join(fmt_key(k) for k in sorted(keys))}, but "
                     f'"{within[0]}" is part of "{within[1]}", so the records may use one name for '
                     "both, and an account's name may be missing from the extraction",
+                    notes,
+                ),
+                ids,
+                sources,
+            )
+        # the accounts each name may be on, those of `Party.also` among them: with one of them read
+        # for the name, one account may be two and two may be one
+        may = [r.keys | r.also.keys() for r in resolved]
+        if any(r.also for r in resolved) if len(keys) == 1 else set.intersection(*may):
+            return self.done(
+                assumption_id,
+                CheckOutcome.INCONCLUSIVE,
+                searched,
+                sentences(
+                    f"The handles resolve to {', '.join(fmt_key(k) for k in sorted(keys))}, but "
+                    "a name of theirs is on another account too, so whether they are one is open",
+                    [x for r in resolved for x in also_lines(r)],
                     notes,
                 ),
                 ids,

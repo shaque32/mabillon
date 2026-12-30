@@ -98,7 +98,9 @@ class SenderCheck(TemplateCheck):
     # services apart (`_common.py`).
     # 1.4.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.4.4: a record that holds two different texts leaves the sender open (`two_texts`).
-    version = "1.4.4"
+    # 1.4.10: where a name the claim writes may be on another account too, by a saved contact or in
+    # other letters, the answer stands only if that account gives the same (`Party.also`).
+    version = "1.4.10"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         sources = data.sources_for(p.device_ids)

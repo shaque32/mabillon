@@ -360,7 +360,7 @@ def test_a_name_that_holds_the_other_name_whole_never_tells_two_accounts_apart(
 def test_run_checks_ids_follow_the_contract() -> None:
     a = instantiate("C1", "no_contact", {"person_ids": [A, B], "window": MARCH})
     (r,) = run_checks(a, build())
-    assert r.id == f"chk:{a.id}|absence@1.4.3"
+    assert r.id == f"chk:{a.id}|absence@1.4.9"
     assert r.assumption_id == a.id and r.searched
 
 
@@ -562,11 +562,12 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     participants), so every check resolving handles records a bumped version."""
     r = check(build(), "sender", quoted_text="see you at noon", person_ids=[B],
               device_ids=["dev:p2"])  # fmt: skip
-    assert r.id.endswith("|sender@1.4.4")
-    # The last bump of each: a Skype id is one id with and without its "8:" (2026-12-22).
+    assert r.id.endswith("|sender@1.4.10")
+    # The last bump of each: a name the case gives another account too holds the check open where
+    # that account's records would change its answer (`Party.also`, 2026-12-30)
     # same_account 1.0.2: a service channel finds its accounts on "Native Messages" too (#289)
     # 1.0.4: a name that is part of the other never tells two accounts apart
-    assert CHECKS["same_account"].version == "1.0.4"
+    assert CHECKS["same_account"].version == "1.0.10"
     # absence 1.0.2: a row with no recorded receiver is unplaced, never "none found" (#264);
     # 1.1.0: a call naming only the other side is read through the phone's owner; 1.2.0: a
     # phone message service, and a call's side and kind (contracts 0.10.0); 1.2.1: a call that
@@ -574,29 +575,29 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # time 1.6.0, weekday 1.2.0): a party's number in another spelling holds them open (no two
     # spellings are read as one), and a recipient writing the sender's number in another
     # spelling leaves a row with no receiver (import check F1)
-    assert CHECKS["absence"].version == "1.4.3"
-    assert CHECKS["caller"].version == "1.2.4"
+    assert CHECKS["absence"].version == "1.4.9"
+    assert CHECKS["caller"].version == "1.2.10"
     # The checks that match a quote's text record the fold (curly quotes, runs of spaces).
     # weekday 1.0.3, time 1.1.1 and count 1.2.1: a row that names no sender or no receiver
     # keeps them from passing or failing as if it were not there (#264).
     # weekday 1.1.0: a message that may be on the service named holds it open; 1.1.1: never
     # passes on such messages alone (#289).
-    assert CHECKS["weekday"].version == "1.2.5"
+    assert CHECKS["weekday"].version == "1.2.11"
     # The sender check fails only on a record or a confirmed fact (1.1.0), and neither it nor
     # the time check rests on words found only inside a longer sentence (1.2.0, 1.1.0).
     # Both hold a copy that may be on a service the channels name open (1.3.0, 0.10.0).
-    assert CHECKS["sender"].version == "1.4.4"
+    assert CHECKS["sender"].version == "1.4.10"
     # and a call is on the app named beside "call"; 1.2.1: the searched line keeps the claim's
     # case; 1.4.0: a received message is to the phone's owner (#307); 1.5.0: a stated call
     # length no call in the window has fails (policy P1); 1.6.0: a copy or call on another
     # spelling of a party's number keeps it from failing (#323).
-    assert CHECKS["time"].version == "1.6.7"
+    assert CHECKS["time"].version == "1.6.13"
     # and counts calls (validation fill f), holds "at most" and "exactly" open on rows that
     # name no side (1.2.1), never passes or fails on look-alike rows (1.3.0, 1.3.1), and counts
     # a call naming only the other side through the phone's owner (1.4.0), holds rows with no
     # words as look-alikes too (1.4.1), and reads a service, a call's side and kind (1.5.0);
     # 1.5.1: a call that names neither side holds "exactly" and "at most" open
-    assert CHECKS["count"].version == "1.6.6"
+    assert CHECKS["count"].version == "1.6.12"
 
 
 def _typed(conn: sqlite3.Connection, body: str) -> sqlite3.Connection:

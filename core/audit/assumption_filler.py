@@ -155,6 +155,10 @@ from core.audit.checks._common import (
     Account,
     CaseData,
     Key,
+    also_named,
+    calls_for_accounts,
+    first_few,
+    fmt_key,
     key,
     namespace,
     person_party,
@@ -365,7 +369,10 @@ MAX_PROPOSALS = 8
 #      that its party wrote the quoted words, and that nobody else did (`named_writer.py`): not
 #      REYES in "REYES, DIAZ asked, (quote)", and neither of "DIAZ and REYES wrote (quote)". The
 #      sender code adds from the claim (`stated_sender`) must pass the same reading.
-FILLER_VERSION = "41"
+#  46: a display name the case also gives another account, by a saved contact or in other
+#      letters, is that of two accounts (`_accounts_named`), and gets no caller row where the
+#      other is on a call (`_caller_on_no_app`).
+FILLER_VERSION = "46"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -11671,7 +11678,8 @@ class LocalAssumptionFiller:
         app's calls, as its time range does. The one phone the claim writes or the range searches
         is its exact owner's (`_phone_owner`), who must be a side; the other side is a person, or
         a display name that the checks resolve to one account (`resolve_handle`), which the row
-        then names by its accounts. A person who may hold another account too
+        then names by its accounts, unless another the case gives that name (`Party.also`) is on
+        a call. A person who may hold another account too
         (`_may_hold_another_account`) is not read. A phone number keeps its own
         reading (`_call_app`: the phone's call log)."""
         bare = _unquoted(_nfc(claim.text))
@@ -11702,10 +11710,12 @@ class LocalAssumptionFiller:
                     return None  # not the display name the time range names
                 if self._person_named(handles[0]) is not None:
                     return None
-                keys = resolve_handle(self.data, handles[0], None).keys
-                if len(keys) != 1:
+                shown = resolve_handle(self.data, handles[0], None)
+                if len(shown.keys) != 1:
                     return None
-                accounts = sorted(self.data.account_ids(keys))
+                if calls_for_accounts(self.data, self.data.account_ids(shown.also)):
+                    return None  # the call may be on another account of that name
+                accounts = sorted(self.data.account_ids(shown.keys))
                 sides.append("accounts")
         persons = sorted(set(sides) - {"accounts"})
         if len(set(sides)) != 2 or bool(accounts) != bool(handles):
@@ -12399,7 +12409,8 @@ class LocalAssumptionFiller:
     ) -> set[str]:
         """The accounts on the model's app whose display name is exactly these words, when
         the app is a phone app or one the claim names. With `one`, they must be one account:
-        a name on several accounts raises Reject."""
+        a name on several accounts raises Reject, and so does one the case gives another account
+        there by a saved contact or in other letters (`also_named`)."""
         if not self._app_named(claim_text, acc.app):
             return set()
         app, written = acc.app.strip().casefold(), _nfc(acc.as_written.strip())
@@ -12412,7 +12423,18 @@ class LocalAssumptionFiller:
             and a.display_name is not None
             and _nfc(a.display_name.strip()) == written
         ]
-        if one and len({a.key for a in hits}) > 1:
+        ours = {a.key for a in hits}
+        there = {
+            a.key
+            for a in self.data.accounts.values()
+            if a.app.casefold() == app and (sources is None or a.source_id in sources)
+        }
+        also = {
+            k: where
+            for k, where in (also_named(self.data, written, ours) if one and hits else {}).items()
+            if k in there
+        }
+        if one and len(ours) + len(also) > 1:
             # The claim may write which one, in brackets right after the name: 'to "ThisIs
             # DfirTwo" (live:.cid.5638f9306b7b8594)' (PAST-30 fill d). Only an exact identifier
             # of one of the named accounts picks it.
@@ -12427,9 +12449,11 @@ class LocalAssumptionFiller:
             ]
             if len({a.key for a in picked}) == 1:  # one account, on any phone (Codex on #169)
                 return {a.id for a in picked}
+            by_other = first_few([f"{fmt_key(k)} ({where})" for k, where in sorted(also.items())])
             raise Reject(
-                f"{acc.as_written!r} is the name of {len({a.key for a in hits})} {acc.app}"
-                " accounts; which one the claim means is not known"
+                f"{acc.as_written!r} is the name of {len(ours) + len(also)} {acc.app} accounts"
+                + (f", also {by_other}" if also else "")
+                + "; which one the claim means is not known"
             )
         return {a.id for a in hits}
 
