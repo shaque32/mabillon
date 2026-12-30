@@ -33,7 +33,7 @@ from core.casework import cases, jobs
 from core.casework.model_check import check_model
 from core.claims import extract, propose
 from core.claims.days import PURPOSE, DayFinder
-from core.claims.left_out import Alone
+from core.claims.left_out import Alone, Told
 from core.claims.limits import Limit
 from core.claims.places import Place
 from core.contracts import (
@@ -1168,6 +1168,8 @@ def test_every_reason_a_claim_waits_for_is_said_on_set_up():
         "unclear": Alone(unclear=True),
         "limits": Alone(limits=(Limit("lost", "VOSS"),)),
         "places": Alone(places=(Place("date", "para:1", "paragraph 1", ((0, 4),), "VOSS"),)),
+        "told": Alone(told=(Told("para:1", "paragraph 1", "VOSS", "person", "VOSS"),)),
+        "marks": Alone(marks=("VOSS is a name that its paragraph does not write",)),
     }
     kinds = get_args(get_type_hints(Limit)["kind"])
     # one that the paragraph may say of another record is Alone's own field
