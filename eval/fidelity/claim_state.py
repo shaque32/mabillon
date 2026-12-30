@@ -65,6 +65,10 @@ STALE = (
     " after a claim edit, an identity or person change or an answer about a phone's time zone, to"
     " see what is still not established.",
 )
+DATE_WRONG = (
+    "Contradicted on its date. {said} An expert confirmed that the date is wrong as written. This"
+    " does not say that the event did not happen."
+)
 CHECK_NAME = {"absence": "no-contact", "same_account": "same-account"}
 UNREADABLE = "(a reason this tracer cannot put in plain words)"
 NOTHING = "No check settles any part of this claim."
@@ -335,7 +339,11 @@ class ClaimStates:
                     no,
                     rec[2],
                     a.id,
-                    "labelled" if "not reviewed)" in reason else "",
+                    "labelled"
+                    if "not reviewed)" in reason
+                    else "accepted"
+                    if no == "1b" and self.taken(c, rec[1], a.id, rec[2])
+                    else "",
                     "once" if CONFIRM in reason else "",
                     "side" if no == "3d" and "non-core" in reason else "",
                 )
@@ -358,6 +366,8 @@ class ClaimStates:
                 line = self.failed(k, a) if k is not None else line
             elif no == "1c":
                 line = self.near_line(c, reason) or line
+                if line.startswith(DATE_WRONG[:25]):  # said under the verdict already
+                    continue
                 if line in out:  # one record named on two parts is one line
                     continue
             elif no == "2" and a is not None and a.id in v.coverage:
@@ -366,6 +376,12 @@ class ClaimStates:
                     line = (
                         f"Still open: {said}. No record can settle it, because it is about the"
                         " claim's own words. An expert says whether the date is wrong."
+                    )
+                elif covered and (left := self.open_checks(c, a)):
+                    its = f"{' and '.join(left)} check{' is' if len(left) == 1 else 's are'}"
+                    line = (
+                        f"Rests on {BACKED.get(tier or '', tier or '?')}; its {its} still open:"
+                        f" {said}."
                     )
                 elif covered:
                     line = f"Shown by {BACKED.get(tier or '', tier or '?')}: {said}."
@@ -387,6 +403,12 @@ class ClaimStates:
                     f" only through the phone-owner stipulation: {said}. Whose phone it is does"
                     f" not say who used it, {then}"
                 )
+            elif no == "3" and "expert-confirmed" in reason and (n := self.still_open(c)):
+                line = (
+                    "An expert accepted evidence for this claim."
+                    f" {'One check on it is' if n == 1 else f'{n} checks on it are'} still open,"
+                    " see below."
+                )
             elif no in WHOLE and (no != "3" or "expert-confirmed" in reason):
                 line = WHOLE[no]
             out.append(line)
@@ -395,11 +417,56 @@ class ClaimStates:
             for x in out
         ]
 
+    @staticmethod
+    def taken(c: Claim, record: str, part: str, stance: str) -> bool:
+        """An expert had accepted this label when the verdict was reached."""
+        return any(
+            before[-1][2] == "accepted"
+            for x in c.items
+            if (x.record, x.assumption, x.stance) == (record, part, stance)
+            and (before := [w for w in x.reviews if c.verdict and w[4] <= c.verdict.at])
+        )
+
+    @staticmethod
+    def open_checks(c: Claim, a: Assumption) -> list[str]:
+        """The checks on a part that has to be true which could not say either way."""
+        if not a.core:
+            return []
+        names = {k.name for k in c.checks if k.assumption == a.id and k.outcome == "inconclusive"}
+        names = names - {"nearest_record"} or names  # a near miss has a line of its own
+        return sorted(CHECK_NAME.get(x, x.replace("_", " ")) for x in names)
+
+    def still_open(self, c: Claim) -> int:
+        return sum(len(self.open_checks(c, a)) for a in c.assumptions)
+
+    def wrong_date(self, c: Claim) -> list[str]:
+        """What the page prints under a verdict that an examiner's word on the claim's own date
+        gave."""
+        v = c.verdict
+        if v is None or v.verdict != "contradicted" or v.note is not None:
+            return []
+        return [
+            DATE_WRONG.format(said=shown(k.detail))
+            for k in c.checks
+            if k.name == DATE and k.outcome != "pass" and (self.answer([k]) or (False,))[0]
+        ]
+
     def near_line(self, c: Claim, reason: str) -> str | None:
-        """A near miss that no expert has answered: what the check found, and what it is worth."""
+        """A near miss: what the check found, and what it is worth, which is nothing until an
+        expert has said that the claim is about it."""
         k = next((k for k in c.checks if k.detail and k.detail in reason), None)
-        if k is None or "only once an expert confirms" not in reason:
+        if k is None:
             return None
+        if "only once an expert confirms" not in reason:
+            if not (self.answer([k]) or (False,))[0]:
+                return None
+            if k.name == DATE:
+                return DATE_WRONG.format(said=shown(k.detail))
+            return (
+                "An expert confirmed that the claim is about this record and is wrong about it."
+                f" {shown(k.detail)}"
+                + (f" Record: {links(self.facts, k.records, 3)}." if k.records else "")
+            )
         if k.name == DATE:
             return (
                 f"{shown(k.detail)} It contradicts the claim only once an expert confirms that the"
@@ -427,11 +494,10 @@ class ClaimStates:
         return (
             f"{f'{len(ids)} records' if many else 'A record'} {verb[:-1] if many else verb}"
             f" {'a side point of the claim' if side else 'this'}: {text}."
-            + (
-                f" A model labelled {'them' if many else 'it'}; nobody has reviewed it."
-                if how
-                else ""
-            )
+            + {
+                "labelled": f" A model labelled {'them' if many else 'it'}; nobody has reviewed it.",
+                "accepted": f" An expert accepted {'each' if many else 'it'}.",
+            }.get(how, "")
             + (" Not dismissed yet." if verb == "complicates" else "")
             + (" It counts once you accept it." if once else "")
             + f" {rest}"

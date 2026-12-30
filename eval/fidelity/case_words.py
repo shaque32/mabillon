@@ -228,6 +228,10 @@ class CaseWords:
             " config_json, note FROM pipeline_runs WHERE status = 'completed'"
             " ORDER BY started_at_utc DESC, id DESC LIMIT 1"
         ).fetchone()
+        self.configs: dict[str, dict] = {
+            i: json.loads(x or "{}")
+            for i, x in c.execute("SELECT id, config_json FROM pipeline_runs")
+        }
         self.history = CaseLog(c, self.log, self.run)
         self.notices = [
             json.loads(p)
@@ -237,14 +241,20 @@ class CaseWords:
         ]
         self._read_run(c)
 
+    @property
+    def first_run(self) -> str:
+        """The audit whose parts, checks and labels the verdicts rest on: verdicts run again
+        after a review have none of their own."""
+        assert self.run is not None  # noqa: S101 - callers have a run
+        return json.loads(self.run[5] or "{}").get("evidence_from_run") or self.run[0]
+
     def _read_run(self, c: sqlite3.Connection) -> None:
         cited: dict[str, dict] = {}
         self.assumptions: dict[str, Assumption] = {}
         self.items: dict[str, Item] = {}
         if self.run is None:
             return
-        # verdicts run again after a review rest on the parts and records of the audit before them
-        audit = json.loads(self.run[5] or "{}").get("evidence_from_run") or self.run[0]
+        audit = self.first_run
         for p in c.execute("SELECT payload_json FROM audit_log WHERE action = 'pipeline.claim'"):
             d = json.loads(p[0])
             if d.get("run_id", audit) == audit and "claim_id" in d:

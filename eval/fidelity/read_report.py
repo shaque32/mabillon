@@ -158,9 +158,26 @@ def _build(run: dict) -> str:
     b = run["config"].get("build")
     if not isinstance(b, dict) or not b.get("commit") or b.get("dirty") is not False:
         return UNREADABLE.format("a build it does not know")
-    if run["config"].get("evidence_build", b) != b:
-        return UNREADABLE.format("labels from another build")
-    return f"{b['release']}, commit {b['commit'][:12]}"
+    said = f"{b['release']}, commit {b['commit'][:12]}"
+    first = run["config"].get("evidence_build", b)
+    if first == b:
+        return said
+    if not isinstance(first, dict) or not first.get("commit") or first.get("dirty") is not False:
+        return UNREADABLE.format("labels from a build it does not know")
+    return f"{said}; its evidence and labels from {first['release']}, commit {first['commit'][:12]}"
+
+
+def _redone(run: dict) -> str:
+    """What the report says of a run that decided the verdicts again after an examiner's review:
+    from which run, by whom, and that no model was asked."""
+    x = run["config"]
+    if x.get("mode") != "rules_only":
+        return ""
+    return (
+        " This run re-decided the verdicts with the rules only, after expert review, from"
+        f" {x['from_run']}; its evidence came from {x['evidence_from_run']} and no model was"
+        f" called. Requested by {x['requested_by']}."
+    )
 
 
 def _made(r: PageReader, logged: list[tuple[int, str, str, str, str, str]]) -> str:
@@ -466,6 +483,7 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
         f"{c.id} · {r.place_of(c.paragraph)} · {c.kind} · claim {c.status} {by}",
         c.text,
         s.label(c),
+        *s.wrong_date(c),
     ]
     out += [f"{topic}: {text}" for topic, text in s.gap_lines(c)]
     recs = [r.facts.recs[i] for k in c.checks for i in k.records if i in r.facts.recs]
@@ -601,6 +619,11 @@ def _ids(r: PageReader, n: Node) -> object:
         f"Models propose labels; the verdict rules decide (rules {v.rules}); an expert confirms."
         " Review status is shown as it is now.",
     ]
+    if v.note is not None:
+        parts.append(
+            "The expert set this verdict by override, with the note above. The rows show what the"
+            " rules found."
+        )
     rows = _trace(r, c)
     if rows:
         parts.append((HEADS["trace"].split("|"), rows))
@@ -803,7 +826,8 @@ def _versions(r: PageReader) -> list[Part]:
         [["Report", r.report_version], ["Other explanations (code)", r.leads_version]],
     )
     if run:
-        step = run["config"].get("challenge")
+        first = r.words.configs.get(r.words.first_run, {})  # the audit that asked the model
+        step = first.get("challenge")
         rows += [
             ["Mabillon build", _build(run)],
             ["Mabillon pipeline", run["pipeline"]],
@@ -843,14 +867,17 @@ def _run_part(r: PageReader) -> list[Part]:
     run = _run(r)
     if not run:
         return [UNREADABLE.format("no run")]
-    if run["config"].get("mode") == "rules_only" or run.get("fake"):
+    if run["config"].get("mode") not in (None, "rules_only") or run.get("fake"):
         return [UNREADABLE.format("this kind of run")]
+    if run["config"].get("mode") == "rules_only" and run.get("skipped"):
+        return [UNREADABLE.format("claims whose verdict was not decided again")]
+    stored = 0 if _redone(run) else len(r.words.items)
     out: list[Part] = [
         f"Run {run['id']}, started {run['started']}. Mabillon {_build(run)}, pipeline"
         f" {run['pipeline']}, contracts {run['contracts']}, rule version {run['rules']}, quote"
-        f" check {run['config'].get('quote_check')}. {len(r.words.items)} evidence items stored;"
+        f" check {run['config'].get('quote_check')}. {stored} evidence items stored;"
         f" {run.get('dropped_labels')} labels discarded; {run.get('reviewer_failures')} reviewer"
-        " failures counted as dismissals.",
+        f" failures counted as dismissals.{_redone(run)}",
         (["Step", "Component"], [[k, str(v)] for k, v in sorted(run["components"].items())]),
     ]
     if r.words.runs:
