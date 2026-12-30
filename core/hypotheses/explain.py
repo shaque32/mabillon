@@ -57,6 +57,7 @@ from core.audit.checks._common import (
     messages_by_id,
     messages_for_accounts,
     messages_with_text,
+    on_shared_accounts,
     owners_calls,
     owners_messages,
     parties,
@@ -1157,6 +1158,7 @@ def _other_app(
     # one sentence for each, so no sentence adds up records of different people.
     found: dict[tuple[frozenset[frozenset[str]], _Period, str, str], list[_Found]] = {}
     who: dict[frozenset[frozenset[str]], str] = {}
+    several: set[frozenset[frozenset[str]]] = set()
     for a in assumptions:
         p = a.params
         apps = [c for c in p.channels if c.strip().lower() != CALL_CHANNEL]
@@ -1190,19 +1192,26 @@ def _other_app(
         services = {c.strip().lower() for c in apps} & SERVICE_CHANNELS
         elsewhere = "other services, apps or calls" if services else "other apps or calls"
         pairs: list[tuple[Row, str]] = []
+        shared = False
         for r in _by_time(others):
             what = "A call" if r.kind == "call" else f"A {cite(r.app)} message"
             if r.kind == "message" and services and r.service:
                 what += f" stored as {r.service}"
+            whose = "the same people"
+            if on_shared_accounts(case.data, p.person_ids, [r.id]):
+                whose, shared = "accounts of the same people, one with several users,", True
             pairs.append(
                 (
                     r,
-                    f"{what} between the same people inside {cite(window.raw)}, outside "
+                    f"{what} between {whose} inside {cite(window.raw)}, outside "
                     f"{_joined(apps)}." + (_BY_OWNER if r.id in got[2] else ""),
                 )
             )
         sides = frozenset(frozenset(s) for s in got[1])
+        # an account several people use does not show who was in contact
         who.setdefault(sides, _side_names(case, a))
+        if shared:
+            several.add(sides)
         period = (window.raw, window.start_utc, window.end_utc)
         found.setdefault((sides, period, _joined(apps), elsewhere), []).append((pairs, []))
     fits = _collapse(case, [p for fs in found.values() for pairs, _ in fs for p in pairs])
@@ -1217,6 +1226,8 @@ def _other_app(
         if sum(p[0] == raw for p in periods) > 1:  # "that night" of two dates
             inside += f" ({_day(start)} to {_day(end)} UTC)"
         people = "the same people" if len(who) == 1 else who[sides]
+        if sides in several:
+            people = f"accounts of {people}, one with several users,"
         sentences.append(
             (
                 n,

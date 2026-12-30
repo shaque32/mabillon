@@ -35,7 +35,13 @@ from core.audit.checks._common import (
     writes_two_lengths,
     zone_notes,
 )
-from core.audit.checks._elsewhere import call_line, calls_elsewhere, names_no_app, on_apps
+from core.audit.checks._elsewhere import (
+    call_line,
+    calls_elsewhere,
+    far_from,
+    names_no_app,
+    on_apps,
+)
 from core.audit.checks.base import TemplateCheck
 from core.audit.checks.count import DUPLICATE_S, _sending_side
 from core.audit.checks.timing import _untied_calls
@@ -270,20 +276,21 @@ class CallerCheck(TemplateCheck):
         # another phone's log that the claimed caller may have placed holds a fail open.
         labels = (a.label, b.label)
         at = found.index(side)
-        read = {r["id"] for r in rows if r["id"] in when_at}
+        read = {*agree, *against, *unread, *own_only, *one_side, *twice}
         others = [
             c
             for c in calls_elsewhere(
-                data, p, (a.keys, b.keys), (ids[0], ids[1]), sources, apps, p.window
+                data, p, (a.keys, b.keys), (ids[0], ids[1]), sources, apps, p.window, skip=read
             )
-            if c.row.id not in read
-            and (
+            if (
                 p.duration_s is None
                 or c.row.duration_s is None
                 or p.duration_s[0] <= c.row.duration_s <= p.duration_s[1]
             )
         ]
-        beside = [c for c in others if names_no_app(apps) and c.row.source_id in sources]
+        beside = [
+            c for c in others if names_no_app(apps) and c.row.source_id in sources and not c.lacks
+        ]
         far = [c for c in others if c not in beside and c.placed in (None, at)]
         logged_here = bool(agree or against or unread)
         if beside:
@@ -296,7 +303,9 @@ class CallerCheck(TemplateCheck):
             when_at[c.row.id] = c.row.ts_utc
             if not logged_here or c.placed is None or c.row.ts_utc is None:
                 unread.append(c.row.id)
-            elif c.placed == at:
+            elif c.placed != at and not c.between:
+                continue  # maybe theirs, and not placed by the caller the claim names if so
+            elif c.placed == at and c.between:
                 agree.append(c.row.id)
             elif c.direction == "missed" or not c.between:
                 unread.append(c.row.id)
@@ -414,8 +423,7 @@ class CallerCheck(TemplateCheck):
             unread += [c.row.id for c in far[:SIDELESS_SHOWN]]
             when_at |= {c.row.id: c.row.ts_utc for c in far}
             lines.append(
-                "A phone the claim does not name logs a call that is or may be between them, so it "
-                "may be this call: "
+                f"{far_from(far, sources)} is or may be between them, so it may be this call: "
                 + "; ".join(call_line(data, c, labels) for c in far[:SIDELESS_SHOWN])
             )
         # only calls naming neither side, or only one side, or a form of a number: no call
@@ -499,9 +507,10 @@ class CallerCheck(TemplateCheck):
             outcome, verdict = CheckOutcome.PASS, f"Every such call was placed by {side.label}"
         elif against and not agree and not unread:
             outcome = CheckOutcome.FAIL
+            named_app = f" on {on}" if apps and not names_no_app(apps) else ""
             verdict = (
-                f"No such call was placed by {side.label}: every call between them in the "
-                "window was placed by the other side. A call the log does not hold is not seen"
+                f"No such call was placed by {side.label}: every call between them{named_app} in "
+                "the window was placed by the other side. A call the log does not hold is not seen"
             )
         else:
             outcome = CheckOutcome.INCONCLUSIVE
@@ -510,6 +519,8 @@ class CallerCheck(TemplateCheck):
                 + " call between them in the window names both sides. Not found does not mean it"
                 " did not happen"
                 if only_sideless
+                else "This one call does not settle who placed the call the claim means"
+                if len(set(record_ids)) == 1
                 else "The calls in the window do not all say the same caller, or some do not say"
                 " who placed them"
             )

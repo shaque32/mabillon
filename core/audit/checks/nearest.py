@@ -79,6 +79,7 @@ from core.audit.checks._common import (
     window_str,
     writes_two_lengths,
 )
+from core.audit.checks._elsewhere import names_no_app
 from core.audit.checks.caller import CallerCheck
 from core.audit.checks.sender import someone_else
 from core.contracts import (
@@ -687,6 +688,8 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
     if beside:
         return None
     channels = [c for c in p.channels if c.strip().lower() != CALL_CHANNEL]
+    if names_no_app({c.strip().lower() for c in channels}):  # said by the app its record names
+        channels = [] if names_no_app({first.app.strip().lower()}) else [first.app]
     length = p.duration_s
     kind = (f" lasting {length[0]} to {length[1]} s" if length else "") + (
         f" on {', '.join(channels)}" if channels else ""

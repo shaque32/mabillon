@@ -126,6 +126,7 @@ def _is_number(ident: str) -> bool:
 _DIGIT_RE = re.compile(r"\d")
 _LETTER_RE = re.compile(r"[^\W\d_]")
 _LOCAL_DIGITS = 7  # a number written without its area code
+_ADDRESS_RE = re.compile(r"[^\s@]+@[^\s@]+")
 
 
 def key(app: str, identifier: str) -> Key:
@@ -135,19 +136,25 @@ def key(app: str, identifier: str) -> Key:
 
 # Between the name and the account's own id in the key of an account shown by name only.
 _NAME_ONLY = "\x1f"
+BY_NAME_ONLY = " (shown by name only)"  # after such an account's name, wherever one is printed
 
 
-def shown_by_name_only(account_id: str, identifier: str, display_name: str | None) -> bool:
+def shown_by_name_only(
+    account_id: str, app: str, identifier: str, display_name: str | None
+) -> bool:
     """True for an account the export shows by a name and no identifier: the import keeps one for
     each chat ("acct:item1:snapchat:name:<chat>:Alex") and writes the name in both columns. A
-    name that is an address or a phone number is an identifier, whichever column holds it."""
+    name that is all an address or a phone number is an identifier, whichever column holds it."""
     name = identifier.strip()
     return (
         ":name:" in account_id
         and account_id.endswith(identifier)
         and _same_text(display_name, identifier)
-        and "@" not in name
-        and _LETTER_RE.search(name) is not None
+        and _ADDRESS_RE.fullmatch(name) is None
+        and not (
+            _LETTER_RE.search(name) is None
+            and len(_DIGIT_RE.findall(name)) >= (1 if namespace(app) == "tel" else _LOCAL_DIGITS)
+        )
     )
 
 
@@ -155,7 +162,7 @@ def account_key(account_id: str, app: str, identifier: str, display_name: str | 
     """What makes two stored accounts one account: the app and the identifier (`key`). An account
     shown by name only is itself alone: two people called "Alex" in two chats are two accounts."""
     k = key(app, identifier)
-    if shown_by_name_only(account_id, identifier, display_name):
+    if shown_by_name_only(account_id, app, identifier, display_name):
         return k[0], f"{k[1]}{_NAME_ONLY}{account_id}"
     return k
 
@@ -167,7 +174,7 @@ def name_only(k: Key) -> bool:
 
 def fmt_key(k: Key) -> str:
     shown, by_name, _ = k[1].partition(_NAME_ONLY)
-    return f"{k[0]} {shown}" + (" (shown by name only)" if by_name else "")
+    return f"{k[0]} {shown}" + (BY_NAME_ONLY if by_name else "")
 
 
 def _same_text(a: str | None, b: str) -> bool:
@@ -682,28 +689,49 @@ def on_shared_accounts(
     data: CaseData, person_ids: Iterable[str], record_ids: Iterable[str]
 ) -> dict[Key, set[str]]:
     """The accounts with several confirmed users that alone put one of these people on one of these
-    records, each with its users. The record shows the account and not which of them it was."""
+    records, each with its users. The record shows the account and not which of them it was. A side
+    the record leaves blank is the phone's own account."""
     shared = {k: who for k, who in _ties(data).items() if len(who) > 1}
     if not shared:
         return {}
     theirs = [person_party(data, pid).keys for pid in person_ids]
     out: dict[Key, set[str]] = {}
-    for (named,) in data.conn.execute(
+    for source, device, app, way, frm, others in data.conn.execute(
         "WITH cited(id) AS (SELECT value FROM json_each(?))"
-        " SELECT json_array(m.sender_account_id, (SELECT json_group_array(r.account_id)"
-        " FROM message_recipients r WHERE r.message_id = m.id)) FROM messages m JOIN cited"
-        " USING (id) UNION ALL SELECT json_array(c.from_account_id, json_array(c.to_account_id))"
+        " SELECT m.source_id, NULL, t.app, m.direction, m.sender_account_id,"
+        " (SELECT json_group_array(r.account_id) FROM message_recipients r"
+        " WHERE r.message_id = m.id) FROM messages m JOIN cited USING (id)"
+        " JOIN threads t ON t.id = m.thread_id UNION ALL"
+        " SELECT c.source_id, c.device_id, c.app, c.direction, c.from_account_id,"
+        " CASE WHEN c.to_account_id IS NULL THEN '[]' ELSE json_array(c.to_account_id) END"
         " FROM calls c JOIN cited USING (id)",
         (json.dumps(sorted(set(record_ids))),),
     ):
-        first, others = json.loads(named)
-        if isinstance(others, str):
-            others = json.loads(others)
-        on = {data.accounts[x].key for x in (first, *others) if x in data.accounts}
+        to = json.loads(others)
+        on = {data.accounts[x].key for x in (frm, *to) if x in data.accounts}
+        if (frm is None and way == "outgoing") or (not to and way in ("incoming", "missed")):
+            phones = {device} if device else set(data.sources[source].device_ids)
+            on |= {
+                a.key
+                for a in data.accounts.values()
+                if a.device_id in phones and a.key[0] == namespace(app)
+            }
         for keys in theirs:
             if (mine := on & keys) and mine <= shared.keys():
                 out.update({k: shared[k] for k in mine})
     return out
+
+
+def apart_from_shared(data: CaseData, people: set[str], shared: set[Key]) -> CaseData:
+    """The case read with none of these people using these accounts, which others use too: what it
+    holds if every record on them is another user's."""
+    other = CaseData(data.conn)
+    other.sources = data.sources  # with the zones this read puts on them (`zones.read_as`)
+    held = {a.id for a in data.accounts.values() if a.key in shared}
+    phones = {data.accounts[x].device_id for x in held} - {None}
+    other.links = [x for x in data.links if not (x[1] in held and x[2] in people)]
+    other.stipulations = [x for x in data.stipulations if not (x[1] in phones and x[2] in people)]
+    return other
 
 
 def _ties(data: CaseData) -> dict[Key, set[str]]:
@@ -1105,13 +1133,8 @@ def form_lines(
             f"digits, another country's prefix, or a chat app), so {so}: "
             + ", ".join(r.id for r in spelled)
         )
-    if named:
-        out.append(
-            f"{len(named)} {what} name {names_on(data, named, by_name)}, another account with the "
-            f"name a party's account is shown by, and the export does not say whether they are one,"
-            f" so {so}: " + ", ".join(r.id for r in named)
-        )
-    out += _others_line(data, known, others, what)
+    out += _named_line(data, named, by_name, what, so)
+    out += _others_line(data, known, others, own, what)
     if alike:
         out.append(
             f"{len(alike)} {what} are on a party's own number ({names_on(data, alike, forms)}), "
@@ -1146,14 +1169,40 @@ def only_on_others(data: CaseData, row: Row, own: set[str]) -> bool:
     return bool(row.accounts) and row.accounts <= confirmed_others(data, row.accounts, own)
 
 
-def _others_line(data: CaseData, rows: list[Row], others: set[str], what: str) -> list[str]:
-    """What to say of rows held on a number of `confirmed_others` (Claude review on #372)."""
+def _others_line(
+    data: CaseData, rows: list[Row], others: set[str], own: set[str], what: str
+) -> list[str]:
+    """What to say of rows held on a number of `confirmed_others` (Claude review on #372), or on
+    an account shown by a party's name."""
+    by_name = named_alike(data, others, own)
+    named = [r for r in rows if not (r.accounts | set(r.same_line)) & (others - by_name)]
+    numbers = [r for r in rows if r not in named]
+    out = []
+    if numbers:
+        out.append(
+            f"{len(numbers)} {what} are on a number confirmed as someone else's "
+            f"({names_on(data, numbers, others - by_name)}), written so like a party's number "
+            f"that the checks do not rule them out: {', '.join(r.id for r in numbers)}"
+        )
+    if named:
+        out.append(
+            f"{len(named)} {what} are on an account confirmed as someone else's "
+            f"({names_on(data, named, by_name)}), shown by the same name as a party's account, so "
+            f"the checks do not rule them out: {', '.join(r.id for r in named)}"
+        )
+    return out
+
+
+def _named_line(
+    data: CaseData, rows: list[Row], by_name: set[str], what: str, so: str
+) -> list[str]:
+    """What to say of rows held on an account of `named_alike`."""
     if not rows:
         return []
     return [
-        f"{len(rows)} {what} are on a number confirmed as someone else's "
-        f"({names_on(data, rows, others)}), written so like a party's number that the checks do "
-        f"not rule them out: {', '.join(r.id for r in rows)}"
+        f"{len(rows)} {what} name {names_on(data, rows, by_name)}, another account with the "
+        "name a party's account is shown by, and the export does not say whether they are one,"
+        f" so {so}: " + ", ".join(r.id for r in rows)
     ]
 
 
@@ -1270,6 +1319,13 @@ def why_unplaced(
     unsure = forms - others
     known = [r for r in on_forms if r.accounts & others and not r.accounts & unsure]
     seen = {r.id for r in known}
+    by_name = named_alike(data, unsure, own)
+    named = [
+        r
+        for r in on_forms
+        if r.id not in seen and (on := (r.accounts | set(r.same_line)) & unsure) and on <= by_name
+    ]
+    seen |= {r.id for r in named}
     spelled = [r for r in on_forms if r.id not in seen]
     ids = {k: ", ".join(r.id for r in v) for k, v in (("t", twice), ("l", lacking))}
     out = []
@@ -1286,6 +1342,7 @@ def why_unplaced(
             "party's phone number in a spelling the checks do not read as the same number, so "
             f"{so}: {', '.join(r.id for r in spelled)}"
         )
+    out += _named_line(data, named, by_name, what, so)
     if beside:
         every = "the party" if len(party_ids) == 1 else "every party"
         out.append(
@@ -1293,7 +1350,7 @@ def why_unplaced(
             f"{names_on(data, beside, forms)}, written so like a party's number that the checks "
             f"hold them open: {', '.join(r.id for r in beside)}"
         )
-    return out + _others_line(data, known, others, what)
+    return out + _others_line(data, known, others, own, what)
 
 
 def parties(data: CaseData, p: AssumptionParams) -> list[Party]:
@@ -1352,7 +1409,9 @@ def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
     for acc in data.accounts.values():
         if _same_text(acc.display_name, handle):
             take(acc, f"account name in {acc.source_id}", acc.id)
-        elif key(acc.app, handle.strip().removeprefix("@")) == acc.key:
+        elif bare_key(acc.app, handle) == bare_key(acc.app, acc.identifier) and not name_only(
+            acc.key
+        ):
             # "the Telegram accounts 'marcus_r' and ...": the handle is the account's own id
             take(acc, f"account identifier in {acc.source_id}", acc.id)
     # A thread titled with the handle: its non-owner participants carry that name.
@@ -1399,6 +1458,11 @@ def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
     if not out.keys:
         out.notes.append(f'"{handle}" matched no account, thread, sender or contact')
     return out
+
+
+def bare_key(app: str, identifier: str) -> Key:
+    """The key of an account's own id without the "@" some apps and documents write before it."""
+    return key(app, identifier.strip().removeprefix("@"))
 
 
 def _ends_with_name(raw: str, handle: str) -> bool:
@@ -1531,8 +1595,8 @@ def may_be_one_account(data: CaseData, a: Key, b: Key) -> str | None:
         return "the export shows at least one of them by name only, with no identifier"
     if a[0] != b[0]:
         return None
-    if a[1].casefold() == b[1].casefold():
-        return "they differ only in capital letters"
+    if a[1].casefold().removeprefix("@") == b[1].casefold().removeprefix("@"):
+        return "they differ only in capital letters or an @ sign"
     if a[0] == "tel" and ("@" in a[1]) != ("@" in b[1]):
         return "one is a phone number and the other an address, which one user can hold together"
     if data.account_ids({b}) & other_forms(data, {a}) or data.account_ids({a}) & other_forms(
@@ -1545,7 +1609,29 @@ def may_be_one_account(data: CaseData, a: Key, b: Key) -> str | None:
     )
     if x10 & y10 or (not (x10 and y10) and x7 & y7):
         return "they may be one phone number written two ways"
+    if a[0] != "tel" and (one := _id_kind(a)) != (other := _id_kind(b)):
+        return f"one is {one} and the other {other}, and one account can have both"
     return None
+
+
+# The apps whose accounts are phone numbers, written with or without the "+".
+_NUMBER_IDS = frozenset({"whatsapp", "whatsapp business", "whatsappbusiness", "signal", "viber"})
+_UUID_RE = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+
+
+def _id_kind(k: Key) -> str:
+    """What kind of id an app's account is written by. An app can keep one account under several
+    (Telegram's username, phone number and id number)."""
+    ident, _, host = k[1].removeprefix("@").partition("@")
+    digits = re.sub(r"[\s().\-]", "", ident)
+    if host == "lid" or _UUID_RE.fullmatch(ident):
+        return "an id the app made"
+    if host and host not in ("s.whatsapp.net", "c.us"):
+        return "an address"
+    if digits.removeprefix("+").isdigit():
+        phone = digits.startswith("+") or host or k[0] in _NUMBER_IDS
+        return "a phone number" if phone and len(digits) >= _LOCAL_DIGITS else "an id number"
+    return "a username"
 
 
 def may_be_same_line(data: CaseData, a: Account, b: Account) -> bool:
@@ -1872,8 +1958,16 @@ def sentence_aligned(quote: str, body: str) -> bool:
     return any(_aligned_in(quote, t) for t in body.split(TEXTS_APART))
 
 
+def _bare_signs(text: str) -> str:
+    """Text without its spaces and the mark that only asks for an emoji's color form."""
+    return re.sub(r"[\s\ufe0e\ufe0f]", "", text)
+
+
 def _aligned_in(quote: str, body: str) -> bool:
     want, text = fold_text(quote).strip(), fold_text(body)
+    if not any(ch.isalnum() for ch in want):
+        # an emoji sent alone is another message than one before or after other words
+        return _bare_signs(want) == _bare_signs(text)
     # The same fold with each run of spaces that holds a line break kept as one line break: one
     # character for each run either way, so a match in one sits at the same place in the other.
     breaks = _SPACES.sub(

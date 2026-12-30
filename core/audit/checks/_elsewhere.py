@@ -15,7 +15,9 @@ from core.audit.checks._common import (
     CaseData,
     Key,
     Row,
+    calls_also_naming,
     calls_for_accounts,
+    calls_with_no_side,
     channel_ok,
     fmt_key,
     in_window,
@@ -77,9 +79,10 @@ class OtherCall:
     """A call the check's own search passes over that is, or may be, between the two sides."""
 
     row: Row
-    between: bool  # both sides are on it; otherwise only a number written another way
+    between: bool  # both sides are on it; otherwise it only may be theirs
     placed: int | None  # the side its phone's log says placed it, or None
     direction: str | None
+    lacks: str = ""  # what its record leaves out about who was on it, if that is why
 
 
 def calls_elsewhere(
@@ -90,12 +93,13 @@ def calls_elsewhere(
     sources: Iterable[str],
     apps: set[str],
     window: TimeWindow,
+    skip: Iterable[str] = (),
 ) -> list[OtherCall]:
     """The calls in the window, or undated, that are or may be between the two sides and that a
     search of `sources` and `apps` does not read: on another app, when the claim names none, and on
     a phone in the case the claim does not name. With one party, `keys[1]` and `ids[1]` are the
-    searched phone's own lines."""
-    wanted, phones = set(sources), set(p.device_ids)
+    searched phone's own lines. Rows in `skip` are left out."""
+    wanted, phones, done = set(sources), set(p.device_ids), set(skip)
     wide = tuple(own | same_number(data, k) for own, k in zip(ids, keys, strict=True))
     one_party = not (len(p.person_ids) + bool(p.account_ids or p.handles) == 2)
     pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
@@ -115,6 +119,12 @@ def calls_elsewhere(
     def of_interest(r: Row) -> bool:
         return (any_app or app_of(r) in apps) and (r.ts_utc is None or in_window(r.ts_utc, window))
 
+    def side_of(device: str | None) -> int | None:
+        """The side the row's phone is: by its owner, or by the lines stored as its own."""
+        at = (1 if device in phones else None) if one_party else phone_side(data, device, pids)
+        on = [i for i in (0, 1) if at is None and own_lines(data, device) & wide[i]]
+        return on[0] if len(on) == 1 else at
+
     pool = [r for r in calls_for_accounts(data, wide[0] | wide[1]) if of_interest(r)]
     formed, _ = other_form_rows(
         data,
@@ -126,30 +136,82 @@ def calls_elsewhere(
         messages=False,
         skip=[r.id for r in pool if involves_all(r, list(wide))],
     )
-    rows = {r.id: r for r in [*pool, *(r for r in formed if of_interest(r))]}
-    seen = {r.id for r in formed}
+    several, _ = calls_also_naming(
+        data, keys, ids, data.sources, [CALL_CHANNEL], window, pids=pids, skip=done
+    )
+    no_side = calls_with_no_side(data, data.sources, pids=pids)
+    rows = {r.id: r for r in [*pool, *formed, *several, *no_side] if of_interest(r)}
+    seen, many, blank = ({r.id for r in x} for x in (formed, several, no_side))
     logged = _logged(data, rows)
     out = []
     for i, r in sorted(rows.items()):
         device, direction = logged[i]
-        if read(r, device):
+        if i in done or (i not in many and read(r, device)):
             continue
-        at = (1 if device in phones else None) if one_party else phone_side(data, device, pids)
-        both = involves_all(r, list(wide))
-        if at is not None and incomplete(r):
+        at = side_of(device)
+        both, lacks = involves_all(r, list(wide)), ""
+        if i in many and not both:
+            lacks = "names several people on one side, of whom only the first is stored"
+        elif i in blank and not both:
+            # the call log of a phone the claim names has its own line for these
+            if (r.source_id in wanted and app_of(r) == CALL_LOG) or not (
+                at is not None or r.source_id in wanted
+            ):
+                continue
+            lacks = "names neither side"
+        elif incomplete(r) and r.accounts:
             # a log that leaves the phone's own side blank names the other side alone
-            both = bool(r.accounts) and r.accounts <= wide[1 - at]
-        if not both and i not in seen:
+            other = [y for y in (0, 1) if r.accounts <= wide[y]]
+            both = at is not None and 1 - at in other
+            if not both and at in other:
+                lacks = "names only the phone's own side"
+            elif not both and at is None and any(may_use(data, device, pids, 1 - y) for y in other):
+                lacks = "leaves the phone's own side blank, and no confirmed fact says who used it"
+        if not both and not lacks and i not in seen:
             continue
-        placed = None
-        if both and at is not None:
-            other = wide[1 - at]
-            if direction == "outgoing" and (not r.recipients or set(r.recipients) & other):
-                placed = at
-            elif direction in ("incoming", "missed") and (r.sender is None or r.sender in other):
-                placed = 1 - at
-        out.append(OtherCall(r, both, placed, direction))
+        out.append(OtherCall(r, both and not lacks, _placed(data, r, at, device, direction, wide),
+                             direction, lacks))  # fmt: skip
     return out
+
+
+def own_lines(data: CaseData, device: str | None) -> set[str]:
+    """The accounts stored as a phone's own."""
+    return {a.id for a in data.accounts.values() if device is not None and a.device_id == device}
+
+
+def may_use(data: CaseData, device: str | None, pids: Sequence[str | None], side: int) -> bool:
+    """Whether a side of the claim may be the user of a phone none of whose own lines is that
+    side's: a person, unless confirmed facts give the phone to others alone; a number, unless the
+    phone's own number is stored; never the phone the claim is about."""
+    if side >= len(pids):
+        return False
+    own = [data.accounts[x] for x in own_lines(data, device)]
+    if (pid := pids[side]) is None:
+        return not any(_NUMBER_RE.fullmatch(_LAYOUT_RE.sub("", a.identifier)) for a in own)
+    tied = tied_people(data)
+    users = {who for _, did, who, status in data.stipulations if did == device
+             and status == "confirmed"}.union(*(tied.get(a.key, set()) for a in own))  # fmt: skip
+    return not users or pid in users
+
+
+def _placed(
+    data: CaseData,
+    r: Row,
+    at: int | None,
+    device: str | None,
+    direction: str | None,
+    wide: tuple[set[str], ...],
+) -> int | None:
+    """The side that placed a call, by its phone's log. A phone that received a call did not place
+    it, whoever did."""
+    if at is None:
+        return None
+    if direction == "outgoing" and not set(r.recipients) & wide[at]:
+        return at
+    own = own_lines(data, device) | wide[at]
+    if direction in ("incoming", "missed") and (r.sender is None or r.sender not in own):
+        return 1 - at
+    return None
 
 
 def _logged(data: CaseData, ids: Iterable[str]) -> dict[str, tuple[str | None, str | None]]:
@@ -169,12 +231,26 @@ def call_line(data: CaseData, c: OtherCall, labels: Sequence[str]) -> str:
     r = c.row
     app = "the call log" if r.app.strip().lower() == CALL_LOG else r.app
     length = "no recorded length" if r.duration_s is None else f"{r.duration_s} s"
-    by = f", {labels[c.placed]} placed it" if c.placed is not None else ""
+    by = f", {labels[c.placed]} placed it" if c.between and c.placed is not None else ""
     maybe = "" if c.between else ", with a number written another way that may be a party's"
+    if c.lacks:
+        maybe = f"; its record {c.lacks}"
     return (
         f"{r.id} on {app} in {r.source_id} at {local_str(data, r)}, {length}, logged "
         f"{c.direction or 'unknown'!r}{by}{maybe}"
     )
+
+
+def far_from(calls: Sequence[OtherCall], sources: Iterable[str]) -> str:
+    """Where such calls are, to begin a line."""
+    here = set(sources)
+    away = any(c.row.source_id not in here for c in calls)
+    near = any(c.row.source_id in here for c in calls)
+    if away and near:
+        return "A call on another app, one that names several people, or one in another phone's log"
+    if away:
+        return "A call in the log of a phone the claim does not name"
+    return "A call on another app, or one that names several people,"
 
 
 def messages_elsewhere(
@@ -190,6 +266,13 @@ def messages_elsewhere(
     one described, each with why: one with an account no confirmed fact ties to anyone where a
     person of the claim is missing, and one in the log of a phone the claim does not name."""
     tied, wanted, done = tied_people(data), set(sources), set(skip)
+    rejected = {
+        (data.accounts[aid].key, pid)
+        for aid, pid in data.conn.execute(
+            "SELECT account_id, person_id FROM identity_links WHERE status = 'rejected'"
+        )
+        if aid in data.accounts
+    }
     phone = {
         a.key
         for a in data.accounts.values()
@@ -202,7 +285,6 @@ def messages_elsewhere(
             or not channel_ok(r, p.channels)
             or not (r.ts_utc is None or in_window(r.ts_utc, window))
             or two_texts(r)
-            or not sentence_aligned(p.quoted_text or "", r.text or "")
         ):
             continue
         on = [data.accounts[x] for x in r.accounts if x in data.accounts]
@@ -212,7 +294,15 @@ def messages_elsewhere(
             continue
         missing = [i for i, ids in enumerate(party_ids) if not r.accounts & ids]
         every = set().union(*party_ids) if party_ids else set()
-        loose = [a for a in on if a.id not in every and not tied.get(a.key)]
+        # an account an expert said is not a missing person's is not theirs
+        ruled = {who for who in missing if who < len(p.person_ids)}
+        loose = [
+            a
+            for a in on
+            if a.id not in every
+            and not tied.get(a.key)
+            and not (ruled and all((a.key, p.person_ids[i]) in rejected for i in ruled))
+        ]
         if any(i >= len(p.person_ids) for i in missing):
             continue  # a party written as an account is that account alone
         if len(missing) > len(loose) + incomplete(r):
@@ -225,6 +315,8 @@ def messages_elsewhere(
             why.append(f"no confirmed fact ties {names} to anyone")
         if other:
             why.append(f"it is in {r.source_id}, which the claim does not name")
+        if not sentence_aligned(p.quoted_text or "", r.text or ""):
+            why.append(f"it holds them inside a longer message, {r.text!r}")
         out.append((r, " and ".join(why)))
     return out
 

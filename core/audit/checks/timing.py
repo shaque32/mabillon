@@ -57,6 +57,7 @@ from core.audit.checks._common import (
 from core.audit.checks._elsewhere import (
     call_line,
     calls_elsewhere,
+    far_from,
     message_line,
     messages_elsewhere,
     names_no_app,
@@ -509,8 +510,9 @@ class TimeCheck(TemplateCheck):
         others = {r.id for r in pool} - named - {r.id for r in maybe}
         if others and party_ids:
             n = f"{len(others)} message{'s' if len(others) > 1 else ''} with the words"
+            sides = "both sides" if len(party_ids) > 1 else "the party"
             lines.append(
-                f"{n} {'are' if len(others) > 1 else 'is'} stored between others"
+                f"{n} {'do' if len(others) > 1 else 'does'} not name {sides} the claim names"
                 if all(party_ids)
                 else f"The files hold {n}, but no account of a side the claim names to match"
             )
@@ -545,7 +547,27 @@ class TimeCheck(TemplateCheck):
         def may_fit(r: Row) -> bool:
             return r.duration_s is None or lo <= r.duration_s <= hi
 
+        apps = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
         timed = [r for r in between if r.ts_utc is not None and in_window(r.ts_utc, window)]
+        sides, side_ids = _two_sides(data, p, found, party_ids)
+        labels = [x.label for x in found] if len(found) == 2 else [found[0].label, "the phone"]
+        if not timed and names_no_app(apps):
+            # nothing on the phone's own call log: the calls on its other apps are said
+            others = [
+                c
+                for c in calls_elsewhere(data, p, sides, side_ids, sources, apps, window)
+                if c.between and c.row.source_id in sources
+            ]
+            if others:
+                return (
+                    CheckOutcome.INCONCLUSIVE,
+                    [
+                        "The phone's own call log holds no call between them in the window. The "
+                        "claim names no app, and these calls between them are on other apps: "
+                        + "; ".join(call_line(data, c, labels) for c in others[:SIDELESS_SHOWN]),
+                    ],
+                    [c.row.id for c in others[:SIDELESS_SHOWN]],
+                )
         if not timed or any(r.duration_s is None for r in timed):
             return None
         # "called for less than a minute": a call logged at 0 seconds may be that call
@@ -555,7 +577,6 @@ class TimeCheck(TemplateCheck):
         # never shows the call had another length (Claude review on #304).
         if _not_connected(data, timed):
             return None
-        apps = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
         # A source that did not read a named app in full may not hold the claim's call at all
         # (Claude review on #304). With no app named, the phone's call log is what the claim
         # is read against, and the detail says which apps the source read only in part.
@@ -643,14 +664,6 @@ class TimeCheck(TemplateCheck):
         # "+1 ...;ext=4") may be the claim's call, as
         # the caller and count checks hold it (Claude duet review on 26a95cb). With one party
         # and the phone, the other side is the phone's own lines.
-        if len(found) == 2:
-            sides = (found[0].keys, found[1].keys)
-            side_ids = (party_ids[0], party_ids[1])
-        else:
-            phone = set(p.device_ids)
-            lines = [a for a in data.accounts.values() if a.device_id in phone]
-            sides = (found[0].keys, {a.key for a in lines})
-            side_ids = (party_ids[0], {a.id for a in lines})
         form_rows, _ = other_form_rows(
             data,
             sides,
@@ -722,17 +735,23 @@ class TimeCheck(TemplateCheck):
         # there that may be the claim's holds this open, and the rest are said.
         others = calls_elsewhere(data, p, sides, side_ids, sources, apps, window)
         far_odd = _not_connected(data, [c.row for c in others])
-        fitting = [c for c in others if may_fit(c.row) or c.row.id in far_odd]
-        labels = [x.label for x in found] if len(found) == 2 else [found[0].label, "the phone"]
+        short = lo == 1 and hi < ANY_LENGTH_S  # "less than a minute" may be a call of 0 seconds
+        fitting = [
+            c
+            for c in others
+            if may_fit(c.row)
+            or (short and c.row.duration_s == 0)
+            # a voicemail's length, perhaps; a call logged at 0 seconds holds none
+            or (c.row.id in far_odd and c.row.duration_s != 0)
+        ]
         if fitting:
             return (
                 CheckOutcome.INCONCLUSIVE,
                 [
                     owner_note,
                     "No call between them in the window on "
-                    f"{on_apps(apps)} in {', '.join(sources)} has that length, but a call"
-                    f" {'on another app or ' if names_no_app(apps) else ''}in another phone's log "
-                    "may be the claim's: "
+                    f"{on_apps(apps)} in {', '.join(sources)} has that length. "
+                    f"{far_from(fitting, sources)} may be the claim's: "
                     + "; ".join(call_line(data, c, labels) for c in fitting[:SIDELESS_SHOWN]),
                 ],
                 [r.id for r in timed] + [c.row.id for c in fitting[:SIDELESS_SHOWN]],
@@ -748,10 +767,11 @@ class TimeCheck(TemplateCheck):
             ],
             key=lambda r: (str(r.ts_utc), r.id),
         )
+        on = f" on {on_apps(apps)}" if apps and not names_no_app(apps) else ""
         lines = [
             owner_note,
-            f"Every call between them in the window has a recorded length outside {lo} to {hi} s: "
-            + "; ".join(f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in timed),
+            f"Every call between them{on} in the window has a recorded length outside {lo} to {hi}"
+            " s: " + "; ".join(f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in timed),
             "A call the log does not hold is not seen",
             *partial,
             *(
@@ -761,6 +781,18 @@ class TimeCheck(TemplateCheck):
             ),
         ]
         return CheckOutcome.FAIL, lines, [r.id for r in timed]
+
+
+def _two_sides(
+    data: CaseData, p: AssumptionParams, found: list[Party], party_ids: list[set[str]]
+) -> tuple[tuple[set[Key], set[Key]], tuple[set[str], set[str]]]:
+    """The keys and accounts of the two sides of a call: two parties, or one party and the lines
+    of the phone whose log is searched."""
+    if len(found) == 2:
+        return (found[0].keys, found[1].keys), (party_ids[0], party_ids[1])
+    phone = set(p.device_ids)
+    lines = [a for a in data.accounts.values() if a.device_id in phone]
+    return (found[0].keys, {a.key for a in lines}), (party_ids[0], {a.id for a in lines})
 
 
 def _doubled_calls(

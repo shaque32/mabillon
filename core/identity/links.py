@@ -43,7 +43,7 @@ from datetime import UTC, datetime
 from enum import IntEnum
 from functools import cached_property
 
-from core.audit.checks._common import CaseData, Key, account_key, key
+from core.audit.checks._common import BY_NAME_ONLY, CaseData, Key, account_key, key, name_only
 from core.contracts import short_hash
 from core.identity import aliases, set_aside
 from core.review import account_names, audit_log, device_names
@@ -239,7 +239,7 @@ class AccountGroup:
 
     @property
     def label(self) -> str:
-        return f"{self.app} {self.identifier}"
+        return f"{self.app} {self.identifier}{BY_NAME_ONLY if name_only(self.key) else ''}"
 
 
 @dataclass

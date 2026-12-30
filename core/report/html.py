@@ -98,6 +98,7 @@ from core.audit import (
     zone_hold,
 )
 from core.audit.assumption_filler import WIDER_APPS
+from core.audit.checks._common import account_key, name_only
 from core.contracts import (
     AssumptionKind,
     AssumptionParams,
@@ -1081,14 +1082,20 @@ def _limitations(
             f"that these words are the paragraph's own, not that the event happened then. {dated}"
             "</li>"
         )
-    for app, ident, person, by, at in conn.execute(
-        "SELECT a.app, a.identifier, p.name, l.decided_by, l.decided_at_utc"
+    for aid, app, ident, shown, person, by, at in conn.execute(
+        "SELECT a.id, a.app, a.identifier, a.display_name, p.name, l.decided_by, l.decided_at_utc"
         " FROM identity_links l JOIN accounts a ON a.id = l.account_id"
         " JOIN persons p ON p.id = l.person_id WHERE l.status = 'confirmed' ORDER BY l.id"
     ):
         items.append(
             "<li><strong>Who uses an account is an expert decision, not a finding.</strong> "
-            f"{e(by)} confirmed on {e(at)} that {q(f'{app} {ident}')} is used by {q(person)}. "
+            f"{e(by)} confirmed on {e(at)} that {q(f'{app} {ident}')}"
+            + (
+                f" (shown by name only, {e(aid)})"
+                if name_only(account_key(aid, app, ident, shown))
+                else ""
+            )
+            + f" is used by {q(person)}. "
             "Mabillon did not verify it. Every check that ties this person to that account rests "
             "on it.</li>"
         )

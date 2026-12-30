@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from core import pipeline
-from core.audit.checks._common import Key, account_key
+from core.audit.checks._common import BY_NAME_ONLY, Key, account_key, name_only
 from core.contracts import Fidelity
 from core.identity import aliases, set_aside
 from core.identity import links as L
@@ -139,7 +139,8 @@ def account_label(conn: sqlite3.Connection, account_id: str) -> str:
     for aid, app, identifier, name in conn.execute(
         "SELECT id, app, identifier, display_name FROM accounts ORDER BY id"
     ):
-        label = keys.setdefault(account_key(aid, app, identifier, name), f"{app} {identifier}")
+        k = account_key(aid, app, identifier, name)
+        label = keys.setdefault(k, f"{app} {identifier}{BY_NAME_ONLY if name_only(k) else ''}")
         if aid == account_id:
             return label
     return account_id

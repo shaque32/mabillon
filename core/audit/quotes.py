@@ -51,7 +51,16 @@ def _is_word_char(ch: str) -> bool:
 def _is_sign(ch: str) -> bool:
     """An emoji or another picture character. U+FFFC and U+FFFD stand for something the export
     did not keep, so they are none."""
-    return len(ch) == 1 and unicodedata.category(ch) == "So" and ch not in "\ufffc\ufffd"
+    if len(ch) != 1 or ch in "\ufffc\ufffd":
+        return False
+    return unicodedata.category(ch) == "So" or ch in _OTHER_SIGNS
+
+
+# Emoji that Unicode files as punctuation or as a mathematical sign, and the key cap of "#".
+_OTHER_SIGNS = (
+    "\u203c\u2049\u2194\u25fb\u25fc\u25fd\u25fe\u2934\u2935\u3030\u303d\u20e3"
+    "\U0001f3fb\U0001f3fc\U0001f3fd\U0001f3fe\U0001f3ff"
+)
 
 
 def searchable(quote: str) -> bool:

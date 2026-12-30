@@ -495,6 +495,10 @@ _CALL_CHANNEL_WORDS = frozenset({"call", "calls"})
 # Words that make a claim about a phone's own text message ("sent ... a text message", "texted"),
 # for reading a number written on no app. "text" alone is left out: "the text of the message".
 _TEXT_MESSAGE_RE = re.compile(r"\b(?:sms|mms|text[\s-]?messages?|texted|texting)\b", re.I)
+# "a text that read" is a message too (`_texts_by_any_service`).
+_A_TEXT_RE = re.compile(
+    r"\b(?:a|the|this|that|following)\s+text\s+(?:that|which|reading|saying|stating)\b", re.I
+)
 # The words a model may write as an account's app for a phone's text messages.
 _TEXT_CHANNEL_WORDS = frozenset({NATIVE_CALL_APP, *CHANNEL_WORDS["sms"], "text messages"})
 # The rows that pick messages on an app, which `_bind_named_app` binds to the claim's app.
@@ -4689,10 +4693,11 @@ def count_op(claim: str, value: int, *, one_way: bool = False) -> Literal["eq", 
         )
     start = max(claim.rfind(c, 0, at) for c in ".;")
     ends = [i for c in ".;" if (i := claim.find(c, m.end())) >= 0]
-    if _COUNT_DENIED_RE.search(claim[start + 1 : min(ends, default=len(claim))]):
+    # a name in quotes ("No Limit") denies nothing
+    if _COUNT_DENIED_RE.search(_unquoted(claim)[start + 1 : min(ends, default=len(claim))]):
         # "did not have five calls", "never exchanged 13 messages": no count is stated
         raise Reject("the claim denies its count; the count check tests a count that is stated")
-    if _RANGE_BEFORE_RE.search(claim[:at]):
+    if _COUNT_RANGE_BEFORE_RE.search(claim[:at]):
         raise Reject("the claim's count is a range; it cannot be checked exactly")  # "3 or 4"
     before = claim[max(0, at - 24) : at].lower()
     between = claim[m.start() : m.start("noun")]  # "five or more calls"
@@ -4709,9 +4714,12 @@ def count_op(claim: str, value: int, *, one_way: bool = False) -> Literal["eq", 
             said.add("ge")
         elif _OR_FEWER_RE.match(words_after):
             said.add("le")
-        elif _OR_SO_RE.match(words_after):
+        elif _OR_SO_RE.match(words_after) or (
+            # "five to six calls", and never "five calls to 212-555-0199"
+            words_after is between and _TO_A_NUMBER_RE.match(words_after)
+        ):
             raise Reject("the claim's count is approximate or strict; it cannot be checked exactly")
-    if _PART_OF_A_COUNT_RE.search(_OR_MORE_RE.sub("", between)):
+    if _PART_OF_A_COUNT_RE.search(_OR_MORE_RE.sub("", between)) or _BESIDE_OTHERS_RE.search(before):
         # "13 more messages", "two of the calls": beside others the claim does not count
         raise Reject("the claim counts some of the messages or calls, not all of them")
     if len(said) > 1:
@@ -4827,30 +4835,34 @@ _NUMBER_GOES_ON_RE = re.compile(
 # calls", "up to five calls" (filler 44).
 _COUNT_AHEAD = rf"(?=\s+(?:a\s+total\s+of\s+)?(?:\d|(?:{_NUMBER_WORD})\b))"
 _AT_LEAST_RE = re.compile(
-    rf"\b(?:(?:no|not)\s+(?:fewer|less)\s+than|a\s+minimum\s+of){_COUNT_AHEAD}", re.IGNORECASE
+    rf"\b(?:(?:no|not)\s+(?:fewer|less)\s+than|a\s+minimum\s+of|at\s+(?:a|the)\s+minimum,?){_COUNT_AHEAD}",
+    re.IGNORECASE,
 )
 _AT_MOST_RE = re.compile(
-    rf"\b(?:(?:no|not)\s+more\s+than|a\s+maximum\s+of|up\s+to){_COUNT_AHEAD}", re.IGNORECASE
+    rf"\b(?:(?:no|not)\s+more\s+than|a\s+maximum\s+of|at\s+(?:a|the)\s+maximum,?|up\s+to){_COUNT_AHEAD}",
+    re.IGNORECASE,
 )
 # "three or four calls", "3-4 calls", "3 to 4 calls": the number is one end of a range.
-_RANGE_BEFORE_RE = re.compile(
+_COUNT_RANGE_BEFORE_RE = re.compile(
     rf"(?<![\w.,-])(?:\d+|{_NUMBER_WORD})\s*(?:\b(?:or|to)\b|[-\u2013\u2014/])\s*$", re.IGNORECASE
 )
 _OR_MORE_RE = re.compile(
-    r"^\s*,?\s*(?:or\s+(?:more|greater)|at\s+least|at\s+(?:a|the)\s+minimum)\b", re.IGNORECASE
+    r"^\s*[,(]?\s*(?:or\s+(?:more|greater)|at\s+least|at\s+(?:a|the)\s+minimum)\b", re.IGNORECASE
 )
 _OR_FEWER_RE = re.compile(
-    r"^\s*,?\s*(?:or\s+(?:fewer|less)|at\s+(?:the\s+)?most|at\s+(?:a|the)\s+maximum)\b",
+    r"^\s*[,(]?\s*(?:or\s+(?:fewer|less)|at\s+(?:the\s+)?most|at\s+(?:a|the)\s+maximum)\b",
     re.IGNORECASE,
 )
 # "five or so calls", "five calls or thereabouts", "five or six calls", "five calls, maybe more"
 _OR_SO_RE = re.compile(
-    rf"^\s*[,(]?\s*(?:(?:or|to)\s+(?:so|thereabouts|\d|(?:{_NUMBER_WORD})\b)|plus\b|maybe\b|"
+    rf"^\s*[,(]?\s*(?:or\s+(?:so|thereabouts|\d|(?:{_NUMBER_WORD})\b)|plus\b|maybe\b|"
     r"perhaps\b|possibly\b|give\s+or\s+take\b|approximately\b|roughly\b)",
     re.IGNORECASE,
 )
+_TO_A_NUMBER_RE = re.compile(rf"^\s*to\s+(?:\d|(?:{_NUMBER_WORD})\b)", re.IGNORECASE)
 _ABOUT_SIGN_RE = re.compile(r"[~<>\u2264\u2265\u2248]\s*$")
 _PART_OF_A_COUNT_RE = re.compile(r"\b(?:more|other|further|additional|extra|of)\b", re.IGNORECASE)
+_BESIDE_OTHERS_RE = re.compile(r"\b(?:another|other|further|additional|extra)\s+$", re.IGNORECASE)
 _APPROX_COUNT = (*_APPROX, *_ABOUT, *_ABOVE, *_BELOW, *_NEAR_WORDS[2:], "approx", "circa",
                  "as many as", "as few as", "just over", "just under", "just short of", "shy of",
                  "short of", "beyond", "past", "probably", "possibly", "perhaps", "maybe",
@@ -8816,7 +8828,8 @@ class LocalAssumptionFiller:
         writes a service ("an SMS", "an iMessage") keeps the app alone, and so does every claim
         of a case whose app holds only the service it is named for."""
         bare = self._service_bare(claim.text)
-        if not _TEXT_MESSAGE_RE.search(bare) or _PHONE_APP_WORD_RE.search(bare):
+        text = _TEXT_MESSAGE_RE.search(bare) or _A_TEXT_RE.search(bare)
+        if not text or _PHONE_APP_WORD_RE.search(bare):
             return out
         done: list[Proposal] = []
         for p in out:
