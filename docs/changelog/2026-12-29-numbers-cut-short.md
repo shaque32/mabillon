@@ -11,7 +11,7 @@
   words are only in a message with another number says so. Of a record that writes two texts, each
   is read for its own numbers. Matcher 1.2.0, report 0.56.0.
 - Where: PR #401
-- Verified: `tests/test_page_faults.py` (65 cut numbers, 60 whole ones),
+- Verified: `tests/test_page_faults.py` (73 cut numbers, 69 whole ones),
   `tests/test_quote_pages.py`, and the exhibit, selection and report tests.
 - Open: first after v6: "$500 for the car: call me now" beside "€500 for the car: call me now" is
   still found by the words after the colon, with the note that the words in front were not
