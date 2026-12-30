@@ -1,5 +1,5 @@
 ## 2026-12-30: Impossible dates, a corrected file, and a removed file's rows (#407)
-- Changed: three faults of the 2026-12-30 bug hunt.
+- Changed: three faults of the 2026-12-30 bug hunt, and a fourth found on the way.
   - **A date no phone can have is no usable time.** A record dated before 1990, or more than two
     days after the day its file was imported, stopped several pages and the report, or stretched a
     span or a pace over decades. One rule (`core/usable_time.py`) now reads it as a record with no
@@ -20,6 +20,9 @@
   - **A removed file's rows are wiped.** The audit log says when ("Wiped the removed file's rows
     from the case."). While that could not be finished, the case page and Set up say so. The form
     that removes a file says that a backup made before the removal still holds it.
+  - **A removal and its log entry are one write.** The rows went first and the entry after, so a
+    disk that filled up between the two left a file gone and the log silent. The same holds now
+    for a report Mabillon takes back at import (wrong date order, no report tables).
   Versions: assumption filler 42; absence 1.4.4, caller 1.2.5, count 1.6.7, nearest 1.1.4, time
   1.6.8, weekday 1.2.6; alternatives 1.2.5; report 0.58.0; citation tracer 0.14.0 (it has its own
   copy of the date rule and reads the changed words).
@@ -35,8 +38,11 @@
   encrypted: it shows, stays while the disk is full, and is gone once the case opened with room. Every test file but the held-out case's was run;
   the tests that name a changed sentence or version were updated. Eval numbers: from CI, in the PR.
   Wiping took 0.4 s on a made-up phone of 201,954 messages, 1.2 s on the same case encrypted
-- Open: the Gaps page counts such records together with those that have no time at all. No practice
-  phone shows a removed file or, but for one record, an impossible date: tests cover both.
+- Open: an import's rows and the reader's own log entries are one write, but the entry that names
+  the examiner comes after: if only that one fails, the screen says "Not added" though the file is
+  in the case. A backup whose log entry fails stays in its folder. Both as before. The
+  Gaps page counts records with an impossible date together with those that have no time at all. No
+  practice phone shows a removed file or, but for one record, an impossible date: tests cover both.
 - Affects: capabilities, privacy (a removed file's rows), customer-facing claims (none new)
 - Status doc: pending: in the version list, set the versions above. Section 8, after "a wrong file
   can be removed before the first audit, logged with its SHA-256 and reason": add "and its rows

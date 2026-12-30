@@ -16,6 +16,7 @@ from core.casework.remove import ACTION, WIPED
 from core.contracts import GoldClaim
 from core.db import connect
 from core.report.fmt import e
+from core.review import audit_log
 from core.review.audit_log import append as log
 from core.selection.audit import _index
 from eval import run_pipeline as rp
@@ -179,6 +180,48 @@ def test_the_examiner_is_told_while_a_full_disk_keeps_a_file_from_being_wiped(
         assert pages() == [True, True]
     app.open_case(app.case)  # there is room again
     assert pages() == [False, False] and held(app.case.folder) == 0
+
+
+def test_a_file_leaves_only_together_with_its_log_entry(app, make_xlsx, monkeypatch):
+    """The rows went in one write and the entry in the next: with no room for the entry the file
+    was gone and the log did not say so."""
+    send(app, report(make_xlsx, (0, 1, 2)), "report")
+    (copy,) = [f for f in app.case.inputs.iterdir() if f.is_file()]
+    before = rows(app, "SELECT id, body FROM messages"), rows(app, "SELECT * FROM audit_log")
+    log_as_ever = audit_log.append
+
+    def full(conn, at, actor, action, payload):  # noqa: ANN001, ANN202
+        if action == ACTION:
+            raise sqlite3.OperationalError("database or disk is full")
+        return log_as_ever(conn, at, actor, action, payload)
+
+    with monkeypatch.context() as m:
+        m.setattr(audit_log, "append", full)
+        post(app, "/case/remove_file", source="phone", reason="Wrong phone.")
+    assert "Not recorded" in app.flash[0]
+    after = rows(app, "SELECT id, body FROM messages"), rows(app, "SELECT * FROM audit_log")
+    assert len(after[0]) == 3 and after == before
+    assert copy.is_file()
+    post(app, "/case/remove_file", source="phone", reason="Wrong phone.")
+    assert not rows(app, "SELECT id FROM messages") and not copy.exists()
+    assert len(rows(app, "SELECT seq FROM audit_log WHERE action = ?", ACTION)) == 1
+
+
+def test_an_import_is_taken_back_only_together_with_its_log_entry(app, make_xlsx, monkeypatch):
+    log_as_ever = audit_log.append
+
+    def full(conn, at, actor, action, payload):  # noqa: ANN001, ANN202
+        if action == ACTION:
+            raise sqlite3.OperationalError("database or disk is full")
+        return log_as_ever(conn, at, actor, action, payload)
+
+    path = report(make_xlsx, (0, 1, 2))  # 3/16 and 3/27 can only be read month first
+    with monkeypatch.context() as m:
+        m.setattr(audit_log, "append", full)
+        send(app, path, "report", date_order="dmy")
+    held_now = rows(app, "SELECT id FROM sources")
+    assert held_now and rows(app, "SELECT id FROM messages")  # as its import entry says
+    assert not rows(app, "SELECT seq FROM audit_log WHERE action = ?", ACTION)
 
 
 def test_the_form_that_removes_a_file_says_what_a_backup_holds(app, make_xlsx):
