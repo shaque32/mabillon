@@ -34,7 +34,8 @@
   moved; five list fewer records, the ones with no words. 256 claims on freshly imported Android 13
   and iOS 15 UFDRs, zone question open and answered: nothing moved. New tests: tests/test_unsent_messages.py,
   tests/test_leapp_records.py, tests/test_ufdr_unread_words.py, tests/test_ufdr_same_id.py,
-  tests/test_held_message_words.py, tests/checks/test_held_messages.py.
+  tests/test_held_message_words.py, tests/checks/test_held_messages.py. On the copy joined with #401's
+  last head (b60a6f5e) every check line of the 663 claims is the same as before the join.
 - Open: the status words of Cellebrite Excel, PDF and AXIOM files are assumed; no real export of
   them has been checked. LEAPP's tables for Kik, TikTok, Instagram
   and Discord have no send state, so their sent rows are still read as sent. A sent text that only
