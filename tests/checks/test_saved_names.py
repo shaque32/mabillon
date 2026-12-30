@@ -317,8 +317,12 @@ def test_the_partys_own_number_on_another_app_is_not_somebody_else() -> None:
         ("4915112340002", "0151/12340002", "Native Messages", "015112340002"),
         ("33612340002", "06 12 34 00 02", "Native Messages", "0612340002"),
         ("5215512340002", "55 1234 0002", "Native Messages", "5512340002"),
+        ("79161230002", "8 916 123-00-02", "Native Messages", "89161230002"),
+        ("553112340002", "(31) 91234-0002", "SMS", "+5531912340002"),
         ("19195550102", "555-0102", "Native Messages", "5550102"),
         ("19195550102", "555-0102", "Native Messages", "+19195550102"),
+        ("19195550102", "(919) 555-0102", "SMS", "Alex Sokolov <+19195550102>"),
+        ("19195550102", "(919) 555-0102", "SMS", "n19195550102"),
     ],
 )
 def test_nor_is_it_in_another_spelling(shown: str, saved: str, app: str, ident: str) -> None:
@@ -388,6 +392,74 @@ def test_so_are_two_that_only_may_be_on_one_number() -> None:
     )
     r = count(conn, 1, "eq")
     assert r.outcome is OPEN and "m:s2" in r.record_ids, text(r)
+
+
+def with_accounts(
+    saved: tuple[str, ...], *others: tuple[str, str, int], shown: str = "19195550102"
+) -> sqlite3.Connection:
+    """The contact list saves the name with each number of `saved`. Each of `others` is an account
+    (its app and identifier) that wrote so many messages on March 20, where the WhatsApp account
+    that shows the name (`shown`) had two."""
+    conn = case(None, ident="+13035559999", that_day=())
+    conn.execute("UPDATE accounts SET identifier = ? WHERE id = ?",
+                 (f"{shown}@s.whatsapp.net", SHOWN))  # fmt: skip
+    conn.executemany(
+        "INSERT INTO contacts (id, source_id, locator, name, identifier)"
+        " VALUES (?, 'p1', 'x', ?, ?)",
+        [(f"contact:p1:{i}", NAME, number) for i, number in enumerate(saved, 1)],
+    )
+    for i, (app, ident, n) in enumerate(others):
+        conn.execute("INSERT INTO accounts VALUES (?, 'p1', 'x', NULL, ?, ?, NULL)",
+                     (f"a:x{i}", app, ident))  # fmt: skip
+        conn.execute("INSERT INTO threads VALUES (?, 'p1', 'x', NULL, ?, NULL)", (f"tx{i}", app))
+        for j in range(n + 1):  # and one on another day
+            ts = f"2026-03-20T19:{i}{j}:00Z" if j else "2026-03-02T12:00:00Z"
+            conn.execute(
+                "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id,"
+                " direction, ts_utc, body) VALUES (?, 'p1', 'x', ?, ?, 'incoming', ?, ?)",
+                (f"m:x{i}{j}", f"tx{i}", f"a:x{i}", ts, f"words {i} {j}"),
+            )
+            conn.execute(
+                "INSERT INTO message_recipients (message_id, account_id) VALUES (?, ?)",
+                (f"m:x{i}{j}", OWN),
+            )
+    return conn
+
+
+@pytest.mark.parametrize("last", [False, True], ids=["first", "last"])
+@pytest.mark.parametrize(
+    ("shown", "saved", "silent", "one"),
+    [
+        # the number saved for the name ends as the party's own does, and is another
+        ("442075550103", "(212) 555-0103", None, ["+12125550103"]),
+        ("447700900123", "07800 900123", None, ["+447800900123"]),
+        ("12125550111", "020 7555 0111", None, ["+442075550111"]),
+        # with no area code it may be either of two, each with one message that day
+        ("19195550102", "555-0103", "5550103", ["+17045550103", "+19195550103"]),
+        ("19195550102", "555-0103", "+442075550103", ["+17045550103", "+19195550103"]),
+    ],
+)
+def test_two_numbers_that_end_alike_are_not_counted_together(shown, saved, silent, one, last):
+    """ "Exactly one message" fits one of the numbers alone, in whichever order they are read."""
+    others = [("SMS", ident, 1) for ident in one]
+    if silent:
+        others.append(("Zangi" if last else "Native Messages", silent, 0))
+    r = count(with_accounts((saved,), *others, shown=shown), 1, "eq")
+    assert r.outcome is OPEN, text(r)
+
+
+def test_the_other_name_of_a_party_is_always_read() -> None:
+    """The claim writes two names of one party. One, "Lex", is on one account, three messages that
+    day; the other is on an account with two, and saved with a number with one."""
+    conn = with_accounts(("(919) 555-0103",), ("SMS", "+19195550103", 1), ("Telegram", "@lex", 3))
+    conn.execute("UPDATE accounts SET display_name = 'Lex' WHERE id = 'a:x1'")
+    names = {"handles": [NAME, "Lex"]}
+    assert "Counted 5; the claim says exactly 2" in count(conn, 2, "eq", **names).detail
+    assert count(conn, 2, "eq", **names).outcome is FAIL  # no account of the first leaves two
+    assert count(conn, 3, "eq", **names).outcome is FAIL
+    r = count(conn, 4, "eq", **names)  # Lex's three and one with the saved number
+    assert r.outcome is OPEN, text(r)
+    assert "m:x01" in r.record_ids and "The claim may mean that account alone" in r.detail
 
 
 def test_who_wrote_a_quote_stands() -> None:
@@ -462,9 +534,38 @@ def test_any_account_the_contact_gives_is_read(saved: str, app: str, ident: str)
         ("0xx11 91234-0002", "SMS", "+5511912340002"),
         ("919-555-0103,,4#", "SMS", "+19195550103"),
         ("sip:+19195550103@example.com", "SMS", "+19195550103"),
-        # two numbers in one field
+        # two numbers in one field, with something between them or nothing
         ("919-555-0103 / 919-555-0177", "SMS", "+19195550103"),
         ("9195550177 or 9195550103", "SMS", "+19195550103"),
+        ("91955501779195550103", "SMS", "+19195550103"),
+        ("555-2103 919", "SMS", "+19195552103"),
+        ("18005551212p1234p9195550103", "SMS", "+19195550103"),
+        ("919-555-0103 / 919-555-0177", "SMS", "+19195550103,+12125550188"),
+        # the second cut short
+        ("919-555-0102/0103", "SMS", "+19195550103"),
+        ("919-555-0102 or 03", "SMS", "+19195550103"),
+        ("(919) 555-0102/3", "SMS", "+19195550103"),
+        ("919-555-0101, 0102 & 0103", "SMS", "+19195550103"),
+        ("0151 12340001/02", "SMS", "+4915112340002"),
+        # words and letters anywhere
+        ("Cell 919-555-0103 @work", "SMS", "+19195550103"),
+        ("Alex <9195550103@s.whatsapp.net>", "SMS", "+19195550103"),
+        ("mailto:9195550103@vtext.com", "SMS", "+19195550103"),
+        ("c9195550103", "SMS", "+19195550103"),
+        ("Mob07700900123", "SMS", "+447700900123"),
+        ("(919) 555 (cell) 0103", "SMS", "+19195550103"),
+        ("919x555x0103", "SMS", "+19195550103"),
+        ("alex5550103", "SMS", "+19195550103"),
+        # letters for digits, as they look alike and as a keypad gives them
+        ("919-555-O1O3", "SMS", "+19195550103"),
+        ("9l9-555-0I03", "SMS", "+19195550103"),
+        ("919-555-CASH", "SMS", "+19195552274"),
+        # an account whose own id has more in front of it
+        ("(919) 555-0103", "WhatsApp", "whatsapp:19195550103@s.whatsapp.net"),
+        ("(919) 555-0103", "SMS", "n19195550103"),
+        # Brazil: WhatsApp keeps an older mobile number, without its first 9
+        ("(31) 91234-0002", "WhatsApp", "553112340002@s.whatsapp.net"),
+        ("5531912340002@s.whatsapp.net", "WhatsApp", "553112340002@s.whatsapp.net"),
     ],
 )
 def test_a_number_that_may_be_the_saved_one_is_read(saved: str, app: str, ident: str) -> None:
@@ -482,6 +583,7 @@ def test_a_number_that_may_be_the_saved_one_is_read(saved: str, app: str, ident:
         # two area codes with one local number
         ("(212) 555-0103", "SMS", "+19195550103"),
         ("(212) 555-0103", "WhatsApp", "19195550103@s.whatsapp.net"),
+        ("(212) 555-0103", "WhatsApp", "19195550103:12@s.whatsapp.net"),
         ("12125550103@s.whatsapp.net", "WhatsApp", "+19195550103"),
         ("212/555-0103", "SMS", "+19195550103"),
         # the next number of a block
@@ -490,13 +592,13 @@ def test_a_number_that_may_be_the_saved_one_is_read(saved: str, app: str, ident:
         # a WhatsApp group's id begins with its maker's number, and "@lid" hides a person's
         ("(919) 555-0103", "WhatsApp", "19195550103-1612345678@g.us"),
         ("(919) 555-0103", "WhatsApp", "9195550103@lid"),
-        # user numbers with the same digits inside
-        ("(919) 555-0103", "Instagram", "4519555010355"),
-        ("(919) 555-0103", "TikTok", "6787436555019195550103"),
         ("50103", "SMS", "+19195550103"),  # a short code
-        ("alex5550103", "SMS", "+19195550103"),  # a user name
-        ("555-0103", "Snapchat", "ab5550103cd"),
-        ("ab5550103cd", "Snapchat", "cd5550103ab"),
+        # two whole numbers of two countries, or of two operators, that end alike
+        ("12125550111@s.whatsapp.net", "SMS", "+442075550111"),
+        ("447700900123@s.whatsapp.net", "SMS", "+447800900123"),
+        ("447700900123@s.whatsapp.net", "WhatsApp", "447800900123:12@s.whatsapp.net"),
+        # an area code and an exchange alone
+        ("919-555", "SMS", "+1 919-555-0103"),
     ],
 )
 def test_another_number_or_name_is_not_read_as_the_saved_one(
@@ -504,6 +606,22 @@ def test_another_number_or_name_is_not_read_as_the_saved_one(
 ) -> None:
     r = count(case(saved, app=app, ident=ident))
     assert r.outcome is PASS, text(r)
+
+
+@pytest.mark.parametrize(
+    ("app", "ident"),
+    [
+        ("Instagram", "4519555010355"),
+        ("Discord", "417382915555550103"),
+        ("Snapchat", "ab5550103cd"),
+        ("Signal", "1f0e8a42-77b1-4c6d-9e0f-aa1115550103"),
+    ],
+)
+def test_so_is_an_id_that_happens_to_hold_its_last_seven_digits(app: str, ident: str) -> None:
+    """The price of reading a number however it is written: about one id in a million holds the
+    seven digits of a saved number by chance, and the claim then stays open."""
+    r = count(case(app=app, ident=ident))
+    assert r.outcome is OPEN, text(r)
 
 
 def test_the_line_says_where_two_spellings_only_may_be_one_number() -> None:

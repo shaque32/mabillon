@@ -11,7 +11,7 @@ import json
 import re
 import sqlite3
 import unicodedata
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -521,6 +521,8 @@ class Party:
     # gives it (`also_named`). Never read as the party's: a check whose answer they would change
     # stays open (`TemplateCheck._other_accounts`)
     also: dict[Key, tuple[str, str]] = field(default_factory=dict)
+    # those of `keys` such a name gave: the claim may mean the others in their place
+    unsure: set[Key] = field(default_factory=set)
 
     def describe(self) -> str:
         ids = ", ".join(sorted(fmt_key(k) for k in self.keys)) or "no accounts"
@@ -806,67 +808,131 @@ def _other_forms(data: CaseData, keys: set[Key]) -> set[str]:
     return out
 
 
-# letters and digits together: what stands between two is a break, whatever sign it is
-_PIECE_RE = re.compile(r"[^\W_]+")
-_SCHEME_RE = re.compile(r"(?:tel|sips?|sms|callto):", re.IGNORECASE)
+# digits in a row, or letters in a row; any sign may stand between two of them
+_PIECE_RE = re.compile(r"\d+|[^\W\d_]+")
 # WhatsApp ids that are no phone number: a group's, which begins with its maker's number, a list's,
 # a channel's, and the code of a person whose number is hidden
 _NO_NUMBER_RE = re.compile(r"@(?:g\.us|broadcast|newsletter|lid)$", re.IGNORECASE)
+# one number with its country's code: after a "+", or as a WhatsApp id, with a device or without
+_WHOLE_RE = re.compile(
+    r"(?:(?:tel|sms):)?\+([\d\s().\-]+)|(\d+)(?:[.:]\d+)*@(?:s\.whatsapp\.net|c\.us)",
+    re.IGNORECASE,
+)
+# one North American number, in groups or not ("1/919/555-0103"), but never "555-2103 919"
+_NANP_ALONE_RE = re.compile(
+    r"[\W_]*(?:1[\W_]*)?([2-9]\d\d)[\W_]*([2-9]\d\d)[\W_]*(\d{4})[\W_]*", re.ASCII
+)
 _SHORTEST = 6  # digits in the shortest local number read: five are a service's short code
-_LONGEST_SOLID = _LONGEST_NUMBER + 3  # with "011" in front; more digits in one are an app's id
+_KNOWN = 10  # digits at the end that two numbers known to be one share, or all of the shorter
+_LOOK_ALIKE = str.maketrans("OoIl", "0011")  # letters typed for digits
+_KEYPAD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "22233344455566677778889999")
 
 
 class WrittenNumber(NamedTuple):
-    """The phone numbers an identifier writes, by the digits two spellings of one share."""
+    """The phone numbers an identifier may write, with any sign, word or letter before, between or
+    after their digits, and more than one of them in it."""
 
-    last: frozenset[str]  # each number's last seven digits, or the six of a local number
-    ends: frozenset[str]  # the last seven and six before each break, as more may follow a number
-    nanp: str | None  # the ten digits of one whole North American number
+    numbers: frozenset[str]  # the last ten digits of each, or all it has after its first zeros
+    cut: frozenset[str]  # the last seven of one written as another's end ("555-0102/03")
+    lines: tuple[str, ...]  # all its digits in one line, then with its letters read as digits
+    whole: str | None  # the digits of one number written with its country's code
+    nanp: str | None  # the ten digits of one North American number
 
     def may_be(self, other: WrittenNumber) -> bool:
-        """`may_be_one_number`."""
+        """False where the two are known not to write one phone number. They may where the last
+        seven digits of one stand anywhere in the other, so as it is dialled at home ("07700
+        900123" for "+447700900123") and with no area code as well. It holds a claim open or keeps
+        two records from being told apart, and never makes two spellings one party's. About one id
+        in a million holds a number's last seven digits by chance."""
+        known = self._whole_ones(other)
+        if known is None:
+            known = self._holds(other.numbers | other.cut, _LOCAL_DIGITS)
+            known = known or other._holds(self.numbers | self.cut, _LOCAL_DIGITS)
+        return known
+
+    def is_one(self, other: WrittenNumber) -> bool:
+        """True where the two are known to write one phone number: the last ten digits of one, or
+        all of one that has fewer, stand in the other."""
+        known = self._whole_ones(other)
+        if known is None:
+            known = self._holds(other.numbers, _KNOWN) or other._holds(self.numbers, _KNOWN)
+        return known
+
+    def _whole_ones(self, other: WrittenNumber) -> bool | None:
+        """Whether two whole numbers are one, or None where one of the two may not be whole."""
         if self.nanp and other.nanp:
             return self.nanp == other.nanp
-        return not (self.last.isdisjoint(other.ends) and other.last.isdisjoint(self.ends))
+        # with an extension after it ("+44 20 7555 0103 12") one ends otherwise
+        if self.whole and other.whole and self.whole[-7:] == other.whole[-7:]:
+            return _one_whole(self.whole, other.whole)
+        return None
+
+    def _holds(self, numbers: frozenset[str], last: int) -> bool:
+        """Whether the last digits of one of these numbers stand in this identifier, those of a
+        local number of six at the end of a number."""
+        return any(
+            any(n[-last:] in line for line in self.lines)
+            if len(n) >= _LOCAL_DIGITS
+            else any(own.endswith(n) for own in self.numbers)
+            for n in numbers
+        )
+
+
+def _one_whole(a: str, b: str) -> bool:
+    """Whether two whole numbers are one: digit for digit, or with one digit more in one of them
+    before its last seven, as Brazil, Mexico and Argentina have written mobile numbers."""
+    a, b = sorted((a, b), key=len)
+    more = range(len(b) - _LOCAL_DIGITS) if len(b) == len(a) + 1 else ()
+    return a == b or any(b[:i] + b[i + 1 :] == a for i in more)
 
 
 def written_number(identifier: str) -> WrittenNumber:
-    """How an identifier writes a phone number. Any sign may stand between its digits and any word
-    before or after it ("0151/12340002", "Mob 07700 900123", "(919) 555-0103 x4"). Digits that
-    follow a letter ("alex5550103"), an address and a group's id are none."""
-    last: set[str] = set()
-    ends: set[str] = set()
-    text = _SCHEME_RE.sub("", _visible(identifier).strip(), count=1)
-    head, at, _ = text.partition("@")
-    if _NO_NUMBER_RE.search(text) or (at and head[:1].isalpha()):
-        head = ""
+    """The phone numbers an identifier may write (`WrittenNumber`)."""
+    text = _visible(identifier).strip()
+    if _NO_NUMBER_RE.search(text):
+        text = ""
     runs: list[list[str]] = [[]]  # the groups of digits with no word between them
-    for piece in _PIECE_RE.findall(head):
-        m = re.match(r"\d+", piece)
-        if m is not None and len(m.group()) <= _LONGEST_SOLID:
-            runs[-1].append(_ascii_digits(m.group()))
-        if m is None or m.end() < len(piece) or len(m.group()) > _LONGEST_SOLID:
+    for piece in _PIECE_RE.findall(text):
+        if piece[0].isdecimal():
+            runs[-1].append(_ascii_digits(piece))
+        else:
             runs.append([])
+    line = ""
+    numbers: set[str] = set()
+    cut: set[str] = set()
+    ends: deque[str] = deque(maxlen=8)  # the last seven digits before each of the last few breaks
     for groups in runs:
-        so_far = [d for d in accumulate(groups) if len(d) >= _SHORTEST]
-        if not so_far:
-            continue
-        ends.update(d[-n:] for d in so_far for n in (_LOCAL_DIGITS, _SHORTEST))
-        # more digits than any number has are two numbers in one field, or one and more
-        whole = so_far if len(so_far[-1]) > _LONGEST_NUMBER else so_far[-1:]
-        last.update(d[-_LOCAL_DIGITS:] for d in whole)
-    nanp = _NANP_RE.fullmatch(re.sub(r"[^\w+]|_", "", head))
-    return WrittenNumber(frozenset(last), frozenset(ends), nanp.group(1) if nanp else None)
-
-
-def may_be_one_number(a: str, b: str) -> bool:
-    """False where two identifiers are known not to write one phone number, however each writes it:
-    with its country's code, as it is dialled at home ("07700 900123" for "+447700900123"), with no
-    area code ("555-0103") or with more after it. They may where the last seven digits of one end a
-    group of digits in the other, but for two whole North American numbers, which are one only
-    where their ten digits are. It holds a claim open or keeps two records from being told apart,
-    and never makes two spellings one party's."""
-    return written_number(a).may_be(written_number(b))
+        for group in groups:
+            if len(group) < _LOCAL_DIGITS:
+                cut.update(end[: -len(group)] + group for end in ends)
+            line += group
+            if len(line) >= _LOCAL_DIGITS:
+                ends.append(line[-_LOCAL_DIGITS:])
+        run = "".join(groups)
+        numbers |= {run, line}
+        # a number may end before another one that no word comes before
+        numbers.update(
+            run[:n]
+            for n in accumulate(len(group) for group in groups)
+            if n >= _NATIONAL_DIGITS and len(run) - n >= _LOCAL_DIGITS
+        )
+    lines = [line]
+    if len(line) >= 3 and re.search("[A-Za-z]", text):  # three digits: "1-800-MY-APPLE" has four
+        lines += [_ascii_digits(text.translate(_LOOK_ALIKE)),
+                  _ascii_digits(text.upper().translate(_KEYPAD))]  # fmt: skip
+    m = _WHOLE_RE.fullmatch(text)
+    alone = (m.group(1) or m.group(2)) if m else text.split("@")[0]
+    nanp = _NANP_ALONE_RE.fullmatch(alone)
+    whole = _ascii_digits(alone) if m else ""
+    # no country's code begins with 0, and 1 is North America's
+    is_whole = _LOCAL_DIGITS < len(whole) <= _LONGEST_NUMBER and (nanp or whole[0] not in "01")
+    return WrittenNumber(
+        frozenset(x[-_KNOWN:] for n in numbers if len(x := n.lstrip("0")) >= _SHORTEST),
+        frozenset(cut),
+        tuple(lines),
+        whole if is_whole else None,
+        "".join(nanp.groups()) if nanp else None,
+    )
 
 
 def form_accounts(data: CaseData, found: list[Party], party_ids: list[set[str]]) -> set[str]:
@@ -1245,6 +1311,7 @@ def parties(data: CaseData, p: AssumptionParams) -> list[Party]:
             party.also |= r.also
             if len(r.keys) == 1:
                 party.keys |= r.keys
+                party.unsure |= r.keys if r.also else set()
             else:
                 unresolved = True
                 party.notes.append(f'"{h}" does not resolve to exactly one account')
@@ -1359,22 +1426,19 @@ def also_lines(party: Party) -> list[str]:
 
 
 def also_apart(party: Party) -> list[set[Key]]:
-    """The other accounts a name may be on (`Party.also`), two that may be on one phone number
-    together, but for those that may be on a number of the party's own: a claim that means one of
-    these means the party. One that may be on either of two numbers stands by itself."""
-    own = [written_number(identifier) for _, identifier in party.keys]
-    out: list[tuple[set[Key], list[WrittenNumber]]] = []
-    for k in sorted(party.also):
-        n = written_number(k[1])
-        if any(n.may_be(o) for o in own):
-            continue
-        near = [(keys, on) for keys, on in out if any(n.may_be(x) for x in on)]
-        if len(near) == 1:
-            near[0][0].add(k)
-            near[0][1].append(n)
-        else:
-            out.append(({k}, [n]))
-    return [keys for keys, _ in out]
+    """The accounts the claim may mean in the place of those a name gave (`Party.unsure`), which it
+    may be on too (`Party.also`): those known to be on one phone number together, with the party's
+    other accounts. None on the party's own number, as a claim that means one of those means the
+    party. One that may be on either of two numbers, as with no area code it can, stands alone."""
+    written = {k: written_number(k[1]) for k in sorted(party.unsure | party.also.keys())}
+    one = {k: {x for x, m in written.items() if x == k or n.is_one(m)} for k, n in written.items()}
+    clear = {k for k, on in one.items() if all(on <= one[x] for x in on)}
+    out: list[set[Key]] = []
+    for k, on in one.items():
+        keys = on & clear if k in clear else {k}
+        if not keys & party.unsure and keys not in out:
+            out.append(keys)
+    return [keys | (party.keys - party.unsure) for keys in out]
 
 
 def first_few(items: list[str], most: int = 3) -> str:
@@ -1391,7 +1455,7 @@ def name_form(name: str) -> str:
 def also_named(data: CaseData, name: str, taken: Collection[Key]) -> dict[Key, str]:
     """The accounts of the case a name may be on beside those `taken`, each with where the case
     gives it. A contact saved by the name gives every account that holds its number or id
-    (`account_names.Holders`) and every one that may hold the number (`may_be_one_number`); and an
+    (`account_names.Holders`) and every one that may hold the number (`written_number`); and an
     account, or a chat with one other person, may show the name in other letters. Never a phone's
     own account."""
     out: dict[Key, str] = {}
@@ -1447,7 +1511,7 @@ def _holders(data: CaseData) -> account_names.Holders[str]:
 def _written_numbers(data: CaseData) -> list[tuple[str, WrittenNumber]]:
     """Each account that writes a phone number, with the number."""
     every = ((acc.id, written_number(acc.identifier)) for acc in data.accounts.values())
-    return [(aid, n) for aid, n in every if n.last]
+    return [(aid, n) for aid, n in every if any(len(line) >= _SHORTEST for line in n.lines)]
 
 
 def _may_hold(numbers: list[tuple[str, WrittenNumber]], identifier: str) -> list[str]:
