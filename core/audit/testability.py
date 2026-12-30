@@ -129,7 +129,8 @@ from core.review.device_names import logged_names, name_key
 # 0.5.0: a repair's sender row must be the writer the claim's own words name (filler 41).
 # 0.6.0: a time is read in the zone the claim or its document writes for it (filler 43).
 # 0.7.0: tries run through filler 44, and accounts shown by name only are never one account.
-VERSION = "0.7.0"
+# 0.8.0: a repair is refused where a word of the claim is read by no check (filler 45).
+VERSION = "0.8.0"
 PROMPT_FILE = "agent_testability.md"  # signed copy only; the eval may name the draft
 PLACEHOLDERS = frozenset({"claim", "paragraph", "templates", "channels", "lookups", "refused"})
 REPAIR_ACTION = "testability.repair"

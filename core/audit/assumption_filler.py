@@ -124,9 +124,11 @@ from core.audit import (
     own_date,
     own_length,
     plain_sentence,
+    range_words,
     saved_contact,
     told_or_typed,
     touching_words,
+    whole_claim,
 )
 from core.audit._llm_json import (
     PROMPTS_DIR,
@@ -143,13 +145,16 @@ from core.audit._llm_json import (
 from core.audit._local_model import LocalModel, open_job_run
 from core.audit.assumptions import (
     CODE_ONLY_TEMPLATES,
+    NO_EARLIER_MESSAGE,
     PARTY_FIELDS,
     TEMPLATES,
     Proposal,
     Template,
+    from_proposal,
     local_window,
     parse_params,
 )
+from core.audit.checks import run_checks
 from core.audit.checks._common import (
     CALL_CHANNEL,
     NOT_COPY,
@@ -157,14 +162,16 @@ from core.audit.checks._common import (
     Account,
     CaseData,
     Key,
+    _ts,
     key,
     name_only,
     namespace,
+    parties,
     person_party,
     resolve_handle,
 )
 from core.audit.checks.claim_date import written_date, wrong_weekday
-from core.contracts import AssumptionKind, Claim, ClaimType, ModelRun, TimeWindow
+from core.contracts import AssumptionKind, CheckOutcome, Claim, ClaimType, ModelRun, TimeWindow
 from core.identity.aliases import answers as alias_answers
 from core.identity.aliases import (
     either_lowered,
@@ -384,7 +391,18 @@ MAX_PROPOSALS = 8
 #      refused, where it was read as that exact number. "Texted" or "a text message" on an app
 #      called "SMS" reads every phone message service stored there (`_texts_by_any_service`).
 #      An account an export shows by name only is found by that name when it is the only one.
-FILLER_VERSION = "44"
+#  45: every word of the claim must be read by a check (`_left_over`, `whole_claim.py`,
+#      `range_words.py`; finds R1, R2, R3, R5, W1, W2, W6, W10 to W15, W22, W25). A word that turns
+#      the claim's truth and that no row holds leaves the claim not tested, and the reason names
+#      it; another gets the claim an event only an expert carries. A check that fails beside an
+#      unread word never contradicts the claim. A row is tried on each other range its words may
+#      mean ("since March 12" with that day or without it, a day with no year in the year before
+#      or after), and the claim is not tested when the outcome changes. A phone the claim says a
+#      message was sent from must be the writer's. "Spoke by phone" asks for a call that was
+#      answered and is no voicemail (`NOT_ANSWERED`). A message the claim calls a reply is the
+#      expert's where nothing came before it from the other side (`NO_EARLIER_MESSAGE`). A year
+#      is read only where the text writes one (`_stated_years`).
+FILLER_VERSION = "45"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -477,6 +495,13 @@ CHANNEL_WORDS: dict[str, tuple[str, ...]] = {
         "talked on the phone",
     ),
 }
+# "PETROV spoke with REYES by phone", "had a phone conversation": a call whose words stand apart
+_SPOKE_BY_PHONE_RE = re.compile(
+    r"\b(?:spoke|spoken|talked|conversed)\s+(?:with|to|and)\s[^.;:,]{1,60}?\s"
+    r"((?:by|over|on)\s+(?:the\s+)?(?:tele|cell\s?|mobile\s)?phone)\b"
+    r"|\b(?:tele|cell\s?|mobile\s)?phone\s+conversations?\b",
+    re.IGNORECASE,
+)
 # Words for a phone's own messages, whether or not the case holds an app by that name.
 _PHONE_MESSAGE_WORDS = (*CHANNEL_WORDS["sms"], "imessage", "imessages", "mms", "rcs")
 # Words a document uses for an app that real exports name another way (a UFDR says "Wickr
@@ -856,6 +881,22 @@ _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
 _WD_RE = "|".join(_WEEKDAYS)
 _NUM_DATE_RE = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
 _YEAR_RE = re.compile(r"\b(19\d\d|20\d\d)\b")
+# Where four digits are a year: after a month or a day, or a word that leads to one. "2025 Elm
+# Street", "at 2025 hours", "$2025" and "(646) 555-2025" are not.
+_YEAR_LEAD_RE = re.compile(
+    r"(?:^|\b(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.?,?\s+(?:of\s+)?"
+    r"|\d(?:st|nd|rd|th)?,?\s+|(?<!\d)\d{1,2}[/.-]\d{1,2}[/.-]"
+    r"|\b(?:in|of|since|until|till|through|during|year|for|and|to|from|late|early|mid|before|after|by"
+    r"|between|or|throughout|spring|summer|fall|autumn|winter)[\s-]+(?:the\s+year\s+)?"
+    r"|[\u2013(,/-]\s*|\b(?:day|eve),?\s+)$",
+    re.IGNORECASE,
+)
+_NO_YEAR_RE = re.compile(
+    r"\s*(?:hours|hrs|dollars|messages|texts|calls|records)\b"
+    r"|\s+(?:[NSEW]\.?\s+)?[A-Z][\w.]*\s+(?:[A-Z]\w*\s+)?(?:St|Street|Ave|Avenue|Rd|Road|Blvd|"
+    r"Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Place|Pl|Highway|Hwy|Parkway)\b"
+)
+_DIGITS_LEAD_RE = re.compile(r"(?<!\d)\d{3}[\s).-]+$")
 _TIME_RE = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)(?![a-z])", re.IGNORECASE)
 # "9:31:04", "21:14:05Z", ISO "T21:14:05" (Claude review on #265: a word boundary missed the
 # last two)
@@ -1381,7 +1422,15 @@ def _stated_years(*texts: str) -> set[int]:
     """The years the texts write outside quoted words. A year in a quoted message ("back in
     2025") is the message's, never the year of a date the claim leaves without one
     (CodeRabbit on #265)."""
-    return {int(y) for t in texts for y in _YEAR_RE.findall(_unquoted(t))}
+    return {
+        int(m.group(1))
+        for t in texts
+        for text in (_unquoted(t),)
+        for m in _YEAR_RE.finditer(text)
+        if _YEAR_LEAD_RE.search(text[: m.start()])
+        and not _NO_YEAR_RE.match(text, m.end())
+        and not _DIGITS_LEAD_RE.search(text[: m.start()])
+    }
 
 
 def _names_unquoted(text: str, names: Iterable[str]) -> str:
@@ -1653,7 +1702,10 @@ _MONTH_RUN_RE = re.compile(
     r"\s*,?\s+(?P<y>(?:19|20)\d\d)\b(?!\s*[-–/]\s*\d)",
     re.IGNORECASE,
 )
-_MONTH_JOIN_RE = re.compile(r"\s*(,\s*and|,|and|through|thru|to|-|–)\s*", re.IGNORECASE)
+# whole words: "to" is no join inside "October"
+_MONTH_JOIN_RE = re.compile(
+    r"\s*(,\s*and\b|,|\band\b|\bthrough\b|\bthru\b|\bto\b|-|–)\s*", re.IGNORECASE
+)
 # "in 2023", "during 2023": the whole year
 _YEAR_RUN_RE = re.compile(
     r"(?:^|\b(?:in|during|throughout)\s+)(?:the\s+year\s+)?(?P<y>(?:19|20)\d\d)\b(?!\s*[-–/]\s*\d)",
@@ -1717,6 +1769,8 @@ def months_stated(text: str) -> tuple[datetime, datetime] | None:
         return datetime(y, 1, 1), datetime(y + 1, 1, 1)
     if len(_MONTH_YEAR_RE.findall(plain)) != len(runs):
         return None  # a month and year written another way beside the run
+    if not months:
+        return None
     first, last = min(months), max(months)
     run = []
     y, mo = first
@@ -5689,6 +5743,58 @@ def coverage_gap(
     return None
 
 
+NOT_READ = "not tested, because no check read these words of the claim: "
+NOT_ANSWERED = (
+    "not tested, because the claim says the two spoke on a call, and the log shows no call in that"
+    " time that was answered"
+)
+# Where a claim turns from the quoted words to what they meant.
+_MEANS_RE = re.compile(
+    r"\b(?:meant|means?|meaning|referred|referring|refers|(?:shows?|showed|showing|told\s[^.]{1,60})"
+    r"\s+that)\b",
+    re.IGNORECASE,
+)
+
+
+_FOR_A_DAY_RE = re.compile(rf"\bfor\s+((?:{_WD_RE}|{_MONTH_RE})\b)", re.IGNORECASE)
+_QUOTE_JOIN_RE = re.compile(r"[\"\u201d]\s*,?\s*and\s+$", re.IGNORECASE)
+_ON_A_CALL_RE = re.compile(r"\b(?:on|during|in)\s+an?\s+(?:[\w-]+\s+){0,2}calls?\b", re.IGNORECASE)
+
+
+# "using Item 1", "from PETROV's phone": where a message was sent from, or found
+_USED_LEAD_RE = re.compile(
+    r"\b(?P<w>using|used|from|on|in|via|through|by|with)\s+(?:the\s+)?$", re.IGNORECASE
+)
+_THEIR_PHONE_RE = re.compile(
+    r"['’]s\s+(?:[\w-]+\s+){0,2}?(?:phone|telephone|device|handset|account|WhatsApp|Telegram|"
+    r"Signal|Instagram|Snapchat|Facebook|Messenger|Viber|WeChat|Kik|LINE|Discord)\b",
+    re.IGNORECASE,
+)
+
+
+def _years_on(t: datetime, n: int) -> datetime:
+    """The same day and clock time `n` years on; February 29 becomes March 1."""
+    try:
+        return t.replace(year=t.year + n)
+    except ValueError:
+        return t.replace(year=t.year + n, month=3, day=1)
+
+
+def _listed(words: Iterable[str]) -> str:
+    return ", ".join(f'"{w}"' for w in words)
+
+
+# How `range_words` reads the dates, times and zones of a claim: as this module reads them.
+_DATE_TIMES = range_words.Reader(
+    dates=lambda text: [
+        (m.span(), [(d.month, d.day, d.year) for d in date_mentions(m.group(0))])
+        for rx in (_DATE_RE, _NUM_DATE_RE)
+        for m in rx.finditer(text)
+    ],
+    times=lambda text: [(m.span(), time_mentions(m.group(0))) for m in _ANY_TIME_RE.finditer(text)],
+    zones=WRITTEN_ZONES,
+)
+
 # ---------------------------------------------------------------- words no check reads
 
 # The words a claim whose checks alone can make it SUPPORTED (communication, timing and count,
@@ -7065,6 +7171,568 @@ class LocalAssumptionFiller:
             return []
         return out
 
+    def _left_over(
+        self, claim: Claim, out: list[Proposal], allowed_ids: set[str], para: str = ""
+    ) -> list[Proposal]:
+        """The rows, once every word of the claim is read by one (`whole_claim`). Raises Reject
+        where a word no row read turns the claim's truth, or where a check fails while such a
+        word is unread; a word that does neither gets the claim an event, which only an expert
+        carries (`_add_unread_event`)."""
+        rows = [
+            p for p in out if p.is_core and isinstance(p.params, Mapping) and _tested(p.template_id)
+        ]
+        if not rows or self.gap(claim, out):
+            return out  # nothing code could decide, or a gap refuses them with its own reason
+        text = _apostrophes(_unquoted(_flat(_nfc(claim.text))))
+        if any(p.template_id == "meaning" for p in out) and (m := _MEANS_RE.search(text)):
+            text = text[: m.start()]  # what the words meant is the expert's to accept
+        read = self._read_words(claim, text, rows, out)
+        if "call" in read.tests and "message" not in read.tests:
+            out = self._answered(claim, text, out, read)
+        left = whole_claim.left_over(text, read, self.channels())
+        fails = bool(left or read.unheld or read.on_fail) and self._fails(claim, rows)
+        if fails and (unread := (*left.turns, *left.others, *read.on_fail)):
+            raise Reject(f"{NOT_READ}{_listed(unread)}")
+        self._other_ranges(claim, text, rows, _stated_years(claim.text, para))
+        carried = any(p.is_core and not _tested(p.template_id) for p in out)
+        if claim.claim_type not in _CHECKED_TYPES:
+            return out  # never decided for the claim without a reviewer
+        # an event leaves words to the expert, but no expert is shown that a count or a denial was
+        # read as another claim's
+        turned_round = left.denies or {"count", "absence"} & read.tests
+        # who a message went to is one more thing it states: a row that finds it was never sent is
+        # right without it, and one that finds it says nothing of who got it
+        turns = left.turns if fails else (*left.turns, *read.unheld)
+        if "absence" in read.tests and not fails:
+            turns += left.guessed
+        if turns and (not carried or turned_round):
+            raise Reject(f"{NOT_READ}{_listed(turns)}")
+        unread = left.narrows + left.others + left.asides
+        alone = "message" in read.tests and not fails and not carried
+        why = ""
+        if alone and whole_claim.replies(text) and not self._replies(claim, rows):
+            why = NO_EARLIER_MESSAGE
+        if carried or not (unread or why) or fails and unread == left.asides:
+            return out
+        if "event" not in allowed_ids:
+            raise Reject(f"{NOT_READ}{_listed(unread)}" if unread else why.strip())
+        return [*out, replace(self._unread_event(out), why=why)]
+
+    def _replies(self, claim: Claim, rows: list[Proposal]) -> bool:
+        """Whether a message these rows find follows one from the other side: in the same
+        conversation, in the 24 hours before it, from another account, and from a party the rows
+        name where they name one beside the writer."""
+        for p in rows:
+            if p.template_id not in ("sender", "record_time"):
+                continue
+            try:
+                row = from_proposal(claim.id, p)
+            except ValueError:  # the builder refuses it too, with its own reason
+                continue
+            named = [
+                self.data.account_ids(x.keys)
+                for q in rows
+                if isinstance(q.params, Mapping) and q.template_id in ("sender", "record_time")
+                for x in parties(self.data, from_proposal(claim.id, q).params)
+            ]
+            ids = {i for r in run_checks(row, self.conn) for i in r.record_ids}
+            for i in sorted(ids):
+                got = self.conn.execute(
+                    "SELECT thread_id, sender_account_id, ts_utc FROM messages WHERE id = ?", (i,)
+                ).fetchone()
+                if got is None or got[1] is None or (at := _ts(got[2])) is None:
+                    continue
+                wrote = set().union(*(a for a in named if got[1] in a), {got[1]})
+                others = set().union(*(a for a in named if got[1] not in a))
+                for sender, when in self.conn.execute(
+                    "SELECT m.sender_account_id, m.ts_utc FROM messages m WHERE m.thread_id = ?"  # noqa: S608
+                    " AND m.id != ? AND m.ts_utc IS NOT NULL AND m.sender_account_id IS NOT NULL"
+                    f" AND {NOT_COPY}",
+                    (got[0], i),
+                ):
+                    if sender in wrote or others and sender not in others:
+                        continue
+                    first = _ts(when)
+                    if first is not None and at - timedelta(days=1) <= first < at:
+                        return True
+        return False
+
+    def _outcome(self, claim: Claim, row: Proposal) -> CheckOutcome | None:
+        return self._rows_outcome(claim.id, row)
+
+    def _rows_outcome(self, claim_id: str, row: Proposal) -> CheckOutcome | None:
+        """What a row's checks find: a failure, a pass of every one, or None for neither."""
+        try:
+            results = run_checks(from_proposal(claim_id, row), self.conn)
+        except ValueError:  # the builder refuses it too, with its own reason
+            return None
+        if any(r.outcome is CheckOutcome.FAIL for r in results):
+            return CheckOutcome.FAIL
+        passed = bool(results) and all(r.outcome is CheckOutcome.PASS for r in results)
+        return CheckOutcome.PASS if passed else None
+
+    def _other_ranges(self, claim: Claim, text: str, rows: list[Proposal], years: set[int]) -> None:
+        """Raises Reject where a row passes on one range the claim's words may mean and fails on
+        another: "since March 12" with that day's record or without it, "before March 12" when
+        nobody stated where the search began, "at about 9:00 p.m." and a record at 9:12, "March
+        12" with no year (`range_words.Held.others`)."""
+        for p in rows:
+            w = p.params.get("window")
+            if w is None or p.template_id == "weekday_date":
+                continue
+            held = self._range_held(text, p, w)
+            tz = ZoneInfo(w.tz)
+            ranges = [
+                (span, *(t.replace(tzinfo=tz).astimezone(UTC) for t in (a, b)))
+                for span, a, b in held.others
+            ]
+            found = self._outcome(claim, p) if ranges or held.no_year else None
+            if found is None:
+                continue
+            edges = self._record_edges([]) if held.no_year else None
+            for span in held.no_year:
+                for n in (-1, 1):
+                    a, b = (_years_on(t.astimezone(tz), n) for t in (w.start_utc, w.end_utc))
+                    if edges is None or edges[0] > b or a > edges[1]:
+                        continue  # no record of the phones is from that year's day
+                    if found is CheckOutcome.PASS and p.template_id != "no_contact":
+                        if a.year in years:  # the document states both years: neither is chosen
+                            raise Reject(f"{NOT_READ}{_listed([text[slice(*span)].strip()])}")
+                        continue
+                    ranges.append((span, a.astimezone(UTC), b.astimezone(UTC)))
+            for span, a, b in ranges:
+                if a > b:  # "no contact since March 12", the day of the last record there is
+                    if found is CheckOutcome.FAIL and p.template_id == "no_contact":
+                        raise Reject(f"{NOT_READ}{_listed([text[slice(*span)].strip()])}")
+                    continue
+                other = replace(
+                    p,
+                    params={
+                        **p.params,
+                        "window": w.model_copy(update={"start_utc": a, "end_utc": b}),
+                    },
+                )
+                then = self._outcome(claim, other)
+                # a pass on a wider range may lie past the log's end, or meet a second record
+                wider = a <= w.start_utc and b >= w.end_utc
+                loose = found is CheckOutcome.PASS and (wider or p.template_id == "no_contact")
+                if then is CheckOutcome.FAIL if loose else then is not found:
+                    raise Reject(f"{NOT_READ}{_listed([text[slice(*span)].strip()])}")
+
+    def _range_held(self, text: str, p: Proposal, w: TimeWindow) -> range_words.Held:
+        w = loose_time.marked(w, text)
+        absent = p.template_id == "no_contact"
+        if (
+            (it := loose_time.read(w.raw))
+            and not it.is_open
+            and p.template_id in loose_time.TEMPLATES
+        ):
+            # the checks themselves try each reading of "shortly after 9 p.m."
+            if (said := loose_time.read(text)) and said.kind == it.kind:
+                got = range_words.loose(text, w, _DATE_TIMES, (said.start, said.end))
+                if got is not None:
+                    return got
+        first = whole_claim.FIRST_CONTACT_RE.search(text) if absent else None
+        return range_words.held(
+            text, w, _DATE_TIMES, self._tied_days(text), until=first is not None, absent=absent
+        )
+
+    def _answered(
+        self, claim: Claim, text: str, out: list[Proposal], read: whole_claim.Read
+    ) -> list[Proposal]:
+        """The rows, their call's time row asking for an answered call where the claim says the two
+        spoke on it: a missed call or a voicemail in that time shows no such thing. Raises Reject
+        when the log holds a call there and none it shows answered."""
+        if {"length", "answered", "absence"} & read.tests:
+            return out
+        if not whole_claim.says_they_spoke(text):
+            return out
+        timed = [
+            i
+            for i, p in enumerate(out)
+            if p.is_core
+            and p.template_id == "record_time"
+            and isinstance(p.params, Mapping)
+            and not p.params.get("quoted_text")
+        ]
+        if not timed or self._fails(claim, [out[i] for i in timed]):
+            return out  # no call there at all
+        made = [
+            replace(p, params={**p.params, "duration_s": ANSWERED_S}) if i in timed else p
+            for i, p in enumerate(out)
+        ]
+        if not all(self._passes(claim, made[i]) for i in timed):
+            raise Reject(NOT_ANSWERED)
+        for i in timed:
+            ids = {
+                x
+                for r in run_checks(from_proposal(claim.id, made[i]), self.conn)
+                for x in r.record_ids
+            }
+            if ids and self._voicemails(ids) == len(ids):
+                raise Reject(NOT_ANSWERED)  # its length is the recording's, not a talk's
+        read.tests.add("spoke")
+        return made
+
+    def _voicemails(self, ids: set[str]) -> int:
+        """How many of these calls the log says were voicemails."""
+        if not self.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'call_kinds'"
+        ).fetchone():
+            return 0  # a case made before schema 0.10.0
+        (n,) = self.conn.execute(
+            "SELECT COUNT(*) FROM call_kinds WHERE kind = 'voicemail'"
+            " AND call_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(ids)),),
+        ).fetchone()
+        return int(n)
+
+    def _passes(self, claim: Claim, row: Proposal) -> bool:
+        results = run_checks(from_proposal(claim.id, row), self.conn)
+        return bool(results) and all(r.outcome is CheckOutcome.PASS for r in results)
+
+    def _fails(self, claim: Claim, rows: list[Proposal]) -> bool:
+        """Whether a check of these rows fails, which would make the claim CONTRADICTED."""
+        for p in rows:
+            try:
+                row = from_proposal(claim.id, p)
+            except ValueError:  # the builder refuses it too, with its own reason
+                continue
+            if any(r.outcome is CheckOutcome.FAIL for r in run_checks(row, self.conn)):
+                return True
+        return False
+
+    def _read_words(
+        self, claim: Claim, text: str, rows: list[Proposal], proposals: list[Proposal]
+    ) -> whole_claim.Read:
+        """What the rows test, and where the claim's text writes it."""
+        read = whole_claim.Read()
+        for p in rows:
+            self._read_row(text, p, read)
+        lengths = {tuple(d) for p in rows if (d := p.params.get("duration_s"))}
+        if lengths:
+            for st, en in _tested_lengths_in(text, lengths)[0]:
+                lead = _LEAD_BEFORE_RE.search(text[:st])
+                read.used.append((lead.start() if lead else st, en))
+        apps = {str(c).strip().casefold() for p in rows for c in p.params.get("channels") or ()} - {
+            CALL_CHANNEL
+        }
+        read.parties = self._parties_read(text, rows, proposals, apps)
+        self._phones_used(text, rows, proposals, read)
+        owners = {d: person for _, d, person, status in self.data.stipulations
+                  if status == "confirmed"}  # fmt: skip
+        try:
+            read.people = [
+                (pid, sp) for pid, spans in self._person_spans(text).items() for sp in spans
+            ]
+        except Reject:
+            pass
+        read.people += [(owners.get(d, d), (st, en)) for d, st, en in self._phone_spans(text)]
+        read.used += read.parties
+        apps_from = len(read.used)
+        for n in sorted(apps):
+            for w in (n, *APP_ALIASES.get(n, ()), *CHANNEL_WORDS.get(n, ())):
+                read.used += self._app_mentions(text, w)
+        for (_, a), (b, _) in pairwise(sorted(set(read.used[apps_from:]))):
+            if m := re.fullmatch(r"\s*,?\s*(or)\s+", text[a:b], re.IGNORECASE):
+                read.used.append((a + m.start(1), a + m.end(1)))  # "on Telegram or Viber"
+                first = min(st for st, en in read.used[apps_from:] if en == a)
+                if m := re.search(r"(?i)\beither\s+(?:the\s+)?$", text[:first]):
+                    read.used.append(m.span())
+        if "message" in read.tests and not told_or_typed.names_a_message(text):
+            # "on a call, REYES told DIAZ (quote)": whether a call may hold the words is asked
+            # after this (`told_or_typed`)
+            for m in _ON_A_CALL_RE.finditer(text):
+                read.asides.append(m.group(0))
+                read.used.append(m.span())
+        counts = {p.params.get("expected_count") for p in rows} - {None}
+        if (entries := sum(p.template_id == "contact_entry" for p in rows)) > 1:
+            counts.add(entries)  # "lists two numbers, ... and ..."
+        for m in re.finditer(r"(?<![\w.,:/])[\w-]+", text):
+            if (got := self._count_mentions(f"exactly {m.group(0)}")) and got[0] in counts:
+                read.used.append(m.span())
+        self._read_quotes(claim, rows, proposals, apps, read)
+        return read
+
+    def _read_row(self, text: str, p: Proposal, read: whole_claim.Read) -> None:
+        """Adds what kinds of thing one row tests, and the date and time words its range holds."""
+        q, tests = p.params, read.tests
+        channels = {str(c).strip().casefold() for c in q.get("channels") or ()}
+        if p.template_id == "caller" or (
+            p.template_id == "record_time" and not q.get("quoted_text")
+        ):
+            tests.add("call")
+        elif CALL_CHANNEL in channels:
+            tests |= {"call", "message"} if channels - {CALL_CHANNEL} else {"call"}
+        else:
+            tests.add("message")
+        if channels - {CALL_CHANNEL}:
+            tests.add("app")
+        if p.template_id in ("sender", "caller") or q.get("sent_by") or q.get("called_by"):
+            tests.add("direction")
+        if p.template_id in ("sender", "message_count", "contact_entry", "no_contact"):
+            tests.add({"message_count": "count", "contact_entry": "contact",
+                       "no_contact": "absence"}.get(p.template_id, "sender"))  # fmt: skip
+        if p.template_id == "no_contact" and not channels:
+            tests |= {"call", "message"}
+        if sum(len(q.get(f) or ()) for f in (*PARTY_FIELDS, "device_ids")) > 1:
+            tests.add("two")
+        if d := q.get("duration_s"):
+            tests.add("answered" if tuple(d) == ANSWERED_S else "length")
+        if (w := q.get("window")) is not None:
+            if p.template_id == "weekday_date":
+                # the day the message's own words mean: "sunday 9pm", for Sunday, March 22, 2026
+                shown = _FOR_A_DAY_RE.search(text)
+                if shown is None:
+                    return
+                text = " " * shown.start(1) + text[shown.start(1) :]
+            first = (
+                whole_claim.FIRST_CONTACT_RE.search(text) if p.template_id == "no_contact" else None
+            )
+            held = self._range_held(text, p, w)
+            if first and held.used:
+                read.used.append(first.span())
+            read.used += held.used
+            read.guessed += [text[a:b].strip() for a, b in held.guessed]
+            read.turned += [text[a:b].strip() for a, b in held.unread]
+            if p.template_id != "no_contact":
+                read.unheld += [text[a:b].strip() for a, b in held.each]
+
+    def _tied_days(self, text: str) -> list[tuple[tuple[int, int], date]]:
+        """Where the claim writes a day by a defined event, with that day (`event_windows`)."""
+        windows = event_windows(text, self._events()) or []
+        found = sorted((s, t) for ev in self._events() for s, t in case_events.spans(ev.name, text))
+        out = []
+        for (s, t), w in zip(found, windows, strict=False):
+            tie = _EVENT_TIE_RE.search(text[:s])
+            out.append(((tie.start() if tie else s, t), w.start.date()))
+        return out
+
+    def _parties_read(
+        self, text: str, rows: list[Proposal], proposals: list[Proposal], apps: set[str]
+    ) -> list[tuple[int, int]]:
+        """Where the text writes a person, a phone, an account or a number the rows hold."""
+
+        def held(field: str) -> set[str]:
+            return {str(x) for p in rows for x in p.params.get(field) or ()}
+
+        persons, accounts, devices = held("person_ids"), held("account_ids"), held("device_ids")
+        written = {_nfc(h).strip().casefold() for h in held("handles")}
+        for people in self._binders(proposals).values():
+            persons |= set(people)
+        spans: list[tuple[int, int]] = []
+        try:
+            spans += [
+                sp
+                for pid, theirs in self._person_spans(text).items()
+                if pid in persons
+                for sp in theirs
+            ]
+        except Reject:
+            pass
+        known = self.data.accounts
+        owned = {  # phone -> its confirmed user
+            d: person for _, d, person, status in self.data.stipulations if status == "confirmed"
+        }
+        mine = {known[i].key for i in accounts if i in known}
+        phones = devices | {
+            a.device_id for a in known.values() if a.key in mine and a.device_id is not None
+        }
+        spans += [
+            (st, en)
+            for did, st, en in self._phone_spans(text)
+            if did in phones or owned.get(did) in persons
+        ]
+        # each person's accounts on the apps the rows search, or those a row names one by one:
+        # "REYES, using (646) 555-0177" is
+        # read only when that number is on all of them, or a message from REYES's other number
+        # would pass
+        theirs: dict[str, set[str]] = {}
+        for _, i, person in self.data.links:
+            if person in persons and i in known:
+                theirs.setdefault(person, set()).update(
+                    a.id for a in known.values() if a.key == known[i].key
+                )
+        for a in known.values():
+            if a.device_id is not None and owned.get(a.device_id) in persons:
+                theirs.setdefault(owned[a.device_id], set()).add(a.id)
+        alone = {a.id for a in known.values() if a.key in mine or a.device_id in devices}
+        for person in theirs.keys() - held("person_ids"):
+            theirs[person] &= alone
+
+        def reads(holders: set[str]) -> bool:
+            of = [ids for ids in theirs.values() if ids & holders]
+            for ids in of:
+                searched = {i for i in ids if not apps or known[i].app.strip().casefold() in apps}
+                if not searched or not (searched <= holders or self._as_well(rows, holders & ids)):
+                    return False
+            return bool(of) or bool(holders & alone)
+
+        def places(words: str) -> list[tuple[int, int]]:
+            return [
+                m.span()
+                for m in re.finditer(rf"(?<!\w){re.escape(words)}(?!\w)", text, re.IGNORECASE)
+            ]
+
+        low = text.casefold()
+        names: dict[str, set[str]] = {}
+        for a in known.values():
+            for x in (a.identifier, a.display_name):
+                if x and len(n := _nfc(x).strip().casefold()) > 1 and n in low:
+                    names.setdefault(n, set()).add(a.id)
+        for n, holders in names.items():
+            if n in written or reads(holders):
+                spans += places(n)
+        for n in written - names.keys():
+            spans += places(n)
+        # "DIAZ ((212) 555-2220)": the outer brackets are the sentence's
+        for m in _PHONE_RE.finditer(text.replace("((", " (").replace("))", ") ")):
+            digits = m.group(0).strip(" .,-")
+            if digits.count(")") > digits.count("("):
+                digits = digits[:-1]
+            n = phone_digits(digits)
+            if n is None:
+                continue
+            holders = {a.id for a in known.values() if _same_number(n, a)}
+            if reads(holders) or not holders and any(phone_digits(h) == n for h in written):
+                spans.append(m.span())
+        return spans + [
+            (st, en)
+            for ident, st, en in self._numbers_named(text)
+            if reads(
+                {
+                    a.id
+                    for a in known.values()
+                    if account_names.holds(ident, a.identifier or "", a.app or "")
+                }
+            )
+        ]
+
+    def _as_well(self, rows: list[Proposal], holders: set[str]) -> bool:
+        """Whether the rows that search a person come out the same on one account of theirs
+        alone: "REYES sent (quote) from (212) 555-0199", where REYES has a Telegram account too."""
+        people = {
+            person
+            for _, i, person in self.data.links
+            if i in self.data.accounts
+            and any(self.data.accounts[i].key == self.data.accounts[h].key for h in holders)
+        }
+        mine = [p for p in rows if people & {str(x) for x in p.params.get("person_ids") or ()}]
+        if not mine or len(people) != 1 or any(p.params.get("sent_by") for p in mine):
+            return False
+        claim_id = "one-account"
+        same = []
+        for h in sorted(holders):
+            ends = set()
+            for p in mine:
+                other = replace(
+                    p,
+                    params={
+                        **p.params,
+                        "person_ids": [x for x in p.params["person_ids"] if str(x) not in people],
+                        "account_ids": [*(p.params.get("account_ids") or ()), h],
+                    },
+                )
+                ends.add((self._rows_outcome(claim_id, p), self._rows_outcome(claim_id, other)))
+            same.append(all(a is not None and a is b for a, b in ends))
+            failed = any(a is CheckOutcome.FAIL for a, _ in ends)
+            if same[-1] and not failed:
+                return True
+            if not same[-1] and failed:
+                return False
+        return bool(same) and all(same)
+
+    def _phones_used(
+        self, text: str, rows: list[Proposal], proposals: list[Proposal], read: whole_claim.Read
+    ) -> None:
+        """A phone the claim says a message was sent from, or that the parties used, when it is
+        not theirs. A row that names a phone searches the records found on it, whoever wrote
+        them: "REYES, using Item 1, wrote (quote)" is not shown by a message REYES sent to Item 1.
+        So such a phone turns the claim. One a message was only found on ("on Item 1, REYES
+        wrote") does so where a check fails: another person may have written it there."""
+        known, stips = self.data.accounts, self.data.stipulations
+        by_row = self._binders(proposals)
+        wrote = [
+            i
+            for i, p in enumerate(proposals)
+            if any(p is r for r in rows)
+            and (
+                p.template_id in ("sender", "caller")
+                or p.params.get("sent_by")
+                or p.params.get("called_by")
+            )
+        ]
+        counting = {"count", "absence"} & read.tests
+        some = wrote or [i for i, p in enumerate(proposals) if any(p is r for r in rows)]
+        people = {pid for i in some for pid in by_row.get(i, {})}
+        named = {str(a) for i in some for a in proposals[i].params.get("account_ids") or ()}
+        their_phones = {d for _, d, person, st in stips if st == "confirmed" and person in people}
+        theirs = named | {i for _, i, person in self.data.links if person in people}
+        keys = {known[a].key for a in theirs if a in known}
+        their_phones |= {a.device_id for a in known.values() if a.key in keys and a.device_id}
+        searched = {str(d) for p in rows for d in p.params.get("device_ids") or ()}
+        accounts = {str(a) for p in rows for a in p.params.get("account_ids") or ()}
+        searched |= {known[a].device_id for a in accounts if a in known}
+        for did, st, en in self._phone_spans(text):
+            words = text[st:en].strip()
+            lead = _USED_LEAD_RE.search(text[:st])
+            if counting and did not in searched and lead:
+                read.turned.append(words)  # its records are not the only ones searched
+            elif lead and did not in their_phones:
+                found_on = lead["w"].casefold() in ("on", "in")
+                (read.on_fail if found_on or not people | named else read.turned).append(words)
+        if wrote and not counting:
+            try:
+                spans = self._person_spans(text)
+            except Reject:
+                return
+            for pid, theirs in spans.items():
+                for st, en in theirs:
+                    if pid in people or not _THEIR_PHONE_RE.match(text, en):
+                        continue
+                    if lead := _USED_LEAD_RE.search(text[:st]):
+                        found_on = lead["w"].casefold() in ("on", "in")
+                        (read.on_fail if found_on else read.turned).append(text[st:en].strip())
+
+    def _read_quotes(
+        self,
+        claim: Claim,
+        rows: list[Proposal],
+        proposals: list[Proposal],
+        apps: set[str],
+        read: whole_claim.Read,
+    ) -> None:
+        """Adds the quoted words of the claim no row reads: a message no row searches for, or the
+        name of a party no row holds ('sent (quote) to "Lou"')."""
+
+        def key(x: str) -> str:
+            return re.sub(r"[\W_]+", "", _nfc(x).casefold())
+
+        flat = _flat(_nfc(claim.text))
+        names = {key(n) for n in self._names(claim.text)}
+        searched = {key(str(q)) for p in proposals if isinstance(p.params, Mapping)
+                    and (q := p.params.get("quoted_text"))}  # fmt: skip
+        counting = {"count", "absence"} & read.tests
+        for m in _QUOTE_SPAN_RE.finditer(flat):
+            words = m.group(0)[1:-1].strip()
+            if not key(words):
+                continue
+            if key(words) in names:
+                read.names.append(m.span())
+            if whole_claim.ALIAS_RE.search(flat[: m.start()]):
+                read.asides.append(words)
+            elif key(words) in names and _quote_is_a_party(flat, *m.span()):
+                name = words.rstrip(" ,.")
+                if self._parties_read(name, rows, proposals, apps):
+                    continue
+                (read.turned if counting else read.unheld).append(words)
+            elif counting:
+                read.turned.append(words)  # a count of messages reads no words
+            elif not any(key(words) in q for q in searched):
+                # '(quote) and "the courier is late"': one more message, said of the same people
+                other = _QUOTE_JOIN_RE.search(flat[: m.start()])
+                (read.asides if other else read.unread).append(words)
+
     def maybe_spoken(self, claim: Claim, proposals: list[Proposal]) -> told_or_typed.Spoken | None:
         """Why the words may have been said on a call, so no typed message settles the claim
         (`told_or_typed`), or None."""
@@ -7703,7 +8371,9 @@ class LocalAssumptionFiller:
         # acts are read before apps are blanked: "texted" names the phone's own messages apps
         # and is still an act
         acted = _blank(bare, cut)
-        # the call log's channel "call" is no app's name: "called" and "a call" are read by
+        if "call" in tests:  # "spoke with REYES by phone": the call row reads "by phone"
+            cut += [m.span(1) for m in _SPOKE_BY_PHONE_RE.finditer(bare) if m.group(1)]
+            # the call log's channel "call" is no app's name: "called" and "a call" are read by
         # `_GATED_WORDS` (Claude review on #265)
         apps = {c.casefold() for c in self.channels()} - {CALL_CHANNEL}
         apps |= {a.casefold() for words in APP_ALIASES.values() for a in words}
@@ -9014,7 +9684,8 @@ class LocalAssumptionFiller:
             out = self._add_meaning(claim, out, allowed_ids, call_id)
             out = self._add_unread_event(claim, out, allowed_ids, call_id)
             out = self._shaped(claim, self._tie_account_people(claim, out), call_id)
-            return self._texts_by_any_service(claim, out)
+            out = self._texts_by_any_service(claim, out)
+            return self._left_over(claim, out, allowed_ids, para)
         except Reject as e:
             self._drop(claim, None, f"code could not read the claim's own words: {e}", call_id)
             return []
@@ -11122,7 +11793,10 @@ class LocalAssumptionFiller:
             if canon is None:
                 raise Reject(f"channel {name!r} is not an app in this case")
             words = CHANNEL_WORDS.get(canon.casefold(), (canon.casefold(),))
-            if not any(_has_word(claim_text, w) for w in words):
+            by_phone = canon.casefold() == CALL_CHANNEL and _SPOKE_BY_PHONE_RE.search(
+                _unquoted(claim_text)
+            )
+            if not by_phone and not any(_has_word(claim_text, w) for w in words):
                 # a count or absence on an app that holds several services reads the one the
                 # claim names, when the case stores it (`_service_scope`); it is rebound later
                 services = template_id in WHOLE_APP_TEMPLATES and bool(

@@ -28,6 +28,10 @@ from core.ingest import forwarded
 
 # the checks that compare a record's time with the claim's range
 _DATED = frozenset({"time", "caller", "count", "absence"})
+# the checks that compare a call's length with the claim's
+_TIMED = frozenset({"time", "caller"})
+# what a length said in minutes or hours is precise to: a minute, an hour, half of either
+_STEPS = (30, 60, 1800, 3600)
 
 
 def _nearest(
@@ -82,6 +86,8 @@ class TemplateCheck:
         r = self.evaluate(assumption.id, assumption.params, data)
         r = self._near_a_day(r, assumption.params, data)
         r = self._loose_time(r, assumption.params, data)
+        r = self._about_a_time(r, assumption.params, data)
+        r = self._rounded_length(r, assumption.params, data)
         r = self._shared_accounts(r, assumption.params, data)
         # Fail closed: an outcome resting on a forwarded message (or one carrying a forwarded
         # or quoted message) is inconclusive, since who first wrote the words is not recorded.
@@ -215,6 +221,90 @@ class TemplateCheck:
                 }
             )
         return r
+
+    def _about_a_time(self, r: CheckResult, p: AssumptionParams, data: CaseData) -> CheckResult:
+        """A fail left open where the claim calls its time approximate and the check does not fail
+        with that time moved by up to half an hour (`loose_time.about`). A pass stands: it is on
+        the range itself."""
+        w = p.window
+        if w is None or r.outcome is not CheckOutcome.FAIL or self.name not in _DATED:
+            return r
+        said = loose_time.about(w)
+        if said is None:
+            return r
+        words, wide, narrow = said
+        counts = self.name in ("count", "absence")  # one fails on the records it holds too many of
+        window = narrow if counts else wide
+        if window.start_utc > window.end_utc:
+            return r  # one time alone: no narrower range is left
+        got = self.evaluate(r.assumption_id, p.model_copy(update={"window": window}), data)
+        if got.outcome is CheckOutcome.FAIL:
+            return r
+        if got.outcome is CheckOutcome.PASS and not counts:
+            return self._left_open(
+                r,
+                f'The claim\'s words "{words}" leave room for the time of '
+                f"{', '.join(got.record_ids)}, so it does not contradict the claim",
+                list(got.record_ids),
+            )
+        return self._left_open(
+            r,
+            f'The claim\'s words "{words}" can mean another time, and read so this '
+            "check gives another result, so it does not settle the claim",
+            [],
+        )
+
+    def _rounded_length(self, r: CheckResult, p: AssumptionParams, data: CaseData) -> CheckResult:
+        """A fail left open where the claim says a call's length in whole minutes or hours ("two
+        minutes", "half an hour") and a call falls just short of it: 5% of it, at least 5 seconds,
+        as filler 28 allows "just over two minutes". Whoever wrote it may have rounded up."""
+        if r.outcome is not CheckOutcome.FAIL or p.duration_s is None or self.name not in _TIMED:
+            return r
+        low, high = p.duration_s
+        if high - low + 1 not in _STEPS or low % (high - low + 1):
+            return r  # to the second, or already a range: "about", "just over", "at least"
+        slack = max(5, round(low * 0.05))
+        near = p.model_copy(update={"duration_s": (max(1, low - slack), high)})
+        windows = [p.window]
+        if p.window is not None:
+            windows += loose_time.others(p.window)
+            if said := loose_time.about(p.window):
+                windows.append(said[1])
+        for window in windows:
+            q = near.model_copy(update={"window": window})
+            got = self.evaluate(r.assumption_id, q, data)
+            if got.outcome is CheckOutcome.FAIL:
+                continue
+            short = [
+                (rid, row[0])
+                for rid in got.record_ids
+                if (
+                    row := data.conn.execute(
+                        "SELECT duration_s FROM calls WHERE id = ?", (rid,)
+                    ).fetchone()
+                )
+                and row[0] is not None
+                and low - slack <= row[0] < low
+            ]
+            if not short:
+                continue
+            listed = ", ".join(f"{rid} ({s} s)" for rid, s in short)
+            line = (
+                f"The claim gives a round length, {low} s or more, and {listed} "
+                f"{'is' if len(short) == 1 else 'are'} no more than {slack} s short of it, so it "
+                "does not contradict the claim"
+            )
+            return self._left_open(r, line, [rid for rid, _ in short])
+        return r
+
+    def _left_open(self, r: CheckResult, line: str, ids: list[str]) -> CheckResult:
+        return r.model_copy(
+            update={
+                "outcome": CheckOutcome.INCONCLUSIVE,
+                "detail": f"{r.detail} {sentences(line)}",
+                "record_ids": tuple(dict.fromkeys([*r.record_ids, *ids])),
+            }
+        )
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         raise NotImplementedError

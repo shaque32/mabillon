@@ -349,7 +349,9 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   its times.
 # 0.61.0: an account the export shows by name only is named "(shown by name only)" and never
 #   joined with another account of the same shown name.
-REPORT_VERSION = "0.61.0"
+# 0.62.0: a claim with a word no check reads is "not tested" and names the word; a time called
+#   approximate, a round call length and a reply with nothing before it say why they stay open.
+REPORT_VERSION = "0.62.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (

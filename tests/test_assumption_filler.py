@@ -2065,6 +2065,7 @@ def test_a_call_on_an_app_the_case_lacks_is_not_the_call_log(call_log, text):
     assert not any(a.template_id == "record_time" for a in assumptions), filler.drops
 
 
+@pytest.mark.usefixtures("rows_alone")
 def test_a_number_written_as_the_call_logs_own_identifier_is_one_number(call_log):
     # "+12125550199" is both a number and the log's identifier; read once, it is one party
     # (Codex on #169).
@@ -3437,8 +3438,8 @@ def _owner_bound_claim(claim_type: ClaimType = ClaimType.TIMING) -> Claim:
 
 DP_GARAGE_ID = "acct:item2:Instagram:dp_garage"  # Item 1 holds it as PETROV's own (owner)
 AT_905 = TimeWindow(
-    start_utc=D(2026, 3, 13, 1, 50, tzinfo=UTC),
-    end_utc=D(2026, 3, 13, 2, 20, tzinfo=UTC),
+    start_utc=D(2026, 3, 13, 1, 5, tzinfo=UTC),
+    end_utc=D(2026, 3, 13, 1, 6, tzinfo=UTC),
     tz="America/New_York",
     raw="at 9:05 p.m. on March 12, 2026",
 )
@@ -3644,6 +3645,7 @@ def test_a_plain_claim_gets_no_event(conn):
     assert sorted(a.template_id for a in made) == ["record_time", "sender"]
 
 
+@pytest.mark.usefixtures("rows_alone")
 @pytest.mark.parametrize(
     "tail",
     [
@@ -5184,6 +5186,7 @@ def test_coderabbit_on_822d9d7_subjects_and_count_copies(conn):
     assert "a second count" not in filler.unread_words(dozen, (), {"count"}, expected={12})
 
 
+@pytest.mark.usefixtures("rows_alone")
 @pytest.mark.usefixtures("any_date_or_length")
 def test_coderabbit_on_822d9d7_two_copies_of_one_count_cover_one_number(conn):
     def kept(text: str) -> list[str]:
@@ -5259,6 +5262,7 @@ def test_coderabbit_on_087536e_pronoun_after_an_address(conn):
 # ---------------------------------------------------------------- Claude review on e60eb11
 
 
+@pytest.mark.usefixtures("rows_alone")
 @pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("unit", ["each day", "a day", "per day", "in one day", "every hour"])
 def test_claude_review_on_e60eb11_a_rate_or_one_day_is_no_total(conn, unit):
@@ -5286,6 +5290,7 @@ def test_claude_review_on_e60eb11_what_the_message_held_is_read(conn, words):
     assert "event" in {a.template_id for a in made}, text
 
 
+@pytest.mark.usefixtures("rows_alone")
 def test_claude_review_on_e60eb11_her_phone_on_a_count(conn):
     text = GOLD["C03"]["text"][:-1] + " on her phone."
     made, _ = build_text(conn, text, ClaimType.COUNT, GOOD["C03"])
@@ -5434,6 +5439,7 @@ def test_coderabbit_on_22b0736_only_the_unread_words_event_is_marked(conn):
     assert not is_unread_event("event", "PETROV met REYES. Filled from the claim's wording.")
 
 
+@pytest.mark.usefixtures("rows_alone")
 @pytest.mark.usefixtures("any_date_or_length")
 def test_coderabbit_on_cd16272_a_models_plain_word_app_is_dropped(conn, monkeypatch):
     # the case holds Outlook: a model's Outlook on "about the outlook" is dropped from the

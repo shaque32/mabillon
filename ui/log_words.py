@@ -504,8 +504,8 @@ def _pipeline_halted(p: dict, n: Ids) -> Said:
     return Said(head, (_carries_start(n),))
 
 
-# the two sentences that open the reason a claim was not tested (core/pipeline.py)
-_UNTESTED = (pipeline.NOT_TESTED, pipeline.MAYBE_SPOKEN)
+# the sentences that open the reason a claim was not tested (core/pipeline.py)
+_UNTESTED = (pipeline.NOT_TESTED, pipeline.MAYBE_SPOKEN, pipeline.ERRORED)
 
 
 def contradicted_first(p: dict) -> bool:

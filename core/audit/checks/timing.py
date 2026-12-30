@@ -140,7 +140,10 @@ class TimeCheck(TemplateCheck):
     # an account the export shows by name only is that one account, never every account shown so
     # (`account_key`), and one with two confirmed users never settles which of them it was
     # (`_shared_accounts`).
-    version = "1.6.11"
+    # 1.6.12: a time the claim calls approximate holds a fail open where a record up to half an hour
+    # from it passes (`base._about_a_time`), and a round length ("two minutes") where a call is
+    # at most 5% short of it, at least 5 seconds (`base._rounded_length`).
+    version = "1.6.12"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

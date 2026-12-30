@@ -21,6 +21,11 @@ How each is read:
 - "before March 12", "since March 12": any earlier or later day.
 
 `NEAR` is allowed on each side of the first three.
+
+"About", "approximately" or "around" a time: a record up to `ABOUT` from the time written leaves a
+fail open, only at the end that says so (`about`; "between approximately 9:00 and 10:00 p.m." says
+it of both). What passes stays what the range holds. A count or an absence is read the same way
+where it fails, and a pass of one stands.
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ from core.contracts import TimeWindow
 TEMPLATES = frozenset({"record_time", "caller", "message_count", "no_contact"})
 NEAR = timedelta(minutes=15)
 SHORTLY = timedelta(hours=1)
+ABOUT = timedelta(minutes=30)
 SMALL_HOURS = time(6)
 _DAY = timedelta(days=1)
 _US = timedelta(microseconds=1)
@@ -108,6 +114,17 @@ _BEFORE_DATE_RE = re.compile(
 )
 
 
+_HEDGED_RE = re.compile(
+    r"\b(?:about|approximately|approx\.?|around|roughly|circa|or\s+about)\s+(?:at\s+)?"
+    rf"(?P<t>{_CLOCK}|\d{{1,2}}(?=\s*(?:and|to|until|through|-|\u2013)\s*{_CLOCK}))",
+    re.IGNORECASE,
+)
+# the second time of "between approximately 9:00 and 10:00 p.m." is as rough as the first
+_AND_TIME_RE = re.compile(rf"\s*and\s*(?P<t>{_CLOCK})", re.IGNORECASE)
+_BETWEEN_RE = re.compile(r"\bbetween\s+$", re.IGNORECASE)
+_HOUR_RE = re.compile(r"(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?\s?m)?", re.IGNORECASE)
+
+
 @dataclass(frozen=True)
 class Loose:
     """Words of a time that leave room: what kind they are, the words, and where they stand."""
@@ -173,10 +190,82 @@ def fixed_ends(raw: str) -> tuple[bool, bool]:
     )
 
 
+def _hedged(text: str) -> list[tuple[str, str]]:
+    """Each time of day the text calls approximate: its words, and the time in them."""
+    out = []
+    for m in _HEDGED_RE.finditer(text):
+        out.append((" ".join(m.group(0).split()), m["t"]))
+        n = _AND_TIME_RE.match(text, m.end())
+        if n and _BETWEEN_RE.search(text[: m.start()]):
+            out.append((" ".join(text[m.start() : n.end()].split()), n["t"]))
+    return out
+
+
+def _minutes(clock: str) -> tuple[int, int] | None:
+    """A time of day in minutes from midnight, and how often it comes round: 12 hours where it
+    does not say which half of the day."""
+    word = clock.strip().lower()
+    if word in ("noon", "midnight"):
+        return (720 if word == "noon" else 0), 1440
+    m = _HOUR_RE.match(word)
+    if m is None:
+        return None
+    hour, minute = int(m[1]), int(m[2] or 0)
+    if m[3]:
+        return hour % 12 * 60 + 720 * (m[3] == "p") + minute, 1440
+    return hour * 60 + minute, 1440 if hour > 12 else 720
+
+
+def about(window: TimeWindow) -> tuple[str, TimeWindow, TimeWindow] | None:
+    """The words that call an end of the range approximate, and the range with each such end moved
+    `ABOUT` out from the time written and `ABOUT` in from it. None where no words do, or where
+    neither end stands by such a time. The narrow one ends before it starts for one time alone."""
+    zone, said = ZoneInfo(window.tz), []
+    first, final = [window.start_utc, window.start_utc], [window.end_utc, window.end_utc]
+    for words, clock in _hedged(window.raw):
+        read_as = _minutes(clock)
+        if read_as is None:
+            continue
+        for ends, end in ((first, window.start_utc), (final, window.end_utc)):
+            local = end.astimezone(zone)
+            off = (read_as[0] - local.hour * 60 - local.minute) % read_as[1]
+            off -= read_as[1] if off > read_as[1] / 2 else 0
+            if abs(off) > NEAR / timedelta(minutes=1):
+                continue
+            at = end.replace(second=0, microsecond=0) + timedelta(minutes=off)
+            step = ABOUT if ends is first else -ABOUT
+            ends[0], ends[1] = at - step, at + step
+            said.append(words)
+    if not said:
+        return None
+    wide = {"start_utc": min(first[0], window.start_utc), "end_utc": max(final[0], window.end_utc)}
+    narrow = {"start_utc": max(first), "end_utc": min(final)}
+    return (
+        max(said, key=len),
+        window.model_copy(update=wide),
+        window.model_copy(update=narrow),
+    )
+
+
 def marked(window: TimeWindow, claim: str) -> TimeWindow:
     """The range with the claim's own loose words after its words, where a model copied less of the
-    claim ("1:30 a.m." of "on the night of March 12, at 1:30 a.m."). `claim` has its quoted words
-    blanked. Only for a claim with one date and one time, so the words are this range's."""
+    claim ("1:30 a.m." of "on the night of March 12, at 1:30 a.m.", "9:00 p.m." of "at about 9:00
+    p.m."). `claim` has its quoted words blanked. Only for a claim with one date and one time, so
+    the words are this range's."""
+    window = _marked(window, claim)
+    if _hedged(window.raw) or len(_DATE_RE.findall(claim)) > 1:
+        return window
+    clocks = [m.group(0) for m in _CLOCK_RE.finditer(claim)]
+    said = _hedged(claim)
+    if not said or len(clocks) > len(said):
+        return window
+    words = said[-1][0]
+    if about(window.model_copy(update={"raw": words})) is None:
+        return window  # they say another time than this range's
+    return window.model_copy(update={"raw": f"{window.raw} ({words})"})
+
+
+def _marked(window: TimeWindow, claim: str) -> TimeWindow:
     if read(window.raw) is not None or FIRST_RECORD in window.raw or LAST_RECORD in window.raw:
         return window
     it = read(claim)

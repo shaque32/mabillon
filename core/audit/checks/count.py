@@ -261,7 +261,9 @@ class CountCheck(TemplateCheck):
     # 1.6.10: an account the export shows by name only is that one account, never every account
     # shown so (`account_key`), and one with two confirmed users never settles which of them it
     # was (`_shared_accounts`).
-    version = "1.6.10"
+    # 1.6.11: a time the claim calls approximate holds a fail open where half an hour either way
+    # changes the result (`base._about_a_time`).
+    version = "1.6.11"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:

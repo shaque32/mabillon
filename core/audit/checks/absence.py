@@ -95,7 +95,9 @@ class AbsenceCheck(TemplateCheck):
     # 1.4.7: an account the export shows by name only is that one account, never every account
     # shown so (`account_key`), and one with two confirmed users never settles which of them it
     # was (`_shared_accounts`).
-    version = "1.4.7"
+    # 1.4.8: a time the claim calls approximate holds a fail open where half an hour either way
+    # changes the result (`base._about_a_time`).
+    version = "1.4.8"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

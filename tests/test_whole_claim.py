@@ -1,0 +1,485 @@
+"""Every word of a claim is read by a check, or the claim is not decided by code
+(core/audit/whole_claim.py, core/audit/range_words.py; finds R1, R2, R3, R5, W1, W2, W6, W10 to
+W15, W22 and W25 of the 2026-12-30 bug hunt). Every record and name is invented; the model is
+scripted."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from core.audit import range_words
+from core.audit.assumption_filler import (
+    _DATE_TIMES,
+    NOT_ANSWERED,
+    LocalAssumptionFiller,
+    duration_range,
+)
+from core.audit.assumptions import (
+    NO_EARLIER_MESSAGE,
+    Proposal,
+    TemplateAssumptionBuilder,
+    from_proposal,
+    instantiate,
+    is_unread_event,
+)
+from core.audit.checks import CHECKS, run_checks
+from core.audit.rules import decide_verdict
+from core.contracts import Assumption, ClaimType, TimeWindow, Verdict
+from tests.checks.helpers import stipulate
+from tests.fake_model import FakeModel
+from tests.test_affidavit_wording import claim, proposal
+from tests.test_told_or_typed import DAY, LATER, QUOTE, audit, case
+
+YES, NO, OPEN = Verdict.SUPPORTED, Verdict.CONTRADICTED, Verdict.UNPROVEN
+Q = f'"{QUOTE}"'
+ON = "On June 2, 2026,"
+WHOLE_DAY = ("June 2, 2026", f"{DAY}T00:00", "2026-06-03T00:00")
+BOTH = ("Marcus Reyes", "DIAZ")
+
+
+def ask(
+    conn: sqlite3.Connection,
+    text: str,
+    kind: ClaimType = ClaimType.ABSENCE,
+    template: str = "no_contact",
+    window: tuple[str, str, str] | None = WHOLE_DAY,
+    para: str | None = None,
+    **change,
+) -> tuple[Verdict, str]:
+    """The verdict of a claim on one scripted row, by the checks alone, and what was refused."""
+    if template == "no_contact":  # the phone's side of its calls is its one owner's
+        stipulate(conn, "person:diaz", "DIAZ", "d")
+    if window is not None:
+        words, start, end = window
+        change["window"] = {"as_written": words, "start": start, "end": end, "zone": "phone"}
+    item = proposal(template, **{"people": list(BOTH), "quoted_text": "", **change}).model_dump()
+    filler = LocalAssumptionFiller(
+        FakeModel(json.dumps({"assumptions": [item]})),
+        conn,
+        template="{claim} {paragraph} {templates} {channels}",
+    )
+    c = claim(text, kind)
+    made = TemplateAssumptionBuilder(filler).build(c)
+    checks = [r for a in made for r in run_checks(a, conn)]
+    verdict = decide_verdict(c, made, [], checks, [], "run:t").verdict
+    return verdict, " ".join(d.reason for d in filler.drops)
+
+
+# -- messages: what the claim says beside the words, who wrote them and the day -------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{ON} Marcus Reyes told DIAZ, {Q}.",
+        f"{ON} Marcus Reyes sent {Q} to DIAZ.",
+        f"{ON} Marcus Reyes sent DIAZ the message {Q}.",
+        f"{ON} Marcus Reyes sent {Q} to DIAZ on Signal.",
+        f"Before June 5, 2026, Marcus Reyes sent {Q} to DIAZ.",
+        f"That day, June 2, 2026, Marcus Reyes sent {Q} to DIAZ.",
+        f"{ON} Marcus Reyes sent {Q} to DIAZ from (212) 555-1110.",
+    ],
+)
+def test_a_claim_whose_every_word_is_read_is_still_decided(text: str):
+    words = ("Before June 5, 2026", ("2026-01-01T00:00", "2026-06-05T00:00"))
+    more = {"words": words[0], "hours": words[1]} if text.startswith("Before") else {}
+    assert audit(case(DAY, None), text, who=BOTH, **more)[0] is YES
+
+
+@pytest.mark.parametrize(
+    ("text", "unread"),
+    [
+        # a number, an account or a name no record holds (W10, W11)
+        (f"Marcus Reyes sent {Q} from (646) 555-0177.", "(646) 555-0177"),
+        (f"Marcus Reyes, using @bluejay, sent {Q}.", "@bluejay"),
+        # somebody or something the claim only points at
+        (f"Marcus Reyes sent him {Q}.", "him"),
+        (f"Marcus Reyes sent {Q} from that account.", "that account"),
+        (f"Marcus Reyes sent {Q} on that app.", "that app"),
+        (f"Marcus Reyes sent {Q} from that phone.", "that phone"),
+        (f"Marcus Reyes sent a message to the user: {Q}.", "the user"),
+        # another kind of message, or words that were spoken
+        (f"Marcus Reyes said {Q} by cellular phone.", "by cellular phone"),
+        (f"Marcus Reyes sent {Q} by DM.", "by DM"),
+        (f"Marcus Reyes sent a cellular text, {Q}.", "cellular text"),
+    ],
+)
+def test_a_word_no_check_read_leaves_a_message_claim_not_tested(text: str, unread: str):
+    verdict, why = ask(case(DAY, None), text, ClaimType.COMMUNICATION, "sender", None,
+                       people=["Marcus Reyes"], quoted_text=QUOTE)  # fmt: skip
+    assert verdict is OPEN
+    assert "not tested, because no check read these words of the claim:" in why, why
+    assert unread in why
+
+
+@pytest.mark.parametrize("more", ['to "Lou"', "about the van", "on a video call", "to several men"])
+def test_words_that_are_no_check_s_never_pass_for_the_checks_alone(more: str):
+    text = f"Marcus Reyes sent {Q} {more}."
+    said = {"people": ["Marcus Reyes"], "quoted_text": QUOTE}
+    assert ask(case(DAY, None), text, ClaimType.COMMUNICATION, "sender", None, **said)[0] is OPEN
+
+
+@pytest.mark.parametrize("phone", ["using Item 1, sent", "used Item 1 to send"])
+def test_a_phone_that_is_not_the_writers_turns_the_claim(phone: str):
+    # the message was found on Item 1, DIAZ's phone; it was not sent from it
+    text = f"{ON} Marcus Reyes, {phone} {Q} to DIAZ."
+    assert audit(case(DAY, None), text, who=BOTH)[0] is OPEN
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{ON} DIAZ's text log says {Q}.",
+        f"In DIAZ's Signal messages was {Q}.",
+        f"{ON} DIAZ sent a message to a user and the user said {Q}.",
+        f"{ON} DIAZ's messages read {Q}.",
+    ],
+)
+def test_words_that_may_be_the_other_sides_never_contradict(text: str):
+    # Marcus Reyes wrote them to DIAZ, so a row that takes DIAZ for the writer fails
+    assert audit(case(DAY, None), text, who=("DIAZ",))[0] is OPEN
+
+
+def test_a_plain_claim_another_wrote_the_words_is_still_contradicted():
+    text = f"{ON} DIAZ sent the words {Q} to Marcus Reyes."
+    assert audit(case(DAY, None), text, who=("DIAZ", "Marcus Reyes"))[0] is NO
+
+
+# -- when -----------------------------------------------------------------------------------------
+
+
+def test_a_message_after_the_day_contradicts_before_wherever_the_search_began():
+    text = f"Before June 5, 2026, Marcus Reyes sent {Q} to DIAZ."
+    hours = ("2026-01-01T00:00", "2026-06-05T00:00")
+    got = audit(case(LATER, None), text, who=BOTH, words="Before June 5, 2026", hours=hours)
+    assert got[0] is NO
+
+
+@pytest.mark.parametrize(
+    ("words", "start", "end"),
+    [
+        ("On June 2, 2026, before 4:00 p.m.", f"{DAY}T00:00", f"{DAY}T16:01"),
+        ("On June 2, 2026, after 4:00 p.m.", f"{DAY}T16:01", "2026-06-03T00:00"),
+    ],
+)
+def test_the_minute_a_clock_time_names_decides_nothing_alone(words, start, end):
+    conn = case(DAY, None)
+    conn.execute("UPDATE messages SET ts_utc = '2026-06-02T16:00:30Z'")
+    text = f"{words}, Marcus Reyes sent {Q} to DIAZ."
+    assert audit(conn, text, who=BOTH, words=words, hours=(start, end))[0] is OPEN
+
+
+@pytest.mark.parametrize(
+    ("since", "window"),
+    [
+        ("since June 2, 2026", (f"{DAY}T00:00", "2026-12-01T00:00")),
+        ("from May 1 until June 2, 2026", ("2026-05-01T00:00", "2026-06-03T00:00")),
+    ],
+)
+def test_a_record_on_the_day_that_opens_or_ends_no_contact_does_not_contradict(since, window):
+    conn = case(DAY, None)
+    text = f"Marcus Reyes and DIAZ had no contact {since}."
+    assert ask(conn, text, window=(since, *window))[0] is OPEN
+
+
+def test_a_first_contact_in_a_range_is_not_contradicted_by_one_inside_it():
+    said = "between June 1 and June 4, 2026"
+    text = f"Marcus Reyes and DIAZ first made contact {said}."
+    window = (said, "2026-06-01T00:00", "2026-06-05T00:00")
+    assert ask(case(DAY, None), text, window=window)[0] is OPEN
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Marcus Reyes lived at 2026 Elm Street.",
+        "Marcus Reyes was seen at 2026 hours.",
+        "Marcus Reyes paid $2026.",
+        "Marcus Reyes used (646) 555-2026.",
+    ],
+)
+def test_four_digits_that_are_no_year_give_a_date_none(said: str):
+    from core.audit.assumption_filler import _stated_years
+
+    assert _stated_years(said) == set()
+    assert _stated_years("On June 2, 2026, agents met. In 2025 they had not.") == {2026, 2025}
+
+
+# -- absences and counts --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{ON} Marcus Reyes and DIAZ had no contact.",
+        f"{ON} Marcus Reyes and DIAZ had no contact whatsoever.",
+        f"{ON} there was no contact of any kind between Marcus Reyes and DIAZ.",
+        f"{ON} Marcus Reyes and DIAZ had no communication by any means.",
+    ],
+)
+def test_a_plain_no_contact_is_still_contradicted_by_a_message(text: str):
+    assert ask(case(DAY, None), text)[0] is NO
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{ON} Marcus Reyes and DIAZ had no contact by video.",
+        f"{ON} Marcus Reyes and DIAZ had no contact through an app.",
+        f"{ON} Marcus Reyes and DIAZ had no contact with the user.",
+        f"{ON} Marcus Reyes and DIAZ had no contact on Telegram.",
+        f"{ON} Marcus Reyes and DIAZ had no contact in the evening.",
+        f"{ON} Marcus Reyes had no contact with DIAZ on Item 1.",
+    ],
+)
+def test_no_contact_narrowed_by_an_unread_word_is_never_contradicted(text: str):
+    assert ask(case(DAY, None), text)[0] is OPEN
+
+
+@pytest.mark.parametrize("more", ["", " and the user", " on March 3", " by video"])
+def test_a_count_reads_every_word_beside_it(more: str):
+    text = f"{ON} Marcus Reyes and DIAZ{more} exchanged at least two Signal messages on Item 1."
+    conn = case(DAY, None)  # "exchanged": one message each way
+    conn.execute(
+        "INSERT INTO messages (id,source_id,locator,thread_id,sender_account_id,direction,ts_utc,"
+        "body) VALUES ('m2','s','y','t','a:diaz','outgoing','2026-06-02T17:00:00Z','ok')"
+    )
+    conn.execute("INSERT INTO message_recipients VALUES ('m2','a:reyes',NULL)")
+    verdict, _ = ask(conn, text, ClaimType.COUNT, "message_count", channels=["Signal"],
+                     phones=["Item 1"], count={"value": 2})  # fmt: skip
+    assert verdict is (OPEN if more else YES)
+
+
+# -- calls ----------------------------------------------------------------------------------------
+
+
+def _call(change: str = "", kind: str | None = None) -> sqlite3.Connection:
+    conn = case(LATER, DAY)
+    conn.execute("UPDATE calls SET app = 'Phone'")
+    if change:
+        conn.execute(f"UPDATE calls SET {change}")
+    if kind:
+        conn.execute("INSERT INTO call_kinds VALUES ('c1', ?, ?)", (kind, kind))
+    return conn
+
+
+SPOKE = f"{ON} Marcus Reyes and DIAZ spoke by phone."
+
+
+@pytest.mark.parametrize("change", ["duration_s = 0", "direction = 'missed', duration_s = 0"])
+def test_spoke_needs_a_call_that_was_answered(change: str):
+    # W2: a missed call does not show that two people spoke
+    verdict, why = ask(_call(change), SPOKE, ClaimType.COMMUNICATION, "record_time",
+                       channels=["call"])  # fmt: skip
+    assert verdict is OPEN
+    assert NOT_ANSWERED in why
+
+
+def test_a_voicemail_is_no_talk():
+    verdict, why = ask(_call(kind="voicemail"), SPOKE, ClaimType.COMMUNICATION, "record_time",
+                       channels=["call"])  # fmt: skip
+    assert verdict is OPEN
+    assert NOT_ANSWERED in why
+
+
+# -- a reply, a rounded length, a time that is about ---------------------------------------------
+
+
+def _earlier(at: str | None, writer: str = "a:diaz") -> sqlite3.Connection:
+    """The message, and maybe one before it in the same conversation."""
+    conn = case(DAY, None)
+    if at is not None:
+        conn.execute(
+            "INSERT INTO messages (id,source_id,locator,thread_id,sender_account_id,direction,"
+            "ts_utc,body) VALUES ('m0','s','y','t',?,'outgoing',?,'you up?')",
+            (writer, at),
+        )
+    return conn
+
+
+@pytest.mark.parametrize("said", ["replied to DIAZ", "wrote back to DIAZ", "responded to DIAZ"])
+@pytest.mark.parametrize(
+    ("at", "writer", "verdict"),
+    [
+        ("2026-06-02T15:00:00Z", "a:diaz", YES),
+        ("2026-06-01T17:00:00Z", "a:diaz", YES),  # the day before, 23 hours
+        (None, "", OPEN),
+        ("2026-06-01T15:00:00Z", "a:diaz", OPEN),  # 25 hours
+        ("2026-06-02T17:00:00Z", "a:diaz", OPEN),  # after it
+        ("2026-06-02T15:00:00Z", "a:reyes", OPEN),  # the writer's own
+    ],
+)
+def test_a_reply_needs_a_message_before_it(said: str, at, writer: str, verdict: Verdict):
+    text = f"{ON} Marcus Reyes {said}, {Q}."
+    assert audit(_earlier(at, writer), text, time_names=BOTH)[0] is verdict
+
+
+@pytest.mark.parametrize(
+    ("said", "at", "hours", "verdict"),
+    [
+        ("between approximately 9:00 and 10:00 p.m.", "22:05", ("20:52", "22:08"), YES),
+        ("from about 9:00 p.m. to 10:00 p.m.", "20:55", ("20:52", "22:08"), YES),
+        ("from about 9:00 p.m. to 10:00 p.m.", "22:05", ("20:52", "22:08"), OPEN),
+        ("from 9:00 p.m. to about 10:00 p.m.", "20:55", ("20:52", "22:08"), NO),
+        ("from 9:00 p.m. to about 10:00 p.m.", "22:05", ("20:52", "22:08"), YES),
+        ("from about 9:00 p.m. to 10:00 p.m.", "22:20", ("20:52", "22:08"), NO),
+    ],
+)
+def test_about_is_said_of_the_end_that_says_it(said: str, at: str, hours, verdict: Verdict):
+    conn = case(DAY, None)
+    conn.execute("UPDATE messages SET ts_utc = ?", (f"{DAY}T{at}:00Z",))
+    start, end = (f"{DAY}T{h}" for h in hours)
+    text = f"{ON} {said}, Marcus Reyes told DIAZ, {Q}."
+    got = audit(conn, text, time_names=BOTH, words=f"June 2, 2026, {said}", hours=(start, end))
+    assert got[0] is verdict, got
+
+
+def test_the_claim_says_why_a_reply_is_the_experts():
+    p = Proposal("event", {"person_ids": ["person:x"]}, unread=True, why=NO_EARLIER_MESSAGE)
+    text = from_proposal("c", p).text
+    assert NO_EARLIER_MESSAGE in text
+    assert is_unread_event("event", text)
+
+
+def test_a_reply_another_wrote_is_still_contradicted():
+    text = f"{ON} Marcus Reyes replied to DIAZ, {Q}."
+    assert audit(case(DAY, None, writer="diaz"), text)[0] is NO
+
+
+def _row(template: str = "record_time", **params) -> Assumption:
+    return instantiate("c", template, {"person_ids": ("person:reyes", "person:diaz"), **params})
+
+
+def _window(raw: str, start: str, end: str) -> TimeWindow:
+    a, b = (datetime.fromisoformat(f"{DAY}T{x}").replace(tzinfo=UTC) for x in (start, end))
+    return TimeWindow(start_utc=a, end_utc=b, tz="UTC", raw=raw)
+
+
+@pytest.mark.parametrize(
+    ("raw", "start", "end", "outcome"),
+    [  # the message is at 16:00
+        ("at about 4:08 p.m.", "16:00", "16:16", "pass"),
+        ("at about 4:20 p.m.", "16:12", "16:28", "inconclusive"),
+        ("at approximately 3:30 p.m.", "15:22", "15:38", "inconclusive"),
+        ("at about 4:31 p.m.", "16:23", "16:39", "fail"),
+        ("at 4:20 p.m.", "16:12", "16:28", "fail"),
+        ("between approximately 2:00 and 3:45 p.m.", "13:52", "15:53", "inconclusive"),
+        ("between 2:00 p.m. and about 3:45 p.m.", "14:00", "15:53", "inconclusive"),
+        ("from about 2:00 p.m. to 3:45 p.m.", "13:52", "15:45", "fail"),  # only that end
+        ("after about 4:15 p.m.", "16:15", "23:59", "inconclusive"),
+        ("around noon", "11:52", "12:08", "fail"),
+    ],
+)
+def test_a_time_that_is_about_fails_only_past_half_an_hour(raw, start, end, outcome):
+    row = _row(quoted_text=QUOTE, window=_window(raw, start, end))
+    r = CHECKS["time"].run(row, case(DAY, None))
+    assert r.outcome.value == outcome, r.detail
+    if outcome == "inconclusive":
+        assert "m1" in r.record_ids
+        assert "leave room for the time of m1, so it does not contradict the claim" in r.detail
+
+
+@pytest.mark.parametrize(
+    ("raw", "outcome"),
+    [  # the message at 16:00 is one too many
+        ("from about 3:50 p.m. to 6:00 p.m.", "inconclusive"),
+        ("from 3:50 p.m. to about 6:00 p.m.", "fail"),  # only that end
+        ("from 3:50 p.m. to 6:00 p.m.", "fail"),
+    ],
+)
+def test_a_count_from_a_time_that_is_about(raw: str, outcome: str):
+    w = _window(raw, "15:42" if "from about" in raw else "15:50", "18:00")
+    row = _row("message_count", window=w, expected_count=0, count_op="eq", device_ids=("d",))
+    r = CHECKS["count"].run(row, case(DAY, None))
+    assert r.outcome.value == outcome, r.detail
+
+
+@pytest.mark.parametrize(
+    ("words", "seconds", "outcome"),
+    [
+        ("two minutes", 120, "pass"),
+        ("two minutes", 119, "inconclusive"),
+        ("two minutes", 114, "inconclusive"),
+        ("two minutes", 113, "fail"),
+        ("two minutes", 180, "fail"),  # the upper end stays
+        ("half an hour", 1790, "inconclusive"),
+        ("half an hour", 1709, "fail"),
+        ("one minute and 59 seconds", 118, "fail"),  # to the second
+        ("two minutes and 30 seconds", 149, "fail"),
+        ("at least two minutes", 119, "fail"),
+    ],
+)
+def test_a_round_length_a_call_falls_just_short_of(words: str, seconds: int, outcome: str):
+    conn = case(LATER, DAY)
+    conn.execute("UPDATE calls SET duration_s = ?", (seconds,))
+    w = _window("June 2, 2026", "00:00", "23:59")
+    row = _row(channels=("call",), duration_s=duration_range(words), window=w)
+    r = CHECKS["time"].run(row, conn)
+    assert r.outcome.value == outcome, r.detail
+    if outcome == "inconclusive":
+        assert f"c1 ({seconds} s) is no more than" in r.detail
+
+
+# -- the words one range holds --------------------------------------------------------------------
+
+
+def _held(text: str, start: str, end: str, **more) -> range_words.Held:
+    z = ZoneInfo("America/New_York")
+    a, b = (datetime.fromisoformat(x).replace(tzinfo=z).astimezone(UTC) for x in (start, end))
+    w = TimeWindow(start_utc=a, end_utc=b, tz=z.key, raw=text)
+    return range_words.held(text, w, _DATE_TIMES, **more)
+
+
+@pytest.mark.parametrize(
+    ("text", "start", "end"),
+    [
+        ("on June 2, 2026", "2026-06-02T00:00", "2026-06-03T00:00"),
+        ("on Tuesday, June 2, 2026", "2026-06-02T00:00", "2026-06-02T23:59:59"),
+        ("between June 2 and June 4, 2026", "2026-06-02T00:00", "2026-06-05T00:00"),
+        ("in the period from June 2 to June 4, 2026", "2026-06-02T00:00", "2026-06-05T00:00"),
+        ("on June 2, 2026, at 9:14 p.m.", "2026-06-02T21:14", "2026-06-02T21:15"),
+        ("on the morning of June 2, 2026, at 9:14", "2026-06-02T09:14", "2026-06-02T09:15"),
+        (
+            "on June 2, 2026, after 9:05 p.m. and before 9:20 p.m.",
+            "2026-06-02T21:05",
+            "2026-06-02T21:20",
+        ),
+        ("in October 2026", "2026-10-01T00:00", "2026-11-01T00:00"),  # W1
+        ("on Independence Day, July 4, 2026", "2026-07-04T00:00", "2026-07-05T00:00"),
+    ],
+)
+def test_a_range_holds_the_words_that_say_it(text: str, start: str, end: str):
+    got = _held(text, start, end)
+    assert got.used
+    assert not got.unread
+
+
+@pytest.mark.parametrize(
+    ("text", "start", "end"),
+    [
+        ("before June 2, 2026", "2026-06-02T00:00", "2026-06-03T00:00"),
+        ("on June 2, 2026", "2026-06-02T00:00", "2026-06-04T00:00"),
+        ("on June 2, 2026, at 9:14 p.m.", "2026-06-02T21:14", "2026-06-03T21:15"),
+        ("in October 2026", "2026-10-01T00:00", "2026-10-31T00:00"),
+        ("between June 2 and June 4, 2026", "2026-06-02T00:00", "2026-06-04T00:00"),
+        ("on June 2 and June 4, 2026", "2026-06-02T00:00", "2026-06-05T00:00"),
+    ],
+)
+def test_a_range_that_is_not_the_one_written_holds_no_word_of_it(text: str, start: str, end: str):
+    assert not _held(text, start, end).used
+
+
+def test_two_days_named_one_by_one_are_marked():
+    got = _held("on June 2 and 3, 2026", "2026-06-02T00:00", "2026-06-04T00:00")
+    assert got.each
+    assert not _held("between June 2 and 3, 2026", "2026-06-02T00:00", "2026-06-04T00:00").each
+
+
+def test_a_day_with_no_year_is_marked():
+    assert _held("on June 2", "2026-06-02T00:00", "2026-06-03T00:00").no_year
+    assert not _held("on June 2, 2026", "2026-06-02T00:00", "2026-06-03T00:00").no_year

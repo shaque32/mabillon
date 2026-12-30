@@ -108,7 +108,8 @@ class CallerCheck(TemplateCheck):
     # an account the export shows by name only is that one account, never every account shown so
     # (`account_key`), and one with two confirmed users never settles which of them it was
     # (`_shared_accounts`).
-    version = "1.2.8"
+    # 1.2.9: as the time check 1.6.12: a time called approximate, and a round call length.
+    version = "1.2.9"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         return self._read(assumption_id, p, data)[0]
