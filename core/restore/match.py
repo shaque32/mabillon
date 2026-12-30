@@ -451,7 +451,7 @@ _UNDER_100 = (
 _DIGITS = r"\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+"
 _PARTS = r"half|halves|thirds?|quarters?"
 _SPELLED_RE = re.compile(
-    rf"(?<![\w.,:])(?:(?:(?:half{_GAP}an?|couple(?:{_GAP}of)?|few|several|{_UNDER_100}"
+    rf"(?<!\w)(?<!\d[.,:])(?:(?:(?:half{_GAP}an?|couple(?:{_GAP}of)?|few|several|{_UNDER_100}"
     rf"|{_DIGITS}){_GAP})?(?:{_SCALES})(?:(?:{_GAP}and)?{_GAP}(?:{_UNDER_100}|\d+)\b"
     rf"|{_GAP}(?:{_SCALES})\b)*|{_UNDER_100}|{_DIGITS})"
     rf"(?:{_GAP}and{_GAP}(?:an?|{_UNITS}){_GAP}(?:{_PARTS})|{_GAP}(?:{_PARTS}))?(?!\w)",
