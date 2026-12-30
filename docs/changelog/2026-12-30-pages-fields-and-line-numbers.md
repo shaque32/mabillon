@@ -1,0 +1,43 @@
+## 2026-12-30: The government's document: turned pages, form fields, line numbers and what was not read (reader govdoc-pdf/7, report 0.67.0, tracer 0.23.0) (#PR)
+- Changed: The reader lost words without saying so, or stopped, on six kinds of document. Now:
+  - A scan with a stamp or a court's filing line on it is read by text recognition like any scan.
+    Without Tesseract the rest of the document is imported and the scan is named by its page.
+    A document of scans alone still fails.
+  - Words typed into a PDF's form fields, or laid over its page as text boxes, are read on the
+    line where the page shows them. The audit log lists each as typed in, with its page.
+  - The line numbers of pleading paper are left out of the text, counted and listed. Claim proposal
+    no longer stops with an error on a document with no paragraph in its text.
+  - A list item whose line ends after "p.m." or another abbreviation keeps its next line.
+  - A page stored turned, or printed sideways, is read as its reader turns it. An italic letter's
+    slant is no turn.
+  - The parts of a word printed raised stay in the word ("5th", not "5 th").
+  - A paragraph that gives 21 claims or more keeps them all (bound 200, was 20: one more and the
+    whole answer was lost). An answer that still cannot be used is counted on step 3, by paragraph.
+  - What is not read is named by its page: a scan without text recognition, a page with no words
+    found, a picture, words at an angle, a stamp, a signature field, check boxes, a field the page
+    does not show. It stands in the import message, on step 1, in the audit log, after claim
+    proposal and in the report's Limitations. The citation tracer reads the report's line and works
+    it out again from the audit log.
+- Where: PR #PR (draft)
+- Verified: 2026-12-30, cloud container, $0, synthetic documents and the repository's own only.
+  1,084 PDFs read by main 2342b3c6 and by this branch: 27 change in their paragraphs, all of them
+  documents of the kinds above and each compared by hand; 125 change only in a space between the
+  parts of a word; no document loses a letter. 60 of them printed 14 other ways: turned, sideways,
+  with a court's filing line and with a slanted watermark all 60 read the same; with line numbers
+  added 47 to 49 of 60 read the same and none loses a word. Five scans, plain, stamped and turned
+  (Tesseract 5.3.4), read the same three ways. `tests/test_govdoc_pages.py` holds each find.
+- Open: On a very short page a column of line numbers can stay in the text. A footnote repeated on
+  several pages can still be taken for a page footer. Words inside a picture on a typed page are
+  named, not read. The local model's answer limit (1,024 tokens) can still cut off a long table's
+  answer; step 3 then names the paragraph. No claim-reading run with a model was made on this
+  reader, and no real government document was read. A case imported before keeps its old paragraphs
+  until its document is imported again.
+- Affects: capabilities (which documents can be read), customer-facing claims (none may say every
+  page is read). Privacy: words from form fields are part of a paragraph and so of a prompt; no
+  network change.
+- Status doc: pending: in the version list and the component list, the affidavit reader becomes
+  govdoc-pdf/7, the report 0.67.0 and the citation tracer 0.23.0. In section 8, "Other gaps",
+  replace "a scanned affidavit is refused unless Tesseract is installed by hand" with "without
+  Tesseract, which is installed by hand, a scanned page is named as not read and an affidavit of
+  scans alone is refused", and add "words inside a picture, at an angle, in a stamp or a signature
+  field, and which check boxes are checked, are named by page and not read".
