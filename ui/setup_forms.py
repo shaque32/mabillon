@@ -19,8 +19,9 @@ from core.audit.invariants import FORBIDDEN_WORDS
 from core.casework.cases import Imported, source_counts
 from core.casework.cloud import MINOR_CONTENT
 from core.contracts import ClaimStatus
+from core.identity import phone_users
 from core.ingest import coverage as import_coverage
-from core.review import actions, device_names
+from core.review import actions, as_shown, device_names
 from core.review.actions import ReviewError
 from core.zones import recorded_spans
 from ui import parts as k
@@ -49,6 +50,8 @@ _NEVER = frozenset({"token", "for_case", "next", "then", "api_key"}) | frozenset
 SEE_TOP = "The line at the top of the page says what is wrong."
 # how a form of several phones names its fields: "person.dev:item1"
 _PERSON, _ZONE, _NAMES = "person.", "zone.", "names."
+# what goes with a name: who that is, whom the page asked about, and the user it showed
+_WHO, _ASKED, _USER = "who.", "asked.", "user."
 
 
 # step 2 is long, and so is step 4 with several phones, so the line at the top leads to the field a
@@ -61,11 +64,12 @@ _FIELDS = {
 
 
 class FieldError(ReviewError):
-    """A refusal that one field can put right."""
+    """A refusal that one field can put right. fields: what the form holds of its own when it
+    comes back, such as a question it did not ask before."""
 
-    def __init__(self, field: str, words: str) -> None:
+    def __init__(self, field: str, words: str, fields: Mapping[str, str] | None = None) -> None:
         super().__init__(words)
-        self.field = field
+        self.field, self.fields = field, dict(fields or {})
 
     @property
     def link(self) -> tuple[str, str]:
@@ -84,7 +88,9 @@ def kept(path: str, form: Mapping[str, str], err: Exception) -> dict[str, str] |
     if path not in KEPT:
         return None
     typed = {name: value for name, value in form.items() if name not in _NEVER}
-    field = err.field if isinstance(err, FieldError) else ""
+    field = ""
+    if isinstance(err, FieldError):
+        field, typed = err.field, typed | err.fields
     return {**typed, "form": path, "field": field, "why": _sentence(str(err))}
 
 
@@ -217,7 +223,7 @@ def say_of_phones(conn: sqlite3.Connection, form: Mapping[str, str], actor: str)
     """Record who used each phone the form names a person for, and the time zone it gives a phone
     whose report records none. A field left empty records nothing. Says how the claims write each
     name; "" when the form gave nothing."""
-    own = "device" in form  # one phone's own form ("Name someone else") has to give a name
+    own = "device" in form  # one phone's own form ("Change the name") has to give a name
     given = {id: " ".join(name.split()) for id, name in _by_phone(conn, form, _PERSON).items()}
     if not given:
         raise ReviewError("this case has no such phone")
@@ -241,25 +247,91 @@ def say_of_phones(conn: sqlite3.Connection, form: Mapping[str, str], actor: str)
         return ""
     for id, zone in zones.items():
         actions.set_device_zone(conn, id, zone, actor, shown_file=form.get(f"file.{id}"))
-    for id, name in named.items():
-        actions.stipulate_device_owner(conn, id, name, actor)
-    phones = {p.id: p for p in setup_phones.phones(conn)}  # with what was just said of them
+    _name_users(conn, form, named, phones, actor)
+    before, phones = phones, {p.id: p for p in setup_phones.phones(conn)}  # as just said of them
     found: dict[str, None] = {}
     unused: dict[str, None] = {}
     any_claim = conn.execute("SELECT 1 FROM claims LIMIT 1").fetchone() is not None
-    for id, name in named.items():
-        written, n = setup_phones.named_in_claims(conn, phones[id])
-        if n:
+    for id in named:
+        name = phones[id].person
+        written, n, alone = setup_phones.named_in_claims(conn, phones[id])
+        if n and alone:
             found[f"{written or name} in {k.count(n, 'claim')} is {name}"] = None
-        elif any_claim:
+        elif any_claim and not n:
             unused[f"No claim uses the name {name}."] = None
-        else:
+        else:  # where the name fits somebody else too, the step says so
             found[f"{name} used the {phones[id].short}"] = None
     read = [f"Times on the {phones[id].short} are read in {z.strip()}." for id, z in zones.items()]
-    said = " ".join(["Saved." if not found else f"Saved. {', '.join(found)}.", *unused, *read])
+    stays = {
+        f"What you confirmed for {was.person} stays with them.": None
+        for id in named
+        if (was := before[id]).used
+        and was.user != phones[id].user
+        and phone_users.holds(conn, was.user)
+    }
+    said = " ".join(
+        ["Saved." if not found else f"Saved. {', '.join(found)}.", *unused, *stays, *read]
+    )
     if FORBIDDEN_WORDS.search(said):  # the phone's own line cites the name
         said = "Saved."
     return said + to_apply(conn)
+
+
+def _name_users(
+    conn: sqlite3.Connection,
+    form: Mapping[str, str],
+    named: Mapping[str, str],
+    phones: Mapping[str, setup_phones.Phone],
+    actor: str,
+) -> None:
+    """Record each phone's user. A name that does not tell who it is is asked about first
+    (core/identity/phone_users.py question), for every phone at once, and then nothing is saved."""
+    seen, who, asked = (_beside(form, prefix) for prefix in (_USER, _WHO, _ASKED))
+    for id in named:
+        if id in seen and seen[id] != as_shown.of_user(conn, id):
+            raise FieldError(
+                f"{_PERSON}{id}",
+                f"who used the {phones[id].short} changed after the page opened. Read it as it "
+                "stands now, then save again.",
+                {_field(form, _WHO, id): "", _field(form, _ASKED, id): ""},
+            )
+    ask: dict[str, str] = {}
+    first, why = "", ""
+    for id, name in named.items():
+        q = phone_users.question(conn, id, name)
+        chosen, shown = who.get(id, ""), setup_phones.asked(asked.get(id, ""))
+        said = q.answer(chosen, [x.person_id for x in shown])
+        if said is not None:
+            actions.stipulate_device_owner(
+                conn, id, said.name, actor, person_id=said.person_id, apart_from=said.apart_from
+            )
+            continue
+        others = [x for x in q.people if x.here != "confirmed"]
+        ask[_field(form, _ASKED, id)] = setup_phones.to_ask(q.people if q.open or others else ())
+        ask[_field(form, _WHO, id)] = ""
+        if not first:
+            first = id
+            why = "choose what changes: only the name, or the person"
+            if others:
+                why = "the case already has somebody this name could mean. Say who it is."
+            elif not q.open:
+                why = (
+                    "the name and the person you chose do not go together. Check the name, then "
+                    "save again."
+                )
+    if ask:
+        raise FieldError(f"{_PERSON}{first}", why, ask)
+
+
+def _beside(form: Mapping[str, str], prefix: str) -> dict[str, str]:
+    """What the form sends beside each phone's name, by the phone's id."""
+    if "device" in form:
+        return {form["device"]: form[prefix[:-1]]} if prefix[:-1] in form else {}
+    return {f[len(prefix) :]: said for f, said in form.items() if f.startswith(prefix)}
+
+
+def _field(form: Mapping[str, str], prefix: str, id: str) -> str:
+    return prefix[:-1] if "device" in form else f"{prefix}{id}"
 
 
 def name_phones(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -> list[str] | None:

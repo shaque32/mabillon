@@ -188,8 +188,9 @@ something could not be checked, and 1 when anything failed:
    names) match the digest its log entry recorded, a left-out call by its listed hash; each
    hosted answer the bundle holds that a digest names matches a `cloud.received` hash.
 10. **Stipulations and identity links.** Each stored stipulation is what the expert's latest
-   logged action left, about the device and owner its id names, and none the log records is
-   missing. Each identity link is what the logged actions left: proposed
+   logged action left, about the device its id names and the person its log entry names (before
+   1.7.0, the owner its id names), and none the log records is missing. Each identity link is
+   what the logged actions left: proposed
    (`identity.propose`) and undecided, or decided (`identity.decide`, `identity.link`) with that
    account, person, status, tier, expert and time, and a confirmed link's person keeps the name
    the expert's logged action gave; a link the log still holds is not missing.

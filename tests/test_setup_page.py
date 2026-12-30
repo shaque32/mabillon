@@ -741,7 +741,7 @@ def test_a_refused_second_name_comes_back_in_its_open_fold(app, conn):
     page = step(app, "owners")
     press(app, page, "/stipulate", person="??")  # the first form: the named phone's own
     page = step(app, "owners")
-    fold = page.split("<details open><summary>Name someone else", 1)[1].split("</details>", 1)[0]
+    fold = page.split("<details open><summary>Change the name", 1)[1].split("</details>", 1)[0]
     assert "value='??'" in fold and "Enter the person's full name" in words(fold)
     assert "Daniel Petrov" in in_view(opened(page))  # still the phone's user
     assert "<details open>" not in step(app, "owners")  # said once
@@ -750,7 +750,7 @@ def test_a_refused_second_name_comes_back_in_its_open_fold(app, conn):
 def test_a_users_withdrawal_leaves_the_field_and_says_whose_name_it_was(app, conn):
     post(app, "/stipulate", device="dev:item1", person="Daniel Petrov")
     page = step(app, "owners")
-    assert "Name someone else<span class='vh'> for the " in page
+    assert "Change the name<span class='vh'> for the " in page
     press(app, page, "/stipulation/withdraw")
     page = step(app, "owners")
     assert "You withdrew Daniel Petrov." in words(page)

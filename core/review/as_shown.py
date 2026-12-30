@@ -8,7 +8,8 @@ the claim was given since (bug hunt of 2026-12-30).
 So every form that decides a verdict or a record carries, as `seen`, the hash of the claim and the
 verdict its page showed, and core/review/actions.py records nothing once they changed. The forms
 about a failed check and a near miss carry a hash of their own (core/audit/testability.py,
-core/audit/near_miss.py). A caller with no page, such as the command line, passes none."""
+core/audit/near_miss.py). The forms that say who used a phone carry the user their page showed
+(`of_user`). A caller with no page, such as the command line, passes none."""
 
 from __future__ import annotations
 
@@ -50,3 +51,14 @@ def of_item(conn: sqlite3.Connection, st: ClaimState, evidence_id: str) -> str:
         (evidence_id,),
     ).fetchone()
     return _sha(of_claim(st), evidence_id, last[0] if last else None)
+
+
+def of_user(conn: sqlite3.Connection, device_id: str) -> str:
+    """Who used a phone: the person, by the name shown, and whether that stands or was
+    withdrawn."""
+    row = conn.execute(
+        "SELECT s.person_id, p.name, s.status FROM stipulations s JOIN persons p"
+        " ON p.id = s.person_id WHERE s.subject_id = ?",
+        (device_id,),
+    ).fetchone()
+    return _sha(device_id, *(row or ()))

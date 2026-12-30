@@ -22,7 +22,7 @@ from functools import cached_property
 from core import pipeline
 from core.audit.checks._common import Key, key
 from core.contracts import Fidelity
-from core.identity import aliases, set_aside
+from core.identity import aliases, phone_users, set_aside
 from core.identity import links as L
 from core.review.status import (
     ClaimState,
@@ -215,12 +215,27 @@ class Facts:
             if status == "rejected" and device not in self.case.stipulated
         }
 
+    @cached_property
+    def earlier(self) -> dict[str, list[str]]:
+        """Person id -> the phones they were stipulated as the user of until another person was
+        named, for somebody who is in the case for that alone. Of the phones still in the case."""
+        users = {p.id for p in self.case.persons if p.devices}
+        here = {p.id for p in self.case.persons} - users - set(self.withdrawn)
+        out: dict[str, list[str]] = {}
+        for s in phone_users.statements(self.conn) if here else ():
+            if s.person_id in here:
+                phones = out.setdefault(s.person_id, [])
+                if s.device_id in self.phones and not s.of_a_removed_file:
+                    phones.append(s.device_id)
+        named = phone_users.added(self.conn) if out else set()
+        return {p: list(dict.fromkeys(phones)) for p, phones in out.items() if p not in named}
+
     # ---- the people and their accounts
 
     @cached_property
     def people(self) -> list[L.Person]:
-        """The people the document names first, then the phones' users."""
-        return sorted(self.case.persons, key=lambda p: bool(p.devices))
+        """The people the document names first, then the phones' users, phone by phone."""
+        return sorted(self.case.persons, key=lambda p: (bool(p.devices), p.devices))
 
     def person(self, person_id: str) -> L.Person | None:
         return next((p for p in self.case.persons if p.id == person_id), None)
@@ -489,8 +504,10 @@ class Facts:
             " (action LIKE 'identity.%' OR action LIKE 'person.%') ORDER BY seq",
             (self.audited_at,),
         ):
-            said, waiting = json.loads(payload), True
-            person = said.get("person_id", "")
+            said = json.loads(payload)
+            if said.get("user_of"):  # who used a phone changed, which is not of this page
+                continue
+            waiting, person = True, said.get("person_id", "")
             if action == "person.add":
                 added.add(person)
                 removed.discard(person)

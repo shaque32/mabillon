@@ -408,7 +408,9 @@ class Rows:
         )
 
     def stipulations(self, s: Step) -> _Told:
-        words = [q(W.without_id(x.text("statement"))) for x in s.entries]
+        words = [
+            " ".join((q(W.without_id(x.text("statement"))), *W.who_that_is(x.p))) for x in s.entries
+        ]
         return _Told(
             f"<p>Confirmed who used each phone, {k.count(len(words), 'stipulation')}.</p>"
             + _quiet(*words),

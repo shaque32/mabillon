@@ -54,6 +54,11 @@ def apart(f: Facts, person: L.Person) -> str:
         return ""
     if person.devices:
         return f" (the {k.listed(value(f.short[d]) for d in person.devices)}'s user)"
+    if (phone := f.withdrawn.get(person.id)) is not None:
+        return f" (withdrawn as the {value(f.short.get(phone, phone))}'s user)"
+    if (before := f.earlier.get(person.id)) is not None:
+        phones = k.listed(f"the {value(f.short[d])}" for d in before)
+        return f" ({phones}'s earlier user)" if phones else " (an earlier phone's user)"
     return " (named in the document)"
 
 

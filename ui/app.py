@@ -1860,7 +1860,7 @@ class App:
         return "Flag withdrawn. It stays in the audit log and no longer counts."
 
     def _withdraw(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        actions.withdraw_stipulation(conn, f.get("id", ""), self.actor)
+        actions.withdraw_stipulation(conn, f.get("id", ""), self.actor, seen=f.get("user"))
         return "Stipulation withdrawn." + _applies(conn, setup_forms.to_apply(conn))
 
     # -- cases

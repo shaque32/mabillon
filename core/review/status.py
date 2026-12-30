@@ -829,7 +829,10 @@ def changed_since_audit(conn: sqlite3.Connection, run: Mapping[str, object]) -> 
         words
         for action, words in AUDIT_READS
         if conn.execute(
-            "SELECT 1 FROM audit_log WHERE action LIKE ? AND at_utc > ? LIMIT 1", (action, since)
+            "SELECT 1 FROM audit_log WHERE action LIKE ? AND at_utc > ?"
+            # somebody who left with their phone's statement: that changed, and is said already
+            " AND json_extract(payload_json, '$.user_of') IS NULL LIMIT 1",
+            (action, since),
         ).fetchone()
     ]
     if came_after(conn, run):

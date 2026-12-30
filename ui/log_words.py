@@ -694,8 +694,24 @@ def _flag_withdraw(p: dict, n: Ids) -> Said:
 
 
 def without_id(statement: str) -> str:
-    """A stipulation's words without the phone's id in brackets, which the stored entry keeps."""
-    return re.sub(r" \(dev:[^()\s]+\)", "", statement)
+    """A stipulation's words without the ids in brackets, which the stored entry keeps."""
+    return re.sub(r" \((?:dev|person):[^()\s]+\)", "", statement)
+
+
+def who_that_is(p: dict) -> tuple[str, ...]:
+    """What the expert said of who a phone's user is, beyond the name (core/review/actions.py
+    stipulate_device_owner): the user of another phone, somebody else, or the same person."""
+    also, was = strings(p, "also_used"), _s(p, "name_was")
+    return (
+        *((f"The same person used {k.listed(q(without_id(x)) for x in also)}.",) if also else ()),
+        *(f"Another person than {q(without_id(x))}." for x in strings(p, "another_than")),
+        *((f"Until then their name was {q(was)}.",) if was else ()),
+    )
+
+
+def _stipulation_confirm(p: dict, n: Ids) -> Said:
+    words = q(without_id(_s(p, "statement")))
+    return Said(f"Confirmed a stipulation: {words}", more=who_that_is(p))
 
 
 def _stipulation_withdraw(p: dict, n: Ids) -> Said:
@@ -730,8 +746,10 @@ def _identity_propose(p: dict, n: Ids) -> Said:
 
 
 def _person_remove(p: dict, n: Ids) -> Said:
-    gone = _gone(p, "links_removed", "aliases_removed")
-    return Said(f"Removed the person {q(_s(p, 'name'))}.", more=gone)
+    gone, phone = _gone(p, "links_removed", "aliases_removed"), without_id(_s(p, "user_of"))
+    # a phone's user whom another one replaced (core/review/actions.py _let_go)
+    why = f", whom the case had only as the user of {q(phone)}" if phone else ""
+    return Said(f"Removed the person {q(_s(p, 'name'))}{why}.", more=gone)
 
 
 def _document_names(what: str) -> Callable[[dict, Ids], Said]:
@@ -832,9 +850,7 @@ SENTENCES: dict[str, Callable[[dict, Ids], Said]] = {
     "claim.type": _claim_type,
     "claim.move": _claim_move,
     "claims.proposed": _claims_proposed,
-    "stipulation.confirm": lambda p, n: Said(
-        f"Confirmed a stipulation: {q(without_id(_s(p, 'statement')))}"
-    ),
+    "stipulation.confirm": _stipulation_confirm,
     "stipulation.withdraw": _stipulation_withdraw,
     "exhibit_add": lambda p, n: Said(f"Added the exhibit {q(_s(p, 'label'))}."),
     "exhibit_remove": lambda p, n: Said(f"Removed the exhibit {q(_s(p, 'label'))}."),

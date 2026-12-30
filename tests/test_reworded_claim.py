@@ -289,11 +289,12 @@ def test_the_log_says_why_and_the_exported_case_verifies(conn, tmp_path):
     assert audit_log.verify_chain(conn) and audit_log.decision_problem(conn) is None
     # nothing reads as decided after the audit
     assert not any(st.stale for st in claim_states(conn))
-    path = export.export_bundle(
-        conn, tmp_path / "b.zip", EXPERT, counsel_confirmed=True, include="all"
-    ).path
-    fails = [f"{f.check}: {f.detail}" for f in verify_bundle(path) if f.level == FAIL]
-    assert fails == []
+    for scope in ("all", None):  # every record, then only what the claims rest on
+        path = export.export_bundle(
+            conn, tmp_path / f"{scope}.zip", EXPERT, counsel_confirmed=True, include=scope
+        ).path
+        fails = [f"{f.check}: {f.detail}" for f in verify_bundle(path) if f.level == FAIL]
+        assert fails == [], scope
 
 
 def test_asking_again_is_no_act_of_the_expert_who_reworded_the_claim(conn):

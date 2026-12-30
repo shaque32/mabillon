@@ -105,6 +105,7 @@ from core.contracts import (
     EvidenceItem,
     Fidelity,
     Stance,
+    Stipulation,
     StipulationStatus,
     Verdict,
     VerdictDecision,
@@ -113,7 +114,7 @@ from core.contracts import (
 from core.enrich.local_time import epoch_note
 from core.enrich.records import TEXTS_APART, side_row
 from core.hypotheses import explain
-from core.identity import aliases
+from core.identity import aliases, phone_users
 from core.ingest import coverage as import_coverage
 from core.ingest import forwarded, tested
 from core.ingest.account_codes import decoder
@@ -346,7 +347,8 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   the verdicts" stands only where that is enough. A record decided before its claim was reworded
 #   reads "Not reviewed", with who decided it and what was done to the claim since. An expert's
 #   override that somebody confirms stays one, with its note, and names both; a sign-off that a
-#   re-run kept has the date it was made on.
+#   re-run kept has the date it was made on. After "used by" in Limitations: that the expert said
+#   the same person used another phone, or that another person of the case has this name.
 REPORT_VERSION = "0.63.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
@@ -1005,6 +1007,34 @@ def zone_answers(
     return items
 
 
+def _who_else(conn: sqlite3.Connection, st: Stipulation, stips: list[Stipulation]) -> str:
+    """Which other phones a phone's user used, and whether somebody else in the case has their
+    name, whom the expert told them apart from (core/identity/phone_users.py): a claim is audited
+    on every phone of the person it names. HTML."""
+    label = {
+        id: f"{q(name)} ({e(id)})" for id, name in conn.execute("SELECT id, label FROM devices")
+    }
+    used: dict[str, list[str]] = {}
+    for x in stips:
+        if x.subject_id != st.subject_id:
+            used.setdefault(x.person_id, []).append(label.get(x.subject_id, e(x.subject_id)))
+    said = ""
+    if st.person_id in used:
+        said = f" The expert said the same person used {' and '.join(used[st.person_id])}."
+    names = dict(conn.execute("SELECT id, name FROM persons ORDER BY id"))
+    others = [
+        p
+        for p, name in names.items()
+        if p != st.person_id and phone_users.same_name(name, names.get(st.person_id, ""))
+    ]
+    apart = [
+        f" Another person of this name used {' and '.join(used[p])}." for p in others if p in used
+    ]
+    if others and not apart:
+        apart = [" The case has another person of this name."]
+    return said + "".join(apart)
+
+
 def _limitations(
     conn: sqlite3.Connection,
     srcs: list[tuple],
@@ -1027,8 +1057,8 @@ def _limitations(
             items.append(
                 "<li><strong>Device ownership is a stipulation, not a finding.</strong> "
                 f"{e(st.decided_by)} stipulated on {e(pipeline.iso(st.decided_at_utc))}: "
-                f"{q(st.statement)} Mabillon did not verify who used the phone. Every finding that "
-                "names this person rests on the stipulation.</li>"
+                f"{q(st.statement)}{_who_else(conn, st, stips)} Mabillon did not verify who used "
+                "the phone. Every finding that names this person rests on the stipulation.</li>"
             )
     else:
         items.append(

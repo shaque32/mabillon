@@ -86,7 +86,7 @@ def _forms(conn: sqlite3.Connection, name: str) -> list[tuple[str, dict[str, str
         ("/person/add", {"name": f"Ann {name} Quinn"}),
         ("/event/add", event | {"name": f"{name} day", "defined_as": " ".join(words.split()[:6])}),
         ("/device/names", {"device": device, "names": name}),
-        ("/stipulate", {"device": device, "person": f"Kim {name} Vale", "note": name}),
+        ("/stipulate", {"device": device, "person": f"Kim {name} Vale", "who": "new"}),
         ("/device/zone", {"device": device, "zone": "America/New_York", "note": name}),
         ("/evidence/decide", {"id": items[0], "status": "accepted", "reason": name}),
         ("/evidence/decide", {"id": items[1], "status": "dismissed", "reason": name}),

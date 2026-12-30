@@ -995,6 +995,12 @@ def _person_cell(
             f"Was stipulated as the user of the {value(f.phones.get(withdrawn, withdrawn))}. That"
             f" is withdrawn on {set_up}Set up and run</a>."
         )
+    elif (before := f.earlier.get(person.id)) is not None:
+        phones = k.listed(f"the {value(f.phones[d])}" for d in before)
+        kind = (
+            f"Was stipulated as the user of {phones or 'a phone no longer in this case'}, until"
+            f" another person was named on {set_up}Set up and run</a>."
+        )
     else:
         kind = f"Named in the document. Added by {typed(records.by(person.created_by))}."
     claims = f.claims_with(person)

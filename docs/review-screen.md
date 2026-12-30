@@ -136,7 +136,12 @@ view on its closed rows.
    decide instead of coming back inconclusive. The document's own paragraph about the phones and
    the way the claims write each name stand beside the fields. A phone may be left without a user,
    once you tick at step 5 that its sender checks may come back inconclusive. Here too: what the
-   document calls each phone.
+   document calls each phone. When the case already has somebody a name could mean, such as the
+   user of another phone, the page asks who it is, and nothing is recorded until you say. When a
+   phone already has a user, it asks whether only the name changes or somebody else used it: the
+   accounts, other names and decisions you confirmed for a person stay with that person
+   (`core/identity/phone_users.py`; `mabillon stipulate` asks the same with `--same-as` and
+   `--another-person`).
 5. **Run the audit.** The step says what will be checked, on which phones, by which AI and for how
    long (a rough estimate: about 25 model calls per claim, from synthetic case01, at 3.2 s per
    call in the cloud, or on this computer at the seconds per call measured there, else 43 s from a
