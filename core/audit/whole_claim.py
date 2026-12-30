@@ -168,7 +168,6 @@ _CALL_NOUN_RE = re.compile(
     r"|\b(?:telephone|cellular)(?=\s+calls?\b)",
     re.IGNORECASE,
 )
-# "sent an SMS": a kind of message, read only by a row on an app that keeps such messages.
 # Plain words that are also an app's name: "a LINE call", "on Messages", "the Phone app". Written as
 # one, they turn the claim unless a row is on that app.
 _NAMED_APP_RE = re.compile(
@@ -176,6 +175,11 @@ _NAMED_APP_RE = re.compile(
     r"|\bthe\s+(?i:phone|messages?|text)\s+app\b|(?i:\bline)(?=\s+(?i:calls?|messages?|chats?|texts?|"
     r"video|voice)\b)|(?i:\b(?:by|via|on|over|through|using|in)\s+)line\b"
 )
+# "On Chat" (Google Chat calls itself so), "a Chat message"; not "a WhatsApp Chat" (`_on_chat`).
+_CHAT_RE = re.compile(
+    r"\bC(?:hat|HAT)\b|(?i:\b(?:by|via|on|over|through|using|in)\s+)chat\b(?!\s+\d)"
+)
+# "sent an SMS": a kind of message, read only by a row on an app that keeps such messages.
 _KINDS = frozenset("sms mms imessage imessages dm dms".split())
 # Words for the one who got a message, which a sender row never reads.
 _GETS = frozenset("received receive receives receiving incoming inbound recipient".split())
@@ -354,6 +358,18 @@ def one_way(text: str, parties: Iterable[Span]) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _on_chat(text: str, rest: str, app_words: Collection[str]) -> list[str]:
+    """Where "chat" may be the app of that name: not at the start of a sentence, nor after another
+    app's name ("a WhatsApp Chat") or "Group"."""
+    found = []
+    for m in _CHAT_RE.finditer(rest):
+        before = text[: m.start()].rstrip()
+        last = re.search(r"[\w'’-]*$", before).group(0).casefold()
+        if before and before[-1] not in ".:" and last not in {"group", *app_words}:
+            found.append(m.group(0))
+    return found
+
+
 def left_over(text: str, read: Read, apps: Collection[str] = ()) -> Left:
     """The words of `text` (quotes blanked) that no kept row used. `apps` are the case's."""
     out = list(text)
@@ -404,7 +420,9 @@ def left_over(text: str, read: Read, apps: Collection[str] = ()) -> Left:
             lambda m: " " * len(m.group(0)),
             rest,
         )
+    app_words = {w for a in apps for w in a.casefold().split()}
     turns |= {m.group(0).strip(): None for m in _NAMED_APP_RE.finditer(rest)}
+    turns |= dict.fromkeys(_on_chat(text, rest, app_words))
     turns |= {
         m.group(0).strip(): None
         for a, _ in read.parties
@@ -414,7 +432,6 @@ def left_over(text: str, read: Read, apps: Collection[str] = ()) -> Left:
         narrows |= {m.group(0): None for m in _HAD_A_CALL_RE.finditer(text)}
     for words in _points(text, read, apps, counting=counting):
         turns[words] = None
-    app_words = {w for a in apps for w in a.casefold().split()}
     for m in _TOKEN_RE.finditer(rest):
         raw = m.group(0)
         word = re.sub(r"['’]s$", "", raw).casefold().rstrip(".")

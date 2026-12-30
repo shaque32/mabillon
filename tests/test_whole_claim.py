@@ -510,6 +510,21 @@ def test_an_app_with_a_plain_name_is_an_app(said: str):
     assert audit(case(DAY, None), text, time_names=BOTH)[0] is OPEN
 
 
+@pytest.mark.parametrize(
+    ("said", "want"),
+    [
+        ("sent DIAZ a message on Chat stating", OPEN),
+        ("sent DIAZ a message on chat stating", OPEN),
+        ("messaged DIAZ on Chat,", OPEN),
+        ("sent DIAZ a message in the chat stating", YES),
+        ("sent DIAZ a message in the Signal Chat stating", YES),
+    ],
+)
+def test_chat_may_be_the_app_of_that_name(said: str, want: Verdict):
+    # Google Chat calls itself Chat; every message here is on Signal
+    assert audit(case(DAY, None), f"{ON} Marcus Reyes {said} {Q}.", time_names=BOTH)[0] is want
+
+
 def test_a_line_that_is_no_app_changes_nothing():
     text = f"{ON} Marcus Reyes had a call with DIAZ on his phone line."
     assert NOT_READ not in ask(_call(), text, ClaimType.TIMING, "record_time", channels=["call"])[1]
