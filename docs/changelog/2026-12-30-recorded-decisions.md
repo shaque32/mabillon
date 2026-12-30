@@ -1,4 +1,4 @@
-## 2026-12-30: A decision stays with what it was decided on
+## 2026-12-30: A decision stays with what it was decided on (#416)
 - Changed: a bug hunt on the app found that recorded decisions could outlive, or lose, what they
   rested on. Each point was reproduced on main `6edff364` or `72657b19` first.
   1. "Re-run verdicts" read who used a phone afresh but kept the checks of the last audit, so after
@@ -26,7 +26,7 @@
   6. A curated report's records that the larger file holds under another app name are no longer
      called left out (I38). Two messages from two senders, on two apps, or sent to other people are
      never copies of one, so a quote found in both is no longer placed on both (I39).
-- Where: branch `claude/project-thread-mkl6jo`, built on #401's final head b60a6f5e
+- Where: PR #416 (draft), built on #401's final head b60a6f5e
 - Verified: Intel Xeon @ 2.10GHz, 4 cores, Linux, Python 3.12.3, 2026-12-30, no AI call, on 59a666fc
   unless another commit is named. Each fix has a test that failed without it. The whole test suite
   but the held-out case's own files: 26,148 passed, 6 skipped, 1 expected failure on e4d6ab39; the
