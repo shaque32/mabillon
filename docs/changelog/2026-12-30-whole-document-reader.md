@@ -15,11 +15,11 @@
   - Each answer is stored as it comes. A reading that stops goes on from there.
   - Code compares the reader's lists with the document: a sentence that gave no claim and stands in no
     list is shown under "Sentences with no proposed claim".
-- Changed: claims are offered as suggestions (Arsh, 2026-12-30), whichever reader made them. The claims
-  step, Add a claim, the list of steps and `docs/METHODS.md` say that some can be missing and that the
-  examiner reads the document. The step names, with their pages, the paragraphs no usable answer came
-  for and those whose claims no second reading checked. Nothing enters the audit until the examiner
-  accepts it, as before.
+  - Claims are offered as suggestions (Arsh, 2026-12-30), whichever reader made them. The claims step,
+    Add a claim, the list of steps and `docs/METHODS.md` say that some can be missing and that the
+    examiner reads the document. The step names, with their pages, the paragraphs no usable answer came
+    for and those whose claims no second reading checked. Nothing enters the audit until the examiner
+    accepts it, as before.
 - Where: branch claude/project-thread-hpp3hd, on top of #409. **Off in the app**: `ON = False` in
   `core/claims/whole/job.py`, and its prompts are drafts (`docs/prompts/whole/`) that nobody has signed.
   With it off, claim proposal runs as before.
