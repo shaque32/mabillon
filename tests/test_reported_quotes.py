@@ -429,7 +429,7 @@ def test_a_reported_quote_is_found_only_where_it_stands(monkeypatch, pair: Pair)
     holds = [f"m{i}" for i in pair.holds]
     assert [f.record_id for f in find_every(pair.line, index).found] == holds
     assert [f.record_id for f in find(pair.line, index).found] == holds
-    monkeypatch.setattr(picks, "place", lambda conn, found: ())
+    monkeypatch.setattr(picks, "place", lambda *a: ())
     if not holds:
         near = picks.look_up(None, pair.line, 1, index).near  # type: ignore[arg-type]
         assert bool(near) is pair.shown
