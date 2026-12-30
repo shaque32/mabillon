@@ -87,7 +87,7 @@ from core.restore.store import (
 from core.review import actions, activity, audit_log, flags, withheld
 from core.review.actions import ReviewError
 from core.review.redecide import redecide
-from core.review.status import claim_names, claim_state
+from core.review.status import ClaimState, claim_names, claim_state
 from core.review.status import claim_states as claim_states_now
 from core.support import bug_report
 from core.support import errors as support_errors
@@ -1421,11 +1421,14 @@ class App:
         status = EvidenceStatus(f.get("status", ""))
         if status == EvidenceStatus.AI_ACCEPTED:
             raise ReviewError("an expert accepts, dismisses or reopens")
-        actions.decide_evidence(conn, f.get("id", ""), status, self.actor, f.get("reason", ""))
-        return (
-            f"Recorded: {status.value}. Re-run the verdicts when you are ready; the verdict does "
-            "not change until then."
-        )
+        eid = f.get("id", "")
+        actions.decide_evidence(conn, eid, status, self.actor, f.get("reason", ""))
+        st = _claim_of(conn, eid)
+        if st is not None and st.needs_audit:
+            then = "The verdict waits for the next full audit"
+        else:
+            then = "Re-run the verdicts when you are ready"
+        return f"Recorded: {status.value}. {then}; the verdict does not change until then."
 
     def _decide_record(self, conn: sqlite3.Connection, f: dict[str, str]) -> record_page.Recorded:
         """A form of One record: every part of the claim it asks about, or none."""
@@ -1535,12 +1538,7 @@ class App:
         eid = f.get("id", "")
         # A page left open across a later audit may post an item that is no longer the one
         # waiting on this claim (Codex on #98): only an item the latest run shows as waiting.
-        row = conn.execute(
-            "SELECT a.claim_id FROM evidence_items e JOIN assumptions a ON a.id = e.assumption_id"
-            " WHERE e.id = ?",
-            (eid,),
-        ).fetchone()
-        st = claim_state(conn, row[0]) if row else None
+        st = _claim_of(conn, eid)
         item = next((x for x in st.evidence if x.id == eid), None) if st else None
         if st is None or item is None or not (st.contradiction_found and st.to_confirm(item)):
             raise ReviewError(
@@ -3090,6 +3088,16 @@ def _shown_verdicts(conn: sqlite3.Connection) -> dict[str, str] | None:
         return {st.claim.id: st.label for st in claim_states_now(conn)}
     except Exception:  # noqa: BLE001 - only the mark is lost
         return None
+
+
+def _claim_of(conn: sqlite3.Connection, evidence_id: str) -> ClaimState | None:
+    """The claim an evidence item stands on, as the audit on screen has it."""
+    row = conn.execute(
+        "SELECT a.claim_id FROM evidence_items e JOIN assumptions a ON a.id = e.assumption_id"
+        " WHERE e.id = ?",
+        (evidence_id,),
+    ).fetchone()
+    return claim_state(conn, row[0]) if row else None
 
 
 def _named(conn: sqlite3.Connection, claim_id: str) -> str:

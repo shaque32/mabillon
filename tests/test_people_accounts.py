@@ -829,8 +829,9 @@ def test_the_change_notice_counts_what_waits_and_stays_until_a_full_audit(app, c
     page = words(get(app))
     assert waits in page and "They count from the next full audit." in page
     assert "Go to Run the audit" in page
-    # re-running the verdicts reads no new name and no new link, so it takes nothing away
-    redecide(conn, EXPERT)
+    # re-running the verdicts would read no new name and no new link, so it is refused
+    with pytest.raises(ReviewError, match="run the full audit"):
+        redecide(conn, EXPERT)
     assert waits in words(get(app))
     pipeline.run_audit(conn, standin.components_for(conn, False))
     page = get(app)

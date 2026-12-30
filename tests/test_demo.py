@@ -661,7 +661,7 @@ def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_
     from datetime import UTC, datetime
 
     from core.contracts import SupportedBasis
-    from core.review.status import STALE, claim_states
+    from core.review.status import STALE_AUDIT, claim_states
     from ui import pages
 
     case = _case(root)
@@ -724,7 +724,7 @@ def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_
         audit_log.append(conn, datetime.now(UTC), EXPERT, "identity.confirm", {})
     stale = claim_states(conn)
     c01 = next(st for st in stale if st.claim.id == "C01")
-    assert c01.css == "v-sup" and c01.explain_lines() == [STALE]
+    assert c01.css == "v-sup" and c01.explain_lines() == [STALE_AUDIT]
     assert pages._vcls(c01) == "v-sup" and pages._support_mark(stale) == ""
     assert "<div class='pg-claims'>" in get("/claims")
     assert "<li class='t-sup'>" in get("/")
@@ -828,21 +828,25 @@ def test_gap_lines_follow_the_stored_coverage_until_it_is_stale_and_tiles_have_d
     reviewers = {k: v for k, v in st.last_reviewer.items() if k != item.id}
     waiting = dataclasses.replace(st, evidence=opened, last_reviewer=reviewers)
     assert st.gaps() == [K.MEANING] and waiting.gaps() == [K.MEANING]
-    from core.review.status import STALE
+    from core.review.status import STALE, STALE_AUDIT
     from ui import pages
 
-    for flag in ("decided_after_run", "edited_after_run", "case_changed_after_run"):
-        stale = dataclasses.replace(st, **{flag: True})
-        assert stale.gaps() == [] and stale.explain_lines() == [STALE], flag
-        assert pages.needs_you(stale), flag
     c01 = next(s for s in claim_states(conn) if s.claim.id == "C01")  # supported by the rules
-    c01_stale = dataclasses.replace(c01, case_changed_after_run=True)
-    assert pages.needs_you(c01_stale) and c01_stale.explain_lines() == [STALE]
-    assert STALE[0] in pages._claim_row(c01_stale, "you")
-    card = pages._need_card(c01_stale)  # where a claim that waits on the expert is listed
-    assert f"<span>{STALE[0]}</span>" in card and "Waits on a re-run</span>" in card
-    assert "v-earned" not in card  # a verdict that is not current takes no green
-    assert pages._group(c01_stale) == "you"
+    for flag, says, chip in (  # a decision counts after a re-run; the rest needs a full audit
+        ("decided_after_run", STALE, "Waits on a re-run"),
+        ("edited_after_run", STALE_AUDIT, "Claim text changed: run the full audit again"),
+        ("case_changed_after_run", STALE_AUDIT, "Waits on a new audit"),
+    ):
+        stale = dataclasses.replace(st, **{flag: True})
+        assert stale.gaps() == [] and stale.explain_lines() == [says], flag
+        assert pages.needs_you(stale), flag
+        c01_stale = dataclasses.replace(c01, **{flag: True})
+        assert pages.needs_you(c01_stale) and c01_stale.explain_lines() == [says]
+        assert says[0] in pages._claim_row(c01_stale, "you")
+        card = pages._need_card(c01_stale)  # where a claim that waits on the expert is listed
+        assert f"<span>{says[0]}</span>" in card and f"{chip}</span>" in card, flag
+        assert "v-earned" not in card  # a verdict that is not current takes no green
+        assert pages._group(c01_stale) == "you"
     # every core assumption covered, yet unproven by another rule: one line points to the rule
     from core.review.status import OTHER_RULE
 
@@ -874,7 +878,7 @@ def test_gap_lines_follow_the_stored_coverage_until_it_is_stale_and_tiles_have_d
     with conn:
         audit_log.append(conn, datetime.now(UTC), EXPERT, "identity.confirm", {})
     c01_page = app.handle(Request("GET", "/claim", {"id": "C01"}, dict(HOST))).body.decode()
-    assert html.escape(STALE[1], quote=True) in c01_page
+    assert html.escape(STALE_AUDIT[1], quote=True) in c01_page
     # a run without verdict rules decided nothing: not audited, not a gap in the data
     pending = dataclasses.replace(
         st,
@@ -887,9 +891,10 @@ def test_gap_lines_follow_the_stored_coverage_until_it_is_stale_and_tiles_have_d
     assert dataclasses.replace(pending, case_changed_after_run=True).explain_lines() == []
 
 
-def test_an_identity_change_stays_not_current_through_a_rules_only_rerun(root):
-    """A rules-only re-run reuses the full audit's checks and searches, so an identity or person
-    change after that audit keeps the verdicts not current; a stipulation it reloads does not."""
+def test_an_identity_change_after_a_rerun_still_needs_a_full_audit(root):
+    """A rules-only re-run reuses the full audit's checks and searches, so a change counts from
+    that audit, not from the re-run: the verdicts are not current, and another re-run, which
+    could not bring the change in, is refused."""
     from datetime import UTC, datetime, timedelta
 
     from core.review import audit_log
@@ -897,17 +902,15 @@ def test_an_identity_change_stays_not_current_through_a_rules_only_rerun(root):
 
     conn = connect(_case(root).db)
     now = datetime.now(UTC)
-    with conn:
-        audit_log.append(conn, now, EXPERT, "stipulation.set", {"test": True})
-    assert case_changed_after(conn, pipeline.view_run(conn))
     redecide(conn, EXPERT, clock=lambda: now + timedelta(minutes=1))
-    assert not case_changed_after(conn, pipeline.view_run(conn))
-    with conn:  # a proposed link confirms nothing but widens what the audit searches
-        audit_log.append(conn, now + timedelta(minutes=2), "system", "identity.propose", {})
-    redecide(conn, EXPERT, clock=lambda: now + timedelta(minutes=3))
     run = pipeline.view_run(conn)
-    assert run["evidence_from_run"] != run["run_id"]
+    assert run["evidence_from_run"] != run["run_id"] and not case_changed_after(conn, run)
+    with conn:  # a proposed link confirms nothing but widens what the audit searches
+        audit_log.append(conn, now, "system", "identity.propose", {})  # before that re-run
     assert case_changed_after(conn, run)
+    with pytest.raises(actions.ReviewError, match="run the full audit"):
+        redecide(conn, EXPERT, clock=lambda: now + timedelta(minutes=3))
+    assert pipeline.view_run(conn)["run_id"] == run["run_id"]
 
 
 def test_the_claim_page_leads_with_what_has_to_be_true_and_shows_records_in_conversation(root):

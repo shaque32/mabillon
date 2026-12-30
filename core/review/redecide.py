@@ -8,9 +8,14 @@ reviews evidence, so this re-decides instead:
 - It starts a new pipeline run (config mode 'rules_only') that reuses the latest completed run's
   assumptions, check results and evidence items, exactly as stored.
 - Each item's status is read again (the latest evidence_reviews row), so expert decisions made
-  since the run count. Stipulations are read again too, and so are the expert's confirms of a
-  failed check on an assumption the testability step proposed (rules 0.4.0,
-  core/audit/testability.py): such a failure counts once confirmed.
+  since the run count, and so do the expert's confirms of a failed check on an assumption the
+  testability step proposed (rules 0.4.0, core/audit/testability.py): such a failure counts once
+  confirmed.
+- Nothing else the audit read may have changed since it ran: who used a phone, a person, a name,
+  an account's link, a phone's time zone, an event or the phone reports in the case
+  (core/review/status.py changed_since_audit). The filler, the searches and the checks read all of
+  these, so a re-run that reuses what they gave could decide a claim on a check that no longer
+  holds. It is refused then, and says that only a full audit brings the verdicts up to date.
 - core/audit/rules.py decides every verdict and core/audit/invariants.py re-checks each one,
   exactly as in a full run. A violation rolls back and marks the run failed.
 - A run audited under rules older than one in INPUTS_CHANGED_AT is refused: its assumptions
@@ -53,7 +58,7 @@ from core.contracts import (
 )
 from core.review import audit_log
 from core.review.actions import ReviewError, _expert
-from core.review.status import edited_after, type_changed_after
+from core.review.status import changed_since_audit, edited_after, type_changed_after
 
 Clock = Callable[[], datetime]
 MODE = "rules_only"
@@ -191,6 +196,18 @@ def _carry(
     )
 
 
+def _readable(conn: sqlite3.Connection, run: dict) -> bool:
+    """Every verdict of the run can be shown. One that cannot (pipeline.StoredVerdictInvalid)
+    keeps every page of the case closed until a re-run takes it out, so that re-run is always
+    made; after a change it leaves every claim to the full audit."""
+    try:
+        for claim_id in run["manifest"]:
+            pipeline.load_verdict(conn, claim_id, run["run_id"])
+    except pipeline.StoredVerdictInvalid:
+        return False
+    return True
+
+
 def _new_run_id(conn: sqlite3.Connection, now: datetime) -> str:
     base = "run:" + now.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
     run_id, n = base, 1
@@ -240,6 +257,12 @@ def redecide(
         raise ReviewError(
             f"this audit ran under rules {src.get('rule_version')}; rules {stale} build "
             "assumptions differently, so run the full audit instead of re-running the verdicts"
+        )
+    changed = " and ".join(changed_since_audit(conn, src))
+    if changed and _readable(conn, src):
+        raise ReviewError(
+            f"{changed} after the audit, and its checks read that; run the full audit to bring "
+            "the verdicts up to date"
         )
     now = (clock or (lambda: datetime.now(UTC)))()
     result = RedecideResult(
@@ -307,6 +330,9 @@ def redecide(
                 items = manifest_in.get(claim.id)
                 if items is None:
                     result.skipped[claim.id] = "added after the audit; run the full audit"
+                    continue
+                if changed:  # here only to take out a stored verdict that no page can show
+                    result.skipped[claim.id] = f"{changed} after the audit; run the full audit"
                     continue
                 if claim.id in edited:
                     result.skipped[claim.id] = "text edited after the audit; run the full audit"

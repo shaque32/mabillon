@@ -23,9 +23,11 @@ from core.ingest import tested
 from core.review.status import (
     AGAINST,
     ClaimState,
+    audit_start,
+    came_after,
+    case_changed_after,
     claim_sort_key,
     claim_states,
-    needs_full_audit,
 )
 from ui import zone_question
 from ui.pages import (
@@ -149,7 +151,7 @@ def ask(st: ClaimState) -> str:
     if st.edited_after_run:
         return f"Its {changed(st)[1]} changed: run the audit again"
     if st.stale:
-        return "Re-run the verdicts"
+        return "Run the audit again" if st.needs_audit else "Re-run the verdicts"
     return "Check who used the phone" if st.owner_only and needs_you(st) else ""
 
 
@@ -170,8 +172,8 @@ class Standing:
     decided: tuple[str, ...]  # what was decided after the run, in words (pages.decided_since)
     ready: tuple[Ready, ...] = ()
     busy: bool = False  # an audit is running now
-    rebuild: bool = False  # a change only a new full audit takes in (status.needs_full_audit)
-    late: frozenset[str] = frozenset()  # phone reports that came in after it (came_after)
+    rebuild: bool = False  # a change only a new full audit takes in (status.case_changed_after)
+    late: frozenset[str] = frozenset()  # phone reports that came in after it (status.came_after)
     # the phones whose time zone a result waits to be told of (ui/zone_question.py waits)
     zones: frozenset[str] = frozenset()
     cleared: bool = False  # the case had claims, and every one was removed
@@ -352,7 +354,7 @@ def standing(
         decided=tuple(decided_since(conn, run)) if run is not None else (),
         ready=tuple(ready),
         busy=busy,
-        rebuild=run is not None and needs_full_audit(conn, run),
+        rebuild=run is not None and case_changed_after(conn, run),
         late=came_after(conn, run),
         zones=frozenset() if busy else zone_question.waits(conn, run, states),
         cleared=not states and conn.execute("SELECT 1 FROM claims LIMIT 1").fetchone() is not None,
@@ -367,25 +369,8 @@ def audited_at(conn: sqlite3.Connection, run: Mapping[str, object] | None) -> tu
     again ("" when they did not). Both as stored, in UTC."""
     if run is None:
         return "", ""
-    started = str(run.get("started_at_utc") or "")
-    row = conn.execute(
-        "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (run.get("evidence_from_run"),)
-    ).fetchone()
-    return (str(row[0]), started) if row is not None else (started, "")
-
-
-def came_after(conn: sqlite3.Connection, run: Mapping[str, object] | None) -> frozenset[str]:
-    """The phone reports that came in after that audit started, by id. No verdict rests on them,
-    and running the rules again does not change that: only an audit searches the records."""
-    if run is None:
-        return frozenset()
-    return frozenset(
-        id
-        for (id,) in conn.execute(
-            "SELECT id FROM sources WHERE kind != 'govdoc' AND imported_at_utc > ?",
-            (audited_at(conn, run)[0],),
-        )
-    )
+    again = str(run.get("started_at_utc") or "") if run.get("evidence_from_run") else ""
+    return audit_start(conn, run), again
 
 
 def late_reports(late: frozenset[str]) -> str:

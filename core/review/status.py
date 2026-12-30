@@ -41,6 +41,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from core import pipeline, zones
@@ -163,11 +164,18 @@ OWNER_ONLY = (
     "phone it is does not say who used it. No supporting record waits for your review: check "
     "who used the phone yourself. It stays unproven until you accept a supporting record.",
 )
+# a verdict that a later change made out of date, by the step that puts it right: a decision on its
+# records or its checks needs only the rules again, anything an audit reads needs a full audit
+# (changed_since_audit)
 STALE = (
     "Not current",
-    "Something this verdict rests on changed after the run. Re-run the verdicts, or the full "
-    "audit after a claim edit, an identity or person change or an answer about a phone's time "
-    "zone, to see what is still not established.",
+    "Something this verdict rests on changed after the run. Re-run the verdicts to see what is "
+    "still not established.",
+)
+STALE_AUDIT = (
+    "Not current",
+    "Something the audit reads changed after it, so its checks may no longer hold. Run the full "
+    "audit again to see what is still not established.",
 )
 GAP_TEXT: dict[AssumptionKind, str] = {
     AssumptionKind.MEANING: "What the words mean, as the claim reads them, is not established.",
@@ -205,7 +213,7 @@ class ClaimState:
     edited_after_run: bool = False  # the expert changed the claim text or type after the run
     type_changed: bool = False  # of the two, the type (core/review/actions.set_type_back)
     text_changed: bool = False  # and the text: one claim can have both changed
-    # a stipulation, person or identity-link decision was made after the run (case-wide)
+    # something else the audit reads changed after it, for every claim (changed_since_audit)
     case_changed_after_run: bool = False
     unlabeled: str | None = None  # why the run did not send this claim's evidence to the model
     not_tested: str | None = None  # why nothing was checked: the claim got no core assumption
@@ -320,9 +328,14 @@ class ClaimState:
     @property
     def stale(self) -> bool:
         """Something the verdict rests on changed after the run: an evidence decision, the claim
-        text, or a case-wide stipulation, person or identity-link decision. Case-wide changes
-        mark every claim, which only asks for a re-run that is cheap (rules only, no model)."""
-        return self.decided_after_run or self.edited_after_run or self.case_changed_after_run
+        text, or anything else the audit reads (changed_since_audit), which marks every claim."""
+        return self.decided_after_run or self.needs_audit
+
+    @property
+    def needs_audit(self) -> bool:
+        """Only a new full audit brings the verdict up to date: a re-run of the rules reuses the
+        audit's checks, and what they read has changed."""
+        return self.edited_after_run or self.case_changed_after_run
 
     @property
     def changed(self) -> str:
@@ -366,15 +379,8 @@ class ClaimState:
         nobody overrode that a later change made stale; else for an unproven claim one line per
         gap, or, when every core assumption is covered and nothing waits on the expert, one line
         pointing to the other rule that holds it."""
-        d = self.decision
-        if (
-            self.stale
-            and d is not None
-            and d.override_note is None
-            and not (self.incomplete or self.untested)
-            and pipeline.RULES_PENDING_REASON not in d.reasons  # nothing was decided
-        ):
-            return [STALE]
+        if self.not_current:
+            return [STALE_AUDIT if self.needs_audit else STALE]
         kinds = self.gaps()
         if kinds:
             return [(GAP_TOPICS[k], GAP_TEXT[k]) for k in kinds]
@@ -383,6 +389,19 @@ class ClaimState:
         ):
             return [OWNER_ONLY if self.owner_only else OTHER_RULE]
         return []
+
+    @property
+    def not_current(self) -> bool:
+        """The claim reads "Not current": a later change made its verdict stale, and nobody
+        overrode it."""
+        d = self.decision
+        return (
+            self.stale
+            and d is not None
+            and d.override_note is None
+            and not (self.incomplete or self.untested)
+            and pipeline.RULES_PENDING_REASON not in d.reasons  # nothing was decided
+        )
 
     @property
     def owner_only(self) -> bool:
@@ -467,7 +486,8 @@ class ClaimState:
         if against:
             out.append((3, f"{_count(against, 'contradicting or complicating item')} to review."))
         if self.decided_after_run:
-            out.append((4, "You decided evidence after the last verdict run. Re-run verdicts."))
+            step = "Run the full audit again." if self.needs_audit else "Re-run verdicts."
+            out.append((4, f"You decided evidence after the last verdict run. {step}"))
         if self.ai_dismissed:
             out.append(
                 (
@@ -743,48 +763,71 @@ def _agent(conn: sqlite3.Connection, run: dict | None) -> _Agent:
     )
 
 
-def case_changed_after(conn: sqlite3.Connection, run: dict) -> bool:
-    """A stipulation, person, identity-link, device-name, device-zone, account-name or
-    defined-event decision the run's verdicts did not see: case-wide, read once. A stipulation
-    counts from the run itself, since a rules-only re-run reloads them; the others from the full
-    audit it came from (needs_full_audit)."""
-    return (
-        conn.execute(
-            "SELECT 1 FROM audit_log WHERE action LIKE 'stipulation.%' AND at_utc > ? LIMIT 1",
-            (run["started_at_utc"],),
-        ).fetchone()
-        is not None
-    ) or needs_full_audit(conn, run)
-
-
-def needs_full_audit(conn: sqlite3.Connection, run: dict) -> bool:
-    """A case-wide change that only a new full audit takes in. A rules-only re-run reuses the
-    assumptions, checks and searches of the full audit it came from, so identity, person,
-    device-name, device-zone (the filler and the checks read time ranges in it), account-name and
-    event changes (case_events: the filler reads a claim's day by them) count from that audit's
-    start. A proposed link counts too: it confirms nothing, but it widens what the audit
-    searches."""
-    built = run["started_at_utc"]
+def audit_start(conn: sqlite3.Connection, run: Mapping[str, object]) -> str:
+    """When the full audit started that gave the run its assumptions, searches and checks: the
+    run itself, or for a re-run of the rules the audit it took them from. As stored, in UTC."""
+    started = str(run.get("started_at_utc") or "")
     source = run.get("evidence_from_run")
-    if source and source != run.get("run_id"):
-        row = conn.execute(
-            "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (source,)
-        ).fetchone()
-        built = row[0] if row else built
-    return (
-        conn.execute(
-            "SELECT 1 FROM audit_log WHERE (action LIKE 'identity.%' OR action LIKE 'person.%'"
-            " OR action IN (?, ?, ?, ?) OR action LIKE 'case.event.%') AND at_utc > ? LIMIT 1",
-            (
-                device_names.ACTION,
-                account_names.ACTION,
-                zones.GIVEN_ACTION,
-                zone_hold.ANSWER_ACTION,  # the checks hold results by the answer
-                built,
-            ),
-        ).fetchone()
-        is not None
+    if not source or source == run.get("run_id"):
+        return started
+    row = conn.execute(
+        "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (source,)
+    ).fetchone()
+    return str(row[0]) if row else started
+
+
+def came_after(conn: sqlite3.Connection, run: Mapping[str, object] | None) -> frozenset[str]:
+    """The phone reports that came in after that audit started, by id. No verdict rests on them,
+    and running the rules again does not change that: only an audit searches the records."""
+    if run is None:
+        return frozenset()
+    return frozenset(
+        id
+        for (id,) in conn.execute(
+            "SELECT id FROM sources WHERE kind != 'govdoc' AND imported_at_utc > ?",
+            (audit_start(conn, run),),
+        )
     )
+
+
+# What a full audit reads beside the records: the log entries that change it, and what each one
+# changed, in words. The filler, the searches and the checks all read these, so a re-run of the
+# rules, which reuses what they gave, would decide on what no longer holds. A proposed link counts
+# too: it confirms nothing, but it widens what the audit searches.
+AUDIT_READS: tuple[tuple[str, str], ...] = (
+    ("stipulation.%", "who used a phone changed"),
+    ("identity.%", "an account's link to a person changed"),
+    ("person.%", "a person or their other names changed"),
+    (device_names.ACTION, "a phone's names changed"),
+    (account_names.ACTION, "an account's names changed"),
+    (zones.GIVEN_ACTION, "a phone's time zone changed"),
+    (zone_hold.ANSWER_ACTION, "a phone's time zone changed"),  # the checks hold results by it
+    ("case.event.%", "an event the document defines changed"),
+)
+REPORT_ADDED = "a phone report was added"
+
+
+def changed_since_audit(conn: sqlite3.Connection, run: Mapping[str, object]) -> list[str]:
+    """What changed after the full audit the run's checks come from, of all such an audit reads
+    beside the records, in words and each said once: case-wide, so read once for all claims.
+    Empty when a re-run of the rules is enough. A change to one claim's own text or type is not
+    here (edited_after, type_changed_after): a re-run leaves that claim out."""
+    since = audit_start(conn, run)
+    said = [
+        words
+        for action, words in AUDIT_READS
+        if conn.execute(
+            "SELECT 1 FROM audit_log WHERE action LIKE ? AND at_utc > ? LIMIT 1", (action, since)
+        ).fetchone()
+    ]
+    if came_after(conn, run):
+        said.append(REPORT_ADDED)
+    return list(dict.fromkeys(said))
+
+
+def case_changed_after(conn: sqlite3.Connection, run: Mapping[str, object]) -> bool:
+    """Only a new full audit brings the run's verdicts up to date (changed_since_audit)."""
+    return bool(changed_since_audit(conn, run))
 
 
 def _state(

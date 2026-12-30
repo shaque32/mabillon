@@ -24,7 +24,13 @@ from core.audit.checks._common import Key, key
 from core.contracts import Fidelity
 from core.identity import aliases, set_aside
 from core.identity import links as L
-from core.review.status import ClaimState, claim_name, claim_sort_key, claim_state
+from core.review.status import (
+    ClaimState,
+    audit_start,
+    claim_name,
+    claim_sort_key,
+    claim_state,
+)
 from ui.records import Sources
 
 # How a name got onto an account, in reading words, in the order the page lists the names: a
@@ -469,14 +475,8 @@ class Facts:
     @cached_property
     def audited_at(self) -> str:
         """When the full audit the verdicts came from started: re-running them reads no new name
-        and no new link (core/review/status.py needs_full_audit). "" before the first audit."""
-        if self.run is None:
-            return ""
-        source = self.run.get("evidence_from_run")
-        row = self.conn.execute(
-            "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (source,)
-        ).fetchone()
-        return row[0] if row else self.run["started_at_utc"]
+        and no new link (core/review/status.py changed_since_audit). "" before the first audit."""
+        return "" if self.run is None else audit_start(self.conn, self.run)
 
     @cached_property
     def changes(self) -> Changes:

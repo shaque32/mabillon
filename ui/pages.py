@@ -71,13 +71,13 @@ from core.review.status import (
     GAP_TOPICS,
     NOT_TESTED,
     OWNER_ONLY,
-    STALE,
     SUPPORTED_CHECKED,
     SUPPORTED_EXPERT,
     ClaimState,
     _agent,
     agent_fail_step,
     case_holdings,
+    changed_since_audit,
     claim_name,
     claim_sort_key,
     claim_state,
@@ -339,15 +339,13 @@ def _nav(groups: list[list[tuple[str, str]]], current: str) -> str:
 
 
 def decided_since(conn: sqlite3.Connection, run: dict) -> list[str]:
-    """What the expert decided after the shown run that its verdicts do not hold yet, each kind
-    in words with its count ("2 evidence decisions"); empty when the verdicts are up to date."""
+    """What the expert decided after the shown run that running the rules again takes in, each
+    kind in words with its count ("2 evidence decisions"); empty when there is nothing of it. What
+    only a full audit takes in is not here (core/review/status.py changed_since_audit)."""
     later = conn.execute(
         "SELECT COUNT(*) FROM evidence_reviews WHERE reviewer_kind = 'expert'"
         " AND decided_at_utc > ?",
         (run["started_at_utc"],),
-    ).fetchone()[0]
-    stips = conn.execute(
-        "SELECT COUNT(*) FROM stipulations WHERE decided_at_utc > ?", (run["started_at_utc"],)
     ).fetchone()[0]
     # a confirmed failed check, or a rejection that undoes one, the claim page marks stale
     answered = _agent(conn, run)
@@ -355,8 +353,6 @@ def decided_since(conn: sqlite3.Connection, run: dict) -> list[str]:
     what = []
     if later:
         what.append(f"{later} evidence decision{'' if later == 1 else 's'}")
-    if stips:
-        what.append(f"{stips} stipulation change{'' if stips == 1 else 's'}")
     if agent:
         what.append(f"a failed-check decision on {agent} claim{'' if agent == 1 else 's'}")
     if near:
@@ -375,8 +371,19 @@ def run_banner(conn: sqlite3.Connection, page: Page, back: str) -> str:
     if run.get("partial"):
         out.append(partial_banner(conn, run))
     # a stand-in run's banner (demo or test run) is on every page: Page.stand_in
-    what = decided_since(conn, run)
-    if what and not run.get("partial") and not page.busy:
+    changed, what = changed_since_audit(conn, run), decided_since(conn, run)
+    if run.get("partial") or page.busy:
+        return "".join(out)
+    if changed:  # a re-run would decide on checks that read what has changed: none is offered
+        said = _names(changed)
+        primary = " primary" if page.expert else ""
+        out.append(
+            f"<div class='banner'><strong>Verdicts are out of date.</strong> {e(said[:1].upper())}"
+            f"{e(said[1:])} after the last audit. Re-running the verdicts is not enough: only an "
+            f"audit looks up the records again.<p><a class='button{primary}' "
+            "href='/setup?open=run#run'>Go to Run the audit</a></p></div>"
+        )
+    elif what:
         primary = " class='primary'" if page.expert else ""
         out.append(
             "<div class='banner'><strong>Verdicts are out of date.</strong> You made "
@@ -490,11 +497,10 @@ def _earned(st: ClaimState) -> bool:
     """The claim's Supported verdict has earned the support green: an expert, counsel or the
     code checks stand behind it, and nothing it rests on changed after the run (ClaimState.stale:
     an expert's decision on one of its items or on an agent's failed check, an edit to the claim
-    text, or any case-wide change core/review/status.py case_changed_after counts: a
-    stipulation, person, identity link, proposed links included, device name, device time zone,
-    account name or defined event). An expert's override is held to the same test, because the
-    "What has to be true" lines under it read "Not current" after such a change. A re-run makes
-    the verdict current again."""
+    text, or anything else the audit reads, core/review/status.py changed_since_audit). An
+    expert's override is held to the same test, because the "What has to be true" lines under it
+    read "Not current" after such a change. A re-run of the rules, or a new audit where it needs
+    one, makes the verdict current again."""
     return st.css in EARNED_CSS and not st.stale
 
 
@@ -543,7 +549,7 @@ def needs_you(st: ClaimState) -> bool:
         st.priority <= NEEDS_YOU
         or st.css == "v-supai"
         or st.ai_dismissed > 0
-        or st.explain_lines() == [STALE]  # its verdict waits on a re-run
+        or st.not_current  # its verdict waits on a re-run or on a new audit
     )
 
 
@@ -769,8 +775,8 @@ def _need_chips(st: ClaimState) -> str:
         todo.append(f"{st.ai_dismissed} dismissed by the AI reviewer, not by you")
     if st.owner_only and any(text == OWNER_ONLY[1] for _, text in st.needs()):
         todo.append("Check who used the phone")
-    if not st.edited_after_run and (st.decided_after_run or st.explain_lines() == [STALE]):
-        todo.append("Waits on a re-run")
+    if not st.edited_after_run and (st.decided_after_run or st.not_current):
+        todo.append("Waits on a new audit" if st.needs_audit else "Waits on a re-run")
     dismissed = sum(
         1
         for x in st.evidence
@@ -844,7 +850,7 @@ def _splits(rows: list[ClaimState], named: bool = False) -> list[str]:
     for n, words in (
         (len(rows) - len(plain), "expert override"),
         (sum(1 for st in rows if st.untested), "not tested"),
-        (sum(1 for st in rows if st.explain_lines() == [STALE]), "not current"),
+        (sum(1 for st in rows if st.not_current), "not current"),
     ):
         if n:
             out.append(f"{n} {words}")
@@ -2314,7 +2320,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         rest.append("<h2 id='evidence'>Evidence</h2>")
         rest.extend(ev)
     alts = _alternatives(conn, st)
-    if alts and not alts.startswith("<details"):  # a note that they wait for a re-run
+    if alts and not alts.startswith("<details"):  # a note that they wait for an audit
         rest.append(alts)
         alts = ""
     hidden = [x for x in st.evidence if x.stance == Stance.IRRELEVANT]
@@ -3106,7 +3112,7 @@ def _alternatives(conn: sqlite3.Connection, st: ClaimState) -> str:
     if st.edited_after_run:
         return (
             "<p class='muted'>Other explanations are worked out from the audited claim. The claim "
-            f"{st.changed} changed after this audit, so they show again after a re-run.</p>"
+            f"{st.changed} changed after this audit, so they show again after the next one.</p>"
         )
     alts = explain.alternatives(explain.load(conn), st.assumptions)
     if not alts:

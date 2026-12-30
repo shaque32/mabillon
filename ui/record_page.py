@@ -798,9 +798,9 @@ def _waits(s: _Shown, p: _Part) -> tuple[str, str]:
     r = p.last
     if p.confirm:
         effect = f"Confirming it makes {s.name} Contradicted."
-        # a reworded claim is left out of the re-run (core/review/redecide.py)
-        reworded = s.st.edited_after_run
-        return e(CONTRADICTION_FOUND), "It waits for your decision." if reworded else effect
+        # no re-run decides it before the next full audit (core/review/redecide.py)
+        later = s.st.needs_audit
+        return e(CONTRADICTION_FOUND), "It waits for your decision." if later else effect
     if r is None:
         support = p.item.stance is Stance.SUPPORTS
         more = "It counts only if you accept it." if support else "It waits for your decision."
@@ -1193,14 +1193,17 @@ def _name_first(s: _Shown, words: str) -> str:
 
 def _next(conn: sqlite3.Connection, s: _Shown, confirm: bool) -> str:
     """Where the button leads."""
+    audit = f"Next: back to {s.name}. Its verdict waits for the full audit."
+    if confirm and s.st.needs_audit:
+        return audit
     if confirm:
         return f"This re-runs the verdicts, then takes you back to {s.name}."
     others = {x.record_id for x in standing.open_items(s.st)} - {s.rec.id}
     if others and needs_you(s.st):
         wait = "waits" if len(others) == 1 else "wait"
         return f"Next: back to {s.name}, where {k.count(len(others), 'more record')} {wait}."
-    if s.st.edited_after_run:
-        return f"Next: back to {s.name}. Its verdict waits for the full audit."
+    if s.st.needs_audit:
+        return audit
     if s.page.busy or _unfinished(conn):
         return f"Next: back to {s.name}. The verdicts can be re-run once the audit has finished."
     if near := standing.near_misses(s.st):  # an answer there re-runs them
@@ -1230,8 +1233,9 @@ def _change(s: _Shown, p: _Part) -> str:
             f"{form.bound()}<div class='part' role='radiogroup' aria-label='Your decision'>"
             f"{form.pick(p)}</div>{_counted(s, [p])}{form.why(REASON)}"
             "<p class='after'>Reopened, it waits for a decision again. Every decision stays "
-            "listed here with its reason, name and time. The verdict changes only when you "
-            "re-run the verdicts.</p>",
+            "listed here with its reason, name and time. The verdict changes only "
+            f"{'with the next full audit' if s.st.needs_audit else 'when you re-run the verdicts'}"
+            ".</p>",
             "rc-change",
             s.here,
         )
@@ -2328,6 +2332,11 @@ def decide(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -> Rec
     if on.st.edited_after_run:
         did, _ = standing.changed(on.st)
         then = f"{on.st.name}{did}, so its verdict waits for the full audit."
+    elif on.st.needs_audit:
+        then = (
+            "The verdict waits for the next full audit, because something an audit reads has "
+            "changed since the last one."
+        )
     return Recorded(what, then, link("/claim", id=on.st.claim.id))
 
 

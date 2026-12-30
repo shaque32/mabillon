@@ -102,14 +102,15 @@ def onward(form: Mapping[str, str]) -> str:
     return to if to.startswith("/setup") else ""
 
 
-def to_apply(conn: sqlite3.Connection, audit: bool = False) -> str:
-    """What brings a change to who used a phone into the verdicts of an audit that finished: the
-    rules alone, or only another audit (audit). "" before any, which reads it anyway."""
-    if pipeline.latest_attempt(conn) is not None:  # it stopped: the rules wait for it to finish
+def to_apply(conn: sqlite3.Connection) -> str:
+    """What brings a change to who used a phone, or to its time zone, into the verdicts of an audit
+    that finished: only another audit, since the searches and the checks read both
+    (core/review/status.py changed_since_audit). "" before any, which reads them anyway."""
+    if pipeline.latest_attempt(conn) is not None:  # it stopped, and reads them when it goes on
         return " It applies when the audit goes on."
     if pipeline.last_run(conn) is None:
         return ""
-    return f" {'Run the audit again' if audit else 'Re-run the verdicts'} to apply it."
+    return " Run the audit again to apply it."
 
 
 # ---------------------------------------------------------------- where the AI runs
@@ -258,10 +259,7 @@ def say_of_phones(conn: sqlite3.Connection, form: Mapping[str, str], actor: str)
     said = " ".join(["Saved." if not found else f"Saved. {', '.join(found)}.", *unused, *read])
     if FORBIDDEN_WORDS.search(said):  # the phone's own line cites the name
         said = "Saved."
-    # a zone changes what an audit reads, a user only what the rules make of it, unless no audit
-    # has read that phone's report yet
-    late = S.came_after(conn, pipeline.last_run(conn))
-    return said + to_apply(conn, bool(zones) or any(phones[id].source in late for id in named))
+    return said + to_apply(conn)
 
 
 def name_phones(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -> list[str] | None:

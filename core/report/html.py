@@ -13,7 +13,8 @@ Display rules:
   rules-only re-decide after expert review; core/review/redecide.py), or a newer audit that has
   not finished yet. Then a banner says so, and every claim it has not finished prints as
   "Labeling incomplete" with no verdict and no evidence. Evidence review status is shown as it
-  is now; if an expert decided anything after the run, a banner says to re-run the verdicts.
+  is now; if an expert decided anything after the run, a banner says to re-run the verdicts, or
+  to run the full audit again once something the audit reads has changed.
 - Verdict labels come from core/review/status.py, which the review screen uses too.
   "Supported (expert-confirmed)" only when the verdict's supported_basis is confirmed, which
   rules.py sets only if an expert accepted every supporting item it cites (the invariants
@@ -143,6 +144,7 @@ from core.review.status import (
     SUPPORTED_EXPERT,
     ClaimState,
     case_holdings,
+    changed_since_audit,
     claim_states,
     signoff,
 )
@@ -338,7 +340,11 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   (zone_hold.zone_lines).
 # 0.56.0: under an exhibit line not found, the messages holding the same words with another symbol
 #   or number are shown.
-REPORT_VERSION = "0.56.0"
+# 0.63.0 (what is decided after an audit): once something the audit reads has changed (who used a
+#   phone, a person, a name, an account, a phone's time zone, an event, a phone report added), a
+#   banner names it and says to run the full audit again, and "Not current" says the same; "Re-run
+#   the verdicts" stands only where that is enough.
+REPORT_VERSION = "0.63.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1566,7 +1572,8 @@ def _claim_block(
     ]
     if st.edited_after_run:
         out.append(
-            f"<p><strong>The claim {st.changed} changed after this audit.</strong> Re-run it.</p>"
+            f"<p><strong>The claim {st.changed} changed after this audit.</strong> Run the full "
+            "audit again.</p>"
         )
     if decision is not None:
         # plain lines here, as on the claim page; the rules' exact words, with every id, and the
@@ -1939,6 +1946,13 @@ def render_report(
                 "<div class='banner'><strong>Verdict rules are not written yet.</strong> Every "
                 "claim is shown as unproven because no verdict was decided.</div>"
             )
+        changed = " and ".join(changed_since_audit(conn, run))
+        if changed:
+            parts.append(
+                f"<div class='banner'><strong>The verdicts are out of date.</strong> "
+                f"{e(changed[0].upper() + changed[1:])} after the audit, and the verdicts do not "
+                "reflect that yet. Run the full audit again.</div>"
+            )
         later = conn.execute(
             "SELECT COUNT(*) FROM evidence_reviews WHERE reviewer_kind = 'expert'"
             " AND decided_at_utc > ?",
@@ -1948,7 +1962,8 @@ def render_report(
             parts.append(
                 f"<div class='banner'><strong>{later} expert evidence decisions were made after "
                 "this run.</strong> The review column shows them, but the verdicts do not reflect "
-                "them yet. Re-run the verdicts.</div>"
+                f"them yet. {'Run the full audit again' if changed else 'Re-run the verdicts'}."
+                "</div>"
             )
         awaiting = sum(1 for st in states if st.awaiting_expert)
         if awaiting:

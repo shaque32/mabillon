@@ -207,7 +207,11 @@ eval or re-decided.
 4. **Re-run verdicts.** Decisions do not change a verdict by themselves. "Re-run verdicts" runs
    `core/audit/rules.py` and the invariants again on the stored evidence with the current review
    statuses (`core/review/redecide.py`, also `mabillon redecide`). No model is called, so it takes
-   seconds. Claims edited or added since the audit need a full audit (Set up and run).
+   seconds. Claims edited or added since the audit need a full audit (Set up and run). So does
+   every claim once something else the audit read has changed: who used a phone, a person or
+   another name, an account's link, a phone's or an account's name, a phone's time zone, an event
+   the document defines, or a phone report added. The checks read all of these, so a re-run would
+   decide on checks that no longer hold: it is refused, and every page offers the audit instead.
 5. **Confirm or override** each verdict. An override needs a note and prints as an expert
    override. If a model rationale on the claim's evidence is withheld (below), acknowledge each
    one first: the confirm and the override are refused until you do.

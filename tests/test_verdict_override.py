@@ -23,6 +23,7 @@ from core.db import connect
 from core.review import actions
 from core.review.actions import ReviewError
 from eval import demo
+from tests.test_override_checked import CHECKED, demo_with_a_checked_claim
 from ui.app import App, Request
 
 PORT = 8767
@@ -32,9 +33,7 @@ EXPERT = "expert:Test Expert"
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> Path:
-    root = tmp_path_factory.mktemp("demo-override")
-    demo.reset(root)
-    return root
+    return demo_with_a_checked_claim(tmp_path_factory.mktemp("demo-override"))
 
 
 @pytest.fixture
@@ -265,23 +264,14 @@ def test_a_default_bundle_keeps_override_support_dismissed_before_and_after(root
 
 
 def test_a_verdict_the_rules_supported_by_checks_keeps_its_checked_basis(root):
-    """Rules 0.5.0: C05 is supported by code checks alone (rule 3c'), citing checks and no
+    """Rules 0.5.0: a claim supported by code checks alone (rule 3c') cites checks and no
     evidence. An override away and back to Supported needs no accepted evidence and keeps the
-    checked basis, as before this guard. Rules 0.8.0 (rule 3c'') hold C05 for the expert while
-    it names PETROV only through item1's owner stipulation, so that stipulation is withdrawn
-    first and C05's stored checks carry it alone."""
-    from core.review.redecide import redecide
-
+    checked basis, as before this guard."""
     conn = connect(_case(root).db)
-    (sid,) = conn.execute(
-        "SELECT id FROM stipulations WHERE status = 'confirmed' AND subject_id = 'dev:item1'"
-    ).fetchone()
-    actions.withdraw_stipulation(conn, sid, EXPERT)
-    redecide(conn, EXPERT)
-    assert _row(conn, "C05")[:2] == ("supported", "checked")
-    actions.override_verdict(conn, "C05", Verdict.UNPROVEN, EXPERT, "Not sure yet.")
-    actions.override_verdict(conn, "C05", Verdict.SUPPORTED, EXPERT, "Checks hold.")
-    verdict, basis, cited_json, _by, _note = _row(conn, "C05")
+    assert _row(conn, CHECKED)[:2] == ("supported", "checked")
+    actions.override_verdict(conn, CHECKED, Verdict.UNPROVEN, EXPERT, "Not sure yet.")
+    actions.override_verdict(conn, CHECKED, Verdict.SUPPORTED, EXPERT, "Checks hold.")
+    verdict, basis, cited_json, _by, _note = _row(conn, CHECKED)
     assert (verdict, basis) == ("supported", "checked")
     assert json.loads(cited_json)["evidence"] == [] and json.loads(cited_json)["checks"]
-    assert _get(_app(root), "/claim", id="C05").status == 200
+    assert _get(_app(root), "/claim", id=CHECKED).status == 200

@@ -22,7 +22,7 @@ from core.contracts import Assumption, CheckOutcome, CheckResult, GoldClaim, Tim
 from core.db import apply_schema
 from core.ingest.leapp import LeappImporter
 from core.review import actions
-from core.review.status import STALE, claim_state
+from core.review.status import STALE_AUDIT, claim_state
 from eval.run_eval import load_jsonl
 from eval.synthetic.leapp import Lava
 
@@ -301,7 +301,7 @@ def test_kept_stops_the_wait_on_the_next_audit_and_other_answers_keep_it(case01)
 
     _answer(case01, zone_hold.KEPT)
     st = claim_state(case01, "C10")
-    assert st is not None and st.stale and STALE in st.explain_lines()  # "Not current"
+    assert st is not None and st.stale and STALE_AUDIT in st.explain_lines()  # "Not current"
     assert _waits(case01, "C10")  # the stored result still waits until the next audit
     _audit(case01)
     st = claim_state(case01, "C10")
@@ -311,7 +311,7 @@ def test_kept_stops_the_wait_on_the_next_audit_and_other_answers_keep_it(case01)
     for answer in (zone_hold.OTHER, zone_hold.UNKNOWN):
         _answer(case01, answer)
         st = claim_state(case01, "C10")
-        assert st is not None and st.stale and STALE in st.explain_lines()
+        assert st is not None and st.stale and STALE_AUDIT in st.explain_lines()
         _audit(case01)
         assert _waits(case01, "C10") and _verdict(case01, "C10") is Verdict.UNPROVEN
         st = claim_state(case01, "C10")

@@ -271,8 +271,8 @@ ON_A_CLAIM = Group(
         ),
         Word(
             "full audit",
-            "Runs the searches, checks, AI labels and rules again. Needed after a new or "
-            "changed file, claim, name, account, time zone or event.",
+            "Runs the searches, checks, AI labels and rules again. Needed after a change to who "
+            "used a phone, or a new or changed file, claim, name, account, time zone or event.",
         ),
         Word(
             "AI reviewer",
