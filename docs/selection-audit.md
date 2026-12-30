@@ -75,19 +75,26 @@ copies of one message when their files give them:
   "Facebook Messenger" may be one). A phone's own messages are one app under any name;
 - two senders. When both were sent from the phones they are on, the phones are two people's: their
   own accounts on the app differ, or, where the files name them in two ways, their phone numbers;
-- other people, in two conversations of two. For two messages sent from the phones they are on, a
-  group counts too: nobody the first went to is in the second, and each file gives everyone an id.
+- other people in the conversation. A message one phone sent and another received is one only if the
+  phone that received it is of someone it was sent to. Two messages sent from one person's two
+  phones are two where nobody the first went to is in the second.
+
+Who is in a conversation is known only where a message sent from the phone lists who it went to,
+with an id for each, and nobody else wrote there. Many files list nobody, or in a group the phone's
+own user alone. Who wrote there is then only who happened to answer, and tells nothing apart.
 
 Two tools can write one account in two ways, such as a code on one phone and a user name on the
 other. So only ids of one kind (two phone numbers, or two user numbers, codes, email addresses or
-user names of one app) are ever said to be two accounts, and two phone numbers only where their
-last seven digits differ ("07911 123456" and "+447911123456" may be one), or the ten of two whole
-North American numbers. A person's name is not an id. What a file does not say tells nothing apart, so two records of the same words
-that name nobody are still read as copies.
+user names of one app) are ever said to be two accounts, and two phone numbers only where neither
+can be the other written another way ("07911 123456" and "+447911123456" may be one). A name may
+be written as a link ("t.me/alex_s"), and a person's name is not an id. What a file does not say
+tells nothing apart, so two records of the same words that name nobody are still read as copies.
 
 One person may use two phones, and each then holds their messages under its own number. Where the
 expert stated on Set up that the same person used both, their two numbers are never read as two
-people's. Until that is stated, the two numbers count as two senders.
+people's. Until that is stated, the two numbers count as two senders. Two conversations of that
+person are told apart only where nobody is in both, so the same words to Kim, and within two
+minutes from their other phone to Kim and Lee, are read as one message.
 
 ## Exchanges and passages (`core/selection/audit.py`)
 

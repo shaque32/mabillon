@@ -31,6 +31,8 @@ from core.selection.picks import COPY_WINDOW, Facts, facts, same_message
 from ui import around, talk
 
 ALEX, DANA, KIM, LEE = "+12125550111", "+12125550122", "+12125550133", "+12125550144"
+WORK = "+12125550155"  # a second phone of Alex's
+UMA, MIA = "+12125550166", "+12125550177"
 T = datetime(2026, 3, 10, 20, 0, tzinfo=UTC)
 
 
@@ -164,6 +166,13 @@ def test_two_people_who_each_sent_the_words_sent_two_messages() -> None:
         (out("Alex_S", app="Twitter"), got("Dana_K", app="Twitter"), {}),
         (out("alex99", app="Twitter"), got("dana_k", app="Twitter"), {}),
         (out("alexander_sokolov_photos", app="Instagram"), got("dana_k", app="Instagram"), {}),
+        (out("alex", app="Instagram"), got("alex.s", app="Instagram"), {}),
+        # the phone's own account by its number and by its user name
+        (
+            out(None, app="Telegram"),
+            got("dana_k", app="Telegram"),
+            {"p1": [("Telegram", ALEX), ("Telegram", "alex_s")]},
+        ),
         # sent by one, and received from another
         (out(ALEX, DANA), got(KIM, DANA), None),
         (out(ALEX, DANA), got("212-555-0133"), None),
@@ -179,6 +188,10 @@ def test_two_phones_known_by_numbers_on_two_apps_sent_two_messages() -> None:
     assert not one(a, b, own=own)
     # a call log's own number stands under no app's name
     assert not one(a, b, own={"p1": [("SMS", ALEX)], "p2": [("unknown", "2125550122")]})
+    # by their accounts on another app
+    own = {"p1": [("Snapchat", "alex.s")], "p2": [("Snapchat", "dana_k")]}
+    assert not one(a, b, own=own)
+    assert one(a, b, own=own | {"p2": [("Snapchat", "alex.s")]})
 
 
 @pytest.mark.parametrize(
@@ -191,24 +204,11 @@ def test_two_phones_known_by_numbers_on_two_apps_sent_two_messages() -> None:
         (out(ALEX, KIM), got(ALEX, DANA), {"p2": [("SMS", DANA)]}),
         # a chat on WhatsApp, and the phones' own numbers stated for their texts alone
         (out(wa(ALEX), wa(KIM), app="WhatsApp"), got(wa(ALEX), wa(DANA), app="WhatsApp"), None),
-        # neither phone is the sender's
-        (got(ALEX, KIM, file="p1"), got(ALEX, DANA), {"p1": [("SMS", KIM)], "p2": [("SMS", DANA)]}),
-        (
-            got("alex.s", "kim_l", app="Snapchat", file="p1"),
-            got("alex.s", "dana_k", app="Snapchat"),
-            {"p1": [("Snapchat", "kim_l")], "p2": [("Snapchat", "dana_k")]},
-        ),
         # two files of Alex's own phone
         (
             out(ALEX, KIM),
             out(ALEX, DANA, file="p2"),
             {"p1": [("SMS", ALEX)], "p2": [("SMS", ALEX)]},
-        ),
-        # one app writes its accounts two ways, but two people's phones each received one
-        (
-            got("08d481bd-b007-4d47-9e9f-10fd38f3dd0e", app="Snapchat", file="p1"),
-            got("lee_l", app="Snapchat"),
-            None,
         ),
         # it was sent to Kim, and Dana received one
         (
@@ -216,11 +216,104 @@ def test_two_phones_known_by_numbers_on_two_apps_sent_two_messages() -> None:
             got("08d481bd-b007-4d47-9e9f-10fd38f3dd0e", app="Snapchat"),
             {"p2": [("Snapchat", "dana_k")]},
         ),
+        # it was sent to a group Dana is not in
+        (out(ALEX, KIM, LEE), got(ALEX, DANA), None),
+        (out(ALEX, KIM, LEE), got(ALEX, DANA, UMA), None),
+        (out(ALEX, KIM), got(ALEX, DANA, LEE), None),
     ],
 )
 def test_the_same_words_to_two_people_are_two_messages(a: Said, b: Said, own) -> None:
-    """In conversations of two, within a minute."""
+    """Within a minute: who a message sent from the phone went to, its file lists."""
     assert not one(a, b._replace(at=40), own=own)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "own"),
+    [
+        (got(ALEX, KIM, file="p1"), got(ALEX, DANA), {"p1": [("SMS", KIM)], "p2": [("SMS", DANA)]}),
+        (
+            got("alex.s", "kim_l", app="Snapchat", file="p1"),
+            got("alex.s", "dana_k", app="Snapchat"),
+            {"p1": [("Snapchat", "kim_l")], "p2": [("Snapchat", "dana_k")]},
+        ),
+    ],
+)
+def test_what_two_people_received_may_be_one_message_to_a_group(a: Said, b: Said, own) -> None:
+    """A received message often lists only the phone's own user as who received it, in a group
+    too. What the user wrote in that conversation lists who else is in it."""
+    assert one(a, b, own=own)
+    kim, app = a.to[0], a.app
+    # Kim wrote back to Alex alone, so what Dana received is another message
+    assert not one(a, b, out(kim, a.by, app=app, at=600, text="ok"), own=own)
+    # Kim wrote back to Alex and Dana
+    assert one(a, b, out(kim, a.by, b.to[0], app=app, at=600, text="ok"), own=own)
+
+
+def test_who_received_messages_list_is_not_everyone_either() -> None:
+    a, b = got(ALEX, KIM, LEE, file="p1"), got(ALEX, DANA)
+    own = {"p1": [("SMS", KIM)], "p2": [("SMS", DANA)]}
+    assert one(a, b, got(LEE, KIM, ALEX, file="p1", at=600, text="ok"), own=own)
+
+
+@pytest.mark.parametrize("wrote", [((KIM,), (LEE,)), ((KIM,), ()), ((KIM, DANA), (LEE, UMA))])
+def test_who_happened_to_answer_is_not_everyone_in_a_conversation(wrote) -> None:
+    """Some tools list nobody as who a message went to (every chat app ALEAPP and iLEAPP read).
+    Each phone's file then shows the members who wrote while that phone was in use."""
+    said = tuple(
+        got(wa(who), app="WhatsApp", file=f, at=600 + n, text=f"ok {n}")
+        for f, them in zip(("p1", "p2"), wrote, strict=True)
+        for n, who in enumerate(them)
+    )
+    # one account on two phones
+    a, b = (out(wa(ALEX), app="WhatsApp", file=f) for f in ("p1", "p2"))
+    assert one(a, b, *said, own={f: [("WhatsApp", wa(ALEX))] for f in ("p1", "p2")})
+    # one person's two phones
+    own = {"p1": [("WhatsApp", wa(ALEX))], "p2": [("WhatsApp", wa(WORK))]}
+    users = {"p1": "Alex Stone", "p2": "Alex Stone"}
+    assert one(a, out(wa(WORK), app="WhatsApp", file="p2"), *said, own=own, users=users)
+    # two people's phones, and a third person's message
+    a, b = (got(wa(MIA), app="WhatsApp", file=f) for f in ("p1", "p2"))
+    assert one(a, b, *said, own=own)
+
+
+@pytest.mark.parametrize(
+    ("to", "more"),
+    [
+        # who wrote there is not among those listed: the list may be the group's own id, or old
+        (("120363041234567890",), (got("7001044", app="Telegram", file="p1", at=600, text="ok"),)),
+        (("7001044",), (got("7001055", app="Telegram", file="p1", at=600, text="ok"),)),
+        (("7001044",), (Said("p1", "unknown", "7001055", app="Telegram", at=600, text="ok"),)),
+        # one of them is known by a name alone, or by a number, which may be the other phone's user
+        (("7001044", "Dana Kim"), ()),
+        (("7001044", DANA), ()),
+        # a message that names nobody may be a third person's
+        (("7001044",), (got(None, app="Telegram", file="p1", at=600, text="ok"),)),
+    ],
+)
+def test_a_list_that_may_leave_out_the_other_phones_user_tells_nothing_apart(to, more) -> None:
+    own = {"p1": [("Telegram", "7001001")], "p2": [("Telegram", "7001002")]}
+    a, b = out("7001001", *to, app="Telegram"), got("7001001", "7001002", app="Telegram")
+    assert one(a, b, *more, own=own)
+    assert not one(out("7001001", "7001044", app="Telegram"), b, own=own)
+
+
+def test_who_wrote_back_may_be_listed_in_another_form() -> None:
+    back = got("(212) 555-0133", file="p1", at=600, text="ok")
+    assert not one(out(ALEX, KIM), got(ALEX, DANA), back)
+
+
+def test_a_phone_may_have_a_second_number_its_file_does_not_name_as_its_own() -> None:
+    second = "+12125550199"
+    assert one(out(ALEX, second), got(ALEX, second))
+    assert not one(out(ALEX, second), got(ALEX, DANA))
+
+
+def test_two_groups_whose_members_are_named_two_ways_may_be_one() -> None:
+    own = {"p1": [("Telegram", "7001001")], "p2": [("Telegram", "7001001")]}
+    here = out("7001001", KIM, "7001044", app="Telegram")
+    there = out("7001001", "7001055", "7001066", app="Telegram", file="p2")
+    assert one(here, there, own=own)
+    assert not one(out("7001001", "7001044", app="Telegram"), there, own=own)
 
 
 @pytest.mark.parametrize(
@@ -324,6 +417,25 @@ def test_a_user_name_written_with_its_sign_is_a_user_name() -> None:
     assert one(a, out("alex@example.com", app="Telegram", file="p2"), own={})
 
 
+@pytest.mark.parametrize(
+    ("app", "short", "long", "another"),
+    [
+        ("Instagram", "alex.s", "instagram.com/alex.s", "instagram.com/dana_k"),
+        ("Instagram", "alex.s", "https://www.instagram.com/alex.s/?hl=en", "dana_k"),
+        ("Telegram", "alex_s", "https://t.me/alex_s", "https://t.me/dana_k"),
+        ("Skype", "live:alex.s", "8:live:alex.s", "8:live:dana.k"),
+        ("Skype", "live:.cid.08d481bdb0074d47", "8:live:.cid.08d481bdb0074d47",
+         "live:.cid.77d481bdb0074d47"),
+        ("Discord", "alex.s", "alex.s#4417", "dana.k#4417"),
+        ("Skype", "alex@example.com", "mailto:alex@example.com", "alex@example.org"),
+    ],
+)  # fmt: skip
+def test_an_account_written_as_a_link_is_that_account(app, short, long, another) -> None:
+    for a, b in ((short, long), (long, short)):
+        assert one(out(a, app=app), got(b, app=app), own={})
+        assert not one(out(another, app=app), got(b, app=app), own={})
+
+
 def test_a_bare_number_under_no_app_may_be_a_number_or_a_user_number() -> None:
     assert one(out("7001001555", app="unknown"), got(ALEX, app="Telegram"), own={})
 
@@ -345,7 +457,6 @@ def test_one_phone_in_two_files_and_one_person_on_two_phones_hold_one_message() 
     assert one(out(None), out(None, file="p2"), own={})
 
 
-WORK = "+12125550155"
 TWO_PHONES = {"p1": [("Native Messages", ALEX)], "p2": [("Native Messages", WORK)]}
 
 
@@ -364,13 +475,12 @@ IN_STEP = _texts(out, (ALEX, KIM), (WORK, KIM))
     ("said", "own"),
     [
         (IN_STEP, TWO_PHONES),
-        (_texts(got, (KIM, ALEX), (KIM, WORK)), TWO_PHONES),
         (tuple(m._replace(way="unknown") for m in IN_STEP), TWO_PHONES),
         # an app whose file names neither the phone's own account nor who sent it
         (tuple(out(None, "7001044", app="Telegram", file=f) for f in ("p1", "p2")),
          {"p1": [("SMS", ALEX)], "p2": [("SMS", WORK)]}),
     ],
-    ids=["sent", "received", "no direction", "no account"],
+    ids=["sent", "no direction", "no account"],
 )  # fmt: skip
 def test_one_persons_two_phones_hold_one_message(said, own) -> None:
     """Two numbers are two people's until an expert states that one person used both phones."""
@@ -378,6 +488,21 @@ def test_one_persons_two_phones_hold_one_message(said, own) -> None:
     assert not one(*said, own=own, users={"p1": "Alex Stone"})
     assert not one(*said, own=own, users={"p1": "Alex Stone", "p2": "Dana Reed"})
     assert one(*said, own=own, users={"p1": "Alex Stone", "p2": "Alex Stone"})
+
+
+def test_what_one_person_received_on_two_phones_may_be_one_message() -> None:
+    said = _texts(got, (KIM, ALEX), (KIM, WORK))
+    # from the first phone they wrote back to Kim alone
+    back = out(ALEX, KIM, app="Native Messages", at=600, text="ok")
+    assert not one(*said, back, own=TWO_PHONES)
+    assert one(*said, back, own=TWO_PHONES, users={"p1": "Alex Stone", "p2": "Alex Stone"})
+
+
+def test_a_message_of_the_phones_own_account_was_sent_whatever_its_direction_says() -> None:
+    own = {"p1": [("WhatsApp", wa(ALEX))], "p2": [("WhatsApp", wa(ALEX))]}
+    b = out(wa(ALEX), wa(KIM), app="WhatsApp", file="p2")
+    for way in ("outgoing", "incoming", "unknown"):
+        assert one(Said("p1", way, wa(ALEX), app="WhatsApp"), b, own=own)
 
 
 def _on_both(*to: tuple[str, ...], more: tuple[Said, ...] = ()) -> bool:
@@ -392,7 +517,7 @@ def test_one_person_who_wrote_to_two_people_sent_two_messages() -> None:
 
 def test_one_person_who_wrote_to_one_and_to_a_group_sent_two_messages() -> None:
     assert not _on_both((KIM,), (LEE, DANA))
-    assert not _on_both((KIM, "+12125550166"), (LEE, DANA))
+    assert not _on_both((KIM, UMA), (LEE, DANA))
     # a group kept in step, whether or not each phone names everyone in it
     assert _on_both((LEE, DANA), (LEE, DANA))
     assert _on_both((LEE,), (LEE, DANA))
@@ -478,6 +603,28 @@ def test_a_quote_on_one_persons_two_phones_is_placed_once_they_are_stated(tmp_pa
     c.commit()
     assert placed() == 0
     c.close()
+
+
+def test_a_quote_in_a_group_kept_on_two_phones_is_placed_once() -> None:
+    """The file of a chat app often lists nobody as who a message went to. Kim answered while one
+    phone was in use, and Lee while the other was."""
+    me = [("WhatsApp", wa(ALEX))]
+    c = quoted(
+        case(
+            out(wa(ALEX), app="WhatsApp"),
+            out(wa(ALEX), app="WhatsApp", file="p2", at=1),
+            got(wa(KIM), app="WhatsApp", file="p1", at=300, text="ok then"),
+            got(wa(LEE), app="WhatsApp", at=400, text="fine by me"),
+            own={"p1": me, "p2": me},
+        )
+    )
+    audit = selection_audit(c)
+    ((lk,),) = (u.lookups for u in audit.units)
+    assert len(lk.places) == 2 and lookup_note(lk) == (
+        "Found in 2 messages with the same text, on 2 sources and at most 2 minutes apart, "
+        "so read as copies of one message."
+    )
+    assert totals(audit.units, audit.same).picked == 1
 
 
 def test_two_peoples_messages_an_examiner_tagged_are_two_exchanges() -> None:

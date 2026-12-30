@@ -21,7 +21,7 @@ from core.report.restore import NO_RELATED
 from core.report.selection import anchor
 from core.restore.view import Related, identifier_key, related_threads, thread_info
 from core.selection.audit import Mark, Passage, Unit, gap_text
-from core.selection.parties import between_others, chats
+from core.selection.parties import chats, two_conversations
 from core.selection.picks import COPY_WINDOW
 from core.timeline.gaps import MIN_EXPECTED
 from core.timeline.records import parse_utc
@@ -336,7 +336,7 @@ def _mirrors(a: Talk, b: Talk) -> bool:
     and the files do not tell that they are two people's (core/selection/parties.py)."""
     if a.info.app != b.info.app or len(a.ids) != len(b.ids) or None in (*a.times, *b.times):
         return False
-    if between_others(*chats(a.files.conn, (a.info.id, b.info.id)).values()):
+    if two_conversations(*chats(a.files.conn, (a.info.id, b.info.id)).values()):
         return False
     kept = []
     for t in (a, b):
