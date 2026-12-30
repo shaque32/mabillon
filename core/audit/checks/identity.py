@@ -131,7 +131,8 @@ class ContactCheck(TemplateCheck):
     name = "contact"
     # 1.1.0: reads the number or e-mail address the claim writes when no account holds it, and
     # never a contact the source files under another phone
-    version = "1.1.0"
+    # 1.1.7: a name whose apostrophe is drawn another way is the same name (`fold_text`)
+    version = "1.1.7"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         sources = data.sources_for(p.device_ids)

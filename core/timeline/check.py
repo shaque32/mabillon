@@ -15,7 +15,8 @@ importer's devices.timezone), never in the offset a report printed. A record ins
 time, or within the case's tolerance of it, matches; otherwise the difference is shown. Where the
 report printed a different offset than the phone's zone, the check also says whether the stated
 time agrees with the printed clock instead: that is how a report's display setting turns into a
-wrong time in a government document.
+wrong time in a government document. A time of day the clocks showed twice or never, on the day
+they changed, is compared with nothing, and the row says why (clock_change).
 
 A statement with no tied record shows the records the phones hold around it. Nothing here
 says a record is or is not the one the document means; the expert decides that.
@@ -24,9 +25,9 @@ says a record is or is not the one the document means; the expert decides that.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, time, timedelta
 from typing import Literal
 
 from core.audit.checks._common import fold_text, holds_quote
@@ -37,7 +38,7 @@ from core.identity.aliases import stored as stored_aliases
 from core.ingest.govdoc import whole_paragraphs
 from core.timeline.records import CaseRecords, Record, zone
 from core.timeline.settings import Settings
-from core.timeline.stated import StatedTime, quotes
+from core.timeline.stated import ABOUT_MINUTES, StatedTime, quotes
 
 MAX_SHOWN = 4  # records shown per quote or number, nearest first
 MAX_NEARBY = 6
@@ -352,6 +353,38 @@ def window_utc(st: StatedTime, tz: str) -> tuple[datetime | None, datetime | Non
         raise ValueError(f"unknown time zone {tz!r}")
     conv = [None if t is None else t.replace(tzinfo=z).astimezone(UTC) for t in (st.start, st.end)]
     return conv[0], conv[1]
+
+
+def _came(t: datetime, tz: str) -> int:
+    """How often the clocks in tz showed this wall-clock time: once, twice when they were set back
+    over it, never when they were set forward over it."""
+    z = zone(tz)
+    each = {t.replace(tzinfo=z, fold=f).astimezone(UTC) for f in (0, 1)}
+    return sum(x.astimezone(z).replace(tzinfo=None) == t for x in each)
+
+
+def clock_change(st: StatedTime, zones: Iterable[str]) -> str:
+    """Why a stated time of day is no one time: the clocks changed over it in the zone it is read
+    in, or in one of the phones' own zones when the document names none. "" when it is one time.
+    A day is never in doubt: it runs from its first midnight to the next day's."""
+    about = timedelta(minutes=ABOUT_MINUTES if st.approx else 0)
+    ends = [
+        None if st.start is None else st.start + about,
+        None if st.end is None else st.end - about,
+    ]
+    if st.start and st.end and ends[1] - ends[0] <= timedelta(minutes=1):
+        del ends[1]  # one minute: its end is the tool's, not the document's
+    timed = [t for t in ends if t is not None and (st.kind == "moment" or t.time() != time.min)]
+    for tz in [st.zone] if st.zone else sorted(zones):
+        came = {_came(t, tz) for t in timed} - {1}
+        if came:
+            return (
+                f"the clocks in {tz} were set back that day, so this time came twice and the "
+                "document does not say which one it means"
+                if max(came) == 2
+                else f"the clocks in {tz} were set forward that day and never showed this time"
+            )
+    return ""
 
 
 def _distance(t: datetime, start: datetime | None, end: datetime | None) -> float:
@@ -929,6 +962,12 @@ def timeline(data: CaseRecords, stated: list[StatedTime], s: Settings) -> list[T
     """One row per stated time: compared rows in time order, then the ones not compared."""
     texts = dict(data.conn.execute("SELECT id, text FROM govdoc_paragraphs"))
     texts.update((w.first.id, w.text) for w in whole_paragraphs(data.conn))  # as stated.py reads
+    stated = [
+        replace(st, kind="unread", note=why)
+        if st.compared and (why := clock_change(st, data.zones()))
+        else st
+        for st in stated
+    ]
     links = tie_records(data, stated, texts, s.tolerance_min * 60)
     rows = [_row(st, data, links.get(st.id, []), s) for st in stated]
     far = datetime.max.replace(tzinfo=UTC)

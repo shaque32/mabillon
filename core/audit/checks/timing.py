@@ -116,7 +116,9 @@ class TimeCheck(TemplateCheck):
     # 1.6.7: a record that holds two different texts is never the message found (`two_texts`). A
     # call that writes two different lengths was answered when both are above 0 (`length_fits`);
     # beside any other length it is named and stays open.
-    version = "1.6.7"
+    # 1.6.14: the quoted words cut no number and no word short ("need 2" in "need 2.5", "I can" in
+    # "I can't"), and every shape of quote mark is one (`holds_quote`).
+    version = "1.6.14"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

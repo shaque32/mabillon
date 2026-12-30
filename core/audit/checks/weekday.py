@@ -59,7 +59,9 @@ class WeekdayCheck(TemplateCheck):
     # services apart (`_common.py`).
     # 1.2.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.2.5: a record that holds two different texts leaves the day open (`two_texts`).
-    version = "1.2.5"
+    # 1.2.12: the quoted words cut no number and no word short ("need 2" in "need 2.5", "I can" in
+    # "I can't"), and every shape of quote mark is one (`holds_quote`).
+    version = "1.2.12"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:

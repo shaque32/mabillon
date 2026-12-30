@@ -338,7 +338,11 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   (zone_hold.zone_lines).
 # 0.56.0: under an exhibit line not found, the messages holding the same words with another symbol
 #   or number are shown.
-REPORT_VERSION = "0.56.0"
+# 0.64.0: quoted lines that are one and the same message in the phone records are said to be; an
+#   exhibit's search is out of date once a file is added or replaced after it; the Timeline reads
+#   several days written as one phrase and a day before its month, keeps a sentence whole at an
+#   abbreviation, and compares nothing with a time the clocks showed twice or never.
+REPORT_VERSION = "0.64.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (

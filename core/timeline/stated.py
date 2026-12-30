@@ -30,6 +30,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
+from itertools import pairwise
 from typing import Literal
 
 from core.ingest.govdoc import ends_in_abbreviation, whole_paragraphs
@@ -332,9 +333,12 @@ def sentences(text: str) -> list[tuple[int, int]]:
     for m in _SENTENCE_END.finditer(text):
         if _NO_END.search(text[max(start, m.start() - 8) : m.start() + 1]):
             continue
-        if stop_in_doubt(text[max(start, m.start() - 40) : m.end()], text[m.end() : m.end() + 12]):
-            continue
-        if text[m.end()].isdigit() and _SHORT_MONTH.search(text[start : m.start()]):
+        if _SHORT_MONTH.search(text[start : m.start()]):
+            if text[m.end()].isdigit():
+                continue
+        elif stop_in_doubt(
+            text[max(start, m.start() - 40) : m.end()], text[m.end() : m.end() + 12]
+        ):
             continue
         if any(a <= m.start() < b for a, b in inside):
             continue
@@ -367,6 +371,7 @@ def _named_dates(text: str, quoted: list[tuple[int, int]]) -> list[_Date]:
     return out
 
 
+_LONG_NUMBER = re.compile(r"\d(?:[\s().+-]*\d){6,}")
 _LIST_WITH_RANGE = "a list of days with a range in it; not read"
 
 
@@ -628,13 +633,26 @@ def read_paragraph(
         )
         return ok, f"The document calls {day:%B} {day.day}, {day.year} a {d.weekday}; {agrees}."
 
+    def follow(run: list[_Date]) -> bool:
+        """The days follow each other, so they read as one range."""
+        dated = next((x for x in reversed(run) if x.year is not None), None)
+        days = [resolve(x, dated)[0] for x in run]
+        return all(x and y and y - x == timedelta(days=1) for x, y in pairwise(days))
+
+    def names_record(d: _Date) -> bool:
+        """The sentence quotes a message or gives a number: a row for each day would measure one
+        record against every one of them."""
+        s, e = next((x for x in spans if x[0] <= d.s < x[1]), (0, len(text)))
+        return any(s <= a < e for a, _ in quoted) or bool(_LONG_NUMBER.search(text, s, e))
+
     used_times: set[int] = set()
     items: list[dict] = []
     i = 0
     while i < len(dates):
         d = dates[i]
         run = _one_phrase(text, dates[i:])
-        if d.more or (len(run) > 1 and not _BETWEEN.search(text[max(0, d.s - 24) : d.s])):
+        listed_days = len(run) > 1 and not _BETWEEN.search(text[max(0, d.s - 24) : d.s])
+        if d.more or (listed_days and (names_record(d) or follow(run))):
             items.append({"kind": "days", "a": d, "run": run, "s": d.s, "e": run[-1].e})
             i += len(run)
             continue
@@ -702,7 +720,7 @@ def read_paragraph(
                 fields = {"kind": "unread", "note": why}
             elif beside:
                 fields = {"kind": "unread", "note": "one time of day for several days"}
-            elif any(y - x != timedelta(days=1) for x, y in zip(read, read[1:], strict=False)):
+            elif any(y - x != timedelta(days=1) for x, y in pairwise(read)):
                 fields = {
                     "kind": "unread",
                     "note": "several days that do not follow each other, and the document does not "

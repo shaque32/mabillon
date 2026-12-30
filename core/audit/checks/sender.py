@@ -98,7 +98,9 @@ class SenderCheck(TemplateCheck):
     # services apart (`_common.py`).
     # 1.4.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.4.4: a record that holds two different texts leaves the sender open (`two_texts`).
-    version = "1.4.4"
+    # 1.4.11: the quoted words cut no number and no word short ("need 2" in "need 2.5", "I can" in
+    # "I can't"), and every shape of quote mark is one (`holds_quote`).
+    version = "1.4.11"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         sources = data.sources_for(p.device_ids)

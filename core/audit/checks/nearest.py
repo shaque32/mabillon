@@ -820,7 +820,9 @@ class NearestRecordCheck:
     # that is close nothing is named (`two_texts`).
     # 1.1.3: two stored copies are one message only when everybody on either is matched, the copy
     # inside the claim's time is the one named, and a call that names neither side keeps it silent
-    version: ClassVar[str] = "1.1.3"
+    # 1.1.10: the quoted words cut no number and no word short ("need 2" in "need 2.5", "I can" in
+    # "I can't"), and every shape of quote mark is one (`holds_quote`).
+    version: ClassVar[str] = "1.1.10"
 
     def applies_to(self, assumption: Assumption) -> bool:
         return False
