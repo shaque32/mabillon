@@ -24,6 +24,9 @@ _TAIL = re.compile(
     r" · observed record(?P<derived>, local time derived)?(?P<see> · See it in its conversation)?"
 )
 _KINDS = ("account name", "user name", "saved contact", "thread title")
+_OWNERS = (  # of a record that writes one side only
+    "It names only the other side, and is read as the phone owner's by the confirmed stipulation."
+)
 _NOTES = {
     "clock": re.compile(
         r"(?:(?P<copy>\S+)'s copy: )?Read on (?P<clock>the clock the report printed"
@@ -36,7 +39,8 @@ _NOTES = {
         r" the stated zone (?P<zone>\S+), (?P<b>inside|outside) them in UTC\."
     ),
     "elsewhere": re.compile(
-        r"(?P<what>A call|A .+? message(?: stored as \w+)?) between the same people inside"
+        r"(?P<what>A call|A .+? message(?: stored as \w+)?) between (?:the same people"
+        r"|(?P<several>accounts of the same people, one with several users,)) inside"
         r" (?P<window>.+?), outside (?P<apps>[^.]+)\."
     ),
     "edge": re.compile(
@@ -105,7 +109,8 @@ def _lead(r: PageReader, n: Node) -> object:
     rid = next((t for t in r.facts.threads if bare(t) == m["id"]), m["id"])
     f = r.facts.recs.get(rid)
     if f is not None:
-        words = f"A call on {f.app}, {f.seconds} s" if f.kind == "call" else f.words
+        lasted = f", {f.seconds} s" if f.seconds is not None else ""
+        words = f"A call on {f.app}{lasted}" if f.kind == "call" else f.words
         if f.kind == "contact":
             words = f.name
         when = printed(r, f) if f.utc is not None else None
@@ -140,13 +145,57 @@ def _lead(r: PageReader, n: Node) -> object:
         r.fault("wrong text", n, said, f"{words} … {bare(tail)}")
         return None
     rest = head[len(words) :].strip()
+    if (_OWNERS in rest) != bool(f is not None and _BETWEEN.search(rest) and _one_side(f)):
+        r.fault("wrong text", n, rest, "whether the record writes both its sides")
+        return None
     while rest:
+        if rest.startswith(_OWNERS) and f is not None and _owners(r, c, f):
+            rest = rest[len(_OWNERS) :].strip()
+            continue
         hit = next(((k, x) for k, p in _NOTES.items() if (x := p.match(rest))), None)
         if hit is None or not _note_holds(r, c, rid, told, hit[0], hit[1]):
             r.fault("wrong text" if hit else "unread text", n, rest, "what the case gives")
             return None
         rest = rest[hit[1].end() :].strip()
     return None
+
+
+_BETWEEN = re.compile(r" between (?:the same people|accounts of the same)|^For the stated dates ")
+
+
+def _one_side(f: Fact) -> bool:
+    """A record that writes one of its sides and leaves the other blank."""
+    return (f.sender is None) != (not f.to)
+
+
+def _owners(r: PageReader, c: Claim, f: Fact) -> bool:
+    """The side a record leaves blank is the claim's phone owner: one person is confirmed as the
+    owner of the phone that holds it, the claim is about them, and the side written is not
+    theirs."""
+    phones = (
+        [f.phone] if f.phone else [d for d, p in r.facts.phones.items() if p.source == f.source]
+    )
+    owner = r.people.owners.get(phones[0], set()) if len(phones) == 1 else set()
+    written = [x for x in (f.sender, *f.to) if x]
+    return (
+        len(owner) == 1
+        and owner <= _person_ids(c)
+        and not any(owner & r.people.users(x) for x in written)
+    )
+
+
+def _several(r: PageReader, c: Claim, f: Fact) -> bool:
+    """An account with more than one confirmed user is all that puts one of the claim's people on
+    the record."""
+    each = [r.people.users(x) for x in (f.sender, *f.to) if x]
+    alone = {p for who in each if len(who) == 1 for p in who}
+    return any(len(who) > 1 and who & _person_ids(c) - alone for who in each)
+
+
+def _person_ids(c: Claim) -> set[str]:
+    return {
+        p for a in c.assumptions for k in ("person_ids", "sent_by") for p in a.params.get(k) or ()
+    }
 
 
 def _tails(said: str) -> list[re.Match[str]]:
@@ -165,7 +214,7 @@ def _known(r: PageReader, i: str) -> bool:
 
 def _account_like(r: PageReader, said: str) -> list[str]:
     """The accounts a page may call this."""
-    return [a for a in r.facts.accounts if bare(r.facts.account(a)) == said]
+    return [a for a in r.facts.accounts if bare(r.facts.labelled(a)) == said]
 
 
 def digits(s: str) -> str:
@@ -187,10 +236,7 @@ def _skype_id(r: PageReader, account: str) -> str | None:
 
 def _people(r: PageReader, c: Claim) -> set[str]:
     """The people a claim's assumptions name, as the page names them."""
-    ids = {
-        p for a in c.assumptions for k in ("person_ids", "sent_by") for p in a.params.get(k) or ()
-    }
-    return {bare(r.facts.name(p) or p) for p in ids}
+    return {bare(r.facts.name(p) or p) for p in _person_ids(c)}
 
 
 def _note_holds(r: PageReader, c: Claim, rid: str, told: str, kind: str, m: re.Match[str]) -> bool:
@@ -222,6 +268,8 @@ def _note_holds(r: PageReader, c: Claim, rid: str, told: str, kind: str, m: re.M
             list(dict.fromkeys(x for x in a.params.get("channels") or () if x != "call"))
             for a in c.assumptions
         ]
+        if bool(m["several"]) != _several(r, c, f):
+            return False
         return m["what"] == bare(what) and any(
             m["apps"] == bare(", ".join(apps))
             and (f.kind == "call" or f.app.casefold() not in {x.casefold() for x in apps})
@@ -428,7 +476,9 @@ _SUMMARY = re.compile(
     r" the phone's other apps and calls go on\."
     r"|A silence across a whole app can come from the app or the extraction, not only from one"
     r" conversation\."
-    r"|Inside (?P<window>.+?) the same people were in contact outside (?P<apps>.+?): (?P<k>\d+)"
+    r"|Inside (?P<window>.+?) (?:the same people"
+    r"|(?P<shared>accounts of the same people, one with several users,)) were in contact outside"
+    r" (?P<apps>.+?): (?P<k>\d+)"
     r" record\(s\) on other (?:services, )?apps or calls\.)\s*"
 )
 
@@ -461,8 +511,17 @@ def summary_holds(r: PageReader, n: Node, v: str) -> bool:
         }
         if m["apps"] and m["apps"] not in channels:
             return False
+        if m["apps"] and bool(m["shared"]) != _some_several(r, n, c):
+            return False
         at = m.end()
     return at > 0
+
+
+def _some_several(r: PageReader, n: Node, c: Claim) -> bool:
+    """Whether one of the records a lead lists is on an account several people use."""
+    box = n.up("div", "alt")
+    ids = [_tails(r.said(x))[0]["id"] for x in (box.find("li") if box else []) if _tails(r.said(x))]
+    return any(_several(r, c, f) for i in ids if (f := r.facts.recs.get(i)) is not None)
 
 
 def _dated(c: Claim, words: str) -> dict | None:
@@ -500,7 +559,7 @@ def _quiet(r: PageReader, app: str, phones: str, w: dict) -> bool:
 def _split_accounts(r: PageReader, listed: str) -> list[str]:
     """ "a, b" as accounts; an account's own name may hold a comma."""
     out, rest = [], listed
-    names = sorted({bare(r.facts.account(a)) for a in r.facts.accounts}, key=len, reverse=True)
+    names = sorted({bare(r.facts.labelled(a)) for a in r.facts.accounts}, key=len, reverse=True)
     while rest:
         hit = next((x for x in names if rest == x or rest.startswith(x + ", ")), None)
         if hit is None:

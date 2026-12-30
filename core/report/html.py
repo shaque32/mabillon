@@ -98,7 +98,7 @@ from core.audit import (
     zone_hold,
 )
 from core.audit.assumption_filler import WIDER_APPS
-from core.audit.checks._common import account_key, name_only
+from core.audit.checks._common import account_key, covered_by_name, name_only
 from core.contracts import (
     AssumptionKind,
     AssumptionParams,
@@ -1110,7 +1110,8 @@ def _limitations(
                 else ""
             )
             + f" is used by {q(person)}. "
-            "Mabillon did not verify it. Every check that ties this person to that account rests "
+            + (f"It covers {e(covers)}. " if (covers := covered_by_name(conn, aid)) else "")
+            + "Mabillon did not verify it. Every check that ties this person to that account rests "
             "on it.</li>"
         )
     for s in srcs:

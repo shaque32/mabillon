@@ -12,7 +12,7 @@ import pytest
 from core.audit.assumption_filler import LocalAssumptionFiller, Reject, count_op
 from core.audit.assumptions import TemplateAssumptionBuilder
 from core.audit.checks import run_checks
-from core.audit.checks._common import account_key, fmt_key, key
+from core.audit.checks._common import account_key, covered_by_name, fmt_key, key
 from core.audit.quotes import verify_quote
 from core.audit.rules import decide_verdict
 from core.contracts import Assumption, CheckOutcome, CheckResult, ClaimType, Verdict
@@ -344,30 +344,105 @@ def test_calls_shown_by_one_name_and_in_no_chat_are_one_account() -> None:
         assert account_key(other, "Viber", "Kay R", "Kay R") not in {
             account_key(i, "Viber", "Kay R", "Kay R") for i in ids
         }
-    # so one confirmed link finds all three
+
+
+KAYS = [f"acct:p1:Viber:name:row:Calls!{n}:Kay R" for n in (2, 3, 4)]
+
+
+def _kays_calls(whose: str = REYES) -> sqlite3.Connection:
+    """Three Viber calls to Item 1 from "Kay R", shown with no identifier; an expert confirmed the
+    first one's account as `whose`."""
     calls = tuple(
         (f"c:p1:{n}", i, MINE, f"2026-06-02T1{n}:00:00Z", 30, "Viber")
-        for n, i in zip((5, 6, 7), ids, strict=True)
+        for n, i in zip((5, 6, 7), KAYS, strict=True)
     )
     conn = case(calls=calls, links={})
-    for i in ids:
-        conn.execute(
-            "INSERT INTO accounts VALUES (?, 'p1', 'x', NULL, 'Viber', 'Kay R', 'Kay R')", (i,)
-        )
+    for i in KAYS:
+        _kay(conn, i)
         conn.execute(
             "UPDATE calls SET from_account_id = ? WHERE from_account_id = ?",
             (i, f"a:p1:Viber:{i}"),
         )
+    _confirm(conn, KAYS[0], whose)
+    return conn
+
+
+def _kay(conn: sqlite3.Connection, aid: str, ident: str = "Kay R", source: str = "p1") -> None:
     conn.execute(
-        "INSERT INTO identity_links VALUES ('l:kay', ?, ?, 'confirmed', 'confirmed', 't',"
-        " 'expert:test', '2026-12-01T00:00:00Z')",
-        (ids[0], REYES),
+        "INSERT INTO accounts VALUES (?, ?, 'x', NULL, 'Viber', ?, 'Kay R')", (aid, source, ident)
     )
-    more = dict(channels=["Viber", "call"], people=["Marcus Reyes"], accounts=[])
-    r = one(
-        called(conn, "On June 2, 2026, Marcus Reyes called Item 1 on Viber.", **more)[1], "caller"
+
+
+def _confirm(conn: sqlite3.Connection, aid: str, pid: str) -> None:
+    conn.execute(
+        "INSERT INTO identity_links VALUES (?, ?, ?, 'confirmed', 'confirmed', 't', 'expert:test',"
+        " '2026-12-01T00:00:00Z')",
+        (f"l:{aid}", aid, pid),
     )
+
+
+def _kay_called(conn: sqlite3.Connection, who: str = REYES) -> CheckResult:
+    more = dict(channels=["Viber", "call"], people=[NAMES[who]], accounts=[])
+    text = f"On June 2, 2026, {NAMES[who]} called Item 1 on Viber."
+    return one(called(conn, text, **more)[1], "caller")
+
+
+def test_one_link_covers_every_call_shown_only_by_that_name() -> None:
+    conn = _kays_calls()
+    r = _kay_called(conn)
     assert (r.outcome, r.record_ids) == (PASS, ("c:p1:5", "c:p1:6", "c:p1:7")), r.detail
+    assert covered_by_name(conn, KAYS[2]) == 'all 3 calls that Viber in f shows only as "Kay R"'
+    assert covered_by_name(conn, f"a:p1:Viber:{MINE}") is None
+
+
+@pytest.mark.parametrize(
+    ("aid", "ident", "source"),
+    [
+        ("acct:p1:Viber:name:t1:Kay R", "Kay R", "p1"),  # a chat with no identifier
+        ("acct:p1:Viber:x", SPARE, "p1"),  # an account with one
+        ("acct:p3:Viber:name:t1:Kay R", "Kay R", "p3"),  # in a file added after the link
+    ],
+)
+def test_a_second_account_of_that_name_opens_those_calls_again(
+    aid: str, ident: str, source: str
+) -> None:
+    conn = _kays_calls()
+    assert _kay_called(conn).outcome is PASS
+    conn.execute(
+        "INSERT OR IGNORE INTO sources VALUES (?, 'synthetic', 'full_extraction', 'file_system',"
+        " 'late', ?, NULL, NULL, NULL, '2026-12-02T00:00:00Z')",
+        (source, source),
+    )
+    _kay(conn, aid, ident, source)
+    r = _kay_called(conn)
+    assert r.outcome is OPEN
+    shown = f"viber {ident}" + (" (shown by name only)" if ident == "Kay R" else "")
+    assert f"1 other account on the app shown by it ({shown})" in r.detail
+    # confirmed as the same person's, it is no second person; as someone else's, it is
+    _confirm(conn, aid, REYES)
+    assert _kay_called(conn).outcome is PASS
+    conn.execute("UPDATE identity_links SET person_id = ? WHERE account_id = ?", (ORLOV, aid))
+    assert _kay_called(conn).outcome is OPEN
+
+
+def test_calls_two_people_may_have_made_do_not_contradict_either() -> None:
+    # Kay R's calls are confirmed as Orlov's, and Reyes's own call was placed by the phone
+    conn = _kays_calls(ORLOV)
+    conn.execute(
+        "INSERT INTO accounts VALUES ('acct:p1:Viber:r', 'p1', 'x', NULL, 'Viber', ?, NULL)", (HIS,)
+    )
+    _confirm(conn, "acct:p1:Viber:r", REYES)
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id, to_account_id,"
+        " direction, ts_utc, duration_s) VALUES ('c:p1:out', 'p1', 'x', 'dev:p1', 'Viber', ?,"
+        " 'acct:p1:Viber:r', 'outgoing', '2026-06-02T18:00:00Z', 30)",
+        (f"a:p1:Viber:{MINE}",),
+    )
+    assert _kay_called(conn).outcome is FAIL
+    _kay(conn, "acct:p1:Viber:name:t1:Kay R")
+    r = _kay_called(conn)
+    assert r.outcome is OPEN
+    assert "does not settle who was on them" in r.detail
 
 
 @pytest.mark.parametrize(("whose", "outcome"), [(ORLOV, FAIL), (None, OPEN)])

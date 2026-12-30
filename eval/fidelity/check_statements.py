@@ -21,6 +21,7 @@ from functools import cached_property
 from pathlib import Path
 
 from eval.fidelity.case_facts import utc
+from eval.fidelity.check_accounts import AccountLines, Accounts
 from eval.fidelity.check_near import NearMiss, weekday
 from eval.fidelity.import_lines import several_on_a_side, two_lengths
 from eval.fidelity.near_misses import DATE, RECORD
@@ -170,7 +171,13 @@ class Statements:
             if name in (RECORD, DATE):
                 self.near(f"{claim} {name}", json.loads(params), searched, detail, json.loads(ids))
                 continue
-            self.check(f"{claim} {name}", detail or "", searched or "", json.loads(ids or "[]"))
+            self.check(
+                f"{claim} {name}",
+                detail or "",
+                searched or "",
+                json.loads(ids or "[]"),
+                json.loads(params),
+            )
             self.zone(f"{claim} {name}", json.loads(params), detail or "", outcome, claim)
             self.loose(f"{claim} {name}", json.loads(params), detail or "", outcome)
         self.not_tested()
@@ -286,8 +293,25 @@ class Statements:
         self.read["the date a claim writes" if date else "near misses"] += 1
         self.bad += [(where, x) for x in (weekday(params, detail) if date else said)]
 
-    def check(self, where: str, detail: str, searched: str, cited: list[str]) -> None:
-        spans: list[tuple[int, int]] = []
+    @cached_property
+    def accounts(self) -> Accounts:
+        return Accounts(self)
+
+    @staticmethod
+    def moment(at: str) -> datetime:
+        t = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+    def check(
+        self,
+        where: str,
+        detail: str,
+        searched: str,
+        cited: list[str],
+        params: dict | None = None,
+    ) -> None:
+        about = AccountLines(self.accounts, where, params or {}, detail, searched, cited)
+        spans = about.run()
 
         def each(kind: str, pattern: str, test: Callable[[re.Match[str]], list[str]]) -> None:
             for m in re.finditer(pattern, detail):
@@ -511,7 +535,9 @@ class Statements:
         # who sent it, how long it was, how it was logged
         def sent_by(m: re.Match[str]) -> list[str]:
             on = [self.account.get(x, "") for x in self.sides(m["id"])[0]]
-            return [] if m["who"].casefold() in on else [f"its sender is {on}"]
+            said = m["who"].casefold()
+            by = set(self.sides(m["id"])[0]) & self.accounts.named.get(said, set())
+            return [] if by or said in on else [f"its sender is {on}"]
 
         each(
             "senders",
@@ -525,7 +551,8 @@ class Statements:
         )
         each(
             "call lengths",
-            r"(?P<id>call:[^\s;]+) at [^;]+?, (?P<s>\d+) s(?=;|\.|$)",
+            r"(?P<id>call:[^\s;]+)(?: on [^;]+? in \S+)? at [^;:]*(?::\d\d){1,2}[^;:.]*?,"
+            r" (?P<s>\d+) s(?=[;,.]|$)",
             lambda m: (
                 []
                 if (d := self._one("duration_s", m["id"])) == int(m["s"])
@@ -665,10 +692,10 @@ class Statements:
         )
 
         def sent(m: re.Match[str]) -> list[str]:
-            who = {x.casefold() for x in m["who"].split(", ")}
-            k = sum(
-                bool(who & {self.account.get(x, "") for x in self.sides(i)[0]}) for i in counted
-            )
+            listed = m["who"].casefold().split(", ")
+            who = {i for x in listed for i in self.accounts.named.get(x, ())}
+            who |= {i for i, x in self.account.items() if x in listed}
+            k = sum(bool(who & set(self.sides(i)[0])) for i in counted)
             return [] if k == int(m["n"]) else [f"{k} are from those accounts"]
 
         each("counts by sender", r"\((?P<who>[^;]+?)\) sent (?P<n>\d+)(?: of them)?\b", sent)

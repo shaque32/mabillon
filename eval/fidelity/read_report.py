@@ -346,12 +346,14 @@ def _limits(r: PageReader) -> list[Part]:
     for x in w.links:
         if x["status"] == "confirmed":
             app, ident, _, _ = f.accounts[x["account_id"]]
+            shown = f" (shown by name only, {x['account_id']})" * f.by_name(x["account_id"])
+            covers = r.people.covers(x["account_id"])
+            covers = f" It covers {covers}." if covers else ""
             out.append(
                 f"Who uses an account is an expert decision, not a finding. {x['decided_by']}"
-                f" confirmed on {x['decided_at_utc']} that {app} {ident} is used by"
-                f" {w.history.meant(x, f.name(x['person_id']))}. Mabillon did not verify it. Every"
-                " check that ties this"
-                " person to that account rests on it."
+                f" confirmed on {x['decided_at_utc']} that {app} {ident}{shown} is used by"
+                f" {w.history.meant(x, f.name(x['person_id']))}.{covers} Mabillon did not verify"
+                " it. Every check that ties this person to that account rests on it."
             )
     sources = sorted(f.sources.values(), key=lambda s: s.id)
     for s in sources:

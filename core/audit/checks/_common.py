@@ -12,7 +12,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -180,6 +180,11 @@ def account_key(account_id: str, app: str, identifier: str, display_name: str | 
 def name_only(k: Key) -> bool:
     """True for the key of an account shown by name only."""
     return _NAME_ONLY in k[1]
+
+
+def in_no_chat(k: Key) -> bool:
+    """True for a key that stands for every record in no chat a file shows by one name."""
+    return name_only(k) and k[1].endswith(":name:row:")
 
 
 def fmt_key(k: Key) -> str:
@@ -797,15 +802,84 @@ def on_shared_accounts(
     return out
 
 
-def apart_from_shared(data: CaseData, people: set[str]) -> tuple[CaseData, set[Key]]:
+def doubtful_names(data: CaseData) -> dict[Key, list[Key]]:
+    """The accounts tied to someone by a confirmed link although they stand for calls and messages
+    in no chat that a file shows only by a name (`in_no_chat`), and another account on the app is
+    shown by that name too, each with those others: two people may be behind the name. One confirmed
+    as the same person's is no second one."""
+    ties = _ties(data)
+    out: dict[Key, list[Key]] = {}
+    if not any(in_no_chat(k) for k in ties):
+        return out
+    for held in _shown_by_name(data).values():
+        keys = {a.key for a in held}
+        for k in (k for k in keys if in_no_chat(k) and k in ties):
+            if others := {o for o in keys if o != k and ties.get(o) != ties[k]}:
+                out[k] = sorted(others | set(out.get(k, ())))
+    return out
+
+
+def doubtful_name(k: Key, others: Sequence[Key]) -> str:
+    return (
+        f"{fmt_key(k)} stands for calls and messages in no chat that the file shows only by that"
+        f" name, and the case holds {len(others)} other account{'s' if len(others) > 1 else ''} on"
+        f" the app shown by it ({', '.join(fmt_key(o) for o in others[:3])}"
+        f"{', and more' if len(others) > 3 else ''}), so its confirmed link does not settle who was"
+        " on them"
+    )
+
+
+def covered_by_name(conn: sqlite3.Connection, account_id: str) -> str | None:
+    """What a link on this account covers, when it stands for every record in no chat its file
+    shows by one name: 'all 7 calls that WhatsApp in item1.xlsx shows only as "Alex"'. None for
+    another account."""
+    keys = {
+        aid: account_key(aid, app, ident, shown)
+        for aid, app, ident, shown in conn.execute(
+            "SELECT id, app, identifier, display_name FROM accounts"
+        )
+    }
+    if account_id not in keys or not in_no_chat(keys[account_id]):
+        return None
+    ids = json.dumps([a for a, k in keys.items() if k == keys[account_id]])
+    calls, messages = conn.execute(
+        "WITH a(id) AS (SELECT value FROM json_each(?)) SELECT"
+        " (SELECT COUNT(*) FROM calls WHERE from_account_id IN a OR to_account_id IN a),"
+        " (SELECT COUNT(*) FROM messages m WHERE sender_account_id IN a OR EXISTS (SELECT 1 FROM"
+        " message_recipients r WHERE r.message_id = m.id AND r.account_id IN a))",
+        (ids,),
+    ).fetchone()
+    app, name, file = conn.execute(
+        "SELECT a.app, a.identifier, s.file_name FROM accounts a JOIN sources s"
+        " ON s.id = a.source_id WHERE a.id = ?",
+        (account_id,),
+    ).fetchone()
+    held = [
+        f"{n:,} {noun}{'' if n == 1 else 's'}"
+        for n, noun in ((calls, "call"), (messages, "message"))
+        if n
+    ]
+    some = "the" if calls + messages == 1 else "all"
+    return f'{some} {" and ".join(held) or "records"} that {app} in {file} shows only as "{name}"'
+
+
+def apart_from_shared(
+    data: CaseData, people: set[str], doubtful: Collection[Key] = ()
+) -> tuple[CaseData, set[Key]]:
     """The case read with none of these people using any account that others use too, and those
-    accounts: what it holds if every record on them is another user's."""
+    accounts: what it holds if every record on them is another user's. The accounts of `doubtful`
+    are read as tied to no one."""
     shared = {k for k, who in _ties(data).items() if len(who) > 1 and who & people}
     other = CaseData(data.conn)
     other.sources = data.sources  # with the zones this read puts on them (`zones.read_as`)
     held = {a.id for a in data.accounts.values() if a.key in shared}
     phones = {data.accounts[x].device_id for x in held} - {None}
-    other.links = [x for x in data.links if not (x[1] in held and x[2] in people)]
+    other.links = [
+        x
+        for x in data.links
+        if not (x[1] in held and x[2] in people)
+        and not (x[1] in data.accounts and data.accounts[x[1]].key in doubtful)
+    ]
     other.stipulations = [x for x in data.stipulations if not (x[1] in phones and x[2] in people)]
     return other, shared
 
@@ -951,10 +1025,9 @@ def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
     return set(held[wanted])
 
 
-def _same_shown_name(data: CaseData, keys: set[Key]) -> set[str]:
-    """The accounts on a party's app that carry a name one of the party's accounts does, where
-    the export shows one of the two by name only: nothing says they are one account, and nothing
-    tells them apart, so no check passes over the other's records."""
+def _shown_by_name(data: CaseData) -> dict[tuple[str, str], list[Account]]:
+    """The accounts of each app by each name they carry, where one of them has no identifier (a
+    name only accounts with an identifier carry tells nothing); built once per CaseData."""
     named = data.__dict__.get("_by_name")
     if named is None:
         named = {}
@@ -962,12 +1035,18 @@ def _same_shown_name(data: CaseData, keys: set[Key]) -> set[str]:
             for name in {a.identifier, a.display_name or ""}:
                 if name := fold_text(name).strip().casefold():
                     named.setdefault((a.key[0], name), []).append(a)
-        # a name only accounts with an identifier carry tells nothing here
         named = {k: v for k, v in named.items() if any(name_only(a.key) for a in v)}
         data.__dict__["_by_name"] = named
+    return named
+
+
+def _same_shown_name(data: CaseData, keys: set[Key]) -> set[str]:
+    """The accounts on a party's app that carry a name one of the party's accounts does, where
+    the export shows one of the two by name only: nothing says they are one account, and nothing
+    tells them apart, so no check passes over the other's records."""
     out: set[str] = set()
     ties = _ties(data)
-    for held in named.values():
+    for held in _shown_by_name(data).values():
         mine = [a for a in held if a.key in keys]
         alone = any(name_only(a.key) for a in mine)
         users = [ties.get(a.key, set()) for a in mine]

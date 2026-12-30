@@ -1336,7 +1336,8 @@ class Tracer:
         # whole words only, and the separators Mabillon puts between them ("A / B", "Name: x")
         words = "|".join(re.escape(w) for w in sorted(vocab, key=len, reverse=True))
         self.vocab = re.compile(
-            rf"(?<![\w.@])(?:{words})(?![\w@]|\.\w)|\s+/\s+|[;,:]\s+|\s*\((?=this phone\))",
+            rf"(?<![\w.@])(?:{words})(?![\w@]|\.\w)|\s+/\s+|[;,:]\s+|\s*\((?=this phone\))"
+            r"|\s*\(shown by name only\)",
             re.IGNORECASE,
         )
 

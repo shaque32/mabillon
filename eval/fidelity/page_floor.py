@@ -394,7 +394,7 @@ LEADS: dict[str, tuple[str, ...]] = {
     ),
     "other_app": (
         "The conversation may have gone on another app",
-        " the same people were in contact outside ",
+        " were in contact outside ",
         "Searched messages and calls between the parties",
     ),
     "app_quiet": (

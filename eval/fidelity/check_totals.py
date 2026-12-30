@@ -827,11 +827,42 @@ class Totals:
             if len(sides) == 2:  # one sent it and the other received it
                 x, y = sides
                 fits = bool((a & x and b & y) or (a & y and b & x))
+                fits = fits or self._owners(r, params, sides)
             else:
                 fits = all((a | b) & s for s in sides)
             if fits and r.at:
                 out.append((r, r.at))
         return out
+
+    def _owners(self, r: Rec, params: dict[str, object], sides: list[set[str]]) -> bool:
+        """The record writes one side only, the statement's other party, and the phone that holds
+        it has one confirmed owner, the statement's first or second person. A call log may leave
+        the phone's own side blank, and so do the received texts of a LEAPP output."""
+        a, b = self.k.sides[r.id]
+        people = list(params.get("person_ids") or ())  # type: ignore[call-overload]
+        if bool(a) == bool(b) or len(a | b) != 1:
+            return False
+        c = self.k.c
+        if r.call:
+            phones = [d for (d,) in c.execute("SELECT device_id FROM calls WHERE id = ?", (r.id,))]
+        else:
+            (kind,) = c.execute("SELECT kind FROM sources WHERE id = ?", (r.source,)).fetchone()
+            (way,) = c.execute("SELECT direction FROM messages WHERE id = ?", (r.id,)).fetchone()
+            if (kind, way, r.app) != ("leapp", "incoming", "Native Messages") or not a:
+                return False
+            sql = "SELECT id FROM devices WHERE source_id = ?"
+            phones = [d for (d,) in c.execute(sql, (r.source,))]
+        if len(phones) != 1:
+            return False
+        sql = (
+            "SELECT DISTINCT person_id FROM stipulations WHERE kind = 'device_owner'"
+            " AND status = 'confirmed' AND subject_id = ?"
+        )
+        owners = [p for (p,) in c.execute(sql, (phones[0],))]
+        if len(owners) != 1 or people.count(owners[0]) != 1:
+            return False
+        at = people.index(owners[0])
+        return (a | b) <= sides[1 - at] and not (a | b) & sides[at]
 
     def _statements(self, cid: str, *kinds: str) -> Iterator[tuple[str, dict[str, object]]]:
         for tid, p in self.k.c.execute(
