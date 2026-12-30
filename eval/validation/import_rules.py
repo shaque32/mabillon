@@ -493,6 +493,8 @@ def message_direction(row: dict[str, Any]) -> str | None:
         for v in written(row, name):
             if first_word(v) in ins:
                 said.add("incoming")
+            elif state_words(v)[:1] == ["outbox"]:
+                continue  # it holds what has not been sent
             elif first_word(v) in outs:
                 said.add("outgoing")
     if len(said) > 1:
@@ -502,7 +504,10 @@ def message_direction(row: dict[str, Any]) -> str | None:
 
 def status_alone(row: dict[str, Any]) -> bool:
     """Only the Status states the message's direction (docs/ingest/sides.md, rows M7 and M8)."""
-    if any(first_word(v) in MSG_IN | MSG_OUT for v in written(row, "direction", "folder")):
+    if any(
+        first_word(v) in MSG_IN | MSG_OUT and state_words(v)[:1] != ["outbox"]
+        for v in written(row, "direction", "folder")
+    ):
         return False
     return any(first_word(v) in STATUS_IN | STATUS_OUT for v in written(row, "status"))
 
@@ -514,7 +519,7 @@ STATES = frozenset(
         "sent", "outgoing", "out", "delivered", "received", "incoming", "inbox", "in", "read",
         "unread", "seen", "unseen", "viewed", "opened", "played", "unknown", "default", "none",
         "message", "messages", "item", "items", "sms", "mms", "rcs", "i", "imessage", "text",
-        "texts", "mail", "box", "folder", "and", "by", "to", "from", "all", "recipient",
+        "texts", "mail", "folder", "and", "by", "to", "from", "all", "recipient",
         "recipients", "device", "phone",
     }
 )  # fmt: skip
@@ -533,7 +538,10 @@ def state_words(v: str) -> list[str]:
         f" {ch}" if ch.isupper() and i and v[i - 1].islower() else ch if ch.isalpha() else " "
         for i, ch in enumerate(v)
     )
-    return spaced.lower().split()
+    said = f" {' '.join(spaced.lower().split())} "
+    for parted, whole in (("out box", "outbox"), ("in box", "inbox"), ("un sent", "unsent")):
+        said = said.replace(f" {parted} ", f" {whole} ")  # one word, however a tool parts it
+    return said.replace(" sent box ", " sent ").split()
 
 
 def unsent(row: dict[str, Any], chat: dict[str, Any] | None) -> bool:

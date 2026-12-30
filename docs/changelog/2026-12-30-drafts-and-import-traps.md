@@ -21,7 +21,7 @@
     others open; the rows of one WhatsApp group call are one call; a WhatsApp System Message is no
     person's message; two SMS rows with one id are both kept, where the whole import was refused; a
     module that did not finish is listed, and the app it reads is not read in full.
-  - Folder "Outbox" is no longer read as sent.
+  - Folder "Outbox" is no longer read as sent, however it is parted ("OutBox", "Out Box", "Out-box").
   UFDR and Cellebrite importers 0.5.5, LEAPP 0.4.6, AXIOM 0.4.5, ufdr-check 0.6.5, import check 1.4.5;
   absence check 1.4.5, count 1.6.8, time 1.6.9, weekday 1.2.7; report 0.59.0, citation tracer 0.15.0.
 - Where: PR #410
@@ -37,8 +37,9 @@
   tests/test_held_message_words.py, tests/checks/test_held_messages.py. On the copy joined with #401's
   last head (b60a6f5e) every check line of the 663 claims is the same as before the join.
 - Open: the status words of Cellebrite Excel, PDF and AXIOM files are assumed; no real export of
-  them has been checked. LEAPP's tables for Kik, TikTok, Instagram
-  and Discord have no send state, so their sent rows are still read as sent. A sent text that only
+  them has been checked. Of LEAPP's chat tables only Snapchat's
+  have a send state, so a sent row of any other (WhatsApp, Signal, Telegram, Viber, Facebook Messenger,
+  GroupMe, Kik, TikTok, Instagram, Discord) is still read as sent. A sent text that only
   Google Messages holds has no direction either, because its table does not tell it from a draft. A
   status in another language is listed and gives no direction. The claim page's "Other explanations"
   may still name a row with no words. Faults only in Excel, PDF and AXIOM files follow in a second PR.

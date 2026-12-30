@@ -798,7 +798,10 @@ def _first_word(value: str) -> str:
 
 
 def _message_word(f: str, value: str) -> MessageDirection | None:
-    """The direction one value of a message's Direction, Type, Folder or Status is a word for."""
+    """The direction one value of a message's Direction, Type, Folder or Status is a word for. An
+    "Out Box" is an outbox, which states none."""
+    if _state_words(value)[:1] == ["outbox"]:
+        return None
     w = _first_word(value)
     words_in, words_out = (_STATUS_IN, _STATUS_OUT) if f == "status" else (_MSG_IN, _MSG_OUT)
     if w in words_in:
@@ -890,7 +893,7 @@ _KNOWN_STATES = frozenset(
         "unread", "seen", "unseen", "viewed", "opened", "played", "unknown", "default", "none",
         # what may stand beside them ("Sent Items", "Delivered to recipient", "Read by all")
         "message", "messages", "item", "items", "sms", "mms", "rcs", "i", "imessage", "text",
-        "texts", "mail", "box", "folder", "and", "by", "to", "from", "all", "recipient",
+        "texts", "mail", "folder", "and", "by", "to", "from", "all", "recipient",
         "recipients", "device", "phone",
     }
 )  # fmt: skip
@@ -901,12 +904,24 @@ _DRAFT_WORDS = frozenset({"draft", "drafts", "unsent", "outbox"})
 _UNSENT_TYPES = _DRAFT_WORDS | {
     "failed", "failure", "pending", "queued", "sending", "unsendable", "undelivered", "scheduled",
 }  # fmt: skip
+# Two words that are one, however a tool parts them ("OutBox", "Out Box", "un-sent"). "Box" is no
+# word of the list alone: beside "out" it is a folder of what has not been sent
+_ONE_WORD = {
+    ("out", "box"): "outbox", ("in", "box"): "inbox", ("sent", "box"): "sent",
+    ("un", "sent"): "unsent",
+}  # fmt: skip
 _CAMEL_RE = re.compile(r"(?<=[a-z])(?=[A-Z])")
 _LETTERS_RE = re.compile(r"[^\W\d_]+")
 
 
 def _state_words(value: str) -> list[str]:
-    return [w.casefold() for w in _LETTERS_RE.findall(_CAMEL_RE.sub(" ", value))]
+    words: list[str] = []
+    for w in (w.casefold() for w in _LETTERS_RE.findall(_CAMEL_RE.sub(" ", value))):
+        if words and (one := _ONE_WORD.get((words[-1], w))):
+            words[-1] = one
+        else:
+            words.append(w)
+    return words
 
 
 def says_unsent(value: str) -> bool:

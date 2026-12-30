@@ -41,7 +41,8 @@ decides.
   scheduled, undelivered, or not sent or delivered. The list is the words that fit a message sent or received: sent,
   outgoing, out, delivered, received, incoming, inbox, in, read, unread, seen, unseen, viewed,
   opened, played, unknown, default and none, and the plain words beside them ("Sent Items",
-  "Delivered to recipient"). So "Unsent", "Not sent", "Draft", "Failed", "Sent (failed)", a folder
+  "Delivered to recipient"). Outbox, inbox and unsent are one word however a tool parts them ("OutBox",
+  "Out-box", "un-sent"); "box" beside any other word but "sent" is outside the list. So "Unsent", "Not sent", "Draft", "Failed", "Sent (failed)", a folder
   such as "Recents" and a word of another language are all U: a word Mabillon does not know never
   reads as sent. Unknown and Default are the tool's words for a state it does not give. U is a
   **draft** when a word of it is draft, unsent or outbox, or it says not (or never) sent.

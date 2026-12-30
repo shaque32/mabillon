@@ -36,6 +36,14 @@ WORDS = {
     ("Status", "NotSent"): "draft",
     ("Folder", "Drafts"): "draft",
     ("Folder", "Outbox"): "draft",
+    ("Folder", "OutBox"): "draft",
+    ("Folder", "Out Box"): "draft",
+    ("Folder", "Out-box"): "draft",
+    ("Folder", "OUT_BOX"): "draft",
+    ("Status", "Un-sent"): "draft",
+    ("Type", "Out Box"): "draft",
+    ("Folder", "Out Mail Box"): "odd",
+    ("Folder", "Sent Box"): "sent",
     ("Status", "Failed"): "odd",
     ("Status", "Pending"): "odd",
     ("Status", "Queued"): "odd",
@@ -56,7 +64,7 @@ CASES = list(itertools.product(WORDS, STATED, (None, "yes", "no"), (False, True)
 def want(word: tuple[str, str], s: str | None, o: str | None, r: bool) -> tuple[str, bool, bool]:
     """(direction, the sender stored, the receivers stored) of docs/ingest/sides.md."""
     says = WORDS[word]
-    if word in (("Folder", "Sent Items"), ("Status", "Sent (failed)")):  # it states sent
+    if word[1] in ("Sent Items", "Sent Box", "Sent (failed)", "Out Mail Box"):  # it states sent
         if s == "in":
             return "unknown", False, False  # M1: one says sent, another received
         s = "out"

@@ -165,7 +165,8 @@ sender (`not_shown_as_sent`); neither has any sent row of a table without that c
 (`sent_not_stated`). An ALEAPP WhatsApp row whose `Message Type` is `System Message` is a
 notice the app wrote, so it has neither either (`system_row`). An ALEAPP Snapchat row whose `Record
 Origin` is not `Live` is a recovered row, read as Telegram's are (below). A username or name beside
-an id is kept as the account's display name. The other tables state no send state (Kik, TikTok,
+an id is kept as the account's display name. No other chat table
+states a send state (WhatsApp, Signal, Telegram, Viber, Facebook Messenger, GroupMe, Kik, TikTok,
 Instagram, Discord), so their sent rows are read as sent.
 
 A sender named only by display name gets no account (two people can share one display name),
