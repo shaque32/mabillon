@@ -543,6 +543,6 @@ def _after_a_change(page: Page, s: Setup, st: S.Standing) -> str:
         "<p>Re-run verdicts, on <a href='/claims'>Claims</a>. Rules only, no AI runs.</p>"
         f"<div class='r'>{current}</div></div><div class='su-ch'><p><b>Who used a phone, a file, "
         "a claim, a name, an account, a time zone or an event</b></p><p>Run the full audit again. "
-        f"Every claim goes through the AI again. Your decisions are kept.{rough}</p><div class='r'>"
+        f"Every claim goes through the AI again. Your {S.KEPT}.{rough}</p><div class='r'>"
         f"{k.button(_run_again(s), 'Run the full audit again')}{asks}</div></div></div></section>"
     )

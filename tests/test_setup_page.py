@@ -862,8 +862,8 @@ def test_a_stopped_audit_starts_again_when_the_case_has_another_ai_by_then(
     shown = words(opened(page))
     assert (
         f"The audit stopped after 2 of 5 claims. This case {moved}, so the audit reads all 5 "
-        "claims again: one case never mixes two AIs. Your decisions are kept, and they count where "
-        "the two AIs agree."
+        "claims again: one case never mixes two AIs. Your decisions on records are kept, except "
+        "for claims you changed. They count where the two AIs agree."
     ) in shown
     assert "Rough estimate for 5 claims: " in shown and "claims left" not in shown
     assert "Resume" not in page
@@ -944,7 +944,7 @@ def test_a_name_saved_while_an_audit_is_stopped_counts_when_it_goes_on(app, conn
 
 def test_running_the_audit_again_on_another_ai_says_when_the_decisions_count(app, conn):
     audited(app, conn)
-    kept = "your evidence decisions are kept."
+    kept = "your decisions on records are kept, except for claims you changed."
     assert f"{kept} To apply decisions you made since" in words(opened(step(app, "run")))
     page = words(opened(drawn(app, "run", chosen(allowed=True))))
     assert (

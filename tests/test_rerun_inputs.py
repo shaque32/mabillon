@@ -26,12 +26,13 @@ from cli.main import main
 from core import pipeline
 from core.audit import case_events, zone_hold
 from core.bundle import export
-from core.bundle.verify import FAIL, verify_bundle
-from core.casework import cases
+from core.bundle.verify import FAIL, NOTE, verify_bundle
+from core.casework import cases, cloud
 from core.contracts import ClaimStatus, EvidenceStatus, IdentityLinkStatus, Stance, Verdict
 from core.db import connect
+from core.hypotheses import explain
 from core.report import html as report_html
-from core.review import actions, audit_log, status
+from core.review import account_names, actions, audit_log, status
 from core.review.actions import ReviewError
 from core.review.redecide import redecide
 from core.review.status import case_changed_after, claim_state, claim_states
@@ -329,6 +330,30 @@ def test_the_report_asks_for_the_audit_after_a_reworded_claim(conn):
     assert "Re-run it" not in said
 
 
+@pytest.mark.parametrize(
+    ("then", "changed", "step"),
+    [
+        ("0.10.0", False, "re-run the verdicts"),
+        ("0.10.0", True, "run the full audit again"),
+        ("0.2.1", False, "run the full audit again"),  # its assumptions were built another way
+    ],
+)
+def test_the_report_sends_an_audit_of_older_rules_to_a_step_that_is_not_refused(
+    conn, then, changed, step
+):
+    with conn:
+        conn.execute("UPDATE pipeline_runs SET rule_version = ?", (then,))
+    if changed:
+        _user_changed(conn)
+    said = f"This audit was decided under rules {then}; {step} to apply the current rules"
+    assert said in _report(conn)
+    if step == "re-run the verdicts":
+        assert redecide(conn, EXPERT).decisions
+    else:
+        with pytest.raises(ReviewError, match="run the full audit"):
+            redecide(conn, EXPERT)
+
+
 # "a time zone was given" takes the phone's own zone out of its row by hand, which a bundle refuses
 @pytest.mark.parametrize("what", [x for x in CHANGES if x != "a time zone was given"])
 def test_a_bundle_made_then_verifies_and_says_the_same(conn, tmp_path, what):
@@ -341,6 +366,30 @@ def test_a_bundle_made_then_verifies_and_says_the_same(conn, tmp_path, what):
         (name,) = [n for n in z.namelist() if n.endswith("report.html")]
         said = z.read(name).decode()
     assert "The verdicts are out of date." in said and "Run the full audit again." in said
+
+
+def test_an_audit_from_before_a_saved_number_named_its_whatsapp_account_exports_whole(
+    conn, tmp_path, monkeypatch
+):
+    """The challenge step finds a person's accounts by the names on them, and a whole export runs
+    its searches again. They find more accounts than then, so they have another version."""
+    actions.stipulate_device_owner(conn, PHONES[0], "D. Petrov", EXPERT)
+    with monkeypatch.context() as older:
+        older.setattr(explain, "VERSION", "1.2.4")
+        older.setattr(account_names, "_JID", re.compile(r"(?!)"))
+        _audit(conn)
+
+    def whole() -> list[str]:
+        out = tmp_path / "whole.zip"
+        export.export_bundle(conn, out, EXPERT, counsel_confirmed=True, include="all")
+        return [f.detail for f in verify_bundle(out) if f.level == NOTE and f.check == "challenge"]
+
+    with monkeypatch.context() as same:
+        same.setattr(explain, "VERSION", "1.2.4")
+        with pytest.raises(ReviewError, match="do not give the records its log entries recorded"):
+            whole()
+    (said,) = whole()
+    assert "were not re-run: they were made by other versions of its searches" in said
 
 
 def test_the_command_line_names_the_step_too(root, conn, tmp_path, capsys):
@@ -389,7 +438,9 @@ def _a_record(conn: sqlite3.Connection) -> str:
     return f"/evidence?id={quote(x.id)}"
 
 
-CASE_PAGES = ("/", "/claims", "/claim?id=C05", "/setup", "/run", "/report", "/cases")
+CASE_PAGES = (
+    "/", "/claims", "/claim?id=C05", "/setup", "/setup?open=run", "/run", "/report", "/cases",
+)  # fmt: skip
 # what a page may not say then: "Re-run verdicts" alone is also the name of one of the nine steps
 OFFERS = (
     'action="/redecide"',
@@ -399,6 +450,7 @@ OFFERS = (
     "This re-runs",
     "this re-runs",
     "Next: re-run",
+    "use Re-run verdicts",
 )
 
 
@@ -411,6 +463,7 @@ def test_every_page_offers_the_audit_after_such_a_change_never_the_re_run(
         item = next(x for x in claim_state(conn, "C05").evidence if x.stance is Stance.SUPPORTS)
         actions.decide_evidence(conn, item.id, EvidenceStatus.ACCEPTED, EXPERT, "Read it.")
     CHANGES[what][0](conn)
+    cloud.set_cloud(conn, EXPERT, allowed=False, csam=False)  # Set up draws its last step then
     app = _app(root)
     offers = []
     for path in (*CASE_PAGES, _a_record(conn)):

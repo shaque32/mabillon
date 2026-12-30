@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -237,6 +237,14 @@ def _older_versions(
             (evidence_from,),
         )
     )
+
+
+def refused(conn: sqlite3.Connection, run: Mapping[str, object]) -> bool:
+    """Whether a re-run of the rules on this finished audit is refused (`redecide`), so that only
+    a full audit brings its verdicts up to date. For the pages and the report, which name one of
+    the two."""
+    old = inputs_stale(str(run.get("rule_version") or "")) is not None
+    return old or bool(changes_said(conn, run))
 
 
 def redecide(

@@ -321,7 +321,7 @@ def _waiting(f: Facts) -> str:
         f" verdicts does not apply {'them' if many else 'it'}, and the claims read"
         ' "Not current" until it runs.',
         "The full audit sends every claim through the AI again, which can take hours. Your"
-        " decisions on records are kept.",
+        f" {S.KEPT}.",
     )
 
 

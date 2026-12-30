@@ -969,7 +969,7 @@ def _go_on(v: View, audit: Audit) -> tuple[str, str]:
         moved = (
             f"<p><b>This case has moved {where} since.</b> The audit reads all "
             f"{k.count(len(v.order), 'claim')} again, {takes}: one case never mixes two AIs. Your "
-            "decisions are kept, and they count where the two AIs agree.</p>"
+            f"{S.KEPT}. They count where the two AIs agree.</p>"
         )
     if first:
         return "", k.note(f"{moved}{first}{form}", "you")

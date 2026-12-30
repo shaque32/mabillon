@@ -135,6 +135,7 @@ from core.report import why
 from core.report.fmt import e, q, said, typed
 from core.report.record_names import Labels, RecordNames
 from core.review import account_names, activity, audit_log, device_names, reworded
+from core.review.redecide import refused
 from core.review.status import (
     AWAITING_EXPERT,
     CONTRADICTION_FOUND,
@@ -1854,7 +1855,7 @@ def forwarded_label(conn: sqlite3.Connection) -> str:
     )
 
 
-def auto_contradict_label(run: dict | None) -> str:
+def auto_contradict_label(conn: sqlite3.Connection, run: dict | None) -> str:
     """Which claim types a model's contradiction marks contradicted with no expert (rule 1b),
     and the probe run that qualified each, under the current rules."""
     auto = rules.auto_contradict()
@@ -1865,9 +1866,10 @@ def auto_contradict_label(run: dict | None) -> str:
         text = "none: every model contradiction counts once an expert confirms it"
     text = f"{text} (rules {rules.RULE_VERSION})"
     if run and run.get("rule_version") != rules.RULE_VERSION:
+        step = "run the full audit again" if refused(conn, run) else "re-run the verdicts"
         text += (
-            f". This audit was decided under rules {run.get('rule_version')}; re-run the verdicts "
-            "to apply the current rules"
+            f". This audit was decided under rules {run.get('rule_version')}; {step} to apply the "
+            "current rules"
         )
     return text
 
@@ -1902,7 +1904,7 @@ def _versions(conn: sqlite3.Connection, run: dict | None) -> str:
     ):
         rows.append((f"Importer for {sid}", f"{name} {version}"))
     rows.append(("Forwarded marks", forwarded_label(conn)))
-    rows.append(("Model contradictions without an expert", auto_contradict_label(run)))
+    rows.append(("Model contradictions without an expert", auto_contradict_label(conn, run)))
     model_rows = list(
         conn.execute(
             "SELECT purpose, model_name, model_sha256, prompt_version, seed FROM model_runs"

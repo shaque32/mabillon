@@ -207,11 +207,10 @@ def _next(blocks: Sequence[letter_file.Block], asked: Sequence[SourceLine], *, a
         "<p>When the files come, add them on "
         f"<a href='{e(standing.HREF[standing.FILES])}'>Set up and run</a></p>{keep}{OPENS}",
         "<p>Run the audit again</p><small>Every claim goes through the model again, which can take "
-        "hours. Your decisions on records are kept.</small>"
+        f"hours. Your {standing.KEPT}.</small>"
         if again
         else "<p>Run the audit</p><small>Every claim goes through the model, which can take hours. "
-        "You can run it now, and again when the files come: your decisions on records are kept."
-        "</small>",
+        f"You can run it now, and again when the files come: your {standing.KEPT}.</small>",
     )
     rows = "".join(f"<li>{k.mark(n)}<div>{step}</div></li>" for n, step in enumerate(steps, 1))
     return (

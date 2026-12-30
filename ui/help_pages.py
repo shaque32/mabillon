@@ -472,7 +472,8 @@ def _questions(here: Here | None) -> tuple[tuple[str, tuple[Question, ...]], ...
                             (
                                 "Confirm contradiction",
                                 "You agree that one record contradicts a part of the claim. The "
-                                "verdicts are re-run at once.",
+                                "verdicts are re-run at once, unless something changed that needs "
+                                "a full audit.",
                             ),
                             (
                                 "Confirm this verdict",
@@ -488,7 +489,8 @@ def _questions(here: Here | None) -> tuple[tuple[str, tuple[Question, ...]], ...
                     _say(
                         "Yes. On the claim, under <b>Already decided</b>, open the record's "
                         "<b>Reason and details</b> and decide again. The new choice counts once "
-                        "the verdicts are re-run, and the audit log keeps both.",
+                        "the verdicts are re-run or a full audit has run, and the audit log keeps "
+                        "both.",
                         "If that changes a verdict you had confirmed, confirm it again.",
                     ),
                     go(("/log", "See every decision in the Audit log")),

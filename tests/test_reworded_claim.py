@@ -22,7 +22,7 @@ import pytest
 from core import pipeline
 from core.bundle import export
 from core.bundle.verify import FAIL, verify_bundle
-from core.casework import cases, remove
+from core.casework import cases, cloud, remove
 from core.contracts import ClaimStatus, ClaimType, EvidenceStatus, Stance, Verdict
 from core.db import connect
 from core.report import html as report_html
@@ -358,6 +358,17 @@ def test_the_pages_say_why_the_record_is_asked_about_again(root, conn):
     # the fixed reason is Mabillon's: nowhere is it quoted as what a person said
     for said in (claim, record, log):
         assert "Reopened" not in said and f"“{reworded.REASONS['words']}”" not in said
+
+
+def test_a_page_that_says_decisions_are_kept_names_the_claims_they_are_not_kept_for(root, conn):
+    """Each asks for a full audit, and the claim just reworded loses its two acceptances in it."""
+    _reword(conn, MEANING, NEW)
+    actions.add_person(conn, "ALEXANDER SOKOLOV", EXPERT)  # People and accounts asks for one too
+    cloud.set_cloud(conn, EXPERT, allowed=False, csam=False)  # Set up draws its last step then
+    app = _app(root)
+    for path in ("/setup", "/setup?open=run", "/identities", "/claim/new", "/request-letter"):
+        said = re.findall(r"[^.:;]*decisions[^.:;]* kept[^.:;]*", _page(app, path))
+        assert said and all("except for claims you changed" in x for x in said), (path, said)
 
 
 def test_the_report_says_it_too_and_never_as_a_decision(conn):

@@ -68,6 +68,9 @@ HREF = {
 }
 # the question about each phone's time zone, on Case overview (ui/zone_question.py)
 ZONES = f"/#{ZONE_QUESTION}"
+# after "Your": what a full audit does with them. A record it finds again keeps its decision, but
+# on a claim whose words or type changed since it is asked about again (core/review/reworded.py)
+KEPT = "decisions on records are kept, except for claims you changed"
 # the setup step each readiness line belongs to (core/casework/cases.py Ready.step)
 _READY = {"files": FILES, "model": AI, "claims": CLAIMS, "owners": PHONES}
 
