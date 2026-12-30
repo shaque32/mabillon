@@ -1,0 +1,264 @@
+"""Messages the checks never take as more than they say: one with no words and no attachment is
+no message for a count or an absence, one the phone does not show as sent never dates a claim,
+and a sent MMS whose export writes one receiver may have gone to others too
+(docs/ingest/leapp.md, docs/ingest/sides.md). Invented data."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from core.contracts import CheckOutcome
+from core.ingest.leapp import LeappImporter
+from core.ingest.ufdr import UfdrImporter
+from eval.synthetic.leapp import Lava
+from eval.synthetic.ufdr import field, many, model, one, party, report_xml, ts_field, write_package
+from tests.checks.helpers import check, stipulate, window
+from tests.test_sides_table import _db
+
+PASS, FAIL, OPEN = CheckOutcome.PASS, CheckOutcome.FAIL, CheckOutcome.INCONCLUSIVE
+OWNER, DIAZ, REYES = "+19195550100", "+19195550111", "+19195550122"
+ON_4TH = window(datetime(2026, 3, 4), datetime(2026, 3, 5), "March 4", tz="UTC")
+WHO = ["person:owner", "person:diaz"]
+
+
+def imported(path: Path, lv: Lava) -> sqlite3.Connection:
+    """The owner's phone, Diaz's and Reyes's numbers linked to them."""
+    conn = _db()
+    LeappImporter(source_id="s").import_source(lv.write_zip(path / "p.zip"), conn)
+    return linked(conn)
+
+
+def linked(conn: sqlite3.Connection) -> sqlite3.Connection:
+    ((device,),) = conn.execute("SELECT id FROM devices").fetchall()
+    stipulate(conn, "person:owner", "Owner", device)
+    for person, number in (("person:diaz", DIAZ), ("person:reyes", REYES)):
+        conn.execute("INSERT INTO persons VALUES (?, ?, 'expert:test')", (person, person))
+        for (aid,) in conn.execute(
+            "SELECT id FROM accounts WHERE identifier = ?", (number,)
+        ).fetchall():
+            conn.execute(
+                "INSERT INTO identity_links VALUES (?, ?, ?, 'confirmed', 'confirmed', 'x',"
+                " 'expert:test', '2026-10-07T00:00:00Z')",
+                (f"link:{aid}", aid, person),
+            )
+    return conn
+
+
+def text(n: int, day: int, body: str = "hi", frm: str = DIAZ, **more: Any) -> dict[str, Any]:
+    return {"Message Timestamp": f"2026-03-{day:02}T13:{n:02}:00Z", "From Me": "0", "Sender": frm,
+            "Message": body, "Chat ID": frm, "Chat Contact ID": frm, "Chat Participants": frm,
+            "Message Row ID": str(n), "Destination Caller ID": OWNER, **more}  # fmt: skip
+
+
+def iphone(path: Path, *rows: dict[str, Any]) -> sqlite3.Connection:
+    """With a message days before and after, so that the records span the window."""
+    lv = Lava()
+    for r in (text(50, 1), text(51, 8), *rows):
+        lv.add("sms", **r)
+    return imported(path, lv)
+
+
+def counted(conn: sqlite3.Connection, op: str, n: int, **more: Any):  # noqa: ANN201
+    (device,) = conn.execute("SELECT id FROM devices").fetchone()
+    said = {"channels": ["Native Messages"], **more}
+    return check(conn, "message_count", person_ids=WHO, device_ids=[device], window=ON_4TH,
+                 expected_count=n, count_op=op, **said)  # fmt: skip
+
+
+def absent(conn: sqlite3.Connection):  # noqa: ANN201
+    return check(conn, "no_contact", person_ids=WHO, window=ON_4TH, channels=["Native Messages"])
+
+
+# ---------------------------------------------------------------- no words, no attachment
+
+NOTHING = [{"body": ""}, {"body": " \n"}, {"body": "\ufffc"}]
+SOMETHING = [
+    {"body": "", "Attachment Name": "a.jpg"},
+    {"body": "\ufffc", "Attachment Name": "a.jpg"},
+    {"body": "."},
+    {"body": "👍"},
+]
+
+
+@pytest.mark.parametrize("row", NOTHING)
+def test_a_row_with_no_words_and_no_attachment_is_no_message(tmp_path: Path, row: dict) -> None:
+    conn = iphone(tmp_path, text(1, 4, "one"), text(2, 4, **row))
+    (empty,) = (i for (i,) in conn.execute("SELECT id FROM messages") if i.endswith("=2"))
+    for op, n, want in (("ge", 1, PASS), ("ge", 2, OPEN), ("eq", 1, OPEN), ("eq", 2, OPEN),
+                        ("le", 1, OPEN), ("le", 0, FAIL)):  # fmt: skip
+        r = counted(conn, op, n)
+        assert r.outcome is want, (op, n, r.detail)
+        assert empty not in r.record_ids  # never given as one of the messages counted
+        assert "no words and no attachment stored" in r.detail
+        assert empty in r.detail
+
+
+@pytest.mark.parametrize("row", NOTHING)
+def test_it_shows_no_contact_and_does_not_rule_it_out(tmp_path: Path, row: dict) -> None:
+    r = absent(iphone(tmp_path, text(2, 4, **row)))
+    assert r.outcome is OPEN
+    assert "no words and no attachment stored" in r.detail
+    assert absent(iphone(tmp_path / "..", text(2, 5, **row))).outcome is PASS  # another day
+
+
+def ufdr(path: Path, *messages: tuple[str, str, str, str, str | None], **ids: str):  # noqa: ANN201
+    """Chats of one package, each message (app, from, to, day, words) in a chat of its own."""
+    chats = []
+    span = [("WhatsApp", DIAZ, OWNER, day, "hi") for day in ("01", "08")]
+    for n, (app, frm, to, day, body) in enumerate((*span, *messages)):
+        names = [party(x, None, x == OWNER) for x in (frm, to)]
+        said = field("Body", body) if body else ""
+        when = ts_field("TimeStamp", f"2026-03-{day}T13:{n:02}:00Z") if day else ""
+        held = model("InstantMessage", field("Source", app), one("From", names[0]),
+                     many("To", [names[1]]), said, when,
+                     id=ids.get(f"m{n - 2}", f"id{n}"))  # fmt: skip
+        chats.append(model("Chat", field("Source", app), field("Id", f"c{n}"),
+                           many("Participants", names),
+                           many("Messages", [held], "InstantMessage")))  # fmt: skip
+    conn = _db()
+    UfdrImporter(source_id="s").import_source(
+        write_package(path / "p.ufdr", report_xml({"Chat": chats})), conn
+    )
+    conn.execute("UPDATE sources SET fidelity = 'full_extraction', extraction_type = 'file_system'")
+    return linked(conn)
+
+
+ONE_TEXT = ("WhatsApp", DIAZ, OWNER, "04", "one")
+FITS = {
+    "in the window": ("WhatsApp", DIAZ, OWNER, "04", None),
+    "no time": ("WhatsApp", DIAZ, OWNER, "", None),
+}
+RULED_OUT = {
+    "another app": ("Signal", DIAZ, OWNER, "04", None),
+    "another chat": ("WhatsApp", REYES, OWNER, "04", None),
+    "another day": ("WhatsApp", DIAZ, OWNER, "05", None),
+    "the other direction": ("WhatsApp", OWNER, DIAZ, "04", None),
+}
+
+
+@pytest.mark.parametrize("row", [*FITS, *RULED_OUT])
+def test_an_empty_row_holds_a_count_open_only_where_it_may_belong(tmp_path: Path, row: str) -> None:
+    """Diaz sent the owner one WhatsApp message on March 4, beside one empty row."""
+    conn = ufdr(tmp_path, ONE_TEXT, FITS.get(row) or RULED_OUT[row])
+    said = {"channels": ["WhatsApp"], "sent_by": ["person:diaz"]}
+    for op in ("eq", "le"):
+        r = counted(conn, op, 1, **said)
+        assert r.outcome is (OPEN if row in FITS else PASS), (op, r.detail)
+    assert counted(conn, "ge", 1, **said).outcome is PASS
+
+
+@pytest.mark.parametrize("row", [*FITS, *RULED_OUT])
+def test_an_empty_row_holds_an_absence_open_only_where_it_may_belong(
+    tmp_path: Path, row: str
+) -> None:
+    """The claim names no direction, so an empty row either way may be the contact."""
+    conn = ufdr(tmp_path, FITS.get(row) or RULED_OUT[row])
+    r = check(conn, "no_contact", person_ids=WHO, window=ON_4TH, channels=["WhatsApp"])
+    fits = row in FITS or row == "the other direction"
+    assert r.outcome is (OPEN if fits else PASS), r.detail
+
+
+def test_two_messages_under_one_record_id_hold_a_count_open(tmp_path: Path) -> None:
+    """docs/ingest/ufdr.md: the second says other words, so both are kept and either may be the
+    record."""
+    two = (ONE_TEXT, ("WhatsApp", DIAZ, OWNER, "04", "two"))
+    said = {"channels": ["WhatsApp"]}
+    assert counted(ufdr(tmp_path, *two), "eq", 2, **said).outcome is PASS
+    conn = ufdr(tmp_path, *two, m0="x", m1="x")
+    for op, n in (("eq", 1), ("eq", 2), ("le", 1), ("ge", 2)):
+        assert counted(conn, op, n, **said).outcome is OPEN, (op, n)
+
+
+def test_two_messages_under_one_record_id_and_an_absence(tmp_path: Path) -> None:
+    """The second names Diaz and the first Reyes: main dropped the second and passed."""
+    to = [("WhatsApp", x, OWNER, "04", "one") for x in (REYES, DIAZ)]
+    conn = ufdr(tmp_path, *to, m0="x", m1="x")
+    r = check(conn, "no_contact", person_ids=WHO, window=ON_4TH, channels=["WhatsApp"])
+    assert r.outcome is not PASS
+
+
+@pytest.mark.parametrize("row", SOMETHING)
+def test_a_photo_or_a_mark_alone_is_a_message(tmp_path: Path, row: dict) -> None:
+    conn = iphone(tmp_path, text(1, 4, **row))
+    assert counted(conn, "eq", 1).outcome is PASS
+    assert absent(conn).outcome is FAIL
+
+
+# ---------------------------------------------------------------- not shown as sent
+
+
+def test_an_unsent_message_never_dates_a_claim(tmp_path: Path) -> None:
+    out = {"From Me": "1", "Sender": None}
+    for sent, want in (("Yes", PASS), ("", OPEN)):
+        conn = iphone(tmp_path, text(1, 4, "got the money", **{**out, "Message Sent": sent}))
+        for who in (WHO, ["person:diaz"], []):
+            r = check(conn, "record_time", person_ids=who, window=ON_4TH,
+                      quoted_text="got the money")  # fmt: skip
+            assert r.outcome is want, (sent, who, r.detail)
+        assert absent(conn).outcome is (FAIL if sent else OPEN)
+        assert counted(conn, "ge", 1).outcome is want
+
+
+# ---------------------------------------------------------------- one receiver of several
+
+
+def mms(
+    day: int, direction: str = "Sent", other: str = REYES, body: str = "party at six"
+) -> dict[str, Any]:
+    frm, to = (OWNER, other) if direction == "Sent" else (other, None)
+    return {"Date": f"2026-03-{day:02}T13:00:00Z", "Direction": direction, "From Address": frm,
+            "Body": body, "MSG ID": f"{day}", "Thread ID": "2", "To Address": to}  # fmt: skip
+
+
+def android(path: Path, *rows: dict[str, Any]) -> sqlite3.Connection:
+    lv = Lava(leapp="ALEAPP")
+    for n, day in ((1, 1), (2, 8)):
+        lv.add("get_sms_mms", **{"Date": f"2026-03-{day:02}T13:00:00Z", "Type": "Received",
+               "Address": DIAZ, "Body": f"text {n}", "MSG ID": f"{n}",
+               "Thread ID": "2"})  # fmt: skip
+    # a sent MMS names the phone's own line, so that the owner has an account
+    for r in (mms(1), mms(8), *rows):
+        lv.add("get_sms_mms_mms", **r)
+    return imported(path, lv)
+
+
+ONE = "may leave out others"
+
+
+def test_a_sent_mms_to_another_may_have_gone_to_the_party_too(tmp_path: Path) -> None:
+    conn = android(tmp_path, mms(4))
+    r = absent(conn)
+    assert r.outcome is OPEN and ONE in r.detail, r.detail
+    for op, n, want in (("eq", 0, OPEN), ("le", 0, OPEN), ("ge", 1, OPEN)):
+        r = counted(conn, op, n)
+        assert r.outcome is want, (op, n, r.detail)
+        assert ONE in r.detail
+
+
+def test_a_received_mms_from_another_is_no_message_to_the_party(tmp_path: Path) -> None:
+    conn = android(tmp_path, mms(4, "Received"))
+    assert absent(conn).outcome is PASS
+    assert ONE not in counted(conn, "eq", 0).detail
+
+
+def test_an_mms_that_names_both_is_contact(tmp_path: Path) -> None:
+    conn = android(tmp_path, mms(4, other=DIAZ))
+    assert absent(conn).outcome is FAIL
+    assert counted(conn, "eq", 1).outcome is PASS
+
+
+def test_a_time_or_sender_claim_on_a_group_mms_does_not_fail_for_its_unnamed_receiver(
+    tmp_path: Path,
+) -> None:
+    """ "The owner sent "party at six" to Diaz on March 4", and the export names only Reyes."""
+    # the same words went to Diaz alone on another day: that copy is not shown to be the claim's
+    conn = android(tmp_path, mms(4), mms(6, other=DIAZ))
+    r = check(conn, "record_time", person_ids=WHO, window=ON_4TH, quoted_text="party at six")
+    assert r.outcome is OPEN and ONE in r.detail, r.detail
+    r = check(conn, "sender", person_ids=["person:owner"], quoted_text="party at six")
+    assert r.outcome is PASS, r.detail  # who sent it does not rest on the receiver

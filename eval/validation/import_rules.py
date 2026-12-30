@@ -103,7 +103,7 @@ _TRUE = {"true", "1", "yes"}
 _PICTURE = re.compile(r"picture|photo", re.IGNORECASE)
 
 MSG_IN = {"incoming", "received", "inbox", "in"}
-MSG_OUT = {"outgoing", "sent", "outbox", "out"}
+MSG_OUT = {"outgoing", "sent", "out"}
 STATUS_IN = {"received", "incoming"}
 STATUS_OUT = {"sent", "outgoing"}
 
@@ -505,6 +505,48 @@ def status_alone(row: dict[str, Any]) -> bool:
     if any(first_word(v) in MSG_IN | MSG_OUT for v in written(row, "direction", "folder")):
         return False
     return any(first_word(v) in STATUS_IN | STATUS_OUT for v in written(row, "status"))
+
+
+# Row MU of docs/ingest/sides.md, restated from that page: what a Direction, Folder or Status may
+# say of a message shown as sent or received
+STATES = frozenset(
+    {
+        "sent", "outgoing", "out", "delivered", "received", "incoming", "inbox", "in", "read",
+        "unread", "seen", "unseen", "viewed", "opened", "played", "unknown", "default", "none",
+        "message", "messages", "item", "items", "sms", "mms", "rcs", "i", "imessage", "text",
+        "texts", "mail", "box", "folder", "and", "by", "to", "from", "all", "recipient",
+        "recipients", "device", "phone",
+    }
+)  # fmt: skip
+
+
+def state_words(v: str) -> list[str]:
+    spaced = "".join(
+        f" {ch}" if ch.isupper() and i and v[i - 1].islower() else ch if ch.isalpha() else " "
+        for i, ch in enumerate(v)
+    )
+    return spaced.lower().split()
+
+
+def unsent(row: dict[str, Any], chat: dict[str, Any] | None) -> bool:
+    """Row MU: a Direction, Folder or Status that no sent or received message has. A message the
+    record shows as received is held only by a word saying it never left the phone."""
+    held = False
+    stated, o = message_direction(row), sender_owner(row, chat)
+    came = stated == "incoming" or (
+        stated is None and o != "yes" and (o in ("no", "other") or to_marked_owner(row))
+    )
+    for v in written(row, "direction", "folder", "status"):
+        words = state_words(v)
+        if not any(ch.isalnum() for ch in v) or squeezed(v) in ("na", "n/a"):
+            continue  # nothing stated
+        if words and set(words) <= STATES:
+            continue
+        never = {"draft", "drafts", "unsent", "outbox"} & set(words) or (
+            "sent" in words and {"not", "never"} & set(words)
+        )
+        held = held or bool(never) or not came
+    return held
 
 
 def _connected(v: str) -> bool:
@@ -953,8 +995,13 @@ def message(
     accepts any of them and counts the record as weakly checked."""
     m = _message(row, chat, own)
     apps = frozenset(a for a, _i in own.accounts) if own is not None else frozenset()
-    if own is None or m["direction"] == "outgoing" or sides_disagree(row, chat, apps):
-        return m  # M1-M6, or the owner said or known to have sent it
+    if (
+        own is None
+        or m["direction"] == "outgoing"
+        or sides_disagree(row, chat, apps)
+        or unsent(row, chat)
+    ):
+        return m  # M1-M6, MU, or the owner said or known to have sent it
     stated = message_direction(row)
     if stated and not status_alone(row):
         return m  # M9, M10: stated
@@ -1049,6 +1096,9 @@ def _message(
         return {**common, "direction": "unknown", "party": {"sender": None, "recipients": []}}
 
     sender, recips, counterpart = _sides(row, chat)
+    if force is None and unsent(row, chat):  # MU: no direction, no sender, receivers as written
+        ids = sorted({account(p) for p in recips})
+        return {**common, "direction": "unknown", "party": {"sender": None, "recipients": ids}}
     stated = message_direction(row)
     o = sender_owner(row, chat)
     r = to_marked_owner(row)

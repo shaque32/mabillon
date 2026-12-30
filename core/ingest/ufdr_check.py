@@ -62,7 +62,9 @@ from core.ingest.cellebrite_common import is_forwarded_label
 # (row M1' of docs/ingest/sides.md, "Written twice"); a Status alone saying received counts beside
 # the owner among the chat's members where no To is written; a receiver named only by a name
 # another record marks the owner's is not checked.
-CHECK_VERSION = "0.6.4"
+# 0.6.5: a message whose record does not show it as sent has no sender (row MU); a forward is read
+# from a plain Label, the ForwardedMessageData model and OriginalSender.
+CHECK_VERSION = "0.6.5"
 SHAREABLE_MD = "ufdr-check.md"
 SHAREABLE_JSON = "ufdr-check.json"
 PRIVATE_MD = "ufdr-check-private.md"
@@ -633,7 +635,10 @@ class Tally:
             )
             return
         if parent is not None and holder == "messageextradata":
-            # labels the importer reads to mark its message forwarded
+            # labels the importer reads to mark its message forwarded; an older package writes a
+            # model of this type for one, with no label
+            if f.type.lower() == "forwardedmessagedata":
+                parent.labels.append("Forwarded")
             parent.labels.append(_text(f.fields.get("label")) or "")
             parent.labels.extend(f.labels)
             return
@@ -816,7 +821,7 @@ class Tally:
             embedded_written=tuple(f.embedded_said),
             unnamed_marks=tuple(f.unnamed_marks),
             true_holders=frozenset(f.true_holders),
-            forwarded=any(is_forwarded_label(v) for v in f.labels),
+            forwarded=any(is_forwarded_label(v) for v in [*f.labels, *_every(f, "label")]),
             recovery=ufdr._recovery(f.attrs, _first(f.fields, ("carved", "iscarved"))),
             meta_written=tuple(
                 _first_raw(f.fields, (n,)) for n in ("source", "direction", "folder", "status")
@@ -1434,7 +1439,7 @@ def _only(side: list[_Named]) -> str | None:
 # narrower sets missed a disagreement the importer reads). A message's Type is not read here:
 # on a UFDR it names the kind, Sms or Mms.
 _IN = dict.fromkeys(("incoming", "received", "inbox", "in"), "incoming")
-_OUT = dict.fromkeys(("outgoing", "sent", "outbox", "out"), "outgoing")
+_OUT = dict.fromkeys(("outgoing", "sent", "out"), "outgoing")
 _DIRECTION_WORDS = {**_IN, **_OUT}
 _FOLDER_WORDS = _DIRECTION_WORDS
 _STATUS_WORDS = {"received": "incoming", "incoming": "incoming", "sent": "outgoing",
@@ -1472,6 +1477,40 @@ def message_direction(x: MessageRec) -> str | None:
     if len(said) > 1:
         return "unknown"
     return next(iter(said), None)
+
+
+# Row MU of docs/ingest/sides.md, read separately from the importer: the words a message's
+# Direction, Folder and Status may be made of, and those that say it never left the phone.
+_STATES = (
+    "sent outgoing out delivered received incoming inbox in read unread seen unseen viewed opened"
+    " played unknown default none message messages item items sms mms rcs i imessage text texts"
+    " mail box folder and by to from all recipient recipients device phone"
+).split()
+_NEVER_LEFT = re.compile(r"\b(?:drafts?|unsent|outbox)\b|\b(?:not|never)\b.*\bsent\b")
+
+
+def _apart(value: str) -> str:
+    """The words of a value in lower case, apart ("NotSent", "not_sent"), its digits left out."""
+    return re.sub(r"[\W\d_]+", " ", re.sub(r"([a-z])([A-Z])", r"\1 \2", value)).lower().strip()
+
+
+def _state_fits(value: str) -> bool:
+    if not re.search(r"[^\W_]", value) or re.fullmatch(r"\s*n\s*/?\s*a\s*", value.lower()):
+        return True  # "-", "N/A": nothing stated
+    words = _apart(value).split()
+    return words != [] and set(words) <= set(_STATES)
+
+
+def not_shown_as_sent(x: MessageRec, stated: str | None, owner: str | None) -> bool:
+    """Row MU: a value of the message's Direction, Folder or Status that no sent or received
+    message has. One the record shows as received is held only when it never left the phone."""
+    odd = [v for v in (*x.directions, *x.folders, *x.statuses) if not _state_fits(v)]
+    if not odd:
+        return False
+    came = stated == "incoming" or (
+        stated is None and owner != "yes" and (owner in ("no", "other") or x.recipient_owner)
+    )
+    return not came or any(_NEVER_LEFT.search(_apart(v)) for v in odd)
 
 
 def seconds(raw: str | None) -> int | None:
@@ -2122,6 +2161,7 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
             ts_utc.not_checked += 1
         disagree = sides_disagree(t, x)
         stated = message_direction(x)
+        unsent = not disagree and not_shown_as_sent(x, stated, _sender_owner(t, x))
         alone = stated is not None and status_alone(x)
         owner = _sender_owner(t, x)
         slug = ufdr._slug(_message_app(t, x))
@@ -2158,11 +2198,15 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         unnamed = unstated_no and not _owner_named(t, x)  # M12 needs the owner known
         # the app's own notice, with no direction stated (M11') or only Status saying received (M8')
         notice = from_the_app(x) and (stated is None or (alone and stated == "incoming"))
-        clash = unstated_no and known and not unnamed
+        clash = unstated_no and known and not unnamed and not unsent
         if disagree or clash:
             # the package contradicts itself: no side stored, direction unknown
             sender.see(ident is None, loc)
             to.see(not recips.get(mid), loc)
+        elif unsent:
+            # row MU: nobody stored as having sent it, its receivers as written
+            sender.see(ident is None, loc)
+            to.see(set(x.recipients) <= set(recips.get(mid, [])), loc)
         elif unstated_no and sender_marked_elsewhere:
             sender.not_checked += 1
             to.not_checked += 1
@@ -2198,7 +2242,7 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
                 )
             )
             stated = stated if agrees else "unknown"
-        if disagree or clash or unnamed:
+        if disagree or clash or unnamed or unsent:
             direction.see(dirn == "unknown", loc)
         elif (sender_marked_elsewhere if notice else marked_elsewhere) and (
             alone or stated is None

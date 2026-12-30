@@ -202,6 +202,7 @@ _IMPORT_NOTES = {
     "messages_direction_disagrees_with_owner_marks": "Messages whose stated direction disagrees",
     "calls_owner_marks_disagree": "Calls that mark the phone's owner on both sides",
     "calls_direction_disagrees_with_owner_marks": "Calls whose stated direction disagrees",
+    "messages_not_shown_as_sent": "Messages the file does not show as sent",
     "messages_sender_also_receiver": "Messages whose sender is also listed among",
     "messages_direction_only_in_status": "Messages whose direction only the Status column",
     "calls_one_party_both_sides": "Calls naming one party as both caller and callee",

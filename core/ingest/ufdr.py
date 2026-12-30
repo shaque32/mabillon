@@ -35,7 +35,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import IO
+from typing import IO, NamedTuple
 from xml.parsers import expat
 
 from core.contracts import (
@@ -99,14 +99,18 @@ IMPORTER_NAME = "ufdr"
 # 0.5.3: a second Type of Cancelled or Busy is no longer passed over (cellebrite 0.5.3).
 # 0.5.4: a field, From or To written twice is read in full, never the first (or last) alone
 # (shared mapper, cellebrite 0.5.4).
-IMPORTER_VERSION = "0.5.4"
+# 0.5.5: a message not shown as sent has no sender (cellebrite 0.5.5); a forward is read from a
+# plain Label, the ForwardedMessageData model and OriginalSender too; every field not read is
+# listed by name.
+IMPORTER_VERSION = "0.5.5"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
 KNOWN_NAMESPACE = "http://pa.cellebrite.com/report/2.0"
 CHUNK = 1 << 20
 BATCH = 5000  # canonical rows written per batch
-MAX_FIELD_NAMES = 30  # field names listed per record type in coverage
+MAX_FIELD_NAMES = 200  # field names listed per record type in coverage, with a last line for more
+MORE_FIELDS = "and more field names than are listed here"
 
 FIDELITY_REASON = (
     "UFDR package. A UFDR may hold a whole extraction or only what the examiner selected, and "
@@ -191,8 +195,19 @@ _KNOWN = {
     "Contact": {"name", "source", "entries", "account", "group", "notes", "photos", "type"},
     "UserAccount": {"name", "username", "source", "entries", "servicetype", "serviceidentifier"},
 }  # fmt: skip
-# 'Subject' is knowingly not read: an MMS subject is not the message text. A message 'Type' names
-# how it went (Sms, Mms, IMessage, AppMessage) or its content kind, never its direction.
+# A message 'Type' names how it went (Sms, Mms, IMessage, AppMessage) or its content kind, never
+# its direction.
+# Fields known by name that no record keeps: listed as not read wherever one is filled. A
+# message's Subject is not its text, so it is not stored, and each message with one is listed.
+_NOT_KEPT = {
+    "message": {"subject", "position", "smsc", "dateread", "datedelivered"},
+    "Contact": {"account", "group", "notes", "type"},
+}
+# what an attachment is read for; its Title, Transcript, URL and the like are listed as not read
+_ATT_KNOWN = {
+    *ATT_NAME_FIELDS, *ATT_MIME_FIELDS, *ATT_PATH_FIELDS, *ATT_HASH_FIELDS, "source",
+}  # fmt: skip
+_ATT_WORDS = ("transcript", "transcription")  # words said in a recording, written beside it
 
 # Metadata items (anywhere outside decodedData), keyed by their name with everything but
 # letters and digits removed, lowercased. First alias present wins.
@@ -312,6 +327,10 @@ class _Model:
         """Whether this party stands in the last list, or is the last single one, of its field."""
         return m.place == max(x.place for x in self.models(name) if x.place[0] is m.place[0])
 
+    def filled(self, name: str) -> bool:
+        """Whether this field, of one value or a list of them, holds anything."""
+        return bool(self.every(name)) or any(v.strip() for v in self.multi_values.get(name, ()))
+
     def differs(self, name: str) -> bool:
         """Whether the record writes this field twice with two values."""
         return len(set(self.every(name))) > 1
@@ -407,6 +426,9 @@ class _Reader:
         self._tagged: tuple[str, list[str]] | None = None
         self._tagged_id: str | None = None
         self.votes: dict[str, DateOrder] = {}
+        # ids two messages or calls have (_RecordMapper._repeat), noted by the first read alone
+        self.ids: set[str] = set()
+        self.repeated_ids: set[str] = set()
         self._top_type: str | None = None
         self._ts_text: list[str] | None = None
         self._item: tuple[str, str, list[str]] | None = None
@@ -432,6 +454,7 @@ class _Reader:
             )
         ):
             self.chat_messages += 1
+            self._note_id(attrs)
         if self.building:
             el = _El(local, attrs)
             if local == "value":
@@ -449,6 +472,8 @@ class _Reader:
             self.counts[mtype] += 1
             self._top_type = mtype
             self._top_depth = depth
+            if mtype in MESSAGE_TYPES or mtype == "Call":
+                self._note_id(attrs)
             if self.build(mtype):
                 el = _El(local, attrs, locator=f"{mtype}[{self.counts[mtype]}]")
                 if self.stream_chats and mtype == "Chat":
@@ -551,6 +576,10 @@ class _Reader:
             self._tagged[1].append(data)
         elif self._ts_text is not None:
             self._ts_text.append(data)
+
+    def _note_id(self, attrs: dict[str, str]) -> None:
+        if (mid := attrs.get("id")) and not self.stream_chats:
+            (self.repeated_ids if mid in self.ids else self.ids).add(mid)
 
     def _in_related(self) -> bool:
         return any(e.tag == "RelatedModels" for e in self.building)
@@ -1105,6 +1134,7 @@ class _Scan:
     accounts: list[_El]
     chat_messages: int = 0
     related: list[tuple[str, _El]] = field(default_factory=list)  # under UserAccounts
+    repeated_ids: set[str] = field(default_factory=set)
 
 
 class UfdrImporter:
@@ -1255,6 +1285,7 @@ class UfdrImporter:
         w = _StreamWriter(conn, src, dev, cov)
         pkg = _Package(z, report)
         rd = _RecordMapper(w, pkg, tables, tctx, scan.tagged_paths, scan.tagged_conflicts)
+        rd.repeated_ids = scan.repeated_ids
         w.flag_hook = rd._flag  # the shared mapper's listings, as the reader's own
         w.lists_message_sides = True
         w.keeps_copy_sig = True
@@ -1407,6 +1438,7 @@ def _scan(z: zipfile.ZipFile, report: zipfile.ZipInfo) -> _Scan:
         accounts=accounts,
         chat_messages=reader.chat_messages,
         related=related,
+        repeated_ids=reader.repeated_ids,
     )
 
 
@@ -1656,6 +1688,10 @@ class _RecordMapper:
         self.unknown_fields: dict[str, list[str]] = {}
         self.flag_counts: dict[str, Counter[str]] = {}
         self.model_ids: set[str] = set()
+        # an id the first read saw twice -> each record imported under it, with what it says
+        self.repeated_ids: set[str] = set()
+        self.said_under: dict[str, list[tuple[str, _Said]]] = {}
+        self.differs: set[str] = set()  # the second of two that differ: never dropped as a copy
         # Copies under RelatedModels: how many of each type, and for messages, calls, contacts
         # and accounts their content key (_content_key), matched to the record holding them
         self.related_counts: Counter[str] = Counter()
@@ -1687,14 +1723,26 @@ class _RecordMapper:
         # compare it, so such a message is never dropped as a copy (CodeRabbit on #297)
         self.att_unrepresented: set[str] = set()
 
-    def _repeat(self, table: str, m: _Model, locator: str) -> bool:
-        """True for a message or call whose model id an earlier record already had: the same
-        record listed twice (say, inside a chat and on its own) is imported once."""
+    def _repeat(self, table: str, m: _Model, locator: str, chat: _Model | None = None) -> bool:
+        """True for a message or call whose model id an earlier record already had and that says
+        nothing the earlier one does not: the same record listed twice (say, inside a chat and
+        on its own) is imported once. One that says anything else is imported too, and flagged:
+        nothing shows which of the two is right."""
         mid = m.attrs.get("id")
         if not mid:
             return False
-        if mid not in self.model_ids:
-            self.model_ids.add(mid)
+        self.model_ids.add(mid)
+        if mid not in self.repeated_ids:
+            return False
+        said, earlier = _said(m, chat), self.said_under.setdefault(mid, [])
+        if all(_adds(first, said) for _rid, first in earlier):
+            rid = f"{'call' if table == 'Call' else 'msg'}:{self.w.src}:{locator}"
+            if earlier:
+                self._flag(table, "same_id_says_something_else", locator)
+                self.cov.numbered_copy_records += [earlier[0][0], rid]
+                self.cov.counters["records_with_an_earlier_id_that_say_something_else"] += 1
+                self.differs.add(locator)
+            earlier.append((rid, said))
             return False
         self._record_key(locator, m)  # its copies still match it, though not imported again
         self._record_embedded(locator, m)
@@ -1722,12 +1770,23 @@ class _RecordMapper:
 
     # bookkeeping ---------------------------------------------------------
 
-    def _fields(self, table: str, known_key: str, m: _Model) -> None:
+    def _not_read(self, table: str, name: str) -> None:
         seen = self.unknown_fields.setdefault(table, [])
+        if name not in seen and len(seen) <= MAX_FIELD_NAMES:
+            seen.append(name if len(seen) < MAX_FIELD_NAMES else MORE_FIELDS)
+
+    def _fields(self, table: str, known_key: str, m: _Model) -> None:
         known = _KNOWN[known_key]
         for n in m.field_names:
-            if n.lower() not in known and n not in seen and len(seen) < MAX_FIELD_NAMES:
-                seen.append(n)
+            low = n.lower()
+            if low in _NOT_KEPT.get(known_key, ()):
+                if not m.filled(low):
+                    continue
+            elif low in known or (
+                low == "labels" and all(map(is_forwarded_label, m.multi_values.get(low, ["-"])))
+            ):
+                continue
+            self._not_read(table, n)
         tc = self.tables[table]
         for n in m.duplicates:
             if all(d["column"] != n for d in tc.duplicate_columns):
@@ -1754,6 +1813,8 @@ class _RecordMapper:
             self.cov.counters["records_decoding_confidence_not_high"] += 1
             self._flag(table, "decoding_confidence_not_high", locator)
         if table != "Contact" and table != "Call":
+            if m.text("subject"):
+                self._flag(table, "subject_not_stored", locator)
             # The message stays the forwarder's (sender, direction); it is marked forwarded, with
             # the original author when the package names one, and core/ingest/forwarded.py keeps
             # it from supporting or contradicting a claim, and the expert is told which ones.
@@ -2126,6 +2187,7 @@ class _RecordMapper:
         w.attachments[a0:] = kept
         for mid in drop:
             self.cov.no_side.pop(mid, None)
+            self.cov.not_sent.pop(mid, None)
         # a dropped copy is never forwarded or carrying an embedded message (_Copy.marked), so
         # no forwarded list names one
         # an account first made for a dropped copy, which no message kept names, goes too
@@ -2251,7 +2313,7 @@ class _RecordMapper:
         pending = el.pending or []
         if not pending:
             self.cov.counters["chats_without_messages"] += 1
-        pending = [(loc, m) for loc, m in pending if not self._repeat("Chat", m, loc)]
+        pending = [(loc, m) for loc, m in pending if not self._repeat("Chat", m, loc, chat)]
         for i in range(0, len(pending), BATCH):
             rows = [r for loc, m in pending[i : i + BATCH] for r in self.message_rows(chat, loc, m)]
             self.messages("Chat", RecordKind.CHATS, rows)
@@ -2371,7 +2433,8 @@ class _RecordMapper:
         """What the copy match (_held_twice) needs that the mapped row does not keep."""
         kind = _kind(m)
         marked = (
-            _forwarded(m)
+            locator in self.differs
+            or _forwarded(m)
             or bool(m.models("embeddedinstantmessage"))
             or any(_recovery(m.attrs, m.text("carved", "iscarved")))
             # writes something twice with two values: the kept row might not show it
@@ -2429,6 +2492,11 @@ class _RecordMapper:
         the writer under the attachment id the mapper will give it."""
         names: list[str] = []
         for a in m.models("attachments", "attachment"):
+            for n in a.field_names:
+                if n.lower() not in _ATT_KNOWN and a.filled(n.lower()):
+                    self._not_read(table, f"{n} (of an attachment)")
+            if a.text(*_ATT_WORDS):
+                self._flag(table, "attachment_transcript_not_stored", locator)
             fid = a.attrs.get("file_id", "")
             path = a.text(*ATT_PATH_FIELDS)
             if path is None and fid in self.tagged_conflicts:
@@ -2582,10 +2650,17 @@ def _add_tagged(paths: dict[str, str], conflicts: set[str], fid: str, path: str)
         paths.setdefault(fid, path)
 
 
+_FORWARD_DATA = "forwardedmessagedata"
+
+
 def _forwarded(m: _Model) -> bool:
-    """The package marks the message forwarded: a Forwarded label in its Labels, or on a model
-    in its MessageExtraData (MessageLabel, QuotedMessageData), as seen in public samples."""
-    labels = list(m.multi_values.get("labels", []))
+    """The package marks the message forwarded: a Forwarded label in its Label or Labels, or on a
+    model in its MessageExtraData (MessageLabel, QuotedMessageData), as seen in public samples, or
+    a ForwardedMessageData model there, which older Physical Analyzer versions write for a
+    forwarded message, with no label (IPED's reader takes its presence as the mark)."""
+    if any(x.type.lower() == _FORWARD_DATA for x in m.models("messageextradata")):
+        return True
+    labels = [*m.every("label"), *m.multi_values.get("labels", [])]
     labels += [x.text("label") or "" for x in m.models("messageextradata")]
     labels += [v for x in m.models("messageextradata") for v in x.multi_values.get("labels", [])]
     return any(is_forwarded_label(v) for v in labels)
@@ -2709,6 +2784,54 @@ def _content_key(m: _Model) -> bytes:
     return hashlib.blake2b(repr(key).encode("utf-8", "surrogatepass"), digest_size=16).digest()
 
 
+class _Said(NamedTuple):
+    """What a message or call says, to compare two under one model id (_repeat)."""
+
+    fields: tuple[object, ...]  # each empty where the record leaves it out
+    to: frozenset[str]
+    members: frozenset[str]  # of the chat holding it
+
+
+def _said(m: _Model, chat: _Model | None) -> _Said:
+    sides = [(f, p) for f in ("from", "to") for p, _r in _parties(m.models(f))]
+    sides += [("to" if r in ("cc", "bcc") else r, p)
+              for p, r in _parties(m.models("parties", "participants"))]  # fmt: skip
+
+    def who(parties: Iterator[Party]) -> frozenset[str]:
+        return frozenset((p.identifier or p.name or "").strip() for p in parties)
+
+    fields = (
+        "a call" if m.type == "Call" else "a message",
+        m.text("source") or (chat.text("source") if chat else None),
+        _apart(m.every(*BODY_FIELDS)),
+        _apart(m.every(*(CALL_TS_FIELDS if m.type == "Call" else TS_FIELDS))),
+        *(m.every(n) for n in ("duration", "direction", "folder", "status", "type", "videocall")),
+        _service_said(m),
+        *(who(p for r, p in sides if r == role) for role in ("from", "")),
+        frozenset((r, p.owner) for r, p in sides if p.owner or p.not_owner),
+        _deleted_state(m),
+        sorted((a.raw(*ATT_NAME_FIELDS) or "", a.raw(*ATT_MIME_FIELDS) or "")
+               for a in m.models("attachments", "attachment")),
+        _forwarded(m),
+        [_content_key(e) for e in m.models("embeddedinstantmessage")],
+        any(_recovery(m.attrs, m.text("carved", "iscarved"))),
+        _said_twice(m),
+    )  # fmt: skip
+    members = who(p for p, _r in _parties(chat.models("participants"))) if chat else frozenset()
+    return _Said(fields, who(p for r, p in sides if r == "to"), members)
+
+
+def _adds(first: _Said, second: _Said) -> bool:
+    """Whether the second says anything the first does not: a field it leaves out says nothing,
+    and a chat's message that names no receiver went to the chat's members."""
+    pairs = zip(first.fields, second.fields, strict=True)
+    return (
+        any(b and not (b <= a if isinstance(b, frozenset) else a == b) for a, b in pairs)
+        or not second.to <= (first.to or first.members)
+        or bool(second.members and second.members != first.members)
+    )
+
+
 def _recovery(attrs: dict[str, str], carved_field: str | None) -> tuple[bool, bool]:
     """Whether a record was recovered by carving, and whether its decoding confidence is stated
     and not High: the reliability marks the importer flags for review."""
@@ -2777,6 +2900,9 @@ def _original_author(m: _Model) -> str | None:
     if any(_forwarded(e) for e in embedded):
         return None
     authors = {_party_text(p) for e in embedded for p, _r in _parties(e.models("from"))}
+    # or on the mark itself
+    marks = [x for x in m.models("messageextradata") if x.type.lower() == _FORWARD_DATA]
+    authors |= {_party_text(p) for x in marks for p, _r in _parties(x.models("originalsender"))}
     authors.discard("")
     return authors.pop() if len(authors) == 1 else None
 

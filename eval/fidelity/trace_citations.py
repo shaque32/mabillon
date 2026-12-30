@@ -103,7 +103,7 @@ from eval.fidelity.phone_zones import PhoneZones  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 from eval.fidelity.usable import Usable  # noqa: E402
 
-VERSION = "0.14.0"
+VERSION = "0.15.0"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 

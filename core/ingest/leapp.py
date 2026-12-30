@@ -111,6 +111,7 @@ from core.ingest import rows_digest, tested
 from core.ingest.cellebrite_common import (
     APPS_READ_KEY,
     MAX_LISTED,
+    UNREAD,
     Coverage,
     Party,
     RecordKind,
@@ -121,6 +122,7 @@ from core.ingest.cellebrite_common import (
     _Writer,
     coverage_payload,
     parse_duration,
+    plain_state,
 )
 from core.ingest.source_file import require_sha256, sha256_input
 from core.review import audit_log
@@ -146,7 +148,11 @@ IMPORTER_NAME = "leapp"
 # (core.zones.zone_spans).
 # 0.4.5 (v6 amendment 8, signed 2026-12-25): a blank cell of Samsung's Digital Wellbeing zone
 # change log is not another zone; a log whose non-blank cells all hold one zone names it.
-IMPORTER_VERSION = "0.4.5"
+# 0.4.6: a message its table does not show as sent has no direction and no sender (iLEAPP's empty
+# Message Sent, a Google Messages row, a Snapchat state); one call on several rows is one group
+# call; a sent MMS may leave out receivers; an SMS id on two rows is no longer refused; a module
+# LEAPP says did not finish leaves its app not read in full; usernames are kept.
+IMPORTER_VERSION = "0.4.6"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -844,6 +850,7 @@ def _lava(
                     data_views=e["data_views"] if isinstance(e.get("data_views"), dict) else {},
                 )
             )
+    tableless += _modules_stopped(leapp, manifest)
     # Each entry names its table as the database spells it (SQLite matches ASCII case only), so
     # two entries for one table, in any case, are the same name here: each row would be stored
     # twice. No LEAPP output seen lists a table twice, so such a manifest is refused, not
@@ -871,6 +878,40 @@ def _lava(
         tableless=tableless,
         temp_dir=temp_dir,
     )
+
+
+# what LEAPP writes of a module that ended as it should (its lava_add_module)
+_MODULE_ENDED = {"complete", "no files found"}
+
+
+def _modules_stopped(leapp: str, manifest: dict[str, Any]) -> list[dict[str, Any]]:
+    """The modules the manifest says did not end as they should ("Error"), as entries with no
+    table: LEAPP lists no artifact for one, and its run still ends "Complete". What they would
+    have read is not known, so the app or the phone's own messages or calls they read are never
+    held in full."""
+    modules = manifest.get("modules")
+    out = []
+    for m in modules if isinstance(modules, list) else []:
+        if not isinstance(m, dict):
+            continue
+        status = str(m.get("module_status") or "").strip()
+        if status.lower() in _MODULE_ENDED:
+            continue
+        module, name = str(m.get("module_name") or ""), str(m.get("artifact_name") or "")
+        key = _known_key(leapp, name) if name else None
+        said = f"{module} {name}".lower()
+        # the app whose records it may read, by its name in the module's ("get_snapchat_feeds")
+        apps = [v.app for t in (CHAT_SPECS, CALL_SPECS) for (tool, _k), v in t.items()
+                if tool == leapp and v.app.split()[0].lower() in said]  # fmt: skip
+        ended = f'ended with "{status}"' if status else "has no status"
+        out.append(
+            {"name": name or module or "an unnamed module",
+             "category": apps[0] if apps else module, "key": key, "records": None,
+             "module_stopped": True,
+             "reason": f"{leapp} says its module {module or name} {ended}, so what it reads is "
+             "missing here"}
+        )  # fmt: skip
+    return out
 
 
 def _spec_for(leapp: str, key: str) -> Spec | None:
@@ -976,8 +1017,21 @@ class _Ctx:
             self.lava.read_twice_groups.setdefault(self.art.table, set()).add(locator)
 
 
-def _party(ident: str | None, owner: bool = False) -> Party:
-    return Party(ident, None, owner, None)
+def _not_shown_as_sent(
+    c: _Ctx, reason: str, loc: str, says: list[list[str]], app: str, scope: str, who: Party | None
+) -> None:
+    """Row MU of docs/ingest/sides.md for LEAPP's tables: the message is stored with no direction
+    and no sender, listed, and what its row says of its state is kept. The account of whoever
+    wrote it is still recorded, as for a record whose sides are not read."""
+    c.flag(reason, loc)
+    c.w.cov.counters["messages_not_shown_as_sent"] += 1
+    c.w.cov.not_sent[f"msg:{c.w.src}:{loc}"] = [[col, plain_state(v)] for col, v in says]
+    if who is not None and who.identifier:
+        c.w.account(app, who, loc, scope)
+
+
+def _party(ident: str | None, owner: bool = False, name: str | None = None) -> Party:
+    return Party(ident, name, owner, None)
 
 
 def _add_message(
@@ -1040,6 +1094,16 @@ def _ios_sms(c: _Ctx) -> None:
             recips = [_party(p) for p in participants]
             if sender is None:
                 c.flag("sent_without_own_account", loc)
+            sent = _text(r.get("Message Sent"))
+            if (sent or "").lower() not in ("yes", "1", "true"):
+                # iLEAPP leaves it empty when the phone's own is_sent is 0: the message shows as
+                # "Not Delivered", or was never sent
+                scope = _text(r.get("Chat ID"))
+                _not_shown_as_sent(
+                    c, "message_sent_is_empty", loc, [["Message Sent", sent or ""]],
+                    NATIVE_MESSAGES_APP, f"chat:{scope}" if scope else f"row:{loc}", owner,
+                )  # fmt: skip
+                direction, sender = MessageDirection.UNKNOWN, None
         elif from_me == "0":
             direction = MessageDirection.INCOMING
             s = _ident(r.get("Sender"))
@@ -1092,12 +1156,28 @@ def _android_direction(c: _Ctx, value: object, loc: str, count: bool = True) -> 
 
 
 def _android_sms(c: _Ctx) -> None:
-    """ALEAPP `get_sms_mms`: one row per SMS."""
+    """ALEAPP `get_sms_mms`: one row per SMS. A row whose id another row has too is named by its
+    place in the table: which of the two the id means is not written."""
+    ids = Counter(_text(r.get("MSG ID")) for _, r in c.lava.rows(c.art))
+    written: dict[tuple[str | None, ...], str] = {}
     for rowid, r in c.lava.rows(c.art):
         c.tc.rows_read += 1
-        loc = _loc(c.art.table, "msg_id", r.get("MSG ID"), rowid)
+        mid = _text(r.get("MSG ID"))
+        twice = mid is not None and ids[mid] > 1
+        loc = _loc(c.art.table, "msg_id", None if twice else mid, rowid)
+        if twice:
+            c.flag("message_id_of_another_row", loc)
+            row = tuple(_text(r.get(k)) for k in ("MSG ID", "Date", "Type", "Address", "Body"))
+            if row in written:
+                # the same words, time and number under one id: maybe one message kept twice
+                c.w.cov.numbered_copy_records += [f"msg:{c.w.src}:{x}" for x in (written[row], loc)]
+                c.flag("same_text_under_one_id", loc)
+            written.setdefault(row, loc)
         direction = _android_direction(c, r.get("Type"), loc)
         other = _ident(r.get("Address"))
+        if direction is MessageDirection.UNKNOWN and (said := _text(r.get("Type"))):
+            c.w.cov.not_sent[f"msg:{c.w.src}:{loc}"] = [["Type", plain_state(said)]]
+            c.w.cov.counters["messages_not_shown_as_sent"] += 1
         sender = _party(other) if direction is MessageDirection.INCOMING and other else None
         recips = [_party(other)] if direction is not MessageDirection.INCOMING and other else []
         thread = _text(r.get("Thread ID"))
@@ -1171,6 +1251,18 @@ def _android_mms(c: _Ctx) -> None:
         sender = _party(frm, owner=own) if frm and frm.lower() != "insert-address-token" else None
         thread = _text(r.get("Thread ID"))
         chat_key = f"thread:{thread}" if thread else f"row:{loc}"
+        if direction is not MessageDirection.INCOMING and to:
+            # ALEAPP writes one receiver of an MMS sent to several, in no way that shows it
+            c.flag("mms_may_have_more_receivers", loc)
+            c.w.cov.more_receivers.append(f"msg:{c.w.src}:{loc}")
+        if direction is MessageDirection.UNKNOWN:
+            # neither sent nor received (a draft, a failed MMS): nobody is stored as its sender
+            if said := _text(r.get("Direction")):
+                c.w.cov.not_sent[f"msg:{c.w.src}:{loc}"] = [["Direction", plain_state(said)]]
+                c.w.cov.counters["messages_not_shown_as_sent"] += 1
+            if sender is not None:
+                c.w.account(NATIVE_MESSAGES_APP, sender, loc, chat_key)
+                sender = None
         body, media = _mms_parts(c, rows, loc)
         # the phone's MMS table holds MMS only: the table says the service, no column does
         _add_message(
@@ -1633,6 +1725,14 @@ def _android_google_messages(c: _Ctx) -> None:
         if mdir is MessageDirection.OUTGOING:
             sender = _party(sender_ident, owner=True) if sender_ident else None
             recips = [_party(_ident(convo))] if convo and _IDENT_RE.match(convo) else []
+            cid = _text(r.get("Conversation ID"))
+            # a draft, or a text that failed, is Outgoing here too: the table has no column that
+            # says whether a message was sent, and the phone's own message tables hold no copy
+            _not_shown_as_sent(
+                c, "sent_not_stated", loc, [], NATIVE_MESSAGES_APP,
+                f"bugle:{cid}" if cid else f"row:{loc}", sender,
+            )  # fmt: skip
+            sender, mdir = None, MessageDirection.UNKNOWN
         elif mdir is MessageDirection.INCOMING:
             sender = _party(sender_ident) if sender_ident else None
             recips = []
@@ -1685,14 +1785,27 @@ class ChatSpec:
     # True when the table writes the app's calls as rows whose text is a call notice (ALEAPP
     # Telegram's "[Phone call (call id ...)]"): such a row is read as a call, not a message
     call_notices: bool = False
+    # (header, the values of a message that was sent) of a table that says how far a message
+    # got; one the phone's user wrote with any other value is not shown as sent
+    state: tuple[str, frozenset[str]] | None = None
+    # (header, value) of a row the app wrote itself (a notice, no person's message)
+    system: tuple[str, str] | None = None
 
+
+# arroyo.db's own states: PREPARING, SENDING, COMMITTED, FAILED and the like. Every message on
+# the public Android 13 and iOS 15 phones is COMMITTED.
+_SNAPCHAT_SENT = ("Message State Type", frozenset({"COMMITTED"}))
 
 CHAT_SPECS: dict[tuple[str, str], ChatSpec] = {
     ("ALEAPP", "instagramDirectMessages"): ChatSpec("Instagram", "Sender ID", True),
     ("ALEAPP", "kik_messages"): ChatSpec("Kik Messenger", "Partner JID"),
-    ("ALEAPP", "get_snapchat_arroyo_messages"): ChatSpec("Snapchat", "Sender ID", True),
+    ("ALEAPP", "get_snapchat_arroyo_messages"): ChatSpec(
+        "Snapchat", "Sender ID", True, live=("Record Origin", "Live"), state=_SNAPCHAT_SENT
+    ),
     ("ALEAPP", "get_tikTok"): ChatSpec("TikTok"),
-    ("ALEAPP", "get_whatsapp_one_to_one_messages"): ChatSpec("WhatsApp", "Sending Party JID"),
+    ("ALEAPP", "get_whatsapp_one_to_one_messages"): ChatSpec(
+        "WhatsApp", "Sending Party JID", system=("Message Type", "System Message")
+    ),
     ("iLEAPP", "DiscordChatsA"): ChatSpec("Discord", "Sender ID", True),
     ("iLEAPP", "facebookMessengerChats"): ChatSpec("Facebook Messenger", "Sender ID", True),
     ("iLEAPP", "groupMeMessages"): ChatSpec("GroupMe"),
@@ -1722,7 +1835,7 @@ CHAT_SPECS: dict[tuple[str, str], ChatSpec] = {
         call_notices=True,
     ),
     ("iLEAPP", "snapchatMessages"): ChatSpec(
-        "Snapchat", "Sender Username", True, live=("Record Origin", "Live")
+        "Snapchat", "Sender Username", True, live=("Record Origin", "Live"), state=_SNAPCHAT_SENT
     ),
 }
 # Direction values that mean received, beside the view's own sent value.
@@ -1740,11 +1853,17 @@ def _chat_direction(value: object, sent: object) -> MessageDirection:
     return MessageDirection.INCOMING if v.lower() in _CHAT_IN else MessageDirection.UNKNOWN
 
 
+# what LEAPP writes for the phone's own side, no name of anyone
+_OWN_LABELS = ("signed-in account", "local user")
+# what an app writes for an account it no longer names, which any number of people may share
+_NO_NAMES = ("instagram user", "facebook user", "deleted account", "deleted user")
+
+
 def _chat_ident(v: object) -> str | None:
     """A sender id as stored; a group's id (WhatsApp '@g.us') or a placeholder is not a
     person's account."""
     s = _ident(v)
-    if s is None or s.endswith("@g.us") or s.lower() in ("signed-in account", "local user"):
+    if s is None or s.endswith("@g.us") or s.lower() in _OWN_LABELS:
         return None
     return s
 
@@ -1768,9 +1887,10 @@ def _chat_messages(c: _Ctx) -> None:
         c.failed = "LEAPP's conversation view for it names no text, direction or time column"
         return
     wanted = [h_text, h_dir, h_time, h_sender, h_convo, h_label, h_media, spec.sender_id]
-    wanted += [spec.live[0]] if spec.live else []
+    wanted += [x[0] for x in (spec.live, spec.system) if x]
     if not _has_columns(c, [h for h in wanted if h]):
         return
+    has_state = spec.state is not None and spec.state[0] in c.lava.headers(c.art)
     for rowid, r in c.lava.rows(c.art):
         c.tc.rows_read += 1
         loc = f"{c.art.table}/rowid={rowid}"
@@ -1779,13 +1899,17 @@ def _chat_messages(c: _Ctx) -> None:
             c.flag("direction_not_stated", loc)
         # the view's sender column, when it is not the id column itself, is a display name
         name = _text(r.get(h_sender)) if h_sender and h_sender != spec.sender_id else None
+        if name is not None:  # iLEAPP writes "Ann Lee (Local User)" for the phone's own side
+            name = re.sub(r"(?i)\s*\(local user\)$", "", name)
+            name = None if name.lower() in ("", *_OWN_LABELS) else name
+        kept = None if (name or "").lower() in _NO_NAMES else name
         sid = _chat_ident(r.get(spec.sender_id)) if spec.sender_id else None
         if direction is MessageDirection.OUTGOING:
             sid = sid if spec.sender_id_outgoing else None
-            sender = _party(sid, owner=True) if sid else None
+            sender = _party(sid, owner=True, name=kept) if sid else None
         elif direction is MessageDirection.INCOMING:
             # a display name alone is not taken as an account: two people can share one
-            sender = _party(sid) if sid else None
+            sender = _party(sid, name=kept) if sid else None
             if sender is None:
                 c.flag("sender_name_only" if name else "received_without_sender", loc)
         else:
@@ -1800,6 +1924,23 @@ def _chat_messages(c: _Ctx) -> None:
             c.lava.calls_without_sides[spec.app] += 1
         convo = _text(r.get(h_convo)) if h_convo else None
         chat_key = f"chat:{convo}" if convo else f"row:{loc}"
+        if spec.system and _text(r.get(spec.system[0])) == spec.system[1]:
+            # a notice the app wrote itself: no person sent it
+            c.flag("system_row", loc)
+            if sender is not None:
+                c.w.account(spec.app, sender, loc, chat_key)
+            direction, sender = MessageDirection.UNKNOWN, None
+        elif spec.state and direction is MessageDirection.OUTGOING:
+            said = _text(r.get(spec.state[0]))
+            if not has_state:  # a table without the column cannot say
+                _not_shown_as_sent(c, "sent_not_stated", loc, [], spec.app, chat_key, sender)
+            elif said not in spec.state[1]:
+                _not_shown_as_sent(
+                    c, "not_shown_as_sent", loc, [[spec.state[0], said or ""]], spec.app, chat_key,
+                    sender,
+                )  # fmt: skip
+            if not has_state or said not in spec.state[1]:
+                direction, sender = MessageDirection.UNKNOWN, None
         title = (_text(r.get(h_label)) if h_label else None) or convo
         media = _text(r.get(h_media)) if h_media else None
         _add_message(
@@ -2043,6 +2184,8 @@ class CallSpec:
     end: str | None = None  # header holding the end time, when no length is given
     owner: str | None = None  # header holding the phone's own account id
     group: str | None = None  # header naming a group call: its parties are not known
+    # header of the call's own id, where the table writes a row for each other party of one call
+    call_id: str | None = None
     missed: str | None = None  # header that is "Yes" on a missed call
     # (header, value) every call must show to be read; another value is a shape not checked
     expect: tuple[tuple[str, str], ...] = ()
@@ -2053,7 +2196,8 @@ class CallSpec:
 
     def columns(self) -> list[str]:
         named = [self.time, self.direction, self.other, self.duration, self.end, self.owner,
-                 self.group, self.missed, *(h for h, _ in self.expect), *self.empty]  # fmt: skip
+                 self.group, self.call_id, self.missed,
+                 *(h for h, _ in self.expect), *self.empty]  # fmt: skip
         return [h for h in named if h]
 
 
@@ -2094,6 +2238,7 @@ CALL_SPECS: dict[tuple[str, str], CallSpec] = {
         "Contact ID",
         duration="Duration H:M:S",
         group="Group JID",
+        call_id="Call ID",
         missed="Missed",
     ),  # fmt: skip
     ("iLEAPP", "lineCalls"): CallSpec(
@@ -2142,9 +2287,12 @@ def _app_calls(c: _Ctx) -> None:
     spec = CALL_SPECS[(c.lava.leapp_name, c.art.key)]
     if not _has_columns(c, spec.columns()):
         return
+    several = _group_calls(c, spec) if spec.call_id else set()
     for rowid, r in c.lava.rows(c.art):
         c.tc.rows_read += 1
         loc = _loc(c.art.table, "rowid", rowid, rowid)
+        if spec.call_id and _text(r.get(spec.call_id)) in several:
+            continue  # stored by _group_calls
         d = (_text(r.get(spec.direction)) or "").lower()
         direction = {"incoming": CallDirection.INCOMING, "outgoing": CallDirection.OUTGOING}.get(
             d, CallDirection.UNKNOWN
@@ -2176,6 +2324,38 @@ def _app_calls(c: _Ctx) -> None:
             if end.utc is not None and end.utc >= start.utc:
                 length = int((end.utc - start.utc).total_seconds())
         _add_call(c, spec.app, loc, frm, to, direction, start, length, None, raw)
+
+
+def _group_calls(c: _Ctx, spec: CallSpec) -> set[str]:
+    """Store each call the table writes on several rows, one for each other party, all with its id
+    (iLEAPP's WhatsApp calls, where only the row of whoever started it is Incoming): one group
+    call, with no direction and no side, and everyone its rows name listed. Returns their ids."""
+    rows: dict[str, list[tuple[int, dict[str, Any]]]] = defaultdict(list)
+    for rowid, r in c.lava.rows(c.art):
+        if call_id := _text(r.get(spec.call_id or "")):
+            rows[call_id].append((rowid, r))
+    several = {k: v for k, v in rows.items() if len(v) > 1}
+    for group in several.values():
+        loc = _loc(c.art.table, "rowid", group[0][0], group[0][0])
+        c.note_parts(group, loc)
+        named = {
+            c.w.account(spec.app, _party(who), loc, f"row:{loc}")
+            for _, r in group
+            for h in (spec.other, spec.owner)
+            if h and (who := _ident(r.get(h)))
+        }
+        starts = [t for _, r in group if (t := _time(r.get(spec.time))).utc is not None]
+        start = min(starts, key=lambda t: t.utc or datetime.max) if starts else _time(None)
+        raw = [r.get(spec.duration) for _, r in group] if spec.duration else []
+        lengths = {n for x in raw if (n := _seconds(x)) is not None}
+        c.flag("rows_of_one_group_call", loc)
+        c.tc.flag_counts["rows_grouped_into_one_call"] += len(group) - 1
+        mid = f"call:{c.w.src}:{loc}"
+        c.w.cov.no_side[mid] = sorted({*named, UNREAD})
+        # each party's row may state its own length: the longest is the call's
+        _add_call(c, spec.app, loc, None, None, CallDirection.UNKNOWN, start,
+                  max(lengths, default=None), None, next(filter(None, raw), None))  # fmt: skip
+    return {*several}
 
 
 def _entries(v: object) -> list[str]:
@@ -3136,6 +3316,16 @@ _ONE_MESSAGE: dict[str, tuple[str, tuple[str, ...]]] = {
 }
 
 
+_PHONE_STORE_RE = re.compile(r"(^|/)data/(?:user/0|user_de/0|data)/(?=[^/]+/databases/)")
+
+
+def _one_store(source_path: str | None) -> bool:
+    """Whether an artifact lists one file only, under any of Android's names for the first user's
+    copy of it (data/data, data/user/0, data/user_de/0)."""
+    names = {file for file in file_names(source_path).values()}
+    return len({_PHONE_STORE_RE.sub(r"\1data/data/", x) for x in names}) == 1
+
+
 def _refuse_two_stores(lava: Lava, read: list[tuple[Spec, Artifact]], file_name: str) -> None:
     """Refuse the output when one of the phone's own message tables gives one message id to two
     messages (or to two SMS rows, which are one row each). A phone's store never does, so the
@@ -3147,6 +3337,10 @@ def _refuse_two_stores(lava: Lava, read: list[tuple[Spec, Artifact]], file_name:
         if art.key not in _ONE_MESSAGE or not lava.has_table(art):
             continue
         if not set(spec.required) <= lava.headers(art):
+            continue
+        if art.key == "get_sms_mms" and _one_store(art.source_path):
+            # ALEAPP reads two tables of one store, sms and Samsung's spam_sms, each with row ids
+            # of its own, so an id may come twice: every row is a message (`_android_sms`)
             continue
         id_column, stated = _ONE_MESSAGE[art.key]
         seen: dict[str, int] = {}
@@ -3325,7 +3519,7 @@ class LeappImporter:
             read.append((spec, art))
         for t in lava.tableless:
             cov.not_imported.append(
-                {**t, "table": None, "reason": "the manifest names no table for it",
+                {"reason": "the manifest names no table for it", **t, "table": None,
                  "may_hold_records": t["records"] != 0,
                  "read_failed": _reads(lava.leapp_name, str(t.get("key") or ""))}
             )  # fmt: skip

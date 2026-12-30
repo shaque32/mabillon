@@ -82,7 +82,7 @@ from typing import Any
 from eval.validation import import_rules as rules
 from eval.validation import leapp_rules
 
-VERSION = "1.4.4"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
+VERSION = "1.4.5"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
 # 1.3.1: import_rules restated from the sides table (docs/ingest/sides.md)
 # 1.3.2: LEAPP raw times with nothing added, and texts with the spaces at their ends
 # 1.4.0: a message's service and a call's kind join I2, and a listed copy must not state another
@@ -93,6 +93,8 @@ VERSION = "1.4.4"  # 1.3.0: LEAPP app chat and call tables join I1 by locator an
 # 1.4.3: so is a further Direction or Type with a word not read; only a listed label is skipped
 # 1.4.4: a field, From or To written twice is read in full (docs/ingest/sides.md, "Written
 # twice"); a sender the record marks not the owner's never makes a Status "Sent" outgoing
+# 1.4.5: a message not shown as sent has no direction and no sender (sides MU), in LEAPP's tables
+# too; a call LEAPP writes on several rows is one
 N_PER_KIND = 300
 TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
 SEED_RULE = (
