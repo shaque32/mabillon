@@ -219,9 +219,20 @@ _LOOSE_LENGTH = re.compile(r"\b(?:hours?|minutes?|feet|foot|pounds?)(?:,? and)? 
 _HEDGED = re.compile(r"\b(?:about|around|approximately|roughly|nearly|almost|some) $", re.I)
 _GAP_AFTER = re.compile(r"[ -][a-z]+ (?:later|after|before|earlier|of|apart)\b", re.I)
 _NAME = re.compile(r"(?<![\w@.'’-])[A-Z][\w'’&-]*(?: (?:[A-Z][\w'’&-]*|\d+\b))*")
-_SOMEBODY = re.compile(r"\b(?:he|she|him|her|hers|his|they|them|their|theirs|hes|shes)\b", re.I)
-_BY_MEANS = re.compile(r"\b(?:through|via|using|at|in|near|on) $")  # "through Zelle", "at Walmart"
-_FEASTS = frozenset("christmas easter thanksgiving god lord internet tv wifi ok".split())
+_ACRONYMS = frozenset(
+    "FBI DEA ATF DHS HSI ICE CBP USPIS USPS UPS IRS SMS MMS RCS GPS PDF UTC GMT EST EDT CST CDT MST"
+    " MDT PST PDT AKST HST IMEI IMSI SIM UFED CEL VIN PIN ATM LLC INC USA USD EUR TX CDR CCTV DVD"
+    " JPEG JPG PNG HEIC GIF URL ZIP NOT AND THE PHONE DEVICE".split()
+)
+_OPENS = re.compile(r"(?:^|[.;:!?]\W+|\n\W*)[A-Z]")
+_NOBODY = re.compile(
+    r"\b(?:[A-Z]\w+ ){0,2}(?:Standard |Daylight )?Time\b|\b[A-Z][a-z]+[- ]language\b"
+    r"|\b(?:New Year|(?:St\.? |Saint )?(?:Patrick|Valentine))['’]s\b|\bSt\.? (?=[A-Z])"
+    r"|\b[A-Z][a-z]+(?= time\b)"
+    r"|\b(?:Motorola|Samsung|Apple|Google|Huawei|Xiaomi|Nokia|Sony|OnePlus|Galaxy|Pixel)\b"
+    r"|\b(?:i?Cloud |Google )?(?:Drive|Maps|Photos|Docs)\b|\b\w*_\w+(?:\.\w+)?|\w+\.\w{3,4}\b"
+)
+_FEASTS = frozenset("halloween christmas easter thanksgiving god lord internet tv wifi ok".split())
 
 
 _ENGLISH = frozenset(
@@ -248,20 +259,27 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", _plain(text).replace("'", "").casefold())
 
 
+_STREETS = {
+    "st": "street", "ave": "avenue", "av": "avenue", "rd": "road", "dr": "drive", "ct": "court",
+    "blvd": "boulevard", "ln": "lane", "pl": "place", "hwy": "highway", "pkwy": "parkway",
+    "sq": "square", "ter": "terrace", "cir": "circle", "apt": "apartment", "bldg": "building",
+}  # fmt: skip
+
+
 def _like(name: str, texts: Sequence[str]) -> bool:
-    """Whether some texts hold a name: one of its words in full, or its initials. Another spelling
-    or a short form may be somebody else, "Marco" and "Mario"."""
+    """Whether some texts hold a name, each of its words in full, or its initials. Another spelling
+    or a short form may be somebody else: "Marco" is no "Mario" and no "Marcos"."""
     said = [w.casefold() for w in re.findall(r"[^\W_]+", re.sub(r"['’]s?\b", "", name))]
     held = [w for t in texts for w in _words(t)]
+    held += [w for t in texts for w in _words(re.sub(r"['’]s\b", "", t))]  # "marco's truck"
     if len(said) > 1:  # "Maple View" as "mapleview", "Harbor Diner" as "HD"
         if "".join(said) in "".join(held) or "".join(w[0] for w in said) in held:
             return True
     held += [a + b for a, b in pairwise(held) if len(a + b) > 4]  # "Cash App" is "CashApp"
     held += [w for h in held for w in re.findall(r"[^\W\d]+", h)]  # "0109TracFone:10"
-    return any(
-        w in held or len(w) > 2 and (w + "s" in held or w[-1] == "s" and w[:-1] in held)
-        for w in said if w not in _PLAIN_CAPITALS
-    )  # fmt: skip
+    held += [_STREETS[w] for w in held if w in _STREETS]  # "alder ct" is "Alder Court"
+    said = [_STREETS.get(w, w) for w in said if w not in _PLAIN_CAPITALS]
+    return bool(said) and all(w in held for w in said)
 
 
 def _beside(text: str, a: int, b: int) -> tuple[str, str]:
@@ -404,11 +422,14 @@ class Said:
             named = [r.text for r in near if r.group] + said
             foreign = any(map(_foreign, said))
             why = (
-                self._numbers(claim, t, said) or ""
-                if foreign
+                self._numbers(claim, t, said)
+                or self._names(t.text, texts, named)
+                or self._days(t, named)
+                or ""
+                if foreign  # a name or a day in other letters is its own only by an alias
                 else (
                     self._numbers(claim, t, said)
-                    or self._names(t, texts, named)
+                    or self._names(t.text, texts, named)
                     or self._days(t, named)
                     or self._turned(t, said)
                     or self._roles(claim, t)
@@ -421,6 +442,8 @@ class Said:
             )
             if why:
                 return why
+        if texts and len(texts) == len(rows) and (why := self._others_named(claim, p, texts, near)):
+            return why
         before = claim[: self.check._span(claim, p)[0]]
         return "" if reports else claim_against.problem_of_part(p.words, texts, before)
 
@@ -541,27 +564,46 @@ class Said:
             sides |= set(_words(self.search.title(r)))
         return sides
 
-    def _names(self, t: _Report, rows: Sequence[Any], named: list[str]) -> str:
-        # "she has it": whom it means is read from the chat
-        somebody = _SOMEBODY.search(" ".join(named))
+    def _others_named(self, claim: str, p: Part, texts: Sequence[Any], near: Sequence[Any]) -> str:
+        """The same for a name beside the words a part reports, "naming Mario as the buyer": it is
+        a side of the messages, or it stands in one."""
+        at, end = self.check._span(claim, p)
+        rest = ca._blank(claim)
+        for t in self.check.who.reading(claim).told:
+            rest = rest[: t.start] + " " * (t.end - t.start) + rest[t.end :]
+        sides = [x for x in self.check.who.reading(claim).people if x.side in (SENT, GOT)]
+        for x in (q for y in sides for q in y.pieces):
+            rest = rest[: x.start] + " " * (x.end - x.start) + rest[x.end :]
+        # a sentence opens with a capital, "Late on March 4", and a zone or a tongue has one
+        text = _OPENS.sub(lambda m: m[0].lower(), claim[:at] + rest[at:end])[at:]
+        text = _NOBODY.sub(lambda m: m[0].lower(), text)
+        return self._names(text, texts, [r.text for r in near if r.group])
+
+    def _names(self, text: str, rows: Sequence[Any], named: list[str]) -> str:
         apps = {w for a in self.search.apps for w in _words(a)}
         sides = self._sides(rows)
-        for m in _NAME.finditer(t.text):
+        for m in _NAME.finditer(text):
             words = [w.casefold() for w in re.findall(r"[^\W\d_]+", re.sub(r"['’]s\b", "", m[0]))]
             if (
                 not words
                 or re.match(r"(?:US|CA?|AU?)(?:\$|$)", m[0])
-                and "$" in t.text[m.start() : m.end() + 1]
+                and "$" in text[m.start() : m.end() + 1]
                 or m[0].isupper()
                 and len(m[0]) > 1
+                and not self._somebody_else(m[0])
                 or any(w in apps | sides for w in words)
                 or all(w in _PLAIN_CAPITALS | _CALENDAR | _FEASTS | _THINGS for w in words)
-                or re.search(rf"\b{_TITLE} $", t.text[: m.start()], re.I)
+                or re.search(rf"\b{_TITLE} $", text[: m.start()], re.I)
                 or self._defined(m[0])
+                or re.match(rf"{_TITLE} ", m[0], re.I)
+                or re.search(r"(?:Special|Task Force) $|/$", text[: m.start()])
+                or re.match(r"/[A-Z]\b", text[m.end() :])  # "R/O"
+                or re.fullmatch(r"[A-Z]{3}", m[0])  # "300 CAD"
+                and re.search(r"\d $", text[: m.start()])
             ):
                 continue
-            thing = _BY_MEANS.search(t.text[: m.start()]) and m[0][-2:] not in ("'s", "’s")
-            if (thing or not somebody) and not (
+            # "she has it": whom it means is for a reader to say
+            if not (
                 _like(m[0], named)
                 or any(  # a name that an expert entered for them, in full
                     aliases.written(a, x)
@@ -571,6 +613,18 @@ class Said:
             ):
                 return f"no message it cites names {m[0]!r}"
         return ""
+
+    def _somebody_else(self, name: str) -> bool:
+        """Whether a name in capitals, which is as a rule the document's own for a side or a phone,
+        is a person of the case, or one that neither the document nor the case knows."""
+        if re.search(r"\d|-", name) or len(name) < 3 or name in _ACRONYMS:
+            return False
+        folded = {w.casefold() for w in re.findall(r"[^\W\d_]+", name)}
+        persons = aliases.person_names(self.search.conn).values()
+        if folded <= {w for full, _ in persons for w in _words(full)}:
+            return True
+        known = {w for n in (*self.search.known, *self.search.phones) for w in _words(n)}
+        return not (folded & known) and name not in (self.check.who.document or "")
 
     def _defined(self, name: str) -> bool:
         """Whether the document gives a name of its own: ("Alder Court"), "the Premises"."""
@@ -595,7 +649,7 @@ class Said:
             n = _WEEKDAYS.index(m[1].casefold())
             if re.search(rf"\b{m[1][:3]}(?:s|r|rs|nes|ur)?(?:days?)?\b", low, re.I):
                 continue
-            if not any(d.weekday() == n for d in (*own, *told)) and re.search(r"[a-z]{3}", low):
+            if not any(d.weekday() == n for d in (*own, *told)) and re.search(r"[^\W\d_]{3}", low):
                 return f"the message it cites names no {m[1]}, and none follows from its day"
         for m in _NTH.finditer(t.text) if _NTH.search(low) else ():
             if not any(d.day == int(m[1]) for d in (*own, *told)) and own:

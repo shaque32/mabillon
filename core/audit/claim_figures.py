@@ -27,17 +27,17 @@ SCALE = {
 # Each unit's family and how many of the family's smallest it is. Nothing is turned from one
 # system into another: ounces are never grams, a month is no number of days.
 _UNITS: dict[str, tuple[tuple[str, float], ...]] = {
-    r"\$|us\$|(?:us |u\.s\. )?dollars?|bucks?|usd": (("dollars", 1),),
+    r"\$|us\$|(?:us |u\.s\. )?dollars?|bucks?|usd|доллар[а-я]*|бакс[а-я]*": (("dollars", 1),),
     r"ca?\$|cad|canadian dollars?": (("canadian dollars", 1),),
     r"au?\$|aud|australian dollars?": (("australian dollars", 1),),
     r"cents?": (("dollars", 0.01),),
-    r"€|euros?|eur": (("euros", 1),),
+    r"€|euros?|eur|евро": (("euros", 1),),
     r"£|quid|gbp": (("pounds sterling", 1),),
     r"¥|yen|jpy": (("yen", 1),),
     r"yuan|rmb|cny": (("yuan", 1),),
     r"₱|pesos?|mxn": (("pesos", 1),),
     r"₹|rupees?|inr": (("rupees", 1),),
-    r"₽|rubles?|roubles?": (("rubles", 1),),
+    r"₽|rubles?|roubles?|рубл[а-я]*|руб\b": (("rubles", 1),),
     r"₪|shekels?": (("shekels", 1),),
     r"₺|liras?": (("lira", 1),),
     r"francs?|chf": (("francs", 1),),
@@ -52,6 +52,12 @@ _UNITS: dict[str, tuple[tuple[str, float], ...]] = {
     r"eth|ether(?:eum)?": (("ether", 1),),
     r"usdt|tether": (("tether", 1),),
     r"pounds?": (("pounds sterling", 1), ("ounces", 16)),
+    r"грамм[а-я]*|гр\b": (("grams", 1),),
+    r"кг\b|кило(?:грамм)?[а-я]*": (("grams", 1000),),
+    r"минут[а-я]*": (("time", 60),),
+    r"час(?:а|ов)?\b": (("time", 3600),),
+    r"день|дня|дней": (("time", 86400),),
+    r"недел[а-я]*": (("time", 604800),),
     r"lbs?": (("ounces", 16),),
     r"ounces?|oz|ozs": (("ounces", 1),),
     r"milligrams?|mgs?": (("grams", 0.001),),
@@ -288,15 +294,68 @@ _THINGS = re.compile(
     r"[a-z]{2,}[a-rtv-z]s)\b",
     re.I,
 )
-# "300 zloty": a word on a number that may be a currency or a unit no list here knows
-_NEXT = re.compile(
-    r" (?!(?:and|or|but|for|from|with|without|on|in|at|to|by|of|if|as|so|per|each|apiece|total|cash"
-    r"|more|less|now|then|today|tonight|tomorrow|before|after|when|because|while|that|which|who"
-    r"|payment|deposit|was|were|is|are|had|has|would|will|could|did|he|she|they|over|via|through"
-    r"|until|since|within|upfront|up|down|out|off|back|later|soon|plus|instead|only|too|also|this"
-    r"|the|his|her|their|both|not|no|extra|owed|due)\b)(?P<w>[a-z]{3,})\b",
-    re.I,
+# words that may stand right after a number and are no unit, currency or thing it counts
+_SMALL = frozenset(
+    "a about after again ah all already also an and any apiece are around as asap at atm away b4"
+    " babe bae bail bank bc be because been before bet between bill boss bro bruh brother bruv btw"
+    " but by can cant card cash cashapp cause change check cheque could crypto cuz deal deposit"
+    " did do does done dont down dude due each ea even evening every exactly extra fam fee fees"
+    " fine first flat for free fri friday from front fyi gave get give good got great gross had"
+    " haha half has have he her here him his hon how hun i id if ill im in instead into is it its"
+    " ive just k keep kk last later left less like lmao loan lol made make man mate max maximum"
+    " maybe me min minimum minus mon monday money more morning my nah net next night no nope noon"
+    " not now of off ok okay on once one only or our out over owe owed owes owing paid pay paying"
+    " payment pays per plus please pls plz pp price probably rent rest right rn sat saturday say"
+    " send sent she sir sis since so soon sounds still straight sun sunday sure take tax taxes than"
+    " thank thanks that thats the their them then there these they this tho though those through"
+    " thu thursday till tip tips to today tonight tonite tomorrow tmr tmrw tmw too tops total tue"
+    " tuesday twice ty tysm u under until up upfront ur us venmo via w was we wed wednesday"
+    " were western what whats when where which while who why will wire with within without would y"
+    " ya yea yeah yep yes yet yo you your youre yup zelle paypal bring need needs want wants cool"
+    " perfect cost costs bucks agreed says said again afternoon midnight transfer now back both"
+    " whatever honestly actually literally frfr fr ight aight kinda".split()
 )
+_NO_NOUN = re.compile(  # "ticket 3304 came to", "another", "the code 610632 arrived"
+    r"\w+(?:ed|ly|ing)|other|came|comes|went|goes|brought|told|tells|reads?|left|became|began|got"
+    r"|gave|made|meant|sent|said|stood|took|wrote|ran|kept|held|separate|different|such"
+)
+_IN_FULL = {"ppl": "people", "tix": "tickets", "pics": "pictures", "bdrms": "bedrooms",
+            "bdrm": "bedroom", "msgs": "messages", "pkgs": "packages", "pkg": "package",
+            "btls": "bottles", "bxs": "boxes"}  # fmt: skip
+_LETTERS = r"[^\W\d_]"
+_BESIDE = re.compile(rf" ?(?P<w>{_LETTERS}+)")
+# "HK$300", "KES 300", "Rs 300", "₦300"
+_ODD_DOLLAR = re.compile(rf"(?<!{_LETTERS})(?P<w>{_LETTERS}{{1,3}})$")
+_ODD_BEFORE = re.compile(
+    r"(?<![A-Za-z])(?P<w>[A-Z]{3}|(?i:rs|rp|kc|kč|kr|k?sh|tsh|ush|rm|gh|fr|dhs?|sr|qr|le|lt|zl|zł))"
+    r"\.? ?$"
+)
+
+
+def _odd(f: Figure, text: str) -> str:
+    """The word or sign beside a number that is no unit, currency or small word known here, such
+    as "naira", "HK$" and "tabs", or ""."""
+    before, after = text[: f.start], text[f.end :]
+    if f.said.startswith("$") and (m := _ODD_DOLLAR.search(before)):
+        return "" if m["w"].casefold() in _SMALL else m["w"].casefold() + "$"
+    for c in (before.rstrip(" ")[-1:], after.lstrip(" ")[:1]):
+        if c and c not in _SIGN and unicodedata.category(c) == "Sc":
+            return c
+    if f.units and not f.said[:1] == "$":
+        return ""
+    if not f.units and (m := _ODD_BEFORE.search(before)):
+        if m["w"].casefold() not in _SMALL and not text.isupper():
+            return m["w"].casefold()
+    if m := _BESIDE.match(after):
+        word = m["w"].casefold()
+        if word in ("st", "nd", "rd", "th"):
+            return ""
+        if f.units:  # "$300 MXN"
+            return word if re.fullmatch(r"[A-Z]{3}", m["w"]) and word not in _SMALL else ""
+        return "" if word in _SMALL else word
+    return ""
+
+
 _NTH = re.compile(r"(?<![\w-])(?P<n>\d{1,2})(?:st|nd|rd|th)\b", re.I)
 _NTHS = (
     "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth"
@@ -305,6 +364,20 @@ _NTHS = (
 _THE_NTH = re.compile(  # and no "third party" or "third time"
     rf"\bthe (?P<n>{'|'.join(_NTHS[2:])})(?=[^\w ]|$| (?:at|for|in|by|to|with|from|or|and|if)\b)",
     re.I,
+)
+_ANY_NTH = re.compile(rf"\b(?P<n>\d{{1,3}}(?:st|nd|rd|th)|{'|'.join(_NTHS)})\b", re.I)
+_NTH_PLACE = re.compile(  # "the 3rd floor", "the third blue door"
+    rf"\b(?P<n>\d{{1,3}}(?:st|nd|rd|th)|{'|'.join(_NTHS)}) (?:[a-z]+ )?"
+    r"(?:room|unit|apartment|suite|gate|door|bay|locker|building|floor|table|exit|slot|spot|space"
+    r"|aisle|pier|dock|lot|house|route|lane|row|seat|street|st|avenue|ave|block|level|car|garage"
+    r"|window|corner|light|stop)\b",
+    re.I,
+)
+_WORD = re.compile(r"[\w-]+")
+# a VIN, a serial number, a long code: letters and digits together, held whole
+_LONG_CODE = re.compile(
+    r"(?<![\w@.$#/-])(?=[\w-]*\d)(?=[\w-]*[A-Za-z])(?!\d+(?:st|nd|rd|th)\b|[A-Z]+-\d\d?\b|\d+-[A-Za-z]{3,}\b)[A-Za-z\d][A-Za-z\d-]{5,}"
+    r"(?![\w@]|[.-]\w)"
 )
 _HEDGE = re.compile(
     r"\b(?:about|around|approximately|approx\.?|roughly|nearly|almost|some|over|under|more than"
@@ -330,11 +403,12 @@ def _of_the_claim(f: Figure, before: str, after: str, mine: Sequence[str], call:
     of."""
     later = bool(_LATER.match(after))
     soon = _WITHIN.search(before) and max(x for _, x in f.units) <= 60
-    told = not (later or soon or call) and reported(_HEDGE.sub(" ", before))
+    in_it = reported(_HEDGE.sub(" ", before))  # "wrote that it arrives 30 days later"
+    told = not (later or soon or call) and in_it
     if not f.of("time", "months") or told:
         return False
     return not any(
-        h.of("time", "months") and (not later or _LATER.match(t[h.end :]))
+        h.of("time", "months") and (not later or in_it or _LATER.match(t[h.end :]))
         for t in mine
         for h in _held(t)
     )
@@ -362,6 +436,11 @@ def _group(family: str) -> str:
     return _MEASURES.get(family, _MONEY)
 
 
+def _nth_of(word: str) -> int:
+    digits = re.match(r"\d+", word)
+    return int(digits[0]) if digits else _NTHS.index(word.casefold()) + 1
+
+
 def _things(f: Figure, text: str) -> str:
     """What a number with no unit counts in a text, as its first letters: "pill", or ""."""
     m = _THINGS.match(text, f.end) if not f.units else None
@@ -377,15 +456,19 @@ def unlike(
     texts: Sequence[str],
     dates: Collection[tuple[int, int]] = (),
     call: bool = False,
+    lines: Sequence[str] = (),
 ) -> str:
     """The first amount, length, place or "23rd" of a part that no message it cites holds in full,
     or "". `said` is the part with its own times, days and counts blanked, `dates` the months and
-    days that the messages were sent on or tell of, `call` whether it cites a call as well."""
+    days that the messages were sent on or tell of, `call` whether it cites a call as well, `lines`
+    the records it cites as the page writes them, with the accounts of each side."""
     said = whole(" ".join(said.split()))
     mine = [whole(t) for t in texts]
     held = [f for t in mine for f in _held(t)]
+    odd = [(f, _odd(f, t)) for t in mine for f in _held(t)]
     counted = [(f, _things(f, t)) for t in mine for f in _held(t)]
     words = " ".join(mine).casefold()
+    words += "".join(f" {_IN_FULL[w]}" for w in re.findall(r"[a-z]+", words) if w in _IN_FULL)
     for f in read(said):
         before, after = said[: f.start], said[f.end :]
         if not f.units:
@@ -404,21 +487,25 @@ def unlike(
                 and all(h.units or x and x not in said.casefold() for h, x in same)
             ):
                 return f.said
-            next_ = _NEXT.match(after)
-            if next_ and same and all(h.units for h, _ in same):  # "300 zloty", of 300 dollars
-                if next_["w"].casefold()[:4] not in words:
-                    return f"{f.said} {next_['w']}"
+            unit = _odd(f, said)  # "300 naira", of "300 dollars" or of a bare "300"
+            named = f.said.casefold() != "one" and not _NO_NOUN.fullmatch(unit)
+            if unit and named and same and unit[:4] not in words and all(o != unit for h, o in odd):
+                return f"{f.said} {unit}"
             if not same and re.search(r"\d ?(?:-|–|to) ?$", before):  # "$20-300"
                 return f.said
             continue
+        if f.value == 1 and after.startswith("/"):  # "a BTC/USDT order"
+            continue
         near = (0.25 if f.of("time") else 0.1) if _HEDGE.search(before) else 0
         # "20 grams", where the only 20 is of pills, is no figure of the message's
-        if any(f.is_that(h, near) and not x for h, x in counted) or _of_the_claim(
-            f, before, after, mine, call
-        ):
+        unit = _odd(f, said)
+        bare = f.of("dollars", "time")  # "send 300" may be dollars, never euros
+        same = any(f.is_that(h, near) and o == unit and (h.units or bare) for h, o in odd)
+        if same or _of_the_claim(f, before, after, mine, call):
             continue
         if (
             f.value == 1
+            and f.of("time", "months")
             and not re.match(r"\W*\d", f.said)
             and not {_group(x) for x, _ in f.units} & {_group(x) for h in held for x, _ in h.units}
         ):
@@ -444,6 +531,20 @@ def unlike(
     told_dates = {(int(a), int(b)) for t in mine for a, b in A_DATE.findall(t)} | set(dates)
     for m in A_DATE.finditer(said):
         if (int(m[1]), int(m[2])) not in told_dates:
+            return m[0]
+    nth_there = {_nth_of(m["n"]) for t in mine for m in _ANY_NTH.finditer(t)}
+    for m in _NTH_PLACE.finditer(said):
+        if _nth_of(m["n"]) not in numbers | nth_there:
+            return m[0]
+    codes = {
+        _squeezed(x) for t in (*mine, *lines) for x in (*_WORD.findall(t), *_LONG_CODE.findall(t))
+    }
+    for t in mine:  # "ABC 1234" is the plate ABC1234
+        words = _WORD.findall(t)
+        codes |= {_squeezed(x + y) for x, y in zip(words, words[1:], strict=False)}
+    for m in _LONG_CODE.finditer(said):
+        label = re.search(r"\b(?:ending|ends|last)(?: in| with)? $", said[: m.start()], re.I)
+        if not label and _squeezed(m[0]) not in codes:  # "the account ending in 49b4c1"
             return m[0]
     nths = [(m[0], int(m["n"])) for m in _NTH.finditer(said)]
     if any(_NTH.search(t) for t in mine):

@@ -90,7 +90,7 @@ _TOLD_OF = re.compile(
     r"|messaged"
     r"|answered|responded|posted)\b[^.;,]{0,40}?,? (?:to (?!the\b|his\b|her\b|him\b|them\b|an?\b)"
     r"(?-i:[a-z])\w+|(?!(?:dur|follow|includ|involv|beginn|start"
-    r"|end|last|contain|send|receiv|com|go|be|call|text|messag|total|number|morn|even|noth"
+    r"|end|last|contain|send|receiv|com|incom|go|outgo|be|call|text|messag|total|number|morn|even|noth"
     r"|bear)ing)"
     r"\w{3,}ing)\b",
     re.I,
@@ -358,7 +358,8 @@ _OPENS_WITH = re.compile(r"\b(?:beginning|starting|opening|ending|closing) with 
 LOOSE = re.compile(
     r"\b(?:(?P<min>more than|at least|over|no (?:fewer|less) than|not (?:fewer|less) than"
     r"|(?:excess|upwards|minimum) of|exceed(?:s|ed|ing)?)"
-    r"|(?P<max>fewer than|less than|under|up to|(?:no|not) more than|at most|(?:a )?maximum of)"
+    r"|(?P<max>fewer than|less than|under|up to|as many as|(?:no|not) more than|at most"
+    r"|(?:a )?maximum of)"
     r"|(?P<about>about|around|approximately|roughly|nearly|almost|some))(?: \w+)?\s*$",
     re.I,
 )
@@ -1327,14 +1328,20 @@ def miscounted(
     `beside` what every part of the answer cites, `logged` whether the claim counts what the files
     hold, not what happened, `asked` those searches, and `plain` whether a log is told in no other
     words than these."""
+    claim, flat = of_them_all(claim), of_them_all(flat)
     every = counts(claim, flat)
-    here = [c for c in every if span[0] <= c.at < span[1] and not _in_report(claim, c)]
+    mine = [c for c in every if span[0] <= c.at < span[1]]
+    here = [c for c in mine if not _in_report(claim, c)]
+    if finding == "shown":
+        for c in mine:
+            if c not in here and not _written(c, cited):
+                return f"{c.said!r}: who counts them is not read, and no message it cites gives it"
     said: list[str] = []
     differ = False
     if finding != "differs" and (m := _not_read(claim, flat, span, every)):
         return f"{m!r} counts something in a form that code does not read, so it is open"
     counter.terms = frozenset(t for _, _, t in counter.labels(claim) if counter.given(t))
-    wide = _Wide(counter, claim, flat, asked, plain, period)
+    wide = _Wide(counter, claim, flat, asked, plain, period, min((c.at for c in every), default=0))
     by_words = any(f.get("text") for _, f in asked)
     counter.each_day.clear()
     for rate in _rates(claim, flat, span):
@@ -1436,14 +1443,14 @@ def miscounted(
                 continue
             if c.more:  # "two more", and it cites those two
                 whys.append(_verdict(replace(c, n=c.more), got, finding, logged))
-            if limited:  # "five texts mentioning the van": which others do is not read
+            # "five texts mentioning the van": which others do is not read; a call has no words
+            if limited and c.noun != _CALL and c.bound != "max":
                 mine = counter.fitting(claim, c, cited, when, wide.on(base))
                 whys.append(_verdict(c, mine, finding, logged))
-                # and no part cites more than five, nor says which "two of them" are
-                if (c.n > 5 or c.short) and c.n <= got.high and not wide.narrowed(c):
-                    whys.append("")
         # what one fair reading of the words fits, another does not take away
         why = "" if finding == "shown" and "" in whys else next(filter(None, whys), "")
+        if not why and finding == "shown" and found is not None:
+            why = wide.kept(c, whens[0])
         differ |= not why
         if why:
             said.append(why)
@@ -1493,6 +1500,17 @@ def _in_report(claim: str, c: Count) -> bool:
     )
 
 
+def _written(c: Count, cited: Sequence[Any]) -> bool:
+    """Whether a message it cites writes the number itself."""
+    texts = [r.text or "" for r in cited if r.group]
+    if re.match(r"both\b", c.said, re.I) and any(re.search(r"\bboth\b", t, re.I) for t in texts):
+        return True
+    return any(number(m[0]) == c.n for t in texts for m in _A_NUMBER.finditer(t))
+
+
+_A_NUMBER = re.compile(rf"(?<![\w.,]){NUMBER}(?![\w]|[.,]\d)", re.I)
+
+
 def _not_read(claim: str, flat: str, span: tuple[int, int], every: Sequence[Count]) -> str:
     """A number of times, calls or messages that no count of the claim reads, or ""."""
     for m in _SEEN.finditer(flat, *span):
@@ -1505,7 +1523,16 @@ def _not_read(claim: str, flat: str, span: tuple[int, int], every: Sequence[Coun
         if not re.search(r"\b(?:of|between|both|item|exhibit) (?:the |those |these )?$",
                          flat[: m.start()], re.I):  # fmt: skip
             return m[0]
+    if m := _IS_THE_NUMBER.search(flat, *span):
+        return m[0]
     return ""
+
+
+_IS_THE_NUMBER = re.compile(  # "14 was the number of calls on ITEM 1"
+    rf"(?<![\w,.@#$/-]){NUMBER} (?:was|is|were|are) (?:the|its|his|her|their) (?:\w+ )?"
+    r"(?:number|total|count|sum|tally)\b",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -1666,7 +1693,41 @@ _BY_PHONE = re.compile(
     r"|\b(?:by|over the) (?:tele|cell)?phone\b",
     re.I,
 )
+_SAYS_LONG = re.compile(r"\b(?:minutes?|seconds?|hours?|last(?:ed|ing|s))\b", re.I)
 _A_LENGTH = re.compile(r"\b(?:short|brief|long|quick|lengthy|last\w*|minutes?|seconds?)\b", re.I)
+
+
+# what follows the thing counted and its own limits: ", some of them incoming", " (most from ORLOV)"
+_ASIDE = re.compile(
+    r"(?:,(?! \d{4}\b)|;|\((?!\w+\))|(?<!\w)[-–—](?!\w))"
+    r"(?! ?(?:\d+ \w+ each|each|all|both|every one)\b)"  # "two calls, 92 seconds each"
+)
+# words that take in all there are, of whatever way, length, person or app, and limit nothing
+_TAKES_IN = re.compile(
+    r",? \(?(?:(?:whether |both |either )?(?:short|long|brief|answered|incoming|outgoing|inbound"
+    r"|outbound|missed|sent|received) (?:and|or|as well as) (?:short|long|brief|not|unanswered"
+    r"|missed|incoming|outgoing|inbound|outbound|sent|received|answered)\b"
+    r"|(?:in|of) (?:both|either|any|every|all) (?:directions?|ways?|lengths?|apps?|kinds?|sorts?)\b"
+    r"|(?:whatever|whoever|whichever|however|regardless of) [^,.;]*"
+    r"|(?:including|not (?:only|just)|among (?:them|which)|(?:some|a few|few|many|most|several"
+    r"|mostly|mainly|chiefly|largely|(?:part|half)(?= (?:of|from|were|with)\b))"
+    r" (?!calls?\b|messages?\b|texts?\b)) ?[^,.;]*"
+    r"|[^,.;]{1,40} (?:included|among them)\b)\)?",
+    re.I,
+)
+_DOES_BOTH = re.compile(
+    r"\b(?:made|placed|sent|dial+ed|received|got|took|answered) (?:and|or) (?:made|placed|sent"
+    r"|dial+ed|received|got|took|answered)\b(?= )",
+    re.I,
+)
+
+
+def of_them_all(text: str) -> str:
+    """A text with the words blanked that take in every record there is, each other character in
+    its place: "ORLOV made or received 6 calls, short or long"."""
+    text = re.sub(r"\bas many as (?=\w)", "up to      ", text, flags=re.I)
+    text = _DOES_BOTH.sub(lambda m: "had".ljust(len(m[0])), text)
+    return _TAKES_IN.sub(lambda m: " " * len(m[0]), text)
 
 
 @dataclass
@@ -1679,6 +1740,7 @@ class _Wide:
     asked: Asked
     plain: Callable[[str], bool]
     period: Periods
+    first: int = 0  # where the claim's first count stands: before it, "the four calls" are new
 
     def on(self, base: Sequence[Any]) -> set[str]:
         return self.counter.names_on(base)
@@ -1739,7 +1801,7 @@ class _Wide:
         words = [self.flat[x[0] : x[1]] for x in (c.scope, c.head)]
         said = " ".join(words)
         # "two of the four messages": told of elsewhere
-        those = bool(_THOSE.search(self.claim[max(0, c.at - 8) : c.at]))
+        those = c.at > self.first and bool(_THOSE.search(self.claim[max(0, c.at - 8) : c.at]))
         filters = [f for _, f in self.asked]
         of_all = when.silent and not when.hinted and not those
         if not (when.bounded and not when.loose or filters or of_all):
@@ -1877,9 +1939,10 @@ class _Wide:
         phone = len(search.phones_of(said)) == 1 or _PHONE_SAID.search(said)
         if not (named or phone) or _BOTH_PHONES.search(said):
             out.add("phone")
-        if not (apps_named(search.apps, said) or _OWN_TEXT.search(said) or _BY_PHONE.search(said)):
+        kind = _OWN_TEXT.search(said) or _KINDS.search(said) or _BY_PHONE.search(said)
+        if not (apps_named(search.apps, said) or kind):
             out.add("app")
-        if not (_A_LENGTH.search(said) or _TAKEN.search(said) or _MISSED.search(said)):
+        if not (_SAYS_LONG.search(said) or _TAKEN.search(said) or _MISSED.search(said)):
             out |= {"min_seconds", "max_seconds"}
         # "Item 1 contains 13 messages" is of the phone, "13 messages containing" is of their words
         holds = re.sub(r"\bcontain\w*(?= [^.;]*$)", " ", self.claim[c.scope[0] : c.at])
@@ -1891,9 +1954,36 @@ class _Wide:
             out |= set() if _KINDS.search(said) else {"kind"}
         return out
 
-    def narrowed(self, c: Count) -> bool:
-        """Whether a search kept to something that the words of a count do not say."""
-        return any(f.get(k) for _, f in self.asked for k in self._unsaid(c))
+    def kept(self, c: Count, when: Period) -> str:
+        """Why a count is open that rests on a search kept to what the claim does not plainly keep
+        it to. A limit is one that stands with the number and what it counts, "10 incoming calls
+        from ORLOV", and not one in a clause after them, "10 calls, some of them incoming"."""
+        asked = [{k for k, v in f.items() if v} for _, f in self.asked]
+        if when.silent and when.hinted:
+            return f"{c.said!r}: which days it is over is more than code reads, so it is open"
+        days = (when.last - when.first).days if when.first and when.last else 9
+        if when.loose and not when.silent and days > 1:  # hours of one day narrow, "later" widens
+            return f"{c.said!r}: which hours or days it is over is not read whole, so it is open"
+        if any(self._its_own(p) for p in self.counter.search.phones) and all(
+            k & {"direction", "from", "to"} for k in asked
+        ):  # of a phone's calls some came in, and one that rang may have been called
+            return f"{c.said!r}: which way they went is not said, and its search is kept to one"
+        open_ = self._unsaid(c)
+        after = self.claim[c.at + len(c.said) : c.scope[1]]
+        # "on three mornings, March 4 to March 6, ORLOV called DIAZ" counts by what follows
+        told = re.search(rf"\b(?:{_NOUNS[_CALL]}|{_NOUNS[_TEXT]})$", c.said, re.I)
+        if not told or not (m := _ASIDE.search(after)):
+            return ""
+        near = replace(c, scope=(c.scope[0], c.at + len(c.said) + m.start()), head=(c.at, c.at))
+        if all(k & (self._unsaid(near) - open_) for k in asked):
+            aside = after[m.start() :].strip(" ,;.")
+            return f"{c.said!r}: {aside!r} does not say that it counts no others"
+        return ""
+
+    def _its_own(self, phone: str) -> bool:
+        """Whether the claim speaks of a phone's calls, or of its ringing, with no way."""
+        of_it = rf"(?<!\w){re.escape(phone)}(?:['’]s? (?:\w+ )?(?:{_NOUN})| r[au]ng)\b"
+        return bool(re.search(of_it, self.claim, re.I)) and not _WAY_SAID.search(self.claim)
 
     def _again(self, c: Count, when: Period, those: bool) -> list[Any] | None:
         """What the searches find with no filter that the words of the count do not say, and over

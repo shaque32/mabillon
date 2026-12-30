@@ -69,6 +69,25 @@ KINDS: dict[str, tuple[list[str], list[str]]] = {
     "a gate": (["gate B12", "gate B-12"], ["gate B13", "gate C12", "gate B2"]),
     "yen": (["300 yen", "¥300", "JPY 300"], ["300 dollars", "$300", "300 pesos", "300 rupees"]),
     "a currency no list knows": (["300 quatloos", "300 Quatloos"], ["300 dollars", "€300"]),
+    "naira": (["300 naira"], ["300 dollars", "$300", "300 euros"]),
+    "kwacha": (["300 kwacha"], ["300 dollars", "$300"]),
+    "birr": (["300 birr"], ["300 dollars", "$300"]),
+    "som": (["300 som"], ["300 dollars", "$300"]),
+    "taka": (["300 taka"], ["300 dollars", "$300"]),
+    "ringgit": (["300 ringgit"], ["300 dollars", "$300"]),
+    "dong": (["300 dong"], ["300 dollars", "$300"]),
+    "pula": (["300 pula"], ["300 dollars", "$300"]),
+    "another dollar": (["HK$300"], ["$300", "300 dollars", "MX$300", "NT$300"]),
+    "a peso sign": (["MX$300"], ["$300", "300 dollars"]),
+    "a sign no list knows": (["₦300"], ["$300", "300 dollars", "€300"]),
+    "a code no list knows": (["KES 300"], ["$300", "300 dollars"]),
+    "rubles in other letters": (["300 рублей", "300 rubles", "300 ₽"], ["$300", "300 dollars"]),
+    "a floor by its place": (["the 3rd floor", "the third floor"], ["the 4th floor", "floor 4"]),
+    "a floor by its number": (["floor 3"], ["the fourth floor", "floor 4"]),
+    "a door by its place": (["the 3rd door"], ["the 4th door"]),
+    "a row by its place": (["the 3rd row"], ["the 4th row"]),
+    "a VIN": (["vin 1HGCM82633A004352"], ["vin 1HGCM82633A004353", "vin 1HGCM82633A00435"]),
+    "a code": (["code ab12cd34", "code AB12CD34"], ["code ab12cd35", "code ab12cd3"]),
     "won": (["300 won"], ["300 dollars", "300 yen"]),
     "coins": (["0.5 btc", "0.5 bitcoin"], ["0.5 eth", "0.5 dollars"]),
     "Canadian dollars": (["C$300", "300 CAD", "CAD 300"], ["$300", "300 dollars", "USD 300"]),
@@ -134,8 +153,19 @@ def test_the_same_figure_in_another_form_passes(frame: str):
         ("4 people", "room 4", False),
         ("$20-30", "$20-300", False),
         # what gives no other kind of figure passes
-        ("send 300", "300 euros", True),
-        ("20 for the lot", "20 pills", True),
+        ("send 300", "$300", True),
+        # a currency, a thing or a length that no message names is not added to its number
+        ("send 300", "300 euros", False),
+        ("send 300", "300 naira", False),
+        ("20 for the lot", "20 pills", False),
+        ("bring the lamp", "a pound", False),
+        ("a zip", "an ounce", False),
+        ("1 key", "a pound", False),
+        ("a brick", "a kilo", False),
+        ("the package arrives in 3 days", "30 days later", False),
+        ("300 tmrw", "$300", True),
+        ("300 bro", "$300", True),
+        ("send$300", "$300", True),
         ("the 2 outboards", "two outboard motors", True),
         ("20 blue pills", "20 pills", True),
         ("4 ppl", "four people", True),
@@ -233,3 +263,33 @@ def test_what_no_message_gives_another_figure_for_passes(text: str, claim: str):
     p = _phone()
     got = _shown(p, claim, p.message("03-04 10:00", text))
     assert "stands in no message" not in got
+
+
+VERBS = (
+    "saying that {} was there", "about {}", "naming {} as the buyer", "identifying {}",
+    "calling the driver {}", "and named {}", "blaming {}", "in reference to {}", "vouching for {}",
+)  # fmt: skip
+NAMES = [
+    ("marco was there", "Marcos"), ("marcos was there", "Marco"), ("marco was there", "Mario"),
+    ("jon was there", "John"), ("gabriel was there", "Gabriela"), ("ivan was there", "Ivana"),
+    ("marco diaz was there", "Marco Ruiz"), ("marco was there", "Marco Diaz"),
+    ("bring the lamp to the shed", "Mario"), ("bring the lamp to the shed", "MARIO"),
+    ("bring the lamp to the shed", "Lind"), ("bring the lamp to the shed", "LIND"),
+    ("he was there", "Mario"), ("Марко был там", "Mario"), ("мария была там", "Marina"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("words", VERBS)
+def test_a_name_is_one_a_message_gives_whatever_verb_carries_it(words: str):
+    claim = "ADEYEMI texted QUILL on March 4, 2026, {}."
+    for text, name in NAMES:
+        p = _phone()
+        why = _shown(p, claim.format(words.format(name)), p.message("03-04 10:00", text))
+        assert why, (text, name)
+    for text, name in (
+        ("marco was there", "Marco"), ("marco's truck was there", "Marco"),
+        ("marco diaz was there", "Marco Diaz"), ("kim has it", "KIM"),
+    ):  # fmt: skip
+        p = _phone()
+        why = _shown(p, claim.format(words.format(name)), p.message("03-04 10:00", text))
+        assert why == "", (text, name)

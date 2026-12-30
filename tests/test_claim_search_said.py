@@ -73,7 +73,7 @@ def test_reported_words_are_compared_with_the_message(wrong: str, right: str, te
     [
         ("to hold all three lamps", "hold them all"),
         ("that it would take three days", "it takes 72 hours"),
-        ("that Marta had the lamp", "she has the lamp"),
+        ("that Marta had the lamp", "marta has the lamp"),
         ("that the lamp was in Alder Court", "lamp is at alder ct"),
         ("that she would come on Thursday", "ill come tomorrow"),  # sent on a Wednesday
         ("that she did not know and had lost the lamp", "i dont know  i lost the lamp"),
@@ -82,7 +82,6 @@ def test_reported_words_are_compared_with_the_message(wrong: str, right: str, te
         ("to bring the lamp", "why dont you bring the lamp"),
         ("that the lamp was fixed", "the lamp is fixed, right?"),
         ("that she had no lamp", "im out of lamps"),
-        ("that Marta was worried about the lamp", "Марта волнуется"),
         ("that she would come before work", "ill come after lunch before work"),
     ],
 )

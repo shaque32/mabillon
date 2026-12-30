@@ -11,6 +11,7 @@ from eval import run_pipeline as rp
 
 ONE = {"phone": "item1"}
 MARCH = {"after": "2026-03-01 00:00", "before": "2026-03-31 00:00"}
+HALF = {"after": "2026-03-01 00:00", "before": "2026-03-16 00:00"}
 SEIZED = "The phone was seized on June 1, 2025."
 PERIOD = "From March 1, 2026 through March 30, 2026, agents reviewed the calls on Item 1."
 
@@ -100,25 +101,97 @@ def test_a_limit_the_claim_names_may_narrow_its_search(says, claim, kind, filter
         assert says(claim, kind, {**ONE, **filters}, document) == ""
 
 
-def test_the_document_gives_a_period_only_to_a_claim_that_speaks_of_it(says):
-    for claim in ("There were {n} calls on Item 1.", "Item 1 recorded {n} calls."):
-        for document in (None, SEIZED, PERIOD):
-            assert "fit that" in says(claim, "calls", {**ONE, **MARCH}, document)
-    claim = "There were {n} calls on Item 1 during that period."
-    assert says(claim, "calls", {**ONE, **MARCH}, PERIOD) == ""
-    for document in (None, SEIZED, PERIOD + " Another ran from May 1, 2026 through May 9, 2026."):
-        assert "fit that" in says(claim, "calls", {**ONE, **MARCH}, document)
-    less = {**ONE, **MARCH, "direction": "incoming"}
-    assert "fit that" in says(claim, "calls", less, PERIOD)
+def test_a_count_takes_its_days_from_no_other_sentence(says):
+    lot = 'Agents watched the lot from March 1, 2026 through March 30, 2026 (the "SURVEILLANCE").'
+    for claim in (
+        "There were {n} calls on Item 1.", "Item 1 recorded {n} calls.",
+        "There were {n} calls on Item 1 during that period.",
+        "During the SURVEILLANCE, Item 1 recorded {n} calls.",
+        "During the SURVEILLANCE and after it, Item 1 recorded {n} calls.",
+        "That March, Item 1 had {n} calls.",
+    ):  # fmt: skip
+        for document in (None, SEIZED, PERIOD, lot):
+            for less in (MARCH, {"direction": "incoming", **MARCH}, HALF):
+                assert says(claim, "calls", {**ONE, **less}, document), (claim, less)
 
 
-def test_an_event_the_document_dates_bounds_a_count_during_it(says):
-    document = (
-        'Agents watched the lot from March 1, 2026 through March 30, 2026 (the "SURVEILLANCE").'
-    )
-    claim = "During the SURVEILLANCE, Item 1 recorded {n} calls."
-    assert says(claim, "calls", {**ONE, **MARCH}, document) == ""
-    assert "fit that" in says(claim, "calls", {**ONE, "direction": "incoming"}, document)
+# each names a way, a length, a person, an app or a time and keeps the count to none
+WIDER = [
+    "There were {n} calls on Item 1, short or long.",
+    "There were {n} calls on Item 1 of any length.",
+    "Item 1 had {n} calls whatever their length.",
+    "Item 1 made or received {n} calls.",
+    "Item 1 placed or took {n} calls.",
+    "There were {n} incoming and outgoing calls on Item 1.",
+    "There were {n} incoming or outgoing calls on Item 1.",
+    "There were {n} calls on Item 1 in both directions.",
+    "There were {n} calls to and from Item 1.",
+    "There were {n} calls on Item 1, some of them incoming.",
+    "There were {n} calls on Item 1, some from PETROV.",
+    "There were {n} calls on Item 1, PETROV's among them.",
+    "There were {n} calls on Item 1, as agents said.",
+    "There were {n} calls involving Item 1.",
+    "The {n} calls on Item 1 are all there are.",
+]
+WIDER_MESSAGES = [
+    "There were {n} messages on Item 1, Telegram included.",
+    "There were {n} messages on Item 1, some on Telegram.",
+    "There were {n} messages on Item 1 in every app.",
+    "Item 1 had {n} incoming and outgoing messages.",
+    "Item 1 sent and received {n} messages.",
+    "There were {n} messages on Item 1, many from PETROV.",
+]
+LESS = (
+    {"direction": "incoming"}, {"direction": "outgoing"}, {"from": "PETROV"},
+    {"max_seconds": "30"}, {"min_seconds": "60"}, MARCH, HALF,
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("claim", WIDER)
+def test_words_that_take_in_every_call_limit_none(says, claim: str):
+    assert says(claim, "calls", ONE) == ""
+    for document in (None, SEIZED, PERIOD):
+        for less in LESS:
+            assert says(claim, "calls", {**ONE, **less}, document), less
+
+
+@pytest.mark.parametrize("claim", WIDER_MESSAGES)
+def test_words_that_take_in_every_message_limit_none(says, claim: str):
+    assert says(claim, "messages", ONE) == ""
+    for less in ({"direction": "incoming"}, {"from": "PETROV"}, {"app": "Telegram"}, MARCH):
+        assert says(claim, "messages", {**ONE, **less}), less
+
+
+@pytest.mark.parametrize("claim", [
+    "There were {n} calls on Item 1 recently.",
+    "There were {n} calls on Item 1 so far.",
+    "There were {n} calls on Item 1 before the arrest.",
+    "There were {n} calls on Item 1 during the investigation.",
+    "There were {n} calls on Item 1 at the relevant time.",
+    "There were {n} calls on Item 1 in the days before March 30, 2026.",
+    "There were {n} calls on Item 1 shortly after March 1, 2026.",
+    "From March 1, 2026 through March 30, 2026 and later, Item 1 had {n} calls.",
+    "There were {n} successful calls on Item 1.",
+    "{n} was the number of calls on Item 1.",
+    "There were as many as {n} calls on Item 1.",
+    "Item 1's calls numbered {n}.",
+    "Agents noted there were {n} calls on Item 1.",
+])  # fmt: skip
+def test_a_count_whose_words_code_cannot_read_is_open(says, claim: str):
+    for document in (None, SEIZED, PERIOD):
+        for less in LESS:
+            assert says(claim, "calls", {**ONE, **less}, document), less
+
+
+@pytest.mark.parametrize(("claim", "right"), [
+    ("There were {n} calls on Item 1 during the month of March 2026.", MARCH),
+    ("There were {n} calls on Item 1 in March 2026.", MARCH),
+    ("There were {n} calls on Item 1 between March 1, 2026 and March 30, 2026.", MARCH),
+    ("There were {n} calls on Item 1 since March 1, 2026.", {"after": "2026-03-01 00:00"}),
+])  # fmt: skip
+def test_a_period_in_the_claims_own_words_is_counted_whole(says, claim: str, right: dict):
+    assert says(claim, "calls", {**ONE, **right}) == ""
+    assert says(claim, "calls", {**ONE, **HALF})
 
 
 def test_a_narrower_search_makes_no_right_count_differ(says):

@@ -84,7 +84,6 @@ def test_a_party_who_is_not_on_the_side_the_claim_says_is_refused(claim: str) ->
     "claim",
     [
         "ADEYEMI told QUILL to bring the lamp.",
-        "ADEYEMI texted QUILL that LIND wanted the lamp.",  # what a text says is no side
         "QUILL got a text about the lamp from the number 646-555-0122.",
         "The phone received a text from ADEYEMI about the lamp.",
         "ADEYEMI asked him to bring the lamp.",

@@ -235,7 +235,9 @@ def test_what_is_no_plain_contradiction_passes(claim: str, texts: list[str]) -> 
         ("QUILL got a PayPal code, 254176.", ["<254176 is your Venmo code. Do not share"], False),
         ("QUILL got a Google verification code.", ["<Your Uber code is 4471."], False),
         ("QUILL got a CashApp code, 254176.", ["<Your Cash App code is 254176"], True),
-        ("QUILL got a Lamp House code, 254176.", ["<Your Verification Code is 254176"], True),
+        # whose code it is stands in no message
+        ("QUILL got a Lamp House code, 254176.", ["<Your Verification Code is 254176"], False),
+        ("QUILL got a Lamp House code, 254176.", ["<Your Lamp House code is 254176"], True),
         ("QUILL got an SMS code, 254176.", ["<Your Venmo code is 254176"], True),
         # a question quoted as a statement
         ('ADEYEMI told QUILL, "you were up there."', ["<odd. you were up there, right?"], False),

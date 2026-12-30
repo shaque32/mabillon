@@ -152,7 +152,9 @@ def phrase(text: str, a: int, b: int) -> tuple[int, int]:
 
 
 _EARLY = re.compile(
-    rf"\b(?:early|late|during|within)(?= (?:(?:early|late) )?(?:in |of )?(?:{_NAMED})\b)", re.I
+    r"\b(?:early|late|during|within)"
+    rf"(?= (?:(?:early|late) )?(?:in |of |the month of )?(?:{_NAMED})\b)",
+    re.I,
 )
 
 

@@ -523,15 +523,23 @@ def _year_near(days: list[re.Match[str]], d: re.Match[str]) -> int | None:
     return near[0] if near else None
 
 
-_IN_EVENT = re.compile(
-    r"\b(?:(?:(?:on|during) )?the (?:day|dates?|night|evening|morning|afternoon) of|on|during|over"
-    r"|throughout|in the course of) the $",
+_TIME_NOUNS = (
+    "second minute hour day date night week weekend month year decade period span stretch window"
+    r" time timeframe morning afternoon evening noon midnight weekday season spring summer fall"
+    " autumn winter quarter range two three four five six seven eight nine ten interval event"
+    r" incident \w+day January February March April May June July August September October"
+    r" November December Jan Feb Mar Apr Jun Jul Aug Sept?\.? Oct Nov Dec \d+"
+).split()
+_SOME_TIME = re.compile(  # "shortly after March 1", "in the days before March 30"
+    r"\b(?:(?:second|minute|hour|day|night|week|month|year)s?|shortly|soon|just|right|immediately"
+    r"|leading|long|well|time|not long|sometime) $",
     re.I,
 )
-_THAT_PERIOD = re.compile(
-    r"\b(?:during |within )?(?:that|this|the same|the said) (?:date range|period|span|stretch"
-    r"|time ?frame|time period|window)\b|\b(?:in|during|over|within) (?:that|this|the same) time\b",
-    re.I,
+_NO_TIME = re.compile(  # words of time that say nothing of when: "the last of which came in at"
+    r"\b(?i:that|those|these|same) (?!(?:same |very |entire |whole |early |late )?(?:"
+    + "|".join(_TIME_NOUNS)
+    + r")s?\b)|\b(?:SECOND|FIRST|LAST) (?=[A-Z])"
+    r"|\b(?i:the) (?:first|second|last)(?: of (?:which|them))? (?=(?:arrived|came|was|of|on|at)\b)"
 )
 
 
@@ -1906,6 +1914,7 @@ class AnswerCheck:
                     [f"{r.text} {self.search.title(r)}" for r in texts],
                     self._days_told(texts),
                     any(c.id.startswith("call:") for c in p.records),
+                    [self.search.line(r.id) for r in rows],
                 )
             figure = figure or code_not_held(_blank(claim)[at:end], [r.text for r in texts])
             why = figure and f"the figure {figure!r} stands in no message it cites"
@@ -2010,15 +2019,12 @@ class AnswerCheck:
                 own = days if len(days) > 1 else []
             if days := own:
                 break
-            spans_, (m_, n_) = self._counted_from(plain, x, y)
-            if spans_:  # "in the week after the STOP": the words for its days name no hour
-                loose = not read or self._says_an_hour(plain[lo:m_] + plain[n_:hi])
+            if spans_ := claim_periods.months(plain[x:y]):
                 break
         else:
-            hour = self._says_an_hour(_THAT_PERIOD.sub(" ", said))
-            if read and not (hour or part) and (told := self._told_of(said)):
-                return told
-            hinted = not claim_periods.timeless(plain)
+            hinted = not claim_periods.timeless(
+                _NO_TIME.sub(" ", _LENGTH.sub(" ", _undated(plain)))
+            )
             return claim_counts.Period(lambda r: None, loose=loose, silent=True, hinted=hinted)
         anywhen = claim_counts.Period(lambda r: None if r.ts is None else True, loose=loose)
         every = list(_DAY.finditer(plain))
@@ -2056,9 +2062,11 @@ class AnswerCheck:
             for x in spans_
         ]
         first, last = ends_[0] if ends_ else (min(named), max(named))
+        past = False
         if not ends_ and len(named) == 1 and (m := _BOUND.search(plain[: days[0].start()])):
             early = re.match(r"(?:before|until|till|by|prior|through)", m[0], re.I)
             first, last = ((0, 0, 0), last) if early else (first, (9999, 12, 31))
+            past = bool(re.match(r"(?:before|after|until|till|prior|following)\b", m[0], re.I))
         if not ends_ and (
             not first[0] and first != (0, 0, 0) or not last[0]
         ):  # a day with no year bounds nothing
@@ -2106,6 +2114,13 @@ class AnswerCheck:
             return claim_counts.Period(holds, True, ends[0], ends[1], loose)
 
         also = [over(*x) for x in ends_[1:]]
+        day = _real_day(*(first if last[0] == 9999 else last))
+        if (
+            past and day and (first[0] == 0) != (last[0] == 9999)
+        ):  # "after March 1" may or may not be on that day too
+            out = day + timedelta(days=1 if last[0] == 9999 else -1)
+            out_ = out.year, out.month, out.day
+            also.append(over(out_, last) if last[0] == 9999 else over(first, out_))
         if spans:  # what stands a minute beyond the hours it names may be counted or not
             also.append(over(first, last, 0))
         if (
@@ -2132,46 +2147,13 @@ class AnswerCheck:
     def _says_an_hour(said: str) -> bool:
         """Whether words for a period may speak of hours that no clock time gives; the length of a
         call is none."""
+        for d in reversed(list(_DAY.finditer(said))):  # "since March 1, 2026" names a day
+            m = _BOUND.search(said[: d.start()])
+            if m and not _SOME_TIME.search(said[: m.start()]):
+                said = said[: m.start()].ljust(d.start()) + said[d.start() :]
         text = _LENGTH.sub(" ", claim_periods.unloosed(_undated(said)))
+        text = _NO_TIME.sub(" ", re.sub(r"\band a half (?:hour|minute|second)s?\b", " ", text))
         return bool(_HOUR_WORD.search(text))
-
-    def _told_of(self, said: str) -> claim_counts.Period | None:
-        """The one period with two ends that the document's paragraphs give, when the words count
-        over "that period"; a date there that the claim does not speak of bounds nothing."""
-        if not _THAT_PERIOD.search(said):
-            return None
-        ends = {(r[2], r[3]) for r in _day_ranges(self.who.document or "")}
-        if len(ends) != 1:
-            return None
-        first, last = (_real_day(*x) if x[0] else None for x in ends.pop())
-        if not first or not last:
-            return None
-
-        def holds(r: Any) -> bool | None:
-            zone = self.search.zone(r.device_id)
-            zones = [zone] if zone else claim_days.US_ZONES
-            if r.ts is None:
-                return None
-            so = {first <= r.ts.astimezone(z).date() <= last for z in zones}
-            return so.pop() if len(so) == 1 else None
-
-        return claim_counts.Period(holds, True, first, last)
-
-    def _counted_from(
-        self, plain: str, a: int, b: int
-    ) -> tuple[list[claim_periods.Span], tuple[int, int]]:
-        """The days that some words with no day in them count over, and where the words stand that
-        count them from an event of the document's, "in the week after the STOP": or a month."""
-        if out := claim_periods.months(plain[a:b]):
-            return out, (b, b)
-        for name, e in self.days.events.items():
-            for m in re.finditer(rf"\bthe {re.escape(name)}\b", plain[a:b], re.I):
-                at = a + m.end() - len(name), a + m.end()
-                if out := claim_periods.around(plain, *at, e.first, e.last):
-                    return out, claim_periods.phrase(plain, *at)
-                if in_ := _IN_EVENT.search(plain[a : at[0]]):  # "during the SURVEILLANCE"
-                    return [(e.first, e.last)], (a + in_.start(), at[1])
-        return [], (b, b)
 
     def _moments(
         self, ids: Iterable[str], zone: ZoneInfo | None, claim: str
