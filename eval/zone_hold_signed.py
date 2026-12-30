@@ -22,7 +22,8 @@ THE RULE AS THIS REFERENCE READS IT
   one of the named phones (core.zones.given_zones), else F. Then taken out: phones the
   examiner said kept their zone (the newest audit-log entry `device.zone_answer` for the phone
   has answer "kept", names the zone the file states and names the SHA-256 of the phone's file,
-  `source_sha256`: an answer for another file, or naming none, is not given). A phone whose
+  `source_sha256`: an answer for another file is not given, and one naming none only if logged
+  after the phone's file was imported). A phone whose
   zone the examiner gave is never in F, since a given zone is
   read only where devices.timezone is empty (core.zones.device_zones,
   core.review.actions.set_device_zone refuses a phone whose file states a zone).
@@ -261,20 +262,29 @@ def read_case(conn: sqlite3.Connection) -> Case:
     kinds = {k for (k,) in conn.execute("SELECT kind FROM sources")}
     if "leapp" in kinds:
         raise NotImplementedError("a LEAPP source: its dated zone records are not modelled here")
-    file_zone, source_of, sha_of = {}, {}, {}
-    for did, sid, tz, sha in conn.execute(
-        "SELECT d.id, d.source_id, d.timezone, s.sha256 FROM devices d"
+    file_zone, source_of, sha_of, came_in = {}, {}, {}, {}
+    for did, sid, tz, sha, imported in conn.execute(
+        "SELECT d.id, d.source_id, d.timezone, s.sha256, s.imported_at_utc FROM devices d"
         " JOIN sources s ON s.id = d.source_id ORDER BY d.id"
     ):
         file_zone[did] = resolve_zone(tz) if tz else None
         source_of[did], sha_of[did] = sid, sha
+        came_in[did] = datetime.fromisoformat(imported.replace("Z", "+00:00"))
     newest: dict[str, str] = {}
-    for (payload,) in conn.execute(
-        "SELECT payload_json FROM audit_log WHERE action = ? ORDER BY seq", (ANSWER_ACTION,)
+    for at, payload in conn.execute(
+        "SELECT at_utc, payload_json FROM audit_log WHERE action = ? ORDER BY seq",
+        (ANSWER_ACTION,),
     ):
         p = json.loads(payload)
         did = str(p["device_id"])
-        same = p.get("zone") == file_zone.get(did) and p.get("source_sha256") == sha_of.get(did)
+        if "source_sha256" in p:
+            for_file = p["source_sha256"] == sha_of.get(did)
+        else:  # logged before the key: for the file in the case when it was given
+            for_file = (
+                did in came_in
+                and datetime.fromisoformat(at.replace("Z", "+00:00")) >= (came_in[did])
+            )
+        same = p.get("zone") == file_zone.get(did) and for_file
         newest[did] = str(p.get("answer")) if same else ""
     given = {did: g[0] for did, g in given_zones(conn).items()}
     records: dict[str, tuple[datetime, datetime]] = {}

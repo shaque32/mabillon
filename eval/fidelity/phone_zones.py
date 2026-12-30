@@ -136,12 +136,26 @@ class PhoneZones:
 
     def _newest(self, given: list[tuple[dict, str, str]]) -> dict[str, tuple[str, str, str]]:
         """Each phone's newest answer, with who gave it and when: an answer is for the zone the
-        question named and the file it was given for (its SHA-256; an answer naming none is not
-        given)."""
+        question named and the file it was given for (its SHA-256; an answer naming none, for the
+        file in the case when it was given)."""
         files = phone_files(self.facts)
+        came_in = dict(
+            self.facts.db.execute(
+                "SELECT d.id, s.imported_at_utc FROM devices d JOIN sources s ON s.id = d.source_id"
+            )
+        )
+
+        def file(d: dict, at: str) -> str:
+            # an answer logged before the key was for the file in the case when it was given
+            if "source_sha256" in d:
+                return d["source_sha256"] or ""
+            i = d["device_id"]
+            if i in came_in and utc(at) and utc(came_in[i]) and utc(at) >= utc(came_in[i]):
+                return files.get(i, "")
+            return ""
+
         last = {
-            d["device_id"]: (d["zone"], d.get("source_sha256") or "", d["answer"], by, at)
-            for d, by, at in given
+            d["device_id"]: (d["zone"], file(d, at), d["answer"], by, at) for d, by, at in given
         }
         return {
             i: x[2:]

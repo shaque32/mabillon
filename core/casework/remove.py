@@ -73,17 +73,6 @@ def _blockers(conn: sqlite3.Connection, source_id: str) -> list[str]:
     named = logged_names(conn)
     if any(named.get(d) for d in devices):
         out.append("document names for its phone (clear them under Who used each phone)")
-    # So is a zone the expert gave the phone: another phone under the same id would be read in it.
-    # Only one the screen can clear counts (given_zones: the file states no zone and the phone
-    # changed none), so a file is never kept for good.
-    from core.zones import given_zones
-
-    given = given_zones(conn)
-    unstated = {
-        d for (d,) in conn.execute("SELECT id FROM devices WHERE timezone IS NULL OR timezone = ''")
-    }
-    if any(d in given and d in unstated for d in devices):
-        out.append("a time zone given for its phone (clear it under Who used each phone)")
     owners = [f"person:{d}:owner" for d in devices]
     if (
         owners
@@ -283,6 +272,20 @@ def remove_file(
     if blockers:
         raise ReviewError(f"{file_name} is still used by " + "; ".join(blockers))
     copy = _copy_path(case, conn, source_id, file_name)
+    given = _given_zones(conn, source_id)
+    # A zone the expert gave the file's phone goes with the file, read or set aside: the phone's
+    # id comes from the file's name, so another file under it would be read in that zone. Cleared
+    # first, so a removal that stops halfway never leaves one behind.
+    from core.zones import GIVEN_ACTION
+
+    for device_id, label in given:
+        _logged(
+            conn,
+            _now(clock),
+            actor,
+            GIVEN_ACTION,
+            {"device_id": device_id, "label": label, "zone": None, "removed_with": file_name},
+        )
     with conn:
         gone = delete_rows(conn, source_id)
     _logged(
@@ -303,6 +306,21 @@ def remove_file(
     if copy is not None:
         discard(copy)
     return file_name
+
+
+def _given_zones(conn: sqlite3.Connection, source_id: str) -> list[tuple[str, str]]:
+    """(device id, label) of each phone of this file with a zone the expert gave it, whether the
+    zone is read or set aside (core/zones.py)."""
+    from core.zones import given_zones, set_aside_zones
+
+    given = {**given_zones(conn), **set_aside_zones(conn)}
+    return [
+        (d, label)
+        for d, label in conn.execute(
+            "SELECT id, label FROM devices WHERE source_id = ? ORDER BY id", (source_id,)
+        )
+        if d in given
+    ]
 
 
 def _copy_path(case: Case, conn: sqlite3.Connection, source_id: str, file_name: str) -> Path | None:

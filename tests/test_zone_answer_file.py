@@ -77,6 +77,23 @@ def _answer(case: cases.Case, device_id: str, answer: str = zone_hold.KEPT) -> N
         conn.close()
 
 
+def _copies(db: Path) -> tuple[set[str], set[str]]:
+    """The phones with an answer as the citation tracer and the independent reference read
+    them: neither imports the product's rule."""
+    from eval import zone_hold_signed
+    from eval.fidelity.case_facts import Facts
+    from eval.fidelity.case_words import CaseWords
+    from eval.fidelity.phone_zones import PhoneZones
+
+    facts = Facts(db, {"item1": NY})
+    traced = set(PhoneZones(facts, CaseWords(facts.db)).now)
+    conn = connect(db)
+    try:
+        return traced, zone_hold_signed.read_case(conn).kept
+    finally:
+        conn.close()
+
+
 def _items(conn, device_id: str) -> list[str]:  # noqa: ANN001
     """The report's Limitations items that list an answer for this phone."""
     return [i for i in zone_answers(conn, {}) if f"({device_id})" in i and "answered on" in i]
@@ -100,6 +117,7 @@ def test_a_phone_from_another_file_under_the_same_name_is_asked_again(tmp_path, 
         assert _items(conn, "dev:item1") == []  # Limitations list no answer for it
     finally:
         conn.close()
+    assert _copies(case.db) == (set(), set())
 
 
 def test_the_same_file_added_again_keeps_its_answer(tmp_path, phones):
@@ -115,6 +133,7 @@ def test_the_same_file_added_again_keeps_its_answer(tmp_path, phones):
         assert len(_items(conn, "dev:item1")) == 1
     finally:
         conn.close()
+    assert _copies(case.db) == ({"dev:item1"}, {"dev:item1"})
 
 
 def test_replacing_one_phone_leaves_the_other_phones_answer(tmp_path, phones):
@@ -162,8 +181,10 @@ def test_an_answer_that_names_no_file_stands_only_if_given_after_its_file_came_i
         old_answer(imported - timedelta(minutes=1))  # before the file came in
         assert zone_hold.answers(conn) == {}
         assert zone_question_pending(conn)
+        assert _copies(case.db) == (set(), set())
         old_answer(imported + timedelta(minutes=1))
         assert set(zone_hold.answers(conn)) == {"dev:item1"}
+        assert _copies(case.db) == ({"dev:item1"}, {"dev:item1"})
         actions.answer_zone_question(conn, "dev:item1", zone_hold.OTHER, EXPERT)
         entry = conn.execute(
             "SELECT payload_json FROM audit_log WHERE action = ? ORDER BY seq DESC LIMIT 1",
@@ -202,42 +223,19 @@ def test_after_the_audit_an_answer_for_another_file_is_not_used(tmp_path):
 # ---------------------------------------------------------------- the zone given, and the names
 
 
-def test_a_file_whose_phone_was_given_a_zone_or_names_is_removed_only_once_they_are_cleared(
-    tmp_path, phones
-):
-    """The same carry-over for the zone the examiner gave a phone whose file states none, and for
-    the document's names for a phone (already refused): a file is not removed while either
-    stands, so another phone added under its name never inherits them."""
+def test_a_zone_given_for_a_phone_goes_with_its_file(tmp_path, phones):
+    """The same carry-over for the zone the examiner gave a phone whose file states none: removing
+    the file clears it in the audit log first, so another phone added under its name is never read
+    in it. The document's names for a phone already keep the file until they are cleared."""
     case = _case(tmp_path, phones, "case01/item1")
     conn = connect(case.db)
     with conn:  # stands in for a file that states no zone
         conn.execute("UPDATE devices SET timezone = NULL WHERE id = 'dev:item1'")
     actions.set_device_zone(conn, "dev:item1", "America/Chicago", EXPERT)
-    conn.close()
-    with pytest.raises(actions.ReviewError, match="a time zone given for its phone"):
-        _remove(case, "item1")
-    conn = connect(case.db)
-    actions.set_device_zone(conn, "dev:item1", "", EXPERT)  # cleared
     actions.name_device(conn, "dev:item1", ["TARGET PHONE"], EXPERT)
     conn.close()
     with pytest.raises(actions.ReviewError, match="document names for its phone"):
         _remove(case, "item1")
-    conn = connect(case.db)
-    actions.name_device(conn, "dev:item1", [], EXPERT)
-    actions.set_device_zone(conn, "dev:item1", "America/Chicago", EXPERT)
-    with conn:  # a zone the screen can't clear, as the file states one, never keeps the file
-        conn.execute("UPDATE devices SET timezone = ? WHERE id = 'dev:item1'", (NY,))
-    with pytest.raises(actions.ReviewError, match="no zone can be given|records this phone"):
-        actions.set_device_zone(conn, "dev:item1", "", EXPERT)
-    conn.close()
-    _remove(case, "item1")
-    _import(case, phones["case01/item1"], "report")
-    conn = connect(case.db)
-    with conn:
-        conn.execute("UPDATE devices SET timezone = NULL WHERE id = 'dev:item1'")
-    actions.set_device_zone(conn, "dev:item1", "", EXPERT)  # the old entry, cleared
-    actions.name_device(conn, "dev:item1", ["TARGET PHONE"], EXPERT)
-    conn.close()
     conn = connect(case.db)
     actions.name_device(conn, "dev:item1", [], EXPERT)
     conn.close()
@@ -245,6 +243,36 @@ def test_a_file_whose_phone_was_given_a_zone_or_names_is_removed_only_once_they_
     _import(case, phones["other"], "report")
     conn = connect(case.db)
     try:
+        with conn:
+            conn.execute("UPDATE devices SET timezone = NULL WHERE id = 'dev:item1'")
         assert zones.given_zones(conn) == {} and device_names.logged_names(conn) == {}
+        assert zones.device_zones(conn).get("dev:item1") is None
+        actions_logged = [
+            (a, json.loads(p))
+            for a, p in conn.execute("SELECT action, payload_json FROM audit_log ORDER BY seq")
+        ]
+        cleared = [i for i, (a, p) in enumerate(actions_logged) if a == zones.GIVEN_ACTION]
+        removed = [i for i, (a, _) in enumerate(actions_logged) if a == remove.ACTION]
+        assert actions_logged[cleared[-1]][1]["zone"] is None and cleared[-1] < removed[-1]
+    finally:
+        conn.close()
+
+
+def test_a_zone_given_to_a_phone_whose_file_now_states_one_never_keeps_the_file(tmp_path, phones):
+    """A zone the screen can't clear (the file states one) is cleared with the file too."""
+    case = _case(tmp_path, phones, "case01/item1")
+    conn = connect(case.db)
+    with conn:
+        conn.execute("UPDATE devices SET timezone = NULL WHERE id = 'dev:item1'")
+    actions.set_device_zone(conn, "dev:item1", "America/Chicago", EXPERT)
+    with conn:
+        conn.execute("UPDATE devices SET timezone = ? WHERE id = 'dev:item1'", (NY,))
+    with pytest.raises(actions.ReviewError, match="records this phone"):
+        actions.set_device_zone(conn, "dev:item1", "", EXPERT)
+    conn.close()
+    _remove(case, "item1")
+    conn = connect(case.db)
+    try:
+        assert zones._newest_given(conn) == {}
     finally:
         conn.close()
