@@ -15,6 +15,10 @@
   part dropped or changed after the paste, and an exhibit's line missing from the Selection audit
   or printed twice. Seven stopped the reader or failed a right page. Those nine are fixed, each with
   a test in `tests/test_fidelity_exhibits.py`. The tenth is the first item under Open.
+  A later review found one more: a wrong count of what the document quotes passed when it stood in
+  an exhibit's part of the Selection audit, which the count checks do not read. Such a sentence is
+  now a fault there; with that change, v5 and iOS 15 with their exhibits (2026-12-30) give no new
+  mismatch.
 - Open: a match between Cyrillic and Latin spelling is not looked up again, so a case that has one
   fails the trace even when its page is right. The app's own Exhibits screens (`/exhibits`,
   `/exhibit`, `/exhibit/match`) are not read. All exhibits in the runs are made up: messages of the

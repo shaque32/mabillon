@@ -40,10 +40,25 @@
   40001): 0 differences, 0 decided though a zone of a phone in question changes them, 0 held for a
   phone the check does not read. V030, V096 and V152 are Unproven unanswered and Contradicted on
   "Yes", as before. 732 zone, fidelity, removal and report tests pass.
-- Open: an audit stored before the hold, or run with it off, keeps its decided verdicts, and the
+  On ec50cf57 (the review fixes and the stale-page fix, joined with main 6edff364; same machine
+  and date): 980 zone, fidelity, Set up, removal, backup and log-words tests pass. Four are new:
+  an answer from a page shown before the phone's file was replaced, a zone from such a Set up
+  page (saved with the names or alone), both actions given the hash of a file no longer in the
+  case, and an answer that names an empty file hash. The signed cases match main 6edff364 with
+  the hold off, unanswered and "kept", and the reference's 500 logs again give 0, 0 and 0. The
+  587 practice claims were not run again on ec50cf57.
+- Open: a removal sent from a page loaded before its file was removed and added again removes the
+  file now under that name, since the form sends only the file's id (the same on main).
+  A zone given before 1.0.1, under an id whose file was removed on older code, still applies to
+  the next file under that name: a given zone is not tied to a file (`core/zones.py`), and only
+  removals made with this change clear it.
+  After the "file was replaced" refusal, Set up shows the typed zone and name again, now for the
+  new phone, and a second Save records them.
+  An audit stored before the hold, or run with it off, keeps its decided verdicts, and the
   report doesn't say the hold did not judge them (Grok's second finding). It is on the after-v6
   list by the overseer's ruling 2026-12-30; no customer case is that old.
 - Affects: capabilities (a replaced phone is asked the zone question again; removing a file
   clears a zone given to its phone)
 - Status doc: pending: section 8, the phone-zone question line: add "an answer stands only for the
-  file it was given for (its SHA-256); removing a file clears a zone given to its phone".
+  file it was given for (its SHA-256); removing a file clears a zone given to its phone". In section 2
+  row 6, #403's pending text "core/audit/zone_hold.py 1.0.0" becomes "core/audit/zone_hold.py 1.0.1".
