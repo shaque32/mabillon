@@ -791,6 +791,9 @@ def _found(conn: sqlite3.Connection, held: S.Held, s: Settings) -> dict[str, str
             "/gaps": _gaps([g for g in views.gaps if g.series.scope != "thread"], held, s),
             "/exhibits": _exhibits(conn, counted=True),
         }
+        if not held.documents:
+            said["/timeline"] = "No government document yet, so there are no dates to compare."
+            said["/selection"] = "No government document yet, so there are no quotes to place."
         _COUNTED[key] = said
         while len(_COUNTED) > 8:
             _COUNTED.popitem(last=False)

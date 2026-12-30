@@ -23,7 +23,7 @@ from core.contracts import ExcerptSplit
 from core.db import connect
 from core.enrich.text import extract_terms, quoted, term_matches, tokens
 from core.enrich.text import normalize as plain
-from core.report.timeline import compute
+from core.report.timeline import compute, report_section
 from core.restore.match import Body, Index, cuts_short, find, find_every
 from core.restore.store import add_exhibit, match_exhibits, stale_reason
 from core.review import audit_log
@@ -431,6 +431,34 @@ def test_a_time_the_clocks_showed_twice_or_never(text: str, why: str) -> None:
     (st,) = _read(text)
     assert clock_change(st, NEW_YORK) == why
     assert clock_change(st, ["Etc/GMT+5"]) == (why if st.zone else "")
+
+
+def test_the_timeline_asks_for_a_document_only_when_there_is_none(conn, db) -> None:
+    ask = "Import the government document on"
+    with conn:
+        conn.execute("UPDATE govdoc_paragraphs SET text = 'ALEX sent a message.'")
+    page = _get(db, "/timeline")
+    assert "The document states no date or time Mabillon can read." in page and ask not in page
+    assert "document states no date Mabillon could read" in report_section(conn, Settings())
+    with conn:
+        conn.execute(
+            "INSERT INTO govdocs SELECT 'govdoc:two', source_id, 'Two', doc_kind"
+            " FROM govdocs LIMIT 1"
+        )
+    assert "The documents state no date or time Mabillon can read." in _get(db, "/timeline")
+    with conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("DELETE FROM govdocs")
+    conn.execute("DELETE FROM govdoc_paragraphs")
+    conn.commit()
+    page = _get(db, "/timeline")
+    assert "No date or time to show." in page and ask in page
+    said = "No government document is imported, so there are no dates to compare."
+    assert said in report_section(conn, Settings())
+    page = _get(db, "/")
+    assert "No government document yet, so there are no dates to compare." in page
+    assert "No government document yet, so there are no quotes to place." in page
+    assert "The document states" not in page and "The document quotes" not in page
 
 
 def _row(conn: sqlite3.Connection, text: str) -> TimelineRow:

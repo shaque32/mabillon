@@ -83,10 +83,13 @@ def timeline_page(conn: sqlite3.Connection, page: Page, s: Settings) -> str:
     ]
     if not rows:
         out.append(folds)
-        out.append(
-            "<p class='muted'>No date or time to show. Import the government document on "
-            "<a href='/setup'>Set up and run</a>.</p></div>"
-        )
+        documents = conn.execute("SELECT COUNT(*) FROM govdocs").fetchone()[0]
+        none = {
+            0: "No date or time to show. Import the government document on "
+            "<a href='/setup'>Set up and run</a>.",
+            1: "The document states no date or time Mabillon can read.",
+        }.get(documents, "The documents state no date or time Mabillon can read.")
+        out.append(f"<p class='muted'>{none}</p></div>")
         return page.wrap("Timeline check", "".join(out), wide=True)
     flagged = [r for r in rows if r.status in FLAGGED]
     sources = screen_records.Sources(conn)
@@ -115,8 +118,8 @@ def timeline_page(conn: sqlite3.Connection, page: Page, s: Settings) -> str:
     skipped = [r for r in rows if r.status == "not_compared"]
     if skipped:
         out.append(
-            f"<h2>Not compared{_count(len(skipped))}</h2><p class='muted'>Dates that read more "
-            "than one way. Mabillon never picks a month and day order.</p>"
+            f"<h2>Not compared{_count(len(skipped))}</h2><p class='muted'>Dates and times "
+            "with no one reading. Each says why. Mabillon never picks a month and day order.</p>"
             + timeline_rows(skipped, data, sources)
         )
     out.append("</div>")

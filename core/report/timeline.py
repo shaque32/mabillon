@@ -470,8 +470,12 @@ def report_section(conn: sqlite3.Connection, s: Settings) -> str:
         )
         out.append(timeline_rows(views.rows, views.data))
     else:
-        out.append("<p class='muted'>The government document states no date Mabillon could read."
-                   "</p>")  # fmt: skip
+        said = (
+            "The government document states no date Mabillon could read."
+            if conn.execute("SELECT 1 FROM govdocs LIMIT 1").fetchone()
+            else "No government document is imported, so there are no dates to compare."
+        )
+        out.append(f"<p class='muted'>{said}</p>")
     out.append("<h2>Quiet stretches</h2>")
     wide = sorted((g for g in views.gaps if g.series.scope != "thread"), key=lambda g: -g.expected)
     n_thread = sum(1 for g in views.gaps if g.series.scope == "thread")
