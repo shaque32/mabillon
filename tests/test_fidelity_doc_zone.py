@@ -50,7 +50,15 @@ def test_a_zone_beside_a_time_is_read_by_both_sides(words):
      "All times are in UTC. All times are in Eastern Time.", "All times are in EST/PDT.",
      "The report lists its timestamps in UTC.", "At 9:07 p.m. UTC DIAZ called REYES several times.",
      "DIAZ called REYES several times at 9:07 p.m.", 'REYES wrote: "all times are in UTC".',
-     "DIAZ was at home at all times.", "All times are approximate."],
+     "DIAZ was at home at all times.", "All times are approximate.",
+     "The times listed below are in UTC.", "Times above are in UTC.",
+     "All other times in this affidavit are in UTC.",
+     "All time references in this affidavit are in UTC.",
+     "The time listed for each message is in UTC.",
+     "All calls and messages below are listed in UTC.",
+     "The dates and times of the Signal/Telegram messages are listed below.",
+     "The dates and times of the Face Time calls came from Apple.",
+     "All times are in Europe/London.", "The messages were recorded in Mountain View."],
 )  # fmt: skip
 def test_a_zone_for_all_times_is_read_by_both_sides(text):
     try:
@@ -58,7 +66,7 @@ def test_a_zone_for_all_times_is_read_by_both_sides(text):
         tool = (_ZONES[one.zone.removesuffix(" time")] if one and one.zone else None, False)
     except document_zone.Unread:
         tool = (None, True)
-    plain = document_zone._plain(text)
+    plain = document_zone.unquoted(text)
     assert of_sentences(plain[a:b] for a, b in sentences(text)) == tool
 
 

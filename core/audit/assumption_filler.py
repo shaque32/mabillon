@@ -12414,7 +12414,8 @@ class LocalAssumptionFiller:
             raise Reject("the phone holds no dated record to run an open range to")
         if stray_zones(text):
             raise Reject("the claim names a time zone, which an open range does not read")
-        doc_zone = self._document_zone(claim.paragraph_id)
+        # "never" states no date, so no zone moves its range (W27) and none is asked for
+        doc_zone = self._document_zone(claim.paragraph_id) if dates else None
         tz = "UTC" if doc_zone in ("utc", "gmt") else self._phone_zone(device_ids)
         zone = ZoneInfo(tz)
 

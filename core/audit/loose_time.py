@@ -76,6 +76,13 @@ _AND_EARLIER = r"\s*,?\s*(?:and|or)\s+(?:earlier|before)\b"
 _DATE_RE = re.compile(_DATE, re.IGNORECASE)
 _DAY_RE = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}})(?!\d|:)", re.IGNORECASE)
 _MONTH_DAY_RE = re.compile(r"\b([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?!\d|:)")
+# "June 2 through 5, 2026", "June 2-5", "June 2, 2026 through the 5th": the range has both ends.
+# Never a number of things: "since June 2 and 5 calls later", "June 2 and at 5 Main Street"
+_SECOND_DAY_RE = re.compile(
+    rf"{_DATE}\s*,?\s*(?:to|through|thru|and|until|till|-|\u2013|\u2014)\s*(?:the\s+)?"
+    r"(?:\d{1,2}(?:st|nd|rd|th)\b|\d{1,2}(?=\s*(?:$|[,.;:)]|(?:19|20)\d\d\b))(?!:\d))",
+    re.IGNORECASE,
+)
 _CLOCK_RE = re.compile(_CLOCK, re.IGNORECASE)
 _SHORTLY_RE = re.compile(
     r"\b(?:shortly|soon|just|right|immediately|(?:a\s+few\s+|some\s+)?(?:moments|minutes|seconds)|"
@@ -128,10 +135,19 @@ def _found(kind: str, m: re.Match[str], **more: bool) -> Loose:
     return Loose(kind, " ".join(m.group(0).split()), m.start(), m.end(), **more)
 
 
-def _day_key(written: str) -> str:
-    """One name for a date however it is written: "monday, june 2, 2026" and "june 2"."""
-    m = _MONTH_DAY_RE.search(written)
-    return " ".join(m.groups()) if m is not None else written
+def _dates(text: str) -> int:
+    """How many dates the text writes. "Monday, June 2, 2026" and "June 2" are one; June 2 of two
+    years is two, and so is "June 2 through 5"."""
+    years: dict[str, set[str]] = {}
+    for d in _DATE_RE.finditer(text):
+        written = d.group(0).lower()
+        m = _MONTH_DAY_RE.search(written)
+        year = re.search(r"\d{4}$", written)
+        years.setdefault(" ".join(m.groups()) if m is not None else written, set()).update(
+            [year.group(0)] if year is not None else []
+        )
+    more = 1 if _SECOND_DAY_RE.search(text) else 0
+    return sum(max(1, len(y)) for y in years.values()) + more
 
 
 def read(text: str) -> Loose | None:
@@ -142,20 +158,20 @@ def read(text: str) -> Loose | None:
         return None  # code's own reading, run to the phone's records
     clocks, days = list(_CLOCK_RE.finditer(text)), list(_DATE_RE.finditer(text))
     times = {re.sub(r"[\s.]", "", m.group(0)).lower() for m in clocks}
-    dates = {_day_key(m.group(0).lower()) for m in days}
+    dates = _dates(text)
     if m := _SHORTLY_RE.search(text):
         if _NUMBERED_RE.search(text[: m.start()]):
             return None
         return _found(f"shortly {m['side'].lower()}", m) if len(times) == 1 else None
-    if len(times) == 1 and len(dates) <= 1:
+    if len(times) == 1 and dates <= 1:
         for kind, rx in (("after", _AFTER_TIME_RE), ("before", _BEFORE_TIME_RE)):
             if m := rx.search(text):
                 return _found(kind, m, that_day=bool(days) and days[0].start() < m.start())
     if m := _MIDNIGHT_RE.search(text):
         return _found("midnight", m)
-    if len(dates) == 1 and _SMALL_RE.search(text) and (m := _NIGHT_RE.search(text)):
+    if dates == 1 and _SMALL_RE.search(text) and (m := _NIGHT_RE.search(text)):
         return _found("night", m)
-    if not clocks and len(dates) == 1:
+    if not clocks and dates == 1:
         for kind, rx in (("after", _AFTER_DATE_RE), ("before", _BEFORE_DATE_RE)):
             if m := rx.search(text):
                 return _found(kind, m, of_a_date=True)
@@ -183,6 +199,20 @@ def marked(window: TimeWindow, claim: str) -> TimeWindow:
     if it is None or len(_DATE_RE.findall(claim)) != 1 or len(_CLOCK_RE.findall(claim)) > 1:
         return window
     return window.model_copy(update={"raw": f"{window.raw} ({it.words})"})
+
+
+def next_clock(text: str) -> int | None:
+    """Where the first clock time in the text starts, or None."""
+    m = _CLOCK_RE.search(text)
+    return m.start() if m is not None else None
+
+
+def copied(raw: str, claim: str) -> str:
+    """The range's words as the model copied them: without the words in brackets the filler put
+    after them (`marked`, `about_a_day.marked`), where the claim does not hold them as they are."""
+    while raw not in claim and (m := re.fullmatch(r"(.*\S)\s+\([^()]*\)", raw, re.DOTALL)):
+        raw = m.group(1)
+    return raw
 
 
 def _wider(w: TimeWindow, before: timedelta, after: timedelta) -> TimeWindow:
