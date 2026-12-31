@@ -313,7 +313,7 @@ def _name_users(
             first = id
             why = "choose what changes: only the name, or the person"
             if others:
-                why = "the case already has somebody this name could mean. Say who it is."
+                why = "this name could mean somebody already named in this case. Say who it is."
             elif not q.open:
                 why = (
                     "the name and the person you chose do not go together. Check the name, then "

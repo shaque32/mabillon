@@ -16,11 +16,13 @@ import json
 import random
 import re
 import sqlite3
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
+import cli.main
 from core.audit import zone_hold
 from core.audit.assumption_filler import LocalAssumptionFiller
 from core.audit.assumptions import TemplateAssumptionBuilder
@@ -29,12 +31,19 @@ from core.audit.readable import case_names
 from core.audit.rules import decide_verdict
 from core.bundle import verify
 from core.contracts import (
+    Assumption,
     CheckOutcome,
     Claim,
     ClaimStatus,
     ClaimType,
+    EvidenceItem,
+    EvidenceStatus,
     IdentityLinkStatus,
+    ProvenanceTier,
+    SourceRef,
+    Stance,
     Verdict,
+    evidence_id,
 )
 from core.db import apply_schema
 from core.identity import aliases, phone_users
@@ -165,9 +174,15 @@ def _report(conn: sqlite3.Connection) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", page)).split())
 
 
-def _decided(conn: sqlite3.Connection, text: str, answer: dict, kind: ClaimType):  # noqa: ANN202
+def _decided(  # noqa: ANN202
+    conn: sqlite3.Connection,
+    text: str,
+    answer: dict,
+    kind: ClaimType,
+    accepted: Callable[[list[Assumption]], list[EvidenceItem]] = lambda _made: [],
+):
     """A claim's verdict and checks: the model's scripted answer through the real filler, checks
-    and rules, with nothing reviewed."""
+    and rules. accepted: the records an expert accepted for its questions; nothing by default."""
     if conn.execute("SELECT 1 FROM sources WHERE id = 'doc'").fetchone() is None:
         conn.execute(
             "INSERT INTO sources (id, kind, fidelity, extraction_type, file_name, sha256,"
@@ -189,7 +204,7 @@ def _decided(conn: sqlite3.Connection, text: str, answer: dict, kind: ClaimType)
     )
     made = TemplateAssumptionBuilder(filler).build(claim)
     checks = [r for a in made for r in run_checks(a, conn)]
-    verdict = decide_verdict(claim, made, [], checks, load_stipulations(conn), "run:x")
+    verdict = decide_verdict(claim, made, accepted(made), checks, load_stipulations(conn), "run:x")
     return verdict, checks, [d.reason for d in filler.drops]
 
 
@@ -609,11 +624,15 @@ def test_a_withdrawn_user_is_asked_about_only_for_a_name_like_theirs(conn):
 
 
 def test_the_same_name_for_the_same_phone_is_not_asked_about(conn):
-    """Petrov, somebody else, and Petrov again: he kept his account, so he is still in the case."""
+    """Petrov, somebody else, and Petrov again: he kept his account, so he is still in the case.
+    While the phone has another user, what changes is asked, and he is one of the answers."""
     first = _named(conn, PHONE1, "Daniel Petrov")
     _confirmed(conn, first)
     _named(conn, PHONE1, "Marcus Reyes")
-    assert _asked(conn, PHONE1, "Daniel Petrov") == [("Marcus Reyes", "confirmed")]
+    assert _asked(conn, PHONE1, "Daniel Petrov") == [
+        ("Marcus Reyes", "confirmed"),
+        ("Daniel Petrov", ""),
+    ]
     _withdraw(conn, PHONE1)
     assert _asked(conn, PHONE1, "Daniel Petrov") == []
     assert _named(conn, PHONE1, "Daniel Petrov") == first
@@ -703,10 +722,10 @@ def test_the_answer_that_somebody_else_used_it_counts_for_the_same_name_too(conn
 
 
 @pytest.mark.parametrize("between", ["", "Marcus Reyes"])
-def test_an_answer_nobody_asked_for_is_about_whom_the_name_tells(conn, between):
+def test_an_answer_nobody_asked_for_counts_all_the_same(conn, between):
     """Petrov is withdrawn, or somebody else was named in his place and withdrawn. His name typed
-    for the phone again is his, so nobody is asked about. An answer given all the same, on the
-    command line or once a name was put right, is about him: he is not left out of it."""
+    for the phone again is his, so nothing is asked. An answer given all the same, on the command
+    line or once a name was put right, is taken at its word."""
     petrov = _named(conn, PHONE1, "Daniel Petrov")
     if not between:  # else he left the case, and only the log has him
         _confirmed(conn, petrov)
@@ -714,12 +733,13 @@ def test_an_answer_nobody_asked_for_is_about_whom_the_name_tells(conn, between):
         _named(conn, PHONE1, between)
     _withdraw(conn, PHONE1)
     q, new = phone_users.question(conn, PHONE1, "Daniel Petrov"), phone_users.ANOTHER
-    assert not q.open and not q.people
-    for shown in ([], [petrov]):
-        assert q.answer(petrov, shown) == phone_users.Answer("Daniel Petrov", None)
-        assert q.answer(new, shown) == phone_users.Answer("Daniel Petrov", None, (petrov,))
-    assert q.answer("person:nobody", []) is None
-    second = _named(conn, PHONE1, "Daniel Petrov", apart_from=q.answer(new, []).apart_from)
+    assert not q.open and [k.person_id for k in q.people] == [petrov]
+    assert q.answer("", []) == phone_users.Answer("Daniel Petrov", None)
+    assert q.answer(petrov, [petrov]) == phone_users.Answer("Daniel Petrov", petrov)
+    assert q.answer(new, [petrov]) == phone_users.Answer("Daniel Petrov", None, (petrov,))
+    assert q.answer(new, []) is None  # it is another person than somebody they were not shown
+    assert q.answer("person:nobody", [petrov]) is None
+    second = _answered(conn, new)
     assert second != petrov
     assert _whose(conn) == ([("Daniel Petrov", "confirmed")] if not between else [])
     _withdraw(conn, PHONE1)
@@ -729,7 +749,8 @@ def test_an_answer_nobody_asked_for_is_about_whom_the_name_tells(conn, between):
 
 def test_an_answer_for_a_phone_nobody_was_named_for_is_about_nobody(conn):
     q = phone_users.question(conn, PHONE1, "Daniel Petrov")
-    assert q.answer(phone_users.ANOTHER, []) == phone_users.Answer("Daniel Petrov", None)
+    assert not q.open and not q.people
+    assert q.answer(phone_users.ANOTHER, []) == phone_users.Answer("Daniel Petrov", None, ())
     assert q.answer(phone_users.first_id(PHONE1), []) is None  # nobody the case has
 
 
@@ -747,7 +768,9 @@ def test_another_person_of_the_same_name_is_another_person(conn):
 @pytest.mark.parametrize("seed", range(13))  # in the last one two of one name use one phone
 def test_an_examiner_who_knows_everybody_never_makes_two_people_of_one(conn, seed):
     """Four people, two of one name, are named for three phones in any order, each time as the
-    question asks. The case never holds one of them twice, and never two of them as one."""
+    question asks. The case never holds one of them twice, and never two of them as one. Somebody
+    who left it may be listed beside the person they are now: the examiner takes the one the case
+    has."""
     rnd = random.Random(seed)  # noqa: S311
     calls = {
         "marcus": ["Marcus Reyes", "M. Reyes", "MARCUS REYES"],
@@ -765,31 +788,213 @@ def test_an_examiner_who_knows_everybody_never_makes_two_people_of_one(conn, see
             ).fetchone():
                 _withdraw(conn, device)
             continue
-        q = phone_users.question(conn, device, name)
+        q, here = phone_users.question(conn, device, name), _people(conn)
         shown = [k.person_id for k in q.people]
-        read_as = phone_users.id_for(conn, device, name)
-        mine = [pid for pid in shown if who[pid] == x]
-        assert len(mine) <= 1
-        chosen = (mine[0] if mine else phone_users.ANOTHER) if shown else ""
-        if not shown and who.get(read_as, x) != x:
-            # two people of one name on one phone, one after the other, read as one where nobody
-            # says otherwise: only while that one is no other phone's user
-            assert not conn.execute(
-                "SELECT 1 FROM stipulations WHERE person_id = ? AND subject_id != ?"
-                " AND status = 'confirmed'",
-                (read_as, device),
-            ).fetchone()
-            chosen = phone_users.ANOTHER  # as the command line takes it
+        mine = sorted((p for p in shown if who[p] == x), key=lambda p: p not in here)
+        assert sum(p in here for p in mine) <= 1
+        chosen = mine[0] if mine else phone_users.ANOTHER
+        if not q.open and who.get(phone_users.id_for(conn, device, name), x) == x:
+            chosen = ""  # nothing is asked, and the name tells who it is
         said = q.answer(chosen, shown)
         pid = _named(conn, device, said.name, person_id=said.person_id, apart_from=said.apart_from)
-        if pid in who and (pid in shown or not shown):
-            assert who[pid] == x
-        who[pid] = x
+        assert who.setdefault(pid, x) == x
+        assert not chosen or (pid == chosen if mine else pid not in shown)
         if rnd.random() < 0.3:
             _confirmed(conn, pid)
         now = [who[p] for p in _people(conn)]
         assert len(now) == len(set(now)), (now, _people(conn))
         assert _user(conn, device) == pid and not _replayed(conn)
+
+
+# ---------------------------------------------------------------- another person, always
+
+
+def _left(conn: sqlite3.Connection) -> str:
+    """Petrov was named with nothing confirmed for him, so he left when Webb was. His name was then
+    added by hand, and Webb withdrawn: the phone has no user, and the case has a Petrov."""
+    petrov = _named(conn, PHONE1, "Daniel Petrov")
+    _named(conn, PHONE1, "Marcus Webb")
+    actions.add_person(conn, "Daniel Petrov", EXPERT)
+    _withdraw(conn, PHONE1)
+    return petrov
+
+
+def _stayed(conn: sqlite3.Connection) -> str:
+    """An account was confirmed for Petrov, so he is in the case, and the phone is Webb's."""
+    petrov = _named(conn, PHONE1, "Daniel Petrov")
+    _confirmed(conn, petrov)
+    _named(conn, PHONE1, "Marcus Webb")
+    return petrov
+
+
+def _left_with_a_user(conn: sqlite3.Connection) -> str:
+    """Only the log still has Petrov, and the phone is Webb's."""
+    petrov = _named(conn, PHONE1, "Daniel Petrov")
+    _named(conn, PHONE1, "Marcus Webb")
+    return petrov
+
+
+def _left_the_name(conn: sqlite3.Connection) -> str:
+    """The phone's user now is another man of his name."""
+    petrov = _named(conn, PHONE1, "Daniel Petrov")
+    _named(conn, PHONE1, "Daniel Petrov", apart_from=[petrov])
+    return petrov
+
+
+EARLIER = [_left, _stayed, _left_with_a_user, _left_the_name]
+
+
+def _answered(conn: sqlite3.Connection, chosen: str) -> str:
+    """Petrov's name stated for the phone, with this answer to who he is, as the page and the
+    command line give it; the id recorded."""
+    q = phone_users.question(conn, PHONE1, "Daniel Petrov")
+    said = q.answer(chosen, [k.person_id for k in q.people])
+    return _named(conn, PHONE1, said.name, person_id=said.person_id, apart_from=said.apart_from)
+
+
+@pytest.mark.parametrize("before", EARLIER)
+def test_another_person_is_never_somebody_the_case_has_had(conn, before):
+    """Whether he is still in the case or not, the phone's earlier user of that name is shown, and
+    "another person" is neither him nor anybody else the case or its log knows (Claude duet on
+    #416: his id came back, with what an expert had accepted about him)."""
+    petrov = before(conn)
+    had = set(phone_users.names_given(conn)) | set(_people(conn))
+    q = phone_users.question(conn, PHONE1, "Daniel Petrov")
+    shown = [k.person_id for k in q.people]
+    assert petrov in shown and len(shown) == 2
+    assert q.answer(phone_users.ANOTHER, [p for p in shown if p != petrov]) is None
+    third = _answered(conn, phone_users.ANOTHER)
+    assert third not in had
+    assert (petrov, "confirmed") in [
+        (p, status) for p, status in conn.execute("SELECT person_id, status FROM identity_links")
+    ] or before is not _stayed
+    assert not _replayed(conn)
+    # the log says whom the examiner was shown, those who left included
+    apart = _log(conn, "stipulation.confirm")[-1]["another_than"]
+    assert sorted(x.split(" (")[0] for x in apart) == sorted(k.name for k in q.people)
+
+
+@pytest.mark.parametrize("before", EARLIER)
+def test_the_earlier_user_comes_back_when_the_examiner_chooses_him(conn, before):
+    petrov = before(conn)
+    assert _answered(conn, petrov) == petrov
+    assert _people(conn)[petrov] == "Daniel Petrov"
+    assert _whose(conn) == ([("Daniel Petrov", "confirmed")] if before is _stayed else [])
+    assert not _replayed(conn)
+
+
+def test_two_earlier_users_of_one_name_are_told_apart(conn):
+    """Both left the case, and nothing but the order they were named in tells one from the other."""
+    first = _named(conn, PHONE1, "Daniel Petrov")
+    second = _named(conn, PHONE1, "Daniel Petrov", apart_from=[first])
+    _named(conn, PHONE1, "Marcus Webb")
+    q = phone_users.question(conn, PHONE1, "Daniel Petrov")
+    assert [(k.person_id, k.before, k.nth) for k in q.people[1:]] == [
+        (second, (PHONE1,), (2, 2)),
+        (first, (PHONE1,), (1, 2)),
+    ]
+    assert [phone_users.which(k) for k in q.people] == [
+        "",
+        ", the second of 2 of that name",
+        ", the first of 2 of that name",
+    ]
+    assert _answered(conn, first) == first
+
+
+def test_the_name_alone_brings_back_the_phones_last_user_of_it_and_nobody_else(conn):
+    """Nothing is asked while the phone has no user and the case nobody else the name could mean:
+    the name tells, as it did."""
+    petrov = _named(conn, PHONE1, "Daniel Petrov")
+    _named(conn, PHONE1, "Marcus Webb")
+    _withdraw(conn, PHONE1)
+    assert not phone_users.question(conn, PHONE1, "Daniel Petrov").open
+    assert _named(conn, PHONE1, "Daniel Petrov") == petrov
+    assert _named(conn, PHONE2, "Daniel Petrov") != petrov
+
+
+def test_the_action_itself_never_gives_another_person_an_id_that_was_somebodys(conn):
+    """Whoever calls it and whomever they showed: also nobody, or somebody else."""
+    seen = {_named(conn, PHONE1, "Daniel Petrov")}
+    for apart_from in ([], [], ["person:nobody"], sorted(seen), ()):
+        now = _named(conn, PHONE1, "Daniel Petrov", apart_from=apart_from)
+        assert now not in seen
+        seen.add(now)
+    assert not _replayed(conn)
+
+
+def _sent_hey(name: str) -> tuple[str, dict, ClaimType]:
+    answer = {"template_id": "sender", "quoted_text": "hey", "people": [name]}
+    return f'{name} sent "hey".', answer, ClaimType.COMMUNICATION
+
+
+def test_another_name_of_the_withdrawn_user_stays_his(conn, monkeypatch):
+    """HAL is Petrov, whose account and name are his. Another Petrov is the phone's user now, so
+    what the phone sent is not HAL's (Claude duet on #416), said on the command line."""
+    petrov = _named(conn, PHONE1, "Daniel Petrov")
+    _confirmed(conn, petrov)
+    actions.set_aliases(conn, petrov, ["HAL"], EXPERT)
+    _withdraw(conn, PHONE1)
+    monkeypatch.setattr(cli.main, "_open", lambda _db: conn)
+    of = ["--db", "case.db", "--device", PHONE1, "--person", "Daniel Petrov", "--by", EXPERT]
+    assert cli.main.main(["stipulate", *of, "--another-person"]) == 0
+    assert _user(conn, PHONE1) != petrov
+    assert conn.execute("SELECT person_id, status FROM identity_links").fetchall() == [
+        (petrov, "confirmed")
+    ]
+    assert [(a.person_id, a.alias) for a in aliases.stored(conn)] == [(petrov, "HAL")]
+    verdict, _checks, drops = _decided(conn, *_sent_hey("HAL"))
+    assert not drops and verdict.verdict is Verdict.CONTRADICTED
+
+
+def test_a_name_added_by_hand_is_not_the_phones_earlier_user(conn):
+    """An expert accepted that Petrov sent it, while he was the phone's user. Then the phone turns
+    out to be Webb's and he leaves the case. Whoever the document calls Petrov is added by hand, as
+    a person not listed yet: nothing accepted about that user is about them. The claim used to read
+    Supported again, with Webb as the phone's user."""
+    (record,) = conn.execute(
+        "SELECT id, source_id, locator FROM messages WHERE body = 'hey'"
+    ).fetchall()
+    accepted: set[str] = set()
+
+    def found(made: list[Assumption]) -> list[EvidenceItem]:
+        """The message, for each question of the claim: accepted if that very item was."""
+        return [
+            EvidenceItem(
+                id=(eid := evidence_id(a.id, record[0], Stance.SUPPORTS, "hey")),
+                assumption_id=a.id,
+                record_id=record[0],
+                ref=SourceRef(source_id=record[1], locator=record[2]),
+                stance=Stance.SUPPORTS,
+                quote="hey",
+                quote_verified=True,
+                rationale="The phone's own account sent it.",
+                tier=ProvenanceTier.OBSERVED,
+                status=EvidenceStatus.ACCEPTED if eid in accepted else EvidenceStatus.OPEN,
+                model_run_id=None,
+            )
+            for a in made
+        ]
+
+    _named(conn, PHONE1, "Ann Lee")
+    petrov = _named(conn, PHONE1, "Daniel Petrov")
+    said = _sent_hey("PETROV")
+    verdict, _checks, _drops = _decided(
+        conn, *said, lambda made: (accepted.update(e.id for e in found(made)), found(made))[1]
+    )
+    assert verdict.verdict is Verdict.SUPPORTED
+    _named(conn, PHONE1, "Marcus Webb")
+    assert petrov not in _people(conn)
+    assert actions.add_person(conn, "Daniel Petrov", EXPERT) != petrov
+    verdict, _checks, drops = _decided(conn, *said, found)
+    assert not drops and verdict.verdict is Verdict.UNPROVEN
+    assert not _replayed(conn)
+
+
+def test_a_person_added_removed_and_added_again_is_asked_about_anew(conn):
+    first = actions.add_person(conn, "ELENA REYES", EXPERT)
+    actions.remove_person(conn, first, EXPERT)
+    assert actions.add_person(conn, "ELENA REYES", EXPERT) != first
+    assert not _replayed(conn)
 
 
 # ---------------------------------------------------------------- the names of people who left

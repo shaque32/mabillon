@@ -346,10 +346,11 @@ def asked(sent: str) -> tuple[phone_users.Known, ...]:
                 tuple(map(str, x["devices"])),
                 str(x["here"]),
                 tuple(map(str, x["before"])),
+                (int(x["nth"][0]), int(x["nth"][1])),
             )
             for x in json.loads(sent)
         )
-    except (ValueError, TypeError, KeyError):
+    except (ValueError, TypeError, LookupError):
         return ()
 
 
@@ -393,7 +394,7 @@ def _whom(
 
 
 def _known(x: phone_users.Known, alone: bool, each: list[Phone]) -> tuple[str, str]:
-    """Somebody the case has, as a choice: who, and what choosing them means. HTML."""
+    """Somebody the case has or had, as a choice: who, and what choosing them means. HTML."""
     if x.here == "confirmed":
         same = "the same person used this phone."
         if alone:
@@ -408,7 +409,7 @@ def _known(x: phone_users.Known, alone: bool, each: list[Phone]) -> tuple[str, s
     if used:
         return typed(x.name), f"Who used {used}."
     if before:
-        return typed(x.name), f"Named before as the user of {before}."
+        return typed(x.name), f"Named before as the user of {before}{phone_users.which(x)}."
     return typed(x.name), "Already in this case, under People and accounts."
 
 

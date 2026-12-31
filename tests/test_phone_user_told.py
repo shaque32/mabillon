@@ -176,8 +176,8 @@ def test_the_command_line_asks_who_a_name_is_and_records_nothing(app, conn, caps
     assert _stipulate(app, "Marcus Reyes", TWO) == 2
     first = _users(conn)[ONE][0]
     assert capsys.readouterr().err == (
-        "error: this case already has somebody this name could mean, so nothing was recorded. Run "
-        "it again with one of these:\n"
+        "error: this name could mean somebody already named in this case, so nothing was recorded. "
+        "Run it again with one of these:\n"
         f"  --same-as {first}  Marcus Reyes, who used {LABEL[ONE]} ({ONE})\n"
         "  --another-person  somebody this case does not have yet\n"
     )
@@ -236,6 +236,36 @@ def test_the_command_line_names_an_earlier_user_by_their_phone(app, conn, capsys
     actions.add_person(conn, "ANN LEE", EXPERT)
     assert _stipulate(app, "Ann Lee", TWO) == 2
     assert "  ANN LEE, already in this case\n" in capsys.readouterr().err
+
+
+def test_the_command_line_lists_an_earlier_user_who_left_the_case(app, conn, capsys):  # noqa: F811
+    """Two Petrovs in turn, with nothing confirmed, and then Reyes: only the log has them."""
+    assert _stipulate(app, "Daniel Petrov", ONE) == 0
+    first = _users(conn)[ONE][0]
+    assert _stipulate(app, "Daniel Petrov", ONE, "--another-person") == 0
+    second = _users(conn)[ONE][0]
+    assert _stipulate(app, "Marcus Reyes", ONE, "--another-person") == 0
+    reyes = _users(conn)[ONE][0]
+    capsys.readouterr()
+    assert _stipulate(app, "Daniel Petrov", ONE) == 2
+    before = f"Daniel Petrov, named before as the user of {LABEL[ONE]} ({ONE})"
+    asks = (
+        "error: this name could mean somebody already named in this case, so nothing was recorded. "
+        "Run it again with one of these:\n"
+        f"  --same-as {reyes}  still Marcus Reyes: only the name changes: the same person used this"
+        " phone\n"
+        f"  --same-as {second}  {before}, the second of 2 of that name\n"
+        f"  --same-as {first}  {before}, the first of 2 of that name\n"
+        "  --another-person  somebody this case does not have yet\n"
+    )
+    assert capsys.readouterr().err == asks
+    assert _stipulate(app, "Daniel Petrov", ONE, "--same-as", first) == 0
+    assert _users(conn) == {ONE: (first, "Daniel Petrov")}
+    assert _stipulate(app, "Daniel Petrov", ONE, "--another-person") == 0
+    assert _users(conn)[ONE][0] not in {first, second, reyes}
+    said_once = f"Daniel Petrov used {LABEL[ONE]}. Another person than Daniel Petrov."
+    log = _page(app, "/log")
+    assert said_once in log and f"{said_once} Another person" not in log
 
 
 def test_the_command_line_joins_nobody_the_name_does_not_fit(app, conn, capsys):  # noqa: F811

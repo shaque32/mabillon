@@ -13,6 +13,7 @@ import pytest
 from core.bundle import export
 from core.bundle.verify import FAIL, verify_bundle
 from core.db import connect
+from core.identity import phone_users
 from core.report.html import render_report
 from core.review import actions, audit_log
 from core.review.redecide import redecide
@@ -30,6 +31,8 @@ from tests.test_rerun_inputs import (  # noqa: F401 - built, root and conn are f
 )
 
 DANIEL = f"person:{PHONES[0]}:owner"
+ON_DANIEL = ("C03", "C07", "C12")  # the claims that rest on records accepted about him
+ACCOUNT = "acct:item1:Instagram:m.reyes.auto"
 
 
 def _decided(conn: sqlite3.Connection) -> dict[str, tuple[str, dict[str, str]]]:  # noqa: F811
@@ -61,12 +64,61 @@ def test_what_was_accepted_about_one_person_supports_nothing_about_the_next(conn
     _audit(conn)
     after = _decided(conn)
     lost = {c for c, (verdict, _) in before.items() if verdict != after[c][0]}
-    assert lost == {"C03", "C07", "C12"}
+    assert lost == set(ON_DANIEL)
     assert all((before[c][0], after[c][0]) == ("supported", "unproven") for c in lost)
     # not one decision was made up for him, and what was decided about others still stands
     for claim, (_verdict, decided) in after.items():
         assert decided.items() <= before[claim][1].items(), claim
     assert after["C05"][1] == before["C05"][1] and after["C10"] == before["C10"]
+
+
+def _left(conn: sqlite3.Connection) -> None:  # noqa: F811
+    """Nothing was confirmed for Daniel, so he left when Webb was named. His name was then added by
+    hand, and Webb withdrawn."""
+    actions.stipulate_device_owner(conn, PHONES[0], "Marcus Webb", EXPERT)
+    assert actions.add_person(conn, "Daniel Petrov", EXPERT) != DANIEL
+    actions.withdraw_stipulation(conn, f"stip:device_owner:{PHONES[0]}", EXPERT)
+
+
+def _stayed(conn: sqlite3.Connection) -> None:  # noqa: F811
+    """An account was confirmed for Daniel, so he is in the case, and the phone is Webb's."""
+    actions.link_account(conn, ACCOUNT, DANIEL, EXPERT, "His own page names it.")
+    actions.stipulate_device_owner(conn, PHONES[0], "Marcus Webb", EXPERT)
+
+
+@pytest.mark.parametrize("chosen", ["another person", "Daniel himself"])
+@pytest.mark.parametrize("earlier", [_left, _stayed])
+def test_only_daniel_himself_brings_back_what_was_accepted_about_him(
+    conn,  # noqa: F811
+    tmp_path,
+    earlier,
+    chosen,
+):
+    """His name is stated for the phone again. For another person of that name, nothing accepted
+    about him counts, and the three claims are open (Claude duet on #416: they read Supported).
+    Chosen from the list, he is back with every decision."""
+    before = _decided(conn)
+    earlier(conn)
+    q = phone_users.question(conn, PHONES[0], "Daniel Petrov")
+    shown = [k.person_id for k in q.people]
+    assert q.open and DANIEL in shown
+    again = chosen == "Daniel himself"
+    said = q.answer(DANIEL if again else phone_users.ANOTHER, shown)
+    actions.stipulate_device_owner(
+        conn, PHONES[0], said.name, EXPERT, person_id=said.person_id, apart_from=said.apart_from
+    )
+    (user,) = conn.execute(
+        "SELECT person_id FROM stipulations WHERE subject_id = ?", (PHONES[0],)
+    ).fetchone()
+    assert (user == DANIEL) is again and (again or user not in shown)
+    _audit(conn)
+    after = _decided(conn)
+    for claim in ON_DANIEL:
+        assert before[claim][0] == "supported"
+        assert after[claim][0] == ("supported" if again else "unproven"), claim
+        if again:
+            assert after[claim] == before[claim]
+    assert _failures(conn, tmp_path) == []
 
 
 def test_a_name_put_right_keeps_every_decision(conn):  # noqa: F811

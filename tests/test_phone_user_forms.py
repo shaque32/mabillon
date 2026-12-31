@@ -11,6 +11,7 @@ from html.parser import HTMLParser
 import pytest
 
 from core.contracts import CheckOutcome, ClaimType
+from core.identity.phone_users import STATED
 from core.review import actions
 from tests.test_phone_user import _decided
 from tests.test_setup_page import (  # noqa: F401 - app, conn, made and inputs are fixtures
@@ -34,7 +35,7 @@ EXPERT = "expert:Test Expert"
 ONE, TWO = "dev:item1", "dev:item2"
 IPHONE, GALAXY = "Apple iPhone 13", "Samsung Galaxy S22"
 TELEGRAM = "acct:item1:Telegram:5551234"
-ASKS = "Not recorded: the case already has somebody this name could mean. Say who it is."
+ASKS = "Not recorded: this name could mean somebody already named in this case. Say who it is."
 
 
 class _Fields(HTMLParser):
@@ -218,10 +219,12 @@ def test_a_surname_two_users_share_is_nobodys_and_a_full_name_is(app, conn):  # 
     assert words(page).count(fits + UNTOLD.format("this claim")) == 1
 
 
-def test_an_answer_can_be_changed_either_way(app, conn):  # noqa: F811
-    """Two people said to be two turn out to be one, and the other way round."""
+@pytest.mark.parametrize("third", [False, True])
+def test_an_answer_can_be_changed_either_way(app, conn, third):  # noqa: F811
+    """Two people said to be two turn out to be one, and the other way round: then the second one
+    is asked about, who had left the case."""
     page = _send(app, _twice(app), **{f"who.{TWO}": "new"})
-    first = _users(conn)[ONE][0]
+    first, second = _users(conn)[ONE][0], _users(conn)[TWO][0]
     page = _send(app, page, 1, person="Marcus Reyes", who="new")
     each = _Fields(page).choices["who"]
     assert [text for _v, text, _on in each if "Who used" in text] == [
@@ -230,9 +233,16 @@ def test_an_answer_can_be_changed_either_way(app, conn):  # noqa: F811
     _send(app, page, 1, who=first)
     assert _users(conn)[TWO] == _users(conn)[ONE] == (first, "Marcus Reyes")
     assert len(_people(conn)) == 1
-    _send(app, step(app, "owners"), 1, person="Marcus Reyes", who="new")
+    page = _send(app, step(app, "owners"), 1, person="Marcus Reyes", who="new")
+    assert [(v, text) for v, text, _on in _Fields(page).choices["who"][-3:]] == [
+        (first, "Still Marcus Reyes Only the name changes: the same person used this phone."),
+        (second, f"Marcus Reyes Named before as the user of the {GALAXY}."),
+        ("new", "Another person Whom this case does not have yet."),
+    ]
+    _send(app, page, 1, who="new" if third else second)
     users = _users(conn)
     assert users[ONE][0] == first != users[TWO][0] and len(_people(conn)) == 2
+    assert (users[TWO][0] == second) is not third
 
 
 def test_an_answer_left_out_is_asked_for_again(app, conn):  # noqa: F811
@@ -375,6 +385,38 @@ def test_the_person_leaves_what_was_confirmed_with_the_one_before(app, conn):  #
     ((second, name),) = _users(conn).values()
     assert name == "Marcus Reyes" and second != first
     assert _whose(conn) == ["Daniel Petrov"]
+
+
+def test_an_earlier_user_who_left_the_case_can_be_chosen_again(app, conn):  # noqa: F811
+    """Nothing was confirmed for the two Petrovs, so each left when the next user was named. Whoever
+    is another person is neither of them."""
+    for name, who in (("Daniel Petrov", ""), ("Daniel Petrov", "new"), ("Marcus Reyes", "new")):
+        page = step(app, "owners")
+        if who:
+            _send(app, page, 0, person=name, who=who)
+        else:
+            _send(app, page, **{f"person.{ONE}": name})
+    had = [pid for pid in dict.fromkeys(x[1]["person_id"] for x in logged(conn, STATED))]
+    assert len(had) == 3 and list(_people(conn).values()) == ["Marcus Reyes"]
+    first, second, reyes = had
+    asks = _send(app, step(app, "owners"), 0, person="Daniel Petrov", who="new")
+    assert said(asks) == f"{ASKS} Go to the phone"
+    before = f"Daniel Petrov Named before as the user of the {IPHONE}"
+    assert [(v, text) for v, text, _on in _Fields(asks).choices["who"]] == [
+        (reyes, "Still Marcus Reyes Only the name changes: the same person used this phone."),
+        (second, f"{before}, the second of 2 of that name."),
+        (first, f"{before}, the first of 2 of that name."),
+        ("new", "Another person Whom this case does not have yet."),
+    ]
+    page = _send(app, asks, 0, who=first)
+    assert said(page) == f"Saved. Daniel Petrov used the {IPHONE}."
+    assert _users(conn) == {ONE: (first, "Daniel Petrov")} == {ONE: (*_people(conn).items(),)[0]}
+    # and another one, whom the same page asks about
+    page = _send(app, step(app, "owners"), 0, person="Daniel Petrov", who="new")
+    assert said(page) == f"{ASKS} Go to the phone"
+    page = _send(app, page, 0, who="new")
+    assert said(page) == f"Saved. Daniel Petrov used the {IPHONE}."
+    assert _users(conn)[ONE][0] not in had
 
 
 def test_with_nothing_confirmed_the_form_says_nothing_of_it(app, conn):  # noqa: F811

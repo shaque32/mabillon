@@ -14,11 +14,12 @@
      verdict, or changes a phone's user, carries what it showed and is refused when that has
      changed. A sign-off that a re-run kept shows the time it was made (P3, P5, P14).
   4. The first user of a phone shared their id with everybody named after them, who took over the
-     accounts and names confirmed for the first. Each person now has an id of their own and keeps
-     what was confirmed for them. Where a name could mean somebody the case already has, Set up and
-     `mabillon stipulate` (`--same-as`, `--another-person`) ask who it is; code never joins two
-     people. So one person can be named for two phones, and two phones named the wrong way round can
-     be put right with one person each (P4, I9, I20).
+     accounts and names confirmed for the first. Each person now has an id of their own, which
+     nobody else ever gets, and keeps what was confirmed for them. Where a name could mean somebody
+     already named in the case, an earlier user of the phone too, Set up and `mabillon stipulate`
+     (`--same-as`, `--another-person`) ask who it is. Another person, and a name added by hand, is
+     always somebody new; code never joins two people. So one person can be named for two phones,
+     and two phones named the wrong way round can be put right with one person each (P4, I9, I20).
   5. A chat's list of members, or its own id, is no longer read as a person's name (I36). A saved
      contact names every account on its number, a WhatsApp account too, however either is written
      (I37). A name that one account shows and the contact list saves with another number holds each
@@ -35,14 +36,17 @@
   33,968 claims decided on random phone logs, against a second and separate reading of them: none
   wrong. 78,020 random claims about contacts saved with another number: none wrong. The demo's 896
   pages: same verdicts. A case with each kind of decision, exported 64 times: each passes
-  `verify-bundle`. One fix came in after that, for an answer given with `mabillon stipulate` where
-  the name tells who it is: the 104 test files that name a phone's user, 17,161 passed, 1 expected
-  failure; the 663 and the 181 claims again, no verdict moved; in the demo, a second person of a
-  withdrawn user's name no longer keeps C03, C07 and C12 Supported, and the same person named again
-  keeps every verdict. A first case walked through the app in a browser (59a666fc, 2026-12-30): all
-  10 steps. On GitHub, 6097007b passed on macOS, on Linux and in five of the six Windows parts;
-  that run was stopped before the sixth ended, and #408, which carries this change, has the full
-  run.
+  `verify-bundle`. Two fixes came in after that, for one fault: "another person", or a name added
+  by hand, could get the id of an earlier user of the phone, with what was accepted about them (in
+  the demo, C03, C07 and C12 stayed Supported). Tried on 10,400 random histories of who used two
+  phones, by command and on the page: whoever is new gets an id the case never had, whoever is
+  chosen from the list is that person, and the phone's earlier users of the name are in the list.
+  In the demo the three claims are Unproven for another person, and Supported for the earlier user
+  chosen again. The 109 test files that name a phone's user or add a person: 17,518 passed, 1
+  expected failure. The 663 and the 181 claims again: no verdict moved. A first case walked through
+  the app in a browser (59a666fc, 2026-12-30): all 10 steps. On GitHub, 6097007b passed on macOS,
+  on Linux and in five of the six Windows parts; that run was stopped before the sixth ended, and
+  #408, which carries this change, has the full run.
 - Open: after such a change the examiner runs a full audit, which uses the stored AI answers again
   where the records and words are the same. What was accepted about a phone's former user supports
   nothing about the next one, so those records are asked about again (in the demo, C03, C07 and C12
@@ -60,10 +64,11 @@
   `verify-bundle` from before 1.7.0 fails a bundle in which an override was confirmed, or a phone's
   user is not its first. More links are proposed than before, so more records are searched for a
   person; the checks still use only the links an expert confirmed. After a reword, a record that
-  the AI reviewer or counsel had decided waits for an expert. A name stated for a phone, replaced,
-  and stated for it again brings back the same person, with what was decided for them. A claim
-  changed from outside the app while an audit runs is shown as changed, but only the next audit
-  asks about its records again.
+  the AI reviewer or counsel had decided waits for an expert. On a phone that has no user, a name
+  alone brings back the last user it had by that name, with what was decided for them. Somebody
+  added by hand, removed and added again is somebody new, whose records are asked about again. A
+  claim changed from outside the app while an audit runs is shown as changed, but only the next
+  audit asks about its records again.
 - Affects: capabilities, customer-facing claims (fewer verdicts stand after a change; none is new)
 - Status doc: pending: (1) Header, "Report version": 0.63.0 (this PR), what is decided after an
   audit. (2) Header, "Other versions": identity proposer 1.1.1, absence 1.4.9, caller 1.2.10, count
@@ -71,14 +76,15 @@
   alternatives 1.2.7, pipeline 0.2.3, bundle format 1.7.0. (3) Section 2, stage 13, add: "A
   confirmed override stays an override, with its note. A form that is out of date is refused. A
   record decided for other words of its claim is asked about again (this PR)." (4) Section 8, item
-  3, add: "Where a name could mean somebody the case already has, Set up asks who it is; one person
-  can be named for two phones (this PR)." (5) Section 8, item 4, after "Selection audit (what the
-  document left out)", add: "; messages of two senders, on two apps or sent to other people are
-  never copies of one, and an app that another tool names otherwise is not called left out (this
-  PR)". (6) Section 8, item 5, replace "re-run verdicts keeps an expert's confirmation or override
-  when the verdict is unchanged (logged as verdict.carry)" with "re-run verdicts keeps an expert's
-  confirmation or override when the verdict is unchanged (logged as verdict.carry, shown with the
-  time it was made), and since this PR is refused after a change to something the audit reads (a
-  phone's user, a person, a name, an account, a time zone, an event, an added report), which needs a
-  full audit". (7) Section 8, item 6: bundle format 1.7.0, a verdict.confirm names the override it
-  confirmed and a stipulation.confirm its person
+  3, add: "Where a name could mean somebody already named in the case, Set up asks who it is;
+  another person is always somebody new, and one person can be named for two phones (this PR)." (5)
+  Section 8, item 4, after "Selection audit (what the document left out)", add: "; messages of two
+  senders, on two apps or sent to other people are never copies of one, and an app that another
+  tool names otherwise is not called left out (this PR)". (6) Section 8, item 5, replace "re-run
+  verdicts keeps an expert's confirmation or override when the verdict is unchanged (logged as
+  verdict.carry)" with "re-run verdicts keeps an expert's confirmation or override when the verdict
+  is unchanged (logged as verdict.carry, shown with the time it was made), and since this PR is
+  refused after a change to something the audit reads (a phone's user, a person, a name, an
+  account, a time zone, an event, an added report), which needs a full audit". (7) Section 8, item
+  6: bundle format 1.7.0, a verdict.confirm names the override it confirmed and a
+  stipulation.confirm its person

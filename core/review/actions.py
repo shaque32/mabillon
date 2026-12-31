@@ -789,9 +789,7 @@ def add_person(conn: sqlite3.Connection, name: str, actor: str, clock: Clock | N
     clash = person_clash(conn, name)
     if clash is not None:
         raise ReviewError(clash[1])
-    stood = phone_users.names_given(conn)  # for somebody of another name, who left the case since
-    taken = {pid for pid, was in stood.items() if not phone_users.same_name(was, name)}
-    pid = phone_users.new_id(name, taken | {r[0] for r in conn.execute("SELECT id FROM persons")})
+    pid = phone_users.somebody_new(conn, name)
     now = _now(clock)
     with conn:
         conn.execute(
@@ -890,19 +888,19 @@ def stipulate_device_owner(
     clock: Clock | None = None,
     *,
     person_id: str | None = None,
-    apart_from: Collection[str] = (),
+    apart_from: Collection[str] | None = None,
 ) -> str:
     """The expert stipulates who used a device. Returns the stipulation id.
 
     This is a case-level statement the expert makes, not a finding: Mabillon never verifies it.
     Reports print every confirmed stipulation as a limitation.
 
-    person_id: who that is, when the expert says it is somebody the case already has: the user of
+    person_id: who that is, when the expert says it is somebody the case has or had: the user of
     another phone, a person the document names, or this phone's own user, whose name was written
     wrong. They are called person_name from then on, on every phone. Without one, the name means
     whom it meant in an earlier statement about this phone, or somebody new, never a person from
-    elsewhere in the case: nothing here joins two people by itself. apart_from: people the expert
-    said it is not, whatever they are called.
+    elsewhere in the case: nothing here joins two people by itself. apart_from: the expert said it
+    is another person than these, whom they were shown, so it is somebody new.
 
     What an expert confirmed for an earlier user of the phone stays theirs. With nothing confirmed
     for them they leave the case (`_let_go`). A statement that says nothing new records nothing."""
@@ -914,7 +912,7 @@ def stipulate_device_owner(
         check_user(conn, device_id, person_name)
         if person_id is None:
             person_id = phone_users.id_for(conn, device_id, person_name, apart_from)
-        elif not conn.execute("SELECT 1 FROM persons WHERE id = ?", (person_id,)).fetchone():
+        elif person_id not in phone_users.everybody(conn):
             raise ReviewError(f"no person {person_id}")
         stated = conn.execute(
             "SELECT person_id, status FROM stipulations WHERE id = ?", (sid,)
@@ -925,7 +923,10 @@ def stipulate_device_owner(
             return sid
         now = _now(clock)
         who: dict[str, Any] = {"name_was": had[0]} if renamed else {}
-        if others := [_somebody(conn, p, device_id) for p in apart_from if _called(conn, p)]:
+        called = phone_users.everybody(conn) if apart_from else {}
+        if others := [
+            _somebody(conn, p, called[p], device_id) for p in apart_from or () if p in called
+        ]:
             who["another_than"] = others
         conn.execute(
             "INSERT INTO persons (id, name, created_by) VALUES (?, ?, ?)"
@@ -1000,16 +1001,11 @@ def _phones_of(conn: sqlite3.Connection, person_id: str, but: str) -> list[str]:
     ]
 
 
-def _called(conn: sqlite3.Connection, person_id: str) -> str:
-    row = conn.execute("SELECT name FROM persons WHERE id = ?", (person_id,)).fetchone()
-    return row[0] if row is not None else ""
-
-
-def _somebody(conn: sqlite3.Connection, person_id: str, but: str) -> str:
+def _somebody(conn: sqlite3.Connection, person_id: str, name: str, but: str) -> str:
     """A person as the log names them beside a statement about the phone `but`: their name, and the
     other phones that tell them apart from somebody of that name."""
     phones = " and ".join(_phone(conn, d) for d in _phones_of(conn, person_id, but))
-    return f"{_called(conn, person_id)} ({person_id})" + (f", who used {phones}" if phones else "")
+    return f"{name} ({person_id})" + (f", who used {phones}" if phones else "")
 
 
 def _let_go(
