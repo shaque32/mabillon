@@ -34,6 +34,7 @@ from core.audit.checks._common import (
     kind_ok,
     local_str,
     may_be_on,
+    messages_by_id,
     messages_for_accounts,
     name_only,
     namespace,
@@ -392,26 +393,21 @@ def untied_rows(
     persons = {i for i, who in enumerate(pids) if who or by_a_name(data, p, calls)}
     tied, rejected, everyone = tied_people(data), rejected_links(data), ids[0] | ids[1]
     loose = {a.id for a in data.accounts.values() if not tied.get(a.key)}
+    free = loose - everyone
     rows_for = calls_for_accounts if calls else messages_for_accounts
-
-    def nobodys() -> list[Row]:
-        """The rows no confirmed fact ties to anyone. Kept for every claim of the case."""
-        return [r for r in rows_for(data, loose) if r.accounts | set(r.same_line) <= loose]
-
-    pool = {
-        r.id: r for r in [*rows_for(data, everyone), *keep(data, ("untied rows", calls), nobodys)]
-    }
+    nobodys = keep(data, ("untied rows", calls), lambda: _nobodys(data, loose, calls))
+    pool = {r.id: r for r in [*rows_for(data, everyone), *nobodys]}
     found = [
         r
         for r in pool.values()
         if r.id not in done
         and r.source_id in wanted
-        and (channel_ok(r, on) or channel_maybe(r, on))
         and (r.ts_utc is None or in_window(r.ts_utc, window))
+        and (channel_ok(r, on) or channel_maybe(r, on))
         and (not calls or kind_ok(r, p.call_kinds) or kind_maybe(r, p.call_kinds))
         and not involves_all(r, list(ids))
     ]
-    phones = _phones(data, found, calls)
+    phones = _phones(data, [r for r in found if incomplete(r)], calls)
 
     def may_use_it(r: Row, side: int) -> set[str]:
         """The accounts on the row that may be this side's: its own, and those nobody is tied to."""
@@ -422,7 +418,7 @@ def untied_rows(
             if a in ids[side]
             or (
                 side in persons
-                and a in loose - everyone
+                and a in free
                 and (who is None or (data.accounts[a].key, who) not in rejected)
             )
         }
@@ -443,6 +439,23 @@ def untied_rows(
         return False
 
     return sorted((r for r in found if holds(r)), key=lambda r: r.id)
+
+
+def _nobodys(data: CaseData, loose: set[str], calls: bool) -> list[Row]:
+    """The messages, or the calls, whose every account is one no confirmed fact ties to anyone.
+    The messages are picked in the database: on a large phone most are not such."""
+    if calls:
+        rows = calls_for_accounts(data, loose)
+    else:
+        known = json.dumps(sorted(data.accounts.keys() - loose))
+        picked = data.conn.execute(
+            "SELECT m.id FROM messages m WHERE coalesce(m.sender_account_id, '') NOT IN"
+            " (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM message_recipients r"
+            " WHERE r.message_id = m.id AND r.account_id IN (SELECT value FROM json_each(?)))",
+            (known, known),
+        )
+        rows = messages_by_id(data, [i for (i,) in picked])
+    return [r for r in rows if (on := r.accounts | set(r.same_line)) and on <= loose]
 
 
 def _phones(data: CaseData, rows: Iterable[Row], calls: bool) -> dict[str, str | None]:

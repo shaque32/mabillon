@@ -702,7 +702,7 @@ class CountCheck(TemplateCheck):
             for r in counted
             + no_time
             + ((unknown_sender + unplaced + other_service) if held_open else [])
-            + untied
+            + _cited(untied, op)
         ]
         if twins_open:
             ids += [r.id for r in peers]
@@ -996,7 +996,7 @@ class CountCheck(TemplateCheck):
             for r in counted
             + no_time
             + ((unplaced + elsewhere + open_kind + several[:SIDELESS_SHOWN]) if held_open else [])
-            + untied
+            + _cited(untied, op)
         ]
         return self.done(
             assumption_id,
@@ -1006,6 +1006,14 @@ class CountCheck(TemplateCheck):
             list(dict.fromkeys(ids)),
             [source_id],
         )
+
+
+def _cited(untied: list[Row], op: str) -> list[Row]:
+    """The rows with a number nobody is tied to that a count held open by them cites: for
+    "exactly" every one, since an expert who accepts the count must dismiss each other row it names
+    (rule 2d). No row accepted or dismissed settles an "at most", so it cites those its line
+    lists."""
+    return untied if op == "eq" else untied[:SIDELESS_SHOWN]
 
 
 DUPLICATE_S = 60  # two rows of one call from two databases fall seconds apart

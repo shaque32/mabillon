@@ -371,7 +371,9 @@ def test_the_tracer_reads_the_line_and_finds_what_is_untrue_in_it(tmp_path: Path
     many = held(texts((HIS, MINE), *([(SPARE, MINE)] * 11)))
     r = count(many, "eq", 1)
     assert "11 messages are with" in r.detail and "and 1 more. To settle" in r.detail
-    assert len(r.record_ids) == 12
+    assert len(r.record_ids) == 12  # each must be dismissed before an expert's yes counts
+    most = count(many, "le", 5)
+    assert "11 messages are with" in most.detail and len(most.record_ids) == 11
     with sqlite3.connect(tmp_path / "many.db") as to:
         many.commit()
         many.backup(to)
@@ -379,4 +381,5 @@ def test_the_tracer_reads_the_line_and_finds_what_is_untrue_in_it(tmp_path: Path
     s = Statements(tmp_path / "many.db")
     assert bad(r.detail, r) == []
     assert bad(r.detail.replace("Counted 1", "Counted 2"), r)
+    assert bad(most.detail, most) == []
     s.close()

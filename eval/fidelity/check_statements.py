@@ -665,11 +665,11 @@ class Statements:
             for i in re.findall(ID, m.group(1))
         }
         apart |= {i for m in re.finditer(on_a_side, detail) for i in re.findall(ID, m["ids"])}
-        # a count cites every one of these, and its line lists the first ten
+        # a line lists the first ten of these; an "exactly" cites the rest too
         beyond = 0
         for m in re.finditer(_NOBODYS, detail):
             apart |= {*re.findall(ID, m["ids"])}
-            beyond += int(m["more"] or 0)
+            beyond += int(m["more"] or 0) if "the claim says exactly" in detail else 0
         counted = [i for i in cited if i not in apart]
         each(
             "counts",

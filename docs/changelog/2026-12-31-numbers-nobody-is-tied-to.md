@@ -11,7 +11,8 @@
      open when there is any. "At least" does not change, and a count that already fails still
      fails.
   3. "No contact" no longer says "Found none" past such a row. Its verdict was Unproven before too.
-  4. The line names the numbers and up to ten records, and says that an expert settles it under
+  4. The line names the numbers and up to ten records (an "exactly" cites every such record, an
+     "at most" those ten), and says that an expert settles it under
      People and accounts. A number tied to a third person, or a link to that party the expert
      rejected, holds nothing. A number tied to the other party is counted.
   Versions: count 1.6.14, absence 1.4.11, report 0.65.1, citation tracer 0.21.1 (it reads the new
@@ -22,6 +23,12 @@
   2,000 made-up logs, each count compared with every reading of who used the untied numbers: 162
   passed that could be false before, 0 now; 14 more than before stay open though true in every
   reading. New tests: `tests/test_untied_counts.py`.
+  Time on the large made-up phone (200,000 messages, `eval.large_phone`, a cloud container of 4
+  cores), a claim over one year of WhatsApp between two people tied by links, where 24,594 messages
+  are with numbers nobody is tied to: the count check takes half a second more. The claim's whole
+  audit goes from 7.3 to 7.8 seconds for "at most", and from 7.4 to about 9.6 for "exactly", most of
+  it for sealing the 24,594 records it cites in the audit log. The claim page and the report take
+  as long as before.
 - Lost, by the rule: seven right "exactly N" answers in the made-up cases, now Unproven until an
   expert says whose the numbers are: case03 C02; case04 C25, C26, C28; case05 C28; case06 C26, C28.
   The keys keep the true answer; `tests/untied.py` names the seven, and their tests check that each
@@ -30,7 +37,8 @@
 - Open: on a phone with many numbers nobody is tied to, most "exactly N" claims about two people
   wait. Under rule 2d accepted messages never carry "at most N", so only a link, a rejected link or
   an override settles that one; "exactly N" is also settled by accepting the N and dismissing the
-  rest. A short code (22000) counts as such a number. The v5 phones were not imported afresh.
+  rest. A short code (22000) counts as such a number. The v5 phones were not imported afresh for
+  this change; the overseer runs that replay on the last joined commit.
 - Affects: capabilities (fewer wrong "supported", more "unproven"), customer-facing claims (none
   changed)
 - Status doc: pending: in the row on deterministic checks, after "a call that may fit with a number
