@@ -578,7 +578,9 @@ zip or gz) with no profile and its manifest says the run completed (`processing_
 starts). Then the tables it read are whole for the databases it parsed, and the absence check
 still needs records on the named app in the source. A run whose manifest gives any other status
 is `unknown`, since a table may have been cut short. A profile run is a `curated_report`, and an
-iTunes backup is `unknown`; none of these can show absence.
+iTunes backup is `unknown`. A run on one file (`param_type` file) is a `curated_report` too
+(importer 0.4.8): a message database alone may lack the log beside it that holds its newest
+messages. None of these can show absence.
 
 LEAPP's manifest also lists its modules and how each ended. One that ended with anything but
 `Complete` or `No files found` left no table to miss, so it is listed (`leapp_modules_stopped`), and

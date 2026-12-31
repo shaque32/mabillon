@@ -229,6 +229,22 @@ def test_an_unsent_message_never_dates_a_claim(tmp_path: Path) -> None:
         assert counted(conn, "ge", 1).outcome is want
 
 
+@pytest.mark.parametrize("kind", ["fs", "tar", "zip", "gz", "tgz", "file", "itunes", "raw", ""])
+def test_only_a_whole_file_system_shows_no_contact(tmp_path: Path, kind: str) -> None:
+    """LEAPP run on one file, such as the message database without the log beside it that holds
+    its newest messages, is no extraction of the phone (docs/ingest/leapp.md)."""
+    lv = Lava()
+    lv.input_type = kind
+    for r in (text(50, 1), text(51, 8), text(52, 4, frm=REYES)):
+        lv.add("sms", **r)
+    conn = imported(tmp_path, lv)
+    whole = kind in ("fs", "tar", "zip", "gz", "tgz")
+    assert absent(conn).outcome is (PASS if whole else OPEN)
+    assert counted(conn, "le", 1).outcome is (PASS if whole else OPEN)
+    ((fidelity, taken),) = conn.execute("SELECT fidelity, extraction_type FROM sources")
+    assert (fidelity == "full_extraction", taken == "file_system") == (whole, whole)
+
+
 def test_an_unsent_message_never_passes_a_weekday(tmp_path: Path) -> None:
     out = {"From Me": "1", "Sender": None}
     friday = window(datetime(2026, 3, 6), datetime(2026, 3, 7), "Friday, March 6", tz="UTC")

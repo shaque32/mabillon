@@ -157,7 +157,8 @@ IMPORTER_NAME = "leapp"
 # 0.4.7: keeps when the phone recorded its zone (device.zone_stretches), so the phone-zone hold
 # can tell a window its records cover from one between two records far apart
 # (core.zones.stretches_cover).
-IMPORTER_VERSION = "0.4.7"
+# 0.4.8: LEAPP run on one file (param_type "file") is no full extraction, so it shows no absence.
+IMPORTER_VERSION = "0.4.8"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -184,8 +185,9 @@ STALE_COPY_SECONDS = 6 * 60 * 60
 DB_IN_MEMORY = "memory"
 DB_IN_TEMP_FILE = "temporary_file"
 LEAPP_NAMES = {"ileapp": "iLEAPP", "aleapp": "ALEAPP"}
-# LEAPP input types that are a phone's file system (fs, tar, zip, gz); an iTunes backup is not.
-FILE_SYSTEM_INPUTS = {"fs", "tar", "zip", "gz", "tgz", "file"}
+# LEAPP input types that are a phone's file system (fs, tar, zip, gz); an iTunes backup is not, and
+# nor is one file ("file"): a database alone may lack the log that holds its newest records.
+FILE_SYSTEM_INPUTS = {"fs", "tar", "zip", "gz", "tgz"}
 
 FIDELITY_REASON = (
     "LEAPP parsed a file system extraction with every module it has, so the tables it read are "
