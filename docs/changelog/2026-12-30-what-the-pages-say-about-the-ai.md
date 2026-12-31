@@ -91,6 +91,8 @@
   ones, which quote words. The fixed checks (sender, time) still find a quoted message in those
   scripts only by its whole text: a claim quoting part of one reads "None found" and stays
   Unproven. No test used a real Chinese or Japanese phone.
+  A model's quote in Thai or Lao may start right after a vowel that is written before its
+  consonant, so "leg" can be cut out of "he"; the quote is still word for word in the message.
 - Affects: capabilities (quotes in scripts without spaces; which records to read by hand)
 - Status doc: pending: in the version lists, report 0.65.0, quote check 1.2.4, pipeline 0.2.4 and
   citation tracer 0.21.0; in the pipeline table, step 9 (Quote check) add "an irrelevant answer
