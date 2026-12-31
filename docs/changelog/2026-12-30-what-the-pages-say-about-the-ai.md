@@ -84,6 +84,9 @@
   evidence item, check result and assumption is the same (run before the last wording changes,
   which touch no audit code). Answers counted as failed: 1,597 to 6,
   770 to 8 and 1,256 to 8.
+  Joined with the pull requests before it (#419, #411, #413, #416, #417) on 2026-12-31: the 307
+  test files that touch the pages, the report, quotes, reviews or the tracer pass (about 29,900
+  tests), but one that needs the `anthropic` package this container does not have.
 - Open: a claim's line "N retrieved records were labeled irrelevant" still counts only the stored
   ones, which quote words. The fixed checks (sender, time) still find a quoted message in those
   scripts only by its whole text: a claim quoting part of one reads "None found" and stays
