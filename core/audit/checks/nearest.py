@@ -44,17 +44,16 @@ from itertools import combinations
 from typing import ClassVar
 from zoneinfo import ZoneInfo
 
-from core.audit import about_a_day
+from core.audit import about_a_day, loose_time
 from core.audit.assumptions import CLAIM_ONLY_TEMPLATES, template_of
+from core.audit.channels import named_channels
 from core.audit.checks._common import (
     _MSG_SQL,
     CALL_CHANNEL,
     NOT_COPY,
-    TEXT_MATCH,
     CaseData,
     Row,
     _message_row,
-    _ts,
     call_devices,
     calls_for_accounts,
     calls_with_no_side,
@@ -73,11 +72,13 @@ from core.audit.checks._common import (
     parties,
     result,
     sentences,
+    text_match,
     tied_people,
     two_texts,
     window_str,
     writes_two_lengths,
 )
+from core.audit.checks._elsewhere import names_no_app
 from core.audit.checks.caller import CallerCheck
 from core.audit.checks.sender import someone_else
 from core.contracts import (
@@ -333,8 +334,9 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
     when = "; ".join(window_str(w) for w in windows)
     return _Found(
         row,
-        f'Messages in {", ".join(sources)} for "{p.quoted_text}" ({TEXT_MATCH}), then for a '
-        f"message at most {MOST_WORDS} words different" + _when(when, borrowed),
+        f'Messages in {", ".join(sources)} for "{p.quoted_text}" '
+        f"({text_match(p.quoted_text or '')}), then for a message at most {MOST_WORDS} words "
+        "different" + _when(when, borrowed),
         [
             "None has these words",
             "One message is close: " + _at(data, row),
@@ -360,15 +362,16 @@ def _no_app(row: Row) -> bool:
 
 
 def _on_app(row: Row, channels: list[str]) -> str:
+    said = ", ".join(named_channels(channels))
     if _no_app(row):
-        return f"The record does not name its app, and the claim says {', '.join(channels)}"
+        return f"The record does not name its app, and the claim says {said}"
     stored = f", stored as {row.service.upper()}" if row.service else ""
     if channel_maybe(row, channels):  # a phone's own message may be the iMessage or SMS claimed
         return (
             f"It is on {row.app}{stored}, which does not settle whether it was sent as the claim "
-            f"says ({', '.join(channels)})"
+            f"says ({said})"
         )
-    return f"It is on {row.app}{stored}, and the claim says {', '.join(channels)}"
+    return f"It is on {row.app}{stored}, and the claim says {said}"
 
 
 def _whose(
@@ -488,6 +491,9 @@ def _elsewhere(
         return None
     # a claim may give the same words two times: a message at either is not at another time
     given = [x.params.window for x in _same_words(a, claim) if x.params.window is not None]
+    # nor one at a time the claim's words leave room for ("at midnight on March 12", "at about
+    # 9:00 p.m." and a message at 9:12)
+    given = [x for w in given for x in (w, *loose_time.others(w), _about(w))]
     other_time = bool(windows) and not any(_in_range(r, [w]) for w in given for r in exact)
     if not other_app and not other_time:
         return None
@@ -511,7 +517,7 @@ def _elsewhere(
     return _Found(
         row,
         f'Messages in {", ".join(data.sources_for(p.device_ids))} for "{p.quoted_text}" '
-        f"({TEXT_MATCH})" + _when(when, borrowed),
+        f"({text_match(p.quoted_text or '')})" + _when(when, borrowed),
         said,
         timed=windows[0] if other_time else None,
     )
@@ -534,13 +540,19 @@ def _messages(data: CaseData, sources: list[str]) -> Iterable[Row]:
         yield from held[sid]
 
 
+def _about(w: TimeWindow) -> TimeWindow:
+    """The claim's range, or half an hour to each side of a time it calls approximate."""
+    said = loose_time.about(w)
+    return w if said is None else said[1]
+
+
 def _call(data: CaseData, a: Assumption) -> _Found | None:
     """Shape 3: the one call between the same two sides that is off by a listed step."""
     p = a.params
     w = p.window
     minute = _stated(w) if w is not None else None
-    if w is None or minute is None or about_a_day.words(w.raw):
-        return None
+    if w is None or minute is None or about_a_day.words(w.raw) or loose_time.others(w):
+        return None  # "on the night of March 12, at 1:30 a.m.": a day later may be that night
     zone = recorded_zone(data, p, [w])
     if zone is None:
         return None
@@ -585,10 +597,10 @@ def _call(data: CaseData, a: Assumption) -> _Found | None:
     for sid, app, frm, to, ts in data.conn.execute(
         "SELECT source_id, app, from_account_id, to_account_id, ts_utc FROM calls"
     ):
-        began = _ts(ts)
+        began = data.time(sid, ts)
         named = [x for x in (frm, to) if x in data.accounts and not data.accounts[x].is_owner]
         on_app = not apps or app.strip().lower() in apps | {"unknown"}
-        if sid in sources and (in_window(began, w) if began else on_app and not named):
+        if sid in sources and (in_window(began, _about(w)) if began else on_app and not named):
             return None
     # So may an undated call on a number that may be one of theirs in another spelling, or that
     # names one line twice: the time check holds it open the same way.
@@ -656,6 +668,8 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
     read = CallerCheck().other_way(p, data)
     if read is None or p.window is None or about_a_day.words(p.window.raw):
         return None  # "on or about March 13": the claim's own call may be on a day near it
+    if loose_time.others(p.window):
+        return None  # "shortly after 9 p.m.": and so may one at another time the words mean
     named, as_claimed, unsettled = read
     sources = data.sources_for(p.device_ids)
     sides = [data.account_ids(side.keys) for side in parties(data, p)]
@@ -686,6 +700,8 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
     if beside:
         return None
     channels = [c for c in p.channels if c.strip().lower() != CALL_CHANNEL]
+    if names_no_app({c.strip().lower() for c in channels}):  # said by the app its record names
+        channels = [] if names_no_app({first.app.strip().lower()}) else [first.app]
     length = p.duration_s
     kind = (f" lasting {length[0]} to {length[1]} s" if length else "") + (
         f" on {', '.join(channels)}" if channels else ""
@@ -732,7 +748,7 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
 def _calls_by_id(data: CaseData, ids: set[str]) -> list[Row]:
     """Calls that name neither party's accounts, for their time only."""
     return [
-        Row(cid, "call", sid, app, None, (), _ts(ts), raw, None, dur)
+        Row(cid, "call", sid, app, None, (), data.time(sid, ts), raw, None, dur)
         for cid, sid, app, ts, raw, dur in data.conn.execute(
             "SELECT id, source_id, app, ts_utc, ts_raw, duration_s FROM calls"
             " WHERE id IN (SELECT value FROM json_each(?))",
@@ -820,6 +836,15 @@ class NearestRecordCheck:
     # that is close nothing is named (`two_texts`).
     # 1.1.3: two stored copies are one message only when everybody on either is matched, the copy
     # inside the claim's time is the one named, and a call that names neither side keeps it silent
+    # 1.1.4: a date outside 1990 to the import day plus two days is no usable time
+    # (core/usable_time.py).
+    # 1.1.6: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`). A time the claim's words leave room for ("at midnight
+    # on March 12") is no near miss (`loose_time`).
+    # 1.1.7: an account the export shows by name only is that one account (`account_key`); an app
+    # named beside every phone message service is named alone (`named_channels`)
+    # 1.1.8: a record up to half an hour from a time the claim calls approximate is no near miss,
+    # and a call there keeps one on another day from being named (`loose_time.about`)
     # 1.1.10: the quoted words cut no number and no word short ("need 2" in "need 2.5", "I can" in
     # "I can't"), and every shape of quote mark is one (`holds_quote`).
     version: ClassVar[str] = "1.1.10"

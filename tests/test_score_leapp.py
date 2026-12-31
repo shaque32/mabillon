@@ -446,7 +446,7 @@ def test_a_leapp_run_is_scored_with_its_phones_and_bar_8_by_table(leapp_run):
     args = ["--results", str(results), "--keys", str(keys), "--out", str(out)]
     assert score_hickman.main([*args, "--phone", f"and={zipped}"]) == 0
     s = json.loads((out / "score.json").read_text("utf-8"))
-    assert s["scorer_version"] == "1.8.0"
+    assert s["scorer_version"] == "1.10.0"
     assert s["source"]["kind"] == "leapp"
     assert s["source"]["phones_sha256"] == {"and": hickman_run.sha256_file(zipped)}
     m = s["key_mapping"]
@@ -551,10 +551,9 @@ def test_rows_with_an_empty_dedupe_value_count_as_the_importer_reads_them(tmp_pa
     conn, phones = _one_phone(tmp_path, lv)
     got = score_leapp.import_counts(conn, phones, _skipped(conn, phones))
     t = got["phones"]["and"]["tables"]
-    assert (t["get_sms_mms"]["null_dedupe_rows"], t["get_sms_mms"]["empty_key_adjustment"]) == (
-        1,
-        1,
-    )
+    # every SMS row is a message, whatever its id, so it needs no adjustment
+    sms = t["get_sms_mms"]
+    assert (sms["mabillon"], sms["reader"], sms["empty_key_adjustment"]) == (4, 4, 0)
     assert t["get_googlemessages"]["empty_key_adjustment"] == 1
     assert got["pass"], t
     # a key on the second part names the message the first part named
@@ -571,22 +570,22 @@ def test_a_real_column_named_rowid_is_never_a_row_id_locator():
 
 
 def test_repeated_empty_dedupe_values_are_each_a_record_and_a_lost_one_fails(tmp_path):
-    # four SMS rows with msg_id "", " ", "" and NULL: the importer makes four records, the reader
+    # four MMS rows with msg_id "", " ", "" and NULL: the importer makes four records, the reader
     # counts "" and " " as two values and leaves NULL out, so a NULL-only adjustment falls short
     lv = _android()
     for i, mid in enumerate(("", " ", "", None)):
-        lv.add("get_sms_mms", **{"Date": f"2024-03-04T12:0{i}:00Z", "Type": "Received",
-                                 "Address": "+19195550111", "Body": f"empty {i}",
-                                 "MSG ID": mid, "Thread ID": "2"})  # fmt: skip
+        lv.add("get_sms_mms_mms", **{"Date": f"2024-03-04T12:0{i}:00Z", "Direction": "Received",
+                                     "From Address": "+19195550111", "Body": f"empty {i}",
+                                     "MSG ID": mid, "Thread ID": "2"})  # fmt: skip
     conn, phones = _one_phone(tmp_path, lv)
     got = score_leapp.import_counts(conn, phones, _skipped(conn, phones))
-    t = got["phones"]["and"]["tables"]["get_sms_mms"]
-    assert (t["mabillon"], t["reader"], t["empty_key_adjustment"]) == (7, 5, 2)
+    t = got["phones"]["and"]["tables"]["get_sms_mms_mms"]
+    assert (t["mabillon"], t["reader"], t["empty_key_adjustment"]) == (5, 3, 2)
     assert t["null_dedupe_rows"] == 1
     assert got["pass"]
-    lost = "SELECT id FROM messages WHERE source_id = 'and' AND locator = 'get_sms_mms/rowid=5'"
+    lost = "SELECT id FROM messages WHERE source_id = 'and' AND locator = 'get_sms_mms_mms/rowid=5'"
     conn.execute(f"DELETE FROM message_services WHERE message_id IN ({lost})")  # noqa: S608
-    conn.execute("DELETE FROM messages WHERE source_id = 'and' AND locator = 'get_sms_mms/rowid=5'")
+    conn.execute(f"DELETE FROM messages WHERE id IN ({lost})")  # noqa: S608
     assert not score_leapp.import_counts(conn, phones, _skipped(conn, phones))["pass"]
 
 

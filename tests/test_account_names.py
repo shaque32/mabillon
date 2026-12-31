@@ -617,28 +617,41 @@ def test_a_call_just_outside_about_a_time_is_left_open_never_contradicted(conn):
         assert "may be other calls" in result.detail
 
 
-def test_a_message_just_outside_about_a_time_fails_on_code_reading_not_the_models(conn):
+@pytest.mark.parametrize(
+    ("said_at", "start", "end", "reading", "outcome"),
+    [
+        ("11:32", "11:32", "11:47", ["11:24", "11:40"], CheckOutcome.INCONCLUSIVE),
+        ("11:05", "11:05", "11:20", ["10:57", "11:13"], CheckOutcome.FAIL),
+    ],
+)
+def test_a_message_outside_about_a_time_is_judged_on_code_reading_not_the_models(
+    conn, said_at, start, end, reading, outcome
+):
     # "need a quote for brake pads" was sent at 11:41:15 a.m. "At about 11:32 a.m." is 11:24
-    # up to 11:40 in code's reading. The model's 11:32 to 11:47 passed check_window (each end
-    # within 15 minutes of 11:32) and held the message; under code's reading a message picked
-    # by its words, every copy outside the window, fails, and rule 1a contradicts the claim.
-    # Before filler 5 the outcome was the model's arithmetic: a model's 11:24 to 11:40 failed
-    # the same message. Now it is the one reading the case01 sheet signs, every time.
-    said = "At about 11:32 a.m. on February 16, 2026"
+    # up to 11:40 in code's reading, the one the case01 sheet signs. The model's 11:32 to 11:47
+    # passed check_window (each end within 15 minutes of 11:32) and held the message; under
+    # code's reading it is outside, whatever the model wrote. Filler 45: a record up to 30
+    # minutes from a time called approximate leaves the check open and is named, since "about"
+    # may mean it; one further off, every copy outside the window, fails, and rule 1a
+    # contradicts the claim.
+    said = f"At about {said_at} a.m. on February 16, 2026"
     text = f'{said}, PETROV texted "need a quote for brake pads".'
     prop = P(
         "record_time",
         people=["PETROV"],
         channels=["SMS"],
         quoted_text="need a quote for brake pads",
-        window=W(said, "2026-02-16T11:32", "2026-02-16T11:47"),
+        window=W(said, f"2026-02-16T{start}", f"2026-02-16T{end}"),
     )
     assumptions, filler = build(conn, text, ClaimType.COMMUNICATION, [prop])
     (a,) = [a for a in assumptions if a.template_id == "record_time"]
-    assert _local(a.params.window) == ["11:24", "11:40"]
+    assert _local(a.params.window) == reading
     result = CHECKS["time"].run(a, conn)
-    assert result.outcome is CheckOutcome.FAIL
+    assert result.outcome is outcome
     assert "Outside the window: msg:item1:Chats!188" in result.detail
+    assert ("leave room for the time of msg:item1:Chats!188" in result.detail) is (
+        outcome is CheckOutcome.INCONCLUSIVE
+    )
 
 
 def test_a_defined_term_in_lower_case_is_never_read_as_the_person_number_or_phone(conn):

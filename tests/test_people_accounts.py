@@ -30,7 +30,7 @@ from core.enrich.records import TEXTS_APART
 from core.identity import links as L
 from core.identity import set_aside
 from core.ingest.account_codes import encoder
-from core.report.html import TWO_TEXTS
+from core.report.html import TWO_TEXTS, render_report
 from core.review import actions, activity, audit_log
 from core.review.actions import ReviewError
 from core.review.redecide import redecide
@@ -136,6 +136,34 @@ def people(page: str) -> str:
 
 
 # ---------------------------------------------------------------- only the expert's own answer
+
+
+def test_a_link_on_calls_shown_only_by_a_name_says_what_it_covers(app, conn):
+    ids = [f"acct:item1:WhatsApp:name:row:Calls!{n}:Alex Q" for n in range(3)]
+    with conn:
+        for n, aid in enumerate(ids):
+            conn.execute(
+                "INSERT INTO accounts VALUES (?, 'item1', 'x', NULL, 'WhatsApp', 'Alex Q',"
+                " 'Alex Q')",
+                (aid,),
+            )
+            conn.execute(
+                "INSERT INTO calls (id, source_id, locator, app, from_account_id, direction,"
+                " ts_utc) VALUES (?, 'item1', 'x', 'WhatsApp', ?, 'incoming', ?)",
+                (f"call:q{n}", aid, f"2026-03-1{n}T12:00:00Z"),
+            )
+    (file,) = conn.execute("SELECT file_name FROM sources WHERE id = 'item1'").fetchone()
+    said = f'overs all 3 calls that WhatsApp in {file} shows only as "Alex Q".'
+    page = html.unescape(answer(get(app, account=ids[0], person=REYES)))
+    assert f"This c{said}" in page  # beside the answers, before one is given
+    assert "overs all" not in answer(get(app, account=TELEGRAM, person=REYES))
+    post(app, "/identity/link", account=ids[0], person=REYES, use="yes", note="Reyes says so.")
+    assert f"It c{said}" in html.unescape(render_report(conn))
+    # every table and heading that prints the account says it is known by a name only
+    whole = html.unescape(re.sub(r"<[^>]+>", "", get(app, account=ids[0], person=REYES)))
+    printed = re.findall(r"WhatsApp [\"“]?Alex Q[\"”]?(.{0,22})", whole, re.S)
+    assert len(printed) >= 2
+    assert {x for x in printed if not x.startswith(" (shown by name only)")} == set(), printed
 
 
 def test_no_answer_is_filled_in_on_any_question(app, conn):
@@ -701,7 +729,7 @@ def test_a_long_conversation_says_how_much_of_it_is_not_drawn(app, conn):
     first = talk.split("msg:item1:Chats!9000", 1)[0].rsplit("<li class='cv-m", 1)[1]
     assert "Unknown sender" in first and "No words in this message" in first
     assert "no time" in first and 'Attachment: <span class="q">IMG &lt;1&gt;.jpg</span>' in first
-    assert "No date in the file" in talk
+    assert "No usable time" in talk
 
 
 # ---------------------------------------------------------------- the counts
@@ -829,8 +857,9 @@ def test_the_change_notice_counts_what_waits_and_stays_until_a_full_audit(app, c
     page = words(get(app))
     assert waits in page and "They count from the next full audit." in page
     assert "Go to Run the audit" in page
-    # re-running the verdicts reads no new name and no new link, so it takes nothing away
-    redecide(conn, EXPERT)
+    # re-running the verdicts would read no new name and no new link, so it is refused
+    with pytest.raises(ReviewError, match="run the full audit"):
+        redecide(conn, EXPERT)
     assert waits in words(get(app))
     pipeline.run_audit(conn, standin.components_for(conn, False))
     page = get(app)

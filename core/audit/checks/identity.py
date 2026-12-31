@@ -7,9 +7,11 @@ import re
 from core.audit.checks._common import (
     SERVICE_CHANNELS,
     CaseData,
+    also_lines,
     fmt_key,
     fold_text,
     key,
+    may_be_one_account,
     resolve_handle,
     sentences,
 )
@@ -43,7 +45,8 @@ class SameAccountCheck(TemplateCheck):
     report printed, saved phone contacts). Pass if every handle resolves to exactly one
     account id, the same one for all. Fail if each resolves to exactly one id and the ids
     differ, unless one handle is part of the other: the records then use the same words for
-    both, as one account stored under two ids does when the name is missing on one row.
+    both, as one account stored under two ids does when the name is missing on one row; or
+    unless the two ids may be one account written two ways (`may_be_one_account`).
     Anything else is inconclusive. This is about accounts, never about people."""
 
     name = "same_account"
@@ -54,15 +57,20 @@ class SameAccountCheck(TemplateCheck):
     # 1.0.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.0.4: a handle that is part of the other never tells two accounts apart (missing-record
     # check, 2026-12-24)
-    version = "1.0.4"
+    # 1.0.8: nor do two spellings of one phone number, one address in two letter cases, a number
+    # beside an address, or a name the export shows with no identifier (`may_be_one_account`); a
+    # handle that is an account's own identifier names that account (`resolve_handle`).
+    # 1.0.10: a handle the case gives another account too, by a saved contact or in other letters,
+    # is not on one account for certain (`Party.also`)
+    version = "1.0.10"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         (app,) = p.channels
         sources = data.sources_for(p.device_ids)
         resolved = [resolve_handle(data, h, app) for h in p.handles]
         searched = (
-            f"Where {', '.join(repr(h) for h in p.handles)} appear on {app}: account names, "
-            "thread titles, printed sender text and saved phone contacts, in "
+            f"Where {', '.join(repr(h) for h in p.handles)} appear on {app}: account names "
+            "and identifiers, thread titles, printed sender text and saved phone contacts, in "
             f"{', '.join(data.sources)}."
         )
         notes = [n for r in resolved for n in r.notes]
@@ -112,6 +120,39 @@ class SameAccountCheck(TemplateCheck):
                 ids,
                 sources,
             )
+        pairs = [(a, b) for a in keys for b in keys if a < b]
+        # every handle resolves to one account, so they are one account or they are not
+        why = [w for a, b in pairs if (w := may_be_one_account(data, a, b))]
+        if pairs and len(why) == len(pairs):
+            return self.done(
+                assumption_id,
+                CheckOutcome.INCONCLUSIVE,
+                searched,
+                sentences(
+                    f"The handles resolve to {', '.join(fmt_key(k) for k in sorted(keys))}, but "
+                    f"{why[0]}, so they may be one account",
+                    notes,
+                ),
+                ids,
+                sources,
+            )
+        # the accounts each name may be on, those of `Party.also` among them: with one of them read
+        # for the name, one account may be two and two may be one
+        may = [r.keys | r.also.keys() for r in resolved]
+        if any(r.also for r in resolved) if len(keys) == 1 else set.intersection(*may):
+            return self.done(
+                assumption_id,
+                CheckOutcome.INCONCLUSIVE,
+                searched,
+                sentences(
+                    f"The handles resolve to {', '.join(fmt_key(k) for k in sorted(keys))}, but "
+                    "a name of theirs is on another account too, so whether they are one is open",
+                    [x for r in resolved for x in also_lines(r)],
+                    notes,
+                ),
+                ids,
+                sources,
+            )
         if len(keys) == 1:
             (k,) = keys
             outcome, line = CheckOutcome.PASS, f"Every handle resolves to {fmt_key(k)}"
@@ -131,6 +172,7 @@ class ContactCheck(TemplateCheck):
     name = "contact"
     # 1.1.0: reads the number or e-mail address the claim writes when no account holds it, and
     # never a contact the source files under another phone
+    # 1.1.4: an account the export shows by name only is that one account (`account_key`)
     # 1.1.7: a name whose apostrophe is drawn another way is the same name (`fold_text`)
     version = "1.1.7"
 

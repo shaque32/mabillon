@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from core.contracts import SourceCoverage
+from core.usable_time import unusable_records
 
 Level = Literal["attention", "info"]
 Segment = tuple[str, bool]  # (text, quoted from the report)
@@ -194,6 +195,11 @@ _ATTENTION_COUNTERS = {
         "Calls whose stated direction disagrees with the phone owner's marks (for example an "
         "Incoming call whose caller is marked as the owner), imported with no direction and no "
         "caller or callee"
+    ),
+    "messages_not_shown_as_sent": (
+        "Messages the file does not show as sent (a draft, one that failed or is pending, a state "
+        "Mabillon does not know, an empty one, columns that disagree, or a table that does not "
+        "say), imported with no direction and no sender"
     ),
     "messages_sender_also_receiver": (
         "Messages whose sender is also listed among their receivers, imported with no "
@@ -401,7 +407,9 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                         "The phone's time zone was read from the LEAPP output: "
                         + span(seen[0])
                         + ". It places every record from this phone, including any from times "
-                        "the phone did not record its zone."
+                        "the phone did not record its zone. Where it has no zone record within "
+                        "a day of a claim's dates, a result another zone would change waits for "
+                        "the examiner's answer about the zone."
                     ),
                 ),
             )
@@ -717,6 +725,18 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "recipients, attachments or record state). Both were imported, so a count over {them} "
         "stays open; compare each with the other in {tool} before counting.",
     ),
+    "call_id_of_another_row": (
+        "attention",
+        "{n} {have} the call id of an earlier row with the same other party, so the two may be one "
+        "call held twice. Both were imported, so a count over {them} stays open.",
+    ),
+    "same_id_says_something_else": (
+        "attention",
+        "{n} {have} the record id of an earlier message or call but say{s0} something else "
+        "(words, people, time, direction, app, record state, attachments, or a call's length or "
+        "answer). Both were imported, so a count over {them} stays open; compare each with the "
+        "earlier one in {tool}.",
+    ),
     "held_twice_kept_in_another_chat": (
         "attention",
         "{n} {be} not imported in this chat because the same message was imported from another "
@@ -797,6 +817,67 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "attention",
         "{n} {be} stored as neither sent nor received (a draft, queued, outbox or failed "
         "message), so {they} {be} imported with direction unknown and none counts as sent.",
+    ),
+    "not_shown_as_sent": (
+        "attention",
+        "{n} {have} a status, folder, type or state that does not show {them} as sent (such as "
+        "Draft, Unsent, Failed or Pending, or a word Mabillon does not know), so {they} {have} no "
+        "direction and no sender, and none counts as sent; open each in {tool} before reading "
+        "whether {they} {were} sent.",
+    ),
+    "status_not_read": (
+        "attention",
+        "{n} {be} shown as received and also {have} a status, folder or type Mabillon does not "
+        "read (such as Failed or Pending), so {they} {were} imported as received; open each in "
+        "{tool} to see what it says.",
+    ),
+    "message_sent_is_empty": (
+        "attention",
+        "{n} {be} from the phone's owner, but the Message Sent column does not say {they} {were} "
+        "sent, so {they} {have} no direction and no sender, and none counts as sent; open each "
+        "in {tool}.",
+    ),
+    "sent_not_stated": (
+        "attention",
+        "{n} {be} written as outgoing in a table that does not say whether a message was sent, "
+        "failed or is a draft, so {they} {have} no direction and no sender, and none counts as "
+        "sent.",
+    ),
+    "mms_may_have_more_receivers": (
+        "attention",
+        "{n} {be} {an}MMS written on the phone. LEAPP may leave out some of the people such a "
+        "message went to, so no check reads one as sent to the people it names alone.",
+    ),
+    "system_row": (
+        "attention",
+        "{n} {be} {a}notice{s} the app wrote in the chat itself, so {they} {have} no direction "
+        "and no sender; open each in {tool} before reading what {they} tell{s0} of.",
+    ),
+    "rows_of_one_group_call": (
+        "attention",
+        "{n} {be} {a}group call{s} the table writes on several rows, one for each other person. "
+        "Each was imported once, with no direction, no caller and no callee, and everyone it "
+        "names is listed beside it; open each in {tool} to see who called.",
+    ),
+    "message_id_of_another_row": (
+        "attention",
+        "{n} {have} an MSG ID that another row of the table has too, so each is named by its place "
+        "in the table; find it in {tool} by its time and text.",
+    ),
+    "same_text_under_one_id": (
+        "attention",
+        "{n} repeat{s0} another row's MSG ID, time, number and text. Every row was kept, and a "
+        "count that rests on such a row is left open, because one message may be held twice.",
+    ),
+    "subject_not_stored": (
+        "attention",
+        "{n} {have} a subject, which Mabillon does not store, so no search or quotation finds its "
+        "words; open each in {tool} to read it.",
+    ),
+    "attachment_transcript_not_stored": (
+        "attention",
+        "{n} {have} an attachment with a transcript, which Mabillon does not store, so no search "
+        "or quotation finds its words; open each in {tool} to read it.",
     ),
     "direction_not_stated": (
         "attention",
@@ -945,7 +1026,7 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "{n} name{s0} a media file that the parser did not find in the extraction, so only its "
         "name was recorded as the attachment.",
     ),
-    "no_body_or_attachment": ("info", "{n} {have} neither text nor an attachment."),
+    "no_body_or_attachment": ("info", "{n} {have} no text and no attachment stored."),
     "no_time": ("attention", "{n} {have} no time in the {container}, so no time was set."),
     "duration_not_readable": (
         "attention",
@@ -985,6 +1066,11 @@ class CoverageSummary:
     @property
     def attention(self) -> list[CoverageItem]:
         return [i for i in self.items if i.level == "attention"]
+
+    @property
+    def unusable_time(self) -> CoverageItem | None:
+        """The records whose date Mabillon does not use, when the file has some."""
+        return next((i for i in self.items if i.code == UNUSABLE_TIME), None)
 
     @property
     def info(self) -> list[CoverageItem]:
@@ -1028,12 +1114,49 @@ def load_all(conn: sqlite3.Connection) -> list[SourceCoverage]:
 def summary(conn: sqlite3.Connection, source_id: str) -> CoverageSummary | None:
     """The summary for one source, or None when it has no coverage record (a govdoc)."""
     c = load(conn, source_id)
-    return summarize(c) if c is not None else None
+    if c is None:
+        return None
+    return _dated(conn, summarize(c, _zone_words(conn, source_id)))
 
 
 def summaries(conn: sqlite3.Connection) -> list[CoverageSummary]:
     """One summary per imported evidence source, in source id order."""
-    return [summarize(c) for c in load_all(conn)]
+    return [_dated(conn, summarize(c, _zone_words(conn, c.source_id))) for c in load_all(conn)]
+
+
+def _zone_words(conn: sqlite3.Connection, source_id: str) -> list[str]:
+    """A phone's time zone as its file states it, when Mabillon does not read the words
+    ("(UTC-05:00) Indiana (East)"; find I32) and the examiner has given none. Read from the
+    stored zone, so an older import says it too."""
+    from core.zones import given_zones, stated_zone
+
+    rows = conn.execute(
+        "SELECT id, timezone FROM devices WHERE source_id = ? ORDER BY id", (source_id,)
+    )
+    unread = [(did, tz) for did, tz in rows if tz and stated_zone(tz) is None]
+    given = given_zones(conn) if unread else {}
+    return [tz for did, tz in unread if did not in given]
+
+
+UNUSABLE_TIME = "unusable_time"
+
+
+def _dated(conn: sqlite3.Connection, s: CoverageSummary) -> CoverageSummary:
+    """The summary with how many records have a date Mabillon does not use (core/usable_time.py).
+    Counted from the case, so an earlier import has it too. The records were read, so it is no
+    item to review and the headline does not count it."""
+    found = {k: v for k, v in unusable_records(conn, s.source_id).items() if v}
+    if not found:
+        return s
+    n = sum(map(len, found.values()))
+    have, their = ("has", "its") if n == 1 else ("have", "their")
+    said = (
+        f"{' and '.join(_n(len(v), k) for k, v in found.items())} {have} a date before 1990 or "
+        f"more than two days after the import. Mabillon does not use it as {their} time, so a "
+        "claim about a time can stay open."
+    )
+    places = tuple(x for v in found.values() for x in v)
+    return replace(s, items=(CoverageItem("info", UNUSABLE_TIME, (_t(said),), places), *s.items))
 
 
 # ---------------------------------------------------------------- summarising
@@ -1267,7 +1390,13 @@ def _table_items(t: dict, xml: bool = False, importer: str = "ufdr") -> list[Cov
             CoverageItem(
                 "info",
                 "no_body_or_attachment",
-                (*where, _t(f"some {records} have neither text nor an attachment.")),
+                (
+                    *where,
+                    _t(
+                        f"some {records} have no text and no attachment stored. Each was kept, but "
+                        "no check counts one as a message or takes one as contact."
+                    ),
+                ),
                 tuple(no_body),
             )
         )
@@ -1361,7 +1490,9 @@ def _fmt_off(off: int) -> str:
     return f"{sign}{h}" + (f":{m:02d}" if m else "")
 
 
-def summarize(c: SourceCoverage) -> CoverageSummary:
+def summarize(c: SourceCoverage, zone_words: Sequence[str] = ()) -> CoverageSummary:
+    """`zone_words`: the zone the file states for its phone, in words Mabillon does not read; no
+    zone is set until an examiner gives one."""
     p = c.payload
     items: list[CoverageItem] = []
     xml = p.get("layout") == "xml"  # a UFDR: record types, not sheets or tables
@@ -1370,6 +1501,37 @@ def summarize(c: SourceCoverage) -> CoverageSummary:
         items.append(CoverageItem("attention", "format_unverified", (_t(notice),)))
     tables = [t for t in p.get("tables", []) if isinstance(t, dict)]
     not_imported = [e for e in p.get("not_imported", []) or [] if isinstance(e, dict)]
+    items += [
+        CoverageItem(
+            "attention",
+            "zone_not_read",
+            (
+                _t("The file states the phone's time zone as \""),
+                _q(tz),
+                _t(
+                    '", which Mabillon does not read. A claim with a time window is not tested '
+                    "until the phone's zone is set on the case screen (or with mabillon "
+                    "set-device-zone)."
+                ),
+            ),
+        )
+        for tz in zone_words
+    ]
+    if several := p.get("device_zones_stated"):
+        items.append(
+            CoverageItem(
+                "attention",
+                "zones_stated_differ",
+                (
+                    _t("The file states more than one time zone for the phone: "),
+                    *_names([str(z) for z in several]),
+                    _t(
+                        ". No one zone was set, so a claim with a time window is not tested, and "
+                        "no zone can be given for this phone on the case screen."
+                    ),
+                ),
+            )
+        )
     if p.get("importer") == "leapp":
         items += _leapp_device_items((p.get("leapp") or {}).get("device") or {})
     if p.get("importer") == "leapp":
@@ -1404,6 +1566,23 @@ def summarize(c: SourceCoverage) -> CoverageSummary:
                             f" could not be read: {e.get('reason')}. None of its records were "
                             "imported, so a claim resting on its app is not tested from this "
                             "source, and an absence there is not shown."
+                        ),
+                    ),
+                )
+            )
+        stopped = [str(e.get("name")) for e in not_imported if e.get("module_stopped")]
+        not_imported = [e for e in not_imported if not e.get("module_stopped")]
+        if stopped:
+            items.append(
+                CoverageItem(
+                    "attention",
+                    "leapp_modules_stopped",
+                    (
+                        _t(f"LEAPP says {_n(len(stopped), 'modules')} did not finish: "),
+                        *_names(stopped),
+                        _t(
+                            ". Anything read there is missing here, and is not shown to be "
+                            "absent from the phone."
                         ),
                     ),
                 )

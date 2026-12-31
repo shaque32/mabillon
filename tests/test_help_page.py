@@ -655,6 +655,20 @@ def test_the_glossary_follows_the_code_it_explains():
     assert "Timeline, Gaps, Selection and Exhibits" in named
 
 
+def test_help_never_says_that_a_re_run_is_always_enough(app):
+    """It is refused after a change to something the audit reads (core/review/redecide.py)."""
+    page = get(app, "/help").text
+    assert (
+        "The verdicts are re-run at once, unless something changed that needs a full audit."
+    ) in _plain(_fold(page, "q-confirm"))
+    assert "once the verdicts are re-run or a full audit has run" in _plain(_fold(page, "q-change"))
+    words = {w.name: w.means for g in help_words.GROUPS for w in g.words}
+    assert words["Accept"].endswith("from the next re-run of the verdicts or full audit.")
+    assert words["Re-run verdicts"].endswith(
+        "It is not enough after a change that needs a full audit."
+    )
+
+
 def test_two_tier_sentences_are_helps_own_and_the_rest_are_the_reports():
     """The report's legend keeps its own words for inferred and ai_reviewed."""
     here = {w.name: w.means for w in help_words.TIERS.words}

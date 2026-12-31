@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from core import db
+from core.identity import phone_users
 from core.report.fmt import e, q
 
 # An id starts after a space, a quote or a bracket, never inside another id
@@ -94,6 +95,8 @@ class Names:
         self._claims: list[str] | None = None
         # the case's account ids, read once and shared with for_claim's copies (_accounts)
         self._account_ids: dict[str, Any] = {}
+        # the names the log gives people, read once a line names somebody who left (_who_left)
+        self._logged: list[dict[str, str]] = []
 
     def for_claim(self, claim_text: str, record_texts: Iterable[str] = ()) -> Names:
         """These names, citing quoted words only from this one claim, and from the messages its
@@ -186,7 +189,7 @@ class Names:
         )
         row = self.conn.execute(sql, (token,)).fetchone()
         if not row or not row[0]:
-            return token
+            return self._who_left(token) if person else token
         same = (
             "SELECT COUNT(*) FROM persons WHERE name = ?"
             if person
@@ -195,6 +198,19 @@ class Names:
         # two people (or phones) the case names alike keep their ids beside the name
         shared = self.conn.execute(same, (row[0],)).fetchone()[0] > 1
         return f"{row[0]} ({token})" if shared else row[0]
+
+    def _who_left(self, token: str) -> str:
+        """A person the case no longer has, by the last name its log gives them: a check made for
+        a phone's earlier user still names that person (core/identity/phone_users.py). With the
+        id beside it when somebody in the case has the same name."""
+        if not self._logged:
+            named = phone_users.names_given(self.conn)
+            self._logged.append({pid.lower(): name for pid, name in named.items()})
+        name = self._logged[0].get(token.lower())
+        if not name:
+            return token
+        same = self.conn.execute("SELECT 1 FROM persons WHERE name = ?", (name,)).fetchone()
+        return f"{name} ({token})" if same else name
 
     def html(self, text: str | None) -> str:
         """The text as HTML, each id shown by name with the id in its hover title, the count

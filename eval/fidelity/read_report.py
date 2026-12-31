@@ -18,7 +18,7 @@ from eval.fidelity import read_exhibits
 from eval.fidelity.case_timeline import moved
 from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
-from eval.fidelity.import_lines import headline, lines
+from eval.fidelity.import_lines import headline, lines, many, see, zone_words
 from eval.fidelity.near_misses import steps
 from eval.fidelity.not_tested import NOT_SET_UP
 from eval.fidelity.page_tree import Node
@@ -298,10 +298,13 @@ def _limits(r: PageReader) -> list[Part]:
                 " more than one time zone or a change of zone, so no one zone places all its"
                 " records and a timed claim on it is not tested."
             )
-        elif x["zone"]:
+        elif x["zone"] and d in r.zones.given:  # else for a file that was removed
+            said_so = "records no time zone"
+            if words := " ".join(zone_words(f.db, f.phones[d].source)):
+                said_so = f"states its time zone as {words}, which Mabillon does not read"
             out.append(
                 "The phone's time zone is an expert statement, not a finding. The extraction of"
-                f" {phone} records no time zone; {by} said on {at} that it kept time in"
+                f" {phone} {said_so}; {by} said on {at} that it kept time in"
                 f" {x['zone']}. Mabillon did not verify it. Every time range on this phone was read"
                 " in that zone."
             )
@@ -328,7 +331,8 @@ def _limits(r: PageReader) -> list[Part]:
             )
     out += _notices(r, {s.id for s in sources})
     for sid, p in sorted(w.coverage.items()):
-        out += _import(r, f.sources[sid].file, p)
+        out += _import(r, f.sources[sid].file, p, r.zones.to_set(sid))
+        out += _dates(r, sid)
     return [[*out, *_meanings(r)]]
 
 
@@ -338,7 +342,27 @@ def _notices(r: PageReader, sources: set[str]) -> list[str]:
     return [f"{last[s]} File {r.file_of(s)}." for s in sorted(last) if s in sources]
 
 
-def _import(r: PageReader, file: str, p: dict) -> list[str]:
+def _dates(r: PageReader, sid: str) -> list[str]:
+    """The file's messages and calls with a date that cannot be their own (usable.py)."""
+    odd = [
+        x
+        for kind in ("message", "call")
+        for x in r.facts.recs.values()
+        if x.kind == kind and x.source == sid and x.stored and not x.utc
+    ]
+    if not odd:
+        return []
+    kinds = Counter(x.kind for x in odd)
+    held = " and ".join(many(n, kind) for kind, n in kinds.items())
+    have, their = ("has", "its") if len(odd) == 1 else ("have", "their")
+    return [
+        f"In {r.facts.sources[sid].file}, {held} {have} a date before 1990 or more than two days"
+        f" after the import. Mabillon does not use it as {their} time, so a claim about a time can"
+        " stay open." + see([x.locator for x in odd])
+    ]
+
+
+def _import(r: PageReader, file: str, p: dict, zone: list[str]) -> list[str]:
     out = []
     if p.get("format_support") == "unverified":
         out.append(
@@ -354,10 +378,11 @@ def _import(r: PageReader, file: str, p: dict) -> list[str]:
                 " Reader before it is relied on.",
             }.get(str(p.get("importer")), UNREADABLE.format("this kind of file"))
         )
-    if left := lines(p, r.services_told):
+    if left := lines(p, r.services_told, zone):
         out.append(
-            f"Mabillon did not read all of {file}: {headline(p)} Records in the parts listed here"
-            " are not in the evidence Mabillon reviewed, and times it could not read are not used."
+            f"Mabillon did not read all of {file}: {headline(p, zone)} Records in the parts"
+            " listed here are not in the evidence Mabillon reviewed, and times it could not read"
+            " are not used."
             f" {' '.join(left)}"
         )
     return out
@@ -681,7 +706,23 @@ def _quiet(r: PageReader) -> list[Part]:
     more = f" {threads} more stretches inside single threads are listed on the review screen."
     return [
         f"Stretches of at least {r.hours} h with no records, on each phone and in each app, where"
-        f" the series' own pace would put at least 8 records. {NOT_FOUND}{more if threads else ''}"
+        f" the series' own pace would put at least 8 records. {NOT_FOUND}{more if threads else ''}",
+        *_other_zone(r),
+    ]
+
+
+def _other_zone(r: PageReader) -> list[str]:
+    """The phones the examiner said were in another zone, whose quiet stretches the report does
+    not set beside the document's times."""
+    f = r.facts
+    kept = sorted(sid for sid, s in f.sources.items() if s.kind != "govdoc")
+    names = [f.phone_of[sid].label for sid in kept if r.zones.denied(sid)]
+    if not names or not r.timeline.rows:
+        return []
+    were, their = ("was", "its") if len(names) == 1 else ("were", "their")
+    return [
+        f"{', '.join(names)} {were} in another time zone than stated, by the examiner's answer, so"
+        f" {their} quiet stretches are not matched to dates in the document."
     ]
 
 

@@ -59,6 +59,7 @@ from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_rep
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
+from core.casework.remove import wipe_removed
 from core.claims.left_out import Proposals, why_alone
 from core.contracts import (
     ClaimStatus,
@@ -87,7 +88,7 @@ from core.restore.store import (
 from core.review import actions, activity, audit_log, flags, withheld
 from core.review.actions import ReviewError
 from core.review.redecide import redecide
-from core.review.status import claim_names, claim_state
+from core.review.status import ClaimState, claim_names, claim_state
 from core.review.status import claim_states as claim_states_now
 from core.support import bug_report
 from core.support import errors as support_errors
@@ -444,6 +445,10 @@ class App:
             # nothing in this process runs them, unless an audit still ends on a case that was
             # gone and is back (_look_again)
             if not runs and pipeline.mark_stale_runs_stopped(conn):
+                audit_log.anchor(conn, anchors)
+            if not runs and cases.take_back_refused(case, conn, self.clock):
+                audit_log.anchor(conn, anchors)
+            if wipe_removed(conn, self.clock):  # a file removed before the case could be rewritten
                 audit_log.anchor(conn, anchors)
         except audit_log.ChainBroken:
             if self.case is not None and self.case.db == case.db:  # re-opened after tampering
@@ -1421,11 +1426,14 @@ class App:
         status = EvidenceStatus(f.get("status", ""))
         if status == EvidenceStatus.AI_ACCEPTED:
             raise ReviewError("an expert accepts, dismisses or reopens")
-        actions.decide_evidence(conn, f.get("id", ""), status, self.actor, f.get("reason", ""))
-        return (
-            f"Recorded: {status.value}. Re-run the verdicts when you are ready; the verdict does "
-            "not change until then."
-        )
+        eid, seen = f.get("id", ""), f.get("seen", "")
+        actions.decide_evidence(conn, eid, status, self.actor, f.get("reason", ""), seen=seen)
+        st = _claim_of(conn, eid)
+        if st is not None and st.needs_audit:
+            then = "The verdict waits for the next full audit"
+        else:
+            then = "Re-run the verdicts when you are ready"
+        return f"Recorded: {status.value}. {then}; the verdict does not change until then."
 
     def _decide_record(self, conn: sqlite3.Connection, f: dict[str, str]) -> record_page.Recorded:
         """A form of One record: every part of the claim it asks about, or none."""
@@ -1535,27 +1543,24 @@ class App:
         eid = f.get("id", "")
         # A page left open across a later audit may post an item that is no longer the one
         # waiting on this claim (Codex on #98): only an item the latest run shows as waiting.
-        row = conn.execute(
-            "SELECT a.claim_id FROM evidence_items e JOIN assumptions a ON a.id = e.assumption_id"
-            " WHERE e.id = ?",
-            (eid,),
-        ).fetchone()
-        st = claim_state(conn, row[0]) if row else None
+        st = _claim_of(conn, eid)
         item = next((x for x in st.evidence if x.id == eid), None) if st else None
         if st is None or item is None or not (st.contradiction_found and st.to_confirm(item)):
             raise ReviewError(
                 "this contradiction is not waiting for you in the latest audit; reload the claim"
             )
-        actions.decide_evidence(conn, eid, status, self.actor, f.get("reason", ""))
+        seen = f.get("seen", "")
+        actions.decide_evidence(conn, eid, status, self.actor, f.get("reason", ""), seen=seen)
         return "Contradiction confirmed" if status == EvidenceStatus.ACCEPTED else "Dismissed"
 
     def _verdict(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        claim = f.get("claim", "")
+        claim, note, seen = f.get("claim", ""), f.get("note", ""), f.get("seen", "")
         if f.get("action") == "confirm":
-            actions.confirm_verdict(conn, claim, self.actor, f.get("note", ""))
-            return f"Verdict on {_named(conn, claim)} confirmed."
+            override = actions.confirm_verdict(conn, claim, self.actor, note, seen=seen)
+            stays = " It stays an expert override, with its note." if override else ""
+            return f"Verdict on {_named(conn, claim)} confirmed.{stays}"
         verdict = Verdict(f.get("verdict", ""))
-        actions.override_verdict(conn, claim, verdict, self.actor, f.get("note", ""))
+        actions.override_verdict(conn, claim, verdict, self.actor, note, seen=seen)
         return f"Verdict on {_named(conn, claim)} overridden: {verdict.value}."
 
     def _acknowledge(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
@@ -1860,7 +1865,7 @@ class App:
         return "Flag withdrawn. It stays in the audit log and no longer counts."
 
     def _withdraw(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        actions.withdraw_stipulation(conn, f.get("id", ""), self.actor)
+        actions.withdraw_stipulation(conn, f.get("id", ""), self.actor, seen=f.get("user"))
         return "Stipulation withdrawn." + _applies(conn, setup_forms.to_apply(conn))
 
     # -- cases
@@ -2672,6 +2677,8 @@ class App:
                 date_order=up.fields.get("date_order") or None,
             )
             self.flash = (setup_forms.imported(conn, got, kind), False)
+        except cases.StillHeld as err:  # refused, and in the case: not "Not added"
+            self.flash = (str(err), True)
         except Exception as err:  # noqa: BLE001 - any parser failure: nothing stored, say why
             bad, why = setup_forms.refused(kind, up.file_name or "", err)
             self._not_added = (case.db, bad)
@@ -3090,6 +3097,16 @@ def _shown_verdicts(conn: sqlite3.Connection) -> dict[str, str] | None:
         return {st.claim.id: st.label for st in claim_states_now(conn)}
     except Exception:  # noqa: BLE001 - only the mark is lost
         return None
+
+
+def _claim_of(conn: sqlite3.Connection, evidence_id: str) -> ClaimState | None:
+    """The claim an evidence item stands on, as the audit on screen has it."""
+    row = conn.execute(
+        "SELECT a.claim_id FROM evidence_items e JOIN assumptions a ON a.id = e.assumption_id"
+        " WHERE e.id = ?",
+        (evidence_id,),
+    ).fetchone()
+    return claim_state(conn, row[0]) if row else None
 
 
 def _named(conn: sqlite3.Connection, claim_id: str) -> str:

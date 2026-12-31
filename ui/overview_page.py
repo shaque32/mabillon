@@ -11,6 +11,7 @@ import sqlite3
 from collections import OrderedDict
 
 from core import encryption, pipeline
+from core.casework.remove import NOT_CLEARED, to_wipe
 from core.contracts import Stance, StipulationStatus
 from core.enrich.local_time import parse_utc
 from core.identity.links import load_persons, unplaced_names
@@ -91,6 +92,9 @@ def overview(
             "VERIFICATION.</strong> The log was changed outside Mabillon. "
             "<a href='/log'>Open the log</a>.</div>"
         )
+    if to_wipe(conn):
+        out.append(k.limit(e(NOT_CLEARED)))
+    out += [k.limit(e(r.text)) for r in ready if r.held]
     out.append(f"<div class='ov-top'>{_next(page, st, held)}{_results(st)}</div>")
     # the question about each phone's time zone: near the top while a result waits for it, or the
     # first audit is still to come

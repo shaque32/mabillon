@@ -27,15 +27,18 @@ THE RULE AS THIS REFERENCE READS IT
   zone the examiner gave is never in F, since a given zone is
   read only where devices.timezone is empty (core.zones.device_zones,
   core.review.actions.set_device_zone refuses a phone whose file states a zone).
-- Never held: a window whose own words write a zone, read by
-  core.audit.assumption_filler.written_zone (a window it rejects, for writing a zone code does
-  not read or more than one, writes a zone too); and, one phone at a time, a phone whose own
-  dated zone records cover the window: a LEAPP import's list of the zones the phone recorded
-  (source_coverage, importer "leapp", payload leapp.device.zones_seen), one zone with no change
-  of zone (no zone_spans), whose first record is at or before the window's start and last at or
-  after its end. Variants with the roles "covered" and "covered_out" put such a list on a phone
-  (the duet on e0e6013f: a phone answered "kept" beside a covered one, and an unanswered one
-  beside it). A source whose kind is "leapp" still stops the script.
+- Never held: a window whose own words write a zone, or whose claim writes one right after
+  those words, read by core.audit.assumption_filler.written_zone (a window it rejects, for
+  writing a zone code does not read or more than one, writes a zone too); and, one phone at a
+  time, a phone whose own dated zone records cover the window: one zone with no change of zone
+  (no zone_spans), and, records before 2000 left out, one record at most a day before the
+  window starts, one at most a day after it ends, and no day of the window (25 hours, the
+  longest a day is) without one; never a phone the examiner answered "No, it was in another
+  zone" or "I don't know" for (overseer's ruling 2026-12-30). Variants with the roles "covered"
+  and "covered_out" put such records on a phone (the duet on e0e6013f: a phone answered "kept"
+  beside a covered one, and an unanswered one beside it). The record times this script reads
+  are its own list (RECORDED), not the stretches the import stores. A source whose kind is
+  "leapp" still stops the script.
 - The near miss (NearestRecordCheck.after) of an assumption is kept only when every reading,
   run over the whole claim, gives the same record (same assumption id, same record_ids). A
   reading moves only the windows of assumptions that have phones in question, and the phones in
@@ -234,11 +237,11 @@ def readings_for(w: TimeWindow) -> list[Reading]:
     return out
 
 
-def writes_zone(raw: str) -> bool:
+def writes_zone(raw: str, claim: str = "") -> bool:
     from core.audit.assumption_filler import Reject, written_zone
 
     try:
-        return written_zone(raw) is not None
+        return written_zone(raw) is not None or written_zone(raw, claim) is not None
     except Reject:
         return True
 
@@ -252,8 +255,10 @@ class Case:
     given: dict[str, str]  # device -> the zone the examiner gave
     kept: set[str]  # devices the examiner said kept their zone
     source_of: dict[str, str]  # device -> source
-    records: dict[str, tuple[datetime, datetime]] = field(default_factory=dict)
-    # device -> (first, last) of its own dated zone records, one zone and no change of zone
+    records: dict[str, list[datetime]] = field(default_factory=dict)
+    # device -> the times of its own dated zone records, one zone and no change of zone
+    unsure: set[str] = field(default_factory=set)  # devices answered "No" or "I don't know"
+    claims: dict[str, str] = field(default_factory=dict)  # claim id -> its text
 
 
 def read_case(conn: sqlite3.Connection) -> Case:
@@ -287,7 +292,7 @@ def read_case(conn: sqlite3.Connection) -> Case:
         same = p.get("zone") == file_zone.get(did) and for_file
         newest[did] = str(p.get("answer")) if same else ""
     given = {did: g[0] for did, g in given_zones(conn).items()}
-    records: dict[str, tuple[datetime, datetime]] = {}
+    records: dict[str, list[datetime]] = {}
     for sid, payload in conn.execute(
         "SELECT source_id, payload_json FROM source_coverage WHERE importer = 'leapp'"
     ):
@@ -295,13 +300,28 @@ def read_case(conn: sqlite3.Connection) -> Case:
         seen = dev.get("zones_seen") or []
         if not dev.get("timezone") or "zone_spans" in dev or len({x["zone"] for x in seen}) != 1:
             continue
-        span = (
-            min(datetime.fromisoformat(x["first"]) for x in seen),
-            max(datetime.fromisoformat(x["last"]) for x in seen),
-        )
-        records |= {d: span for d, s in source_of.items() if s == sid}
+        times = [datetime.fromisoformat(t) for t in dev[RECORDED]]
+        records |= {d: times for d, s in source_of.items() if s == sid}
     kept = {d for d, ans in newest.items() if ans == KEPT}
-    return Case(file_zone, given, kept, source_of, records)
+    unsure = {d for d, ans in newest.items() if ans and ans != KEPT}
+    claims = dict(conn.execute("SELECT id, text FROM claims"))
+    return Case(file_zone, given, kept, source_of, records, unsure, claims)
+
+
+# the key this script's own record times stand under, beside what the import would store
+RECORDED = "reference_record_times"
+
+
+def covers(times: Sequence[datetime], w: TimeWindow) -> bool:
+    """The ruling of 2026-12-30, record by record."""
+    day = timedelta(days=1)
+    real = [t for t in times if t.year >= 2000]
+    if not any(w.start_utc - day <= t <= w.start_utc for t in real):
+        return False
+    if not any(w.end_utc <= t <= w.end_utc + day for t in real):
+        return False
+    marks = sorted({w.start_utc, w.end_utc, *(t for t in real if w.start_utc < t < w.end_utc)})
+    return all(b - a <= timedelta(hours=25) for a, b in zip(marks, marks[1:], strict=False))
 
 
 def in_question(a: Assumption, case: Case) -> tuple[frozenset[str], str]:
@@ -309,7 +329,7 @@ def in_question(a: Assumption, case: Case) -> tuple[frozenset[str], str]:
     w = a.params.window
     if w is None:
         return frozenset(), "no window"
-    if writes_zone(w.raw):
+    if writes_zone(w.raw, case.claims.get(a.claim_id, "")):
         return frozenset(), "writes its zone"
     if not _valid_zone(w.tz):
         return frozenset(), "unknown zone"
@@ -324,9 +344,7 @@ def in_question(a: Assumption, case: Case) -> tuple[frozenset[str], str]:
         phones, branch = set(), "named phone's given zone"
     else:
         phones, branch = stating, "fallback"
-    covered = {
-        d for d, (first, last) in case.records.items() if first <= w.start_utc and w.end_utc <= last
-    }
+    covered = {d for d, ts in case.records.items() if covers(ts, w)} - case.unsure
     return frozenset(phones - case.kept - set(case.given) - covered), branch
 
 
@@ -589,7 +607,7 @@ def build(seed: int) -> tuple[sqlite3.Connection, list[Assumption], int, int]:
     first, last = min(x.start_utc for x in ws), max(x.end_utc for x in ws)  # made[0] has one
     for did, role in zip(devs, roles, strict=True):
         if role.startswith("covered"):
-            _records(conn, did, zone, first, last, role == "covered")
+            _records(conn, did, zone, first, last, role == "covered", rng)
     conn.commit()
     for did, role in zip(devs, roles, strict=True):
         if role.startswith("given"):
@@ -626,11 +644,21 @@ def build(seed: int) -> tuple[sqlite3.Connection, list[Assumption], int, int]:
 
 
 def _records(
-    conn: sqlite3.Connection, did: str, zone: str, first: datetime, last: datetime, cover: bool
+    conn: sqlite3.Connection,
+    did: str,
+    zone: str,
+    first: datetime,
+    last: datetime,
+    cover: bool,
+    rng: random.Random,
 ) -> None:
-    """A LEAPP import's list of the zones the phone recorded, on the phone's own source (a
-    source of its own, so that no other phone shares it): one zone, from two days before the
-    log's first window to two days after its last when `cover`, else ending a day before."""
+    """A LEAPP import's zone records, on the phone's own source (a source of its own, so that no
+    other phone shares it): one zone, a record every few hours from two days before the log's
+    first window to two days after its last when `cover`. Else one of: records that end a day
+    or more before, one long before and one long after with none between, records with some days
+    left out, or a clock not set yet (1970) before a record after the last window."""
+    from core.zones import record_stretches
+
     (sid,) = conn.execute("SELECT source_id FROM devices WHERE id = ?", (did,)).fetchone()
     if conn.execute("SELECT count(*) FROM devices WHERE source_id = ?", (sid,)).fetchone()[0] > 1:
         new = f"{sid}:{did}"
@@ -642,10 +670,37 @@ def _records(
         conn.execute("UPDATE devices SET source_id = ? WHERE id = ?", (new, did))
         sid = new
     a, b = (first - timedelta(days=2), last + timedelta(days=2))
-    if not cover:
-        a, b = first - timedelta(days=10), first - timedelta(days=1)
-    seen = [{"zone": zone, "first": a.isoformat(), "last": b.isoformat(), "rows": 2}]
-    payload = {"leapp": {"device": {"timezone": zone, "zones_seen": seen}}}
+    how = "all" if cover else rng.choice(("before", "far", "holes", "unset"))
+    if how == "before":
+        a, b = first - timedelta(days=10), first - timedelta(days=1, hours=2)
+    times, t = [], a
+    while t <= b:
+        times.append(t)
+        t += timedelta(hours=rng.choice((3, 9, 17, 24)))
+    times.append(b)
+    if how == "far":
+        times = [first - timedelta(days=60), last + timedelta(days=60)]
+    elif how == "holes":
+        out = {t.date() for t in times if rng.random() < 0.4}
+        times = [t for t in times if t.date() not in out] or [b]
+    elif how == "unset":
+        times = [datetime(1970, 1, 1, tzinfo=UTC), last + timedelta(hours=5)]
+    seen = [
+        {
+            "zone": zone,
+            "first": min(times).isoformat(),
+            "last": max(times).isoformat(),
+            "rows": len(times),
+        }
+    ]
+    stretches = [[x.isoformat(), y.isoformat()] for x, y in record_stretches(times)]
+    device = {
+        "timezone": zone,
+        "zones_seen": seen,
+        "zone_stretches": stretches,
+        RECORDED: [t.isoformat() for t in times],
+    }
+    payload = {"leapp": {"device": device}}
     old = conn.execute("SELECT payload_json FROM source_coverage WHERE source_id = ?", (sid,))
     row = old.fetchone()
     if row is not None:

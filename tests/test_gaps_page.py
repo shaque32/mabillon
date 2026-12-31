@@ -401,6 +401,20 @@ def test_a_copy_whose_record_writes_two_texts_still_makes_the_gap_the_same(chang
     assert "Samsung Galaxy S22 has the same gap, between the same two messages." in row
 
 
+def test_two_peoples_equal_words_do_not_make_two_phones_gaps_the_same(changed) -> None:
+    """The other phone's "night", as its user sent it to somebody else, is no copy of the one this
+    phone received (bug hunt find I39)."""
+    chat, other = "thr:item2:WhatsApp:8", "acct:item2:WhatsApp:12125550188@s.whatsapp.net"
+    app = changed(
+        f"UPDATE message_recipients SET account_id = '{other}' WHERE message_id IN"
+        f" (SELECT id FROM messages WHERE thread_id = '{chat}' AND direction = 'outgoing')",
+        f"UPDATE messages SET sender_account_id = '{other}'"
+        f" WHERE thread_id = '{chat}' AND direction = 'incoming'",
+    )
+    assert len([g for g in _gaps(app) if (g.series.scope, g.series.app) == ("app", "WhatsApp")]) > 1
+    assert "has the same gap" not in _get(app)
+
+
 def test_what_the_phone_holds_in_the_same_days_is_counted_from_its_records(app, views) -> None:
     page = _get(app)
     data = views.data

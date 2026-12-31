@@ -107,7 +107,7 @@ def _covers(outer: Gap, inner: Gap) -> bool:
 
 def _stated_in(stated: Iterable[StatedTime], data: CaseRecords, g_start, g_end, source_id):
     out = []
-    tz = data.phone(source_id).tz
+    tz = data.phone(source_id).placing
     for st in stated:
         for part in each_day(st):
             if not part.compared or (st.zone is None and zone(tz) is None):

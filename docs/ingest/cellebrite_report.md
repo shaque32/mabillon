@@ -204,6 +204,10 @@ row is the column header.
 Locations, timeline, web history, media and other categories; examiner bookmarks and tags
 beyond the Tag column; attachment hashes and MIME types; message language.
 
+A message whose Direction, Folder, Status or Type does not fit one sent or received (Draft, Unsent,
+Failed, Pending, or a word Mabillon does not know) is stored with no direction and no sender and
+listed (importer 0.5.5; docs/ingest/sides.md, row MU).
+
 ## Layout variants
 
 `eval/synthetic/variants/` renders one small synthetic phone in 25 report layouts (20 Excel,

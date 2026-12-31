@@ -20,11 +20,17 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from core import pipeline
-from core.audit.checks._common import Key, key
+from core.audit.checks._common import BY_NAME_ONLY, Key, account_key, name_only
 from core.contracts import Fidelity
-from core.identity import aliases, set_aside
+from core.identity import aliases, phone_users, set_aside
 from core.identity import links as L
-from core.review.status import ClaimState, claim_name, claim_sort_key, claim_state
+from core.review.status import (
+    ClaimState,
+    audit_start,
+    claim_name,
+    claim_sort_key,
+    claim_state,
+)
 from ui.records import Sources
 
 # How a name got onto an account, in reading words, in the order the page lists the names: a
@@ -136,10 +142,11 @@ def account_label(conn: sqlite3.Connection, account_id: str) -> str:
     """An account as the page names it ("SMS +12125550182"): its copies on every phone, and a
     number's under every phone app, are one account, named by the first of them."""
     keys: dict[Key, str] = {}
-    for aid, app, identifier in conn.execute(
-        "SELECT id, app, identifier FROM accounts ORDER BY id"
+    for aid, app, identifier, name in conn.execute(
+        "SELECT id, app, identifier, display_name FROM accounts ORDER BY id"
     ):
-        label = keys.setdefault(key(app, identifier), f"{app} {identifier}")
+        k = account_key(aid, app, identifier, name)
+        label = keys.setdefault(k, f"{app} {identifier}{BY_NAME_ONLY if name_only(k) else ''}")
         if aid == account_id:
             return label
     return account_id
@@ -209,12 +216,27 @@ class Facts:
             if status == "rejected" and device not in self.case.stipulated
         }
 
+    @cached_property
+    def earlier(self) -> dict[str, list[str]]:
+        """Person id -> the phones they were stipulated as the user of until another person was
+        named, for somebody who is in the case for that alone. Of the phones still in the case."""
+        users = {p.id for p in self.case.persons if p.devices}
+        here = {p.id for p in self.case.persons} - users - set(self.withdrawn)
+        out: dict[str, list[str]] = {}
+        for s in phone_users.statements(self.conn) if here else ():
+            if s.person_id in here:
+                phones = out.setdefault(s.person_id, [])
+                if s.device_id in self.phones and not s.of_a_removed_file:
+                    phones.append(s.device_id)
+        named = phone_users.added(self.conn) if out else set()
+        return {p: list(dict.fromkeys(phones)) for p, phones in out.items() if p not in named}
+
     # ---- the people and their accounts
 
     @cached_property
     def people(self) -> list[L.Person]:
-        """The people the document names first, then the phones' users."""
-        return sorted(self.case.persons, key=lambda p: bool(p.devices))
+        """The people the document names first, then the phones' users, phone by phone."""
+        return sorted(self.case.persons, key=lambda p: (bool(p.devices), p.devices))
 
     def person(self, person_id: str) -> L.Person | None:
         return next((p for p in self.case.persons if p.id == person_id), None)
@@ -469,14 +491,8 @@ class Facts:
     @cached_property
     def audited_at(self) -> str:
         """When the full audit the verdicts came from started: re-running them reads no new name
-        and no new link (core/review/status.py needs_full_audit). "" before the first audit."""
-        if self.run is None:
-            return ""
-        source = self.run.get("evidence_from_run")
-        row = self.conn.execute(
-            "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (source,)
-        ).fetchone()
-        return row[0] if row else self.run["started_at_utc"]
+        and no new link (core/review/status.py changed_since_audit). "" before the first audit."""
+        return "" if self.run is None else audit_start(self.conn, self.run)
 
     @cached_property
     def changes(self) -> Changes:
@@ -489,8 +505,10 @@ class Facts:
             " (action LIKE 'identity.%' OR action LIKE 'person.%') ORDER BY seq",
             (self.audited_at,),
         ):
-            said, waiting = json.loads(payload), True
-            person = said.get("person_id", "")
+            said = json.loads(payload)
+            if said.get("user_of"):  # who used a phone changed, which is not of this page
+                continue
+            waiting, person = True, said.get("person_id", "")
             if action == "person.add":
                 added.add(person)
                 removed.discard(person)

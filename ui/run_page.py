@@ -119,6 +119,15 @@ class Audit:
         return out
 
     @property
+    def errored(self) -> list[str]:
+        """The claims Mabillon's own code failed on, each left not tested (pipeline.ERRORED)."""
+        return [
+            str(x["claim_id"])
+            for x in self.entries
+            if str(x.get("not_tested") or "").startswith(pipeline.ERRORED)
+        ]
+
+    @property
     def paused(self) -> bool:
         return self.status == "failed" and self.note.startswith(
             (STOPPED_ANSWERING, NOT_SENT, NOT_USED)
@@ -969,7 +978,7 @@ def _go_on(v: View, audit: Audit) -> tuple[str, str]:
         moved = (
             f"<p><b>This case has moved {where} since.</b> The audit reads all "
             f"{k.count(len(v.order), 'claim')} again, {takes}: one case never mixes two AIs. Your "
-            "decisions are kept, and they count where the two AIs agree.</p>"
+            f"{S.KEPT}. They count where the two AIs agree.</p>"
         )
     if first:
         return "", k.note(f"{moved}{first}{form}", "you")
@@ -1171,7 +1180,8 @@ def _finished(v: View, audit: Audit) -> tuple[str, str]:
     return "Audit finished", (
         _head(words, action, you=v.st.next_step != S.SAVE)
         + "<div class='k-aside'><section class='rn-main' aria-labelledby='stand'>"
-        f"<h2 id='stand'>{title}</h2>{rerun}{_stand(v)}{_unusable(v, audit)}</section>"
+        f"<h2 id='stand'>{title}</h2>{rerun}{_stand(v)}{_errored(v, audit)}"
+        f"{_unusable(v, audit)}</section>"
         "<section class='rn-side' aria-labelledby='next'><h2 id='next'>What happens next</h2>"
         f"{_steps(v)}</section></div>" + _folds(v)
     )
@@ -1324,6 +1334,21 @@ def _still(each: list[ClaimState]) -> str:
         ask = _to_do(st).removeprefix("Not tested: ")  # what the status above says already
         said.append(f"{typed(st.name)} needs you: {e(ask[:1].lower() + ask[1:])}.")
     return " " + " ".join(said)
+
+
+def _errored(v: View, audit: Audit) -> str:
+    """The claims Mabillon could not finish because its own code failed on them."""
+    left = sorted(audit.errored, key=claim_sort_key)
+    if not left:
+        return ""
+    each = [v.name(c) for c in left[:5]]
+    if len(left) > 5:
+        each.append(k.count(len(left) - 5, "other claim"))
+    was, they = ("It was", "It stays") if len(left) == 1 else ("They were", "They stay")
+    return k.limit(
+        f"<b>Mabillon hit an error of its own on {k.count(len(left), 'claim')}: {k.listed(each)}."
+        f"</b> {was} not tested. {they} Unproven. The other claims were checked as usual."
+    )
 
 
 def _unusable(v: View, audit: Audit) -> str:

@@ -116,6 +116,10 @@ HEADERS: dict[str, tuple[Header, ...]] = {
         ("Attachment File", "media"), "Local User or Chat Name", "Receiver", "To ID", "Thumb",
         "Starred?", "Metadata Field 17 (forward count, observed)",
         "Metadata Field 21 (forwarder, observed)", "Latitude", "Longitude", "Chat ID",
+        "Metadata Field 226 (scheduled time, observed)",
+    ),
+    "telegramMessages": (
+        ("Timestamp", "datetime"), "Direction", "Message", "Chat ID", "Media and Action Details",
     ),
     "instagramDirectMessages": (
         ("Timestamp", "datetime"), ("Media Taken At", "datetime"), "Direction",
@@ -173,6 +177,11 @@ DATA_VIEWS: dict[str, dict[str, Any]] = {
         "directionSentValue": "Outgoing", "timeColumn": "timestamp", "senderColumn": "from_id",
         "mediaColumn": "attachment_file",
     },
+    "telegramMessages": {
+        "conversationDiscriminatorColumn": "chat_id", "textColumn": "message",
+        "directionColumn": "direction", "directionSentValue": "Outgoing",
+        "timeColumn": "timestamp",
+    },
     "instagramDirectMessages": {
         "conversationDiscriminatorColumn": "thread", "textColumn": "message",
         "directionColumn": "direction", "directionSentValue": "Outgoing",
@@ -218,6 +227,7 @@ NAMES = {
         "Samsung Digital Wellbeing - Timezone Changes",
     ),
     "whatsAppMessages": ("WhatsApp", "WhatsApp - Messages"),
+    "telegramMessages": ("Telegram", "Telegram - Messages"),
     "instagramDirectMessages": ("Instagram", "Instagram - Direct Messages"),
     "get_telegramMessages": ("Telegram", "Telegram - Messages"),
     "snapchatMessages": ("Snapchat", "Snapchat - Messages (arroyo.db)"),
@@ -252,7 +262,12 @@ class Lava:
     status: str = "Complete"  # processing_status; LEAPP writes "In Progress" until a run ends
     tables: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # key -> rows by header
 
+    paths: dict[str, str] = field(default_factory=dict)  # key -> the files LEAPP says it read
+    modules: list[dict[str, Any]] = field(default_factory=list)  # LEAPP's own modules list
+
     def add(self, key: str, **values: Any) -> None:
+        if key == "sms" and values.get("From Me") == "1":
+            values.setdefault("Message Sent", "Yes")  # iLEAPP leaves it empty when is_sent is 0
         self.tables.setdefault(key, []).append(values)
 
     def build(self) -> tuple[dict[str, Any], bytes]:
@@ -290,7 +305,7 @@ class Lava:
                         "module": key,
                         "column_map": cmap,
                         "record_count": len(rows),
-                        "source_path": f"/synthetic/{key}.db",
+                        "source_path": self.paths.get(key, f"/synthetic/{key}.db"),
                         **(
                             {"data_views": {"conversation": dict(DATA_VIEWS[key])}}
                             if key in DATA_VIEWS
@@ -312,7 +327,7 @@ class Lava:
             "case_data": {},
             "processing_status": self.status,
             "lava_db_name": "_lava_artifacts.db",
-            "modules": [],
+            "modules": self.modules,
             "artifacts": artifacts,
             "meta": {"modules": []},
         }

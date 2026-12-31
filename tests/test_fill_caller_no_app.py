@@ -84,6 +84,35 @@ def test_a_display_name_on_two_accounts_gets_no_caller(garage):
     assert "caller" not in made
 
 
+@pytest.mark.parametrize("saved", ["(646) 555-0131", "+16465550131"])
+def test_a_display_name_saved_with_another_number_gets_no_caller(garage, saved):
+    # The contact list saves the name with a number too: a call with that number may be the claim's.
+    words = 'Item 1 placed a call to "Lena Garage".'
+
+    def made():
+        return _fill(garage, words, people=[], handles=["Lena Garage"])[0]
+
+    garage.execute(
+        "INSERT INTO contacts (id, source_id, locator, name, identifier) VALUES"
+        " ('contact:lena', 'item1', 'x', 'Lena Garage', ?)",
+        (saved,),
+    )
+    garage.execute(
+        "INSERT INTO accounts VALUES ('a:lena2', 'item1', 'x', NULL, 'Phone', '+16465550131', NULL)"
+    )
+    try:
+        if saved[0] != "+":  # the checks read that spelling as the name's second account
+            assert "caller" in made()  # the number is on no call
+        garage.execute(
+            "INSERT INTO calls VALUES ('c:lena2', 'item1', 'x', 'dev:item1', 'Phone', NULL,"
+            " 'a:lena2', 'outgoing', '2026-06-09T01:03:00Z', 0, NULL, 60, 0)"
+        )
+        assert "caller" not in made()
+    finally:
+        garage.execute("DELETE FROM calls WHERE id = 'c:lena2'")
+        garage.execute("DELETE FROM contacts WHERE id = 'contact:lena'")
+
+
 @pytest.mark.parametrize(
     "words",
     [

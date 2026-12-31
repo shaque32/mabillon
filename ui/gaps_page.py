@@ -160,7 +160,7 @@ def _document_names(v: View) -> str:
 def _kind(g: Gap, v: View) -> str:
     if on_named_date(g, v):
         return "named"
-    return "other" if zone(v.phone(g).tz) is not None else "unmatched"
+    return "other" if zone(v.phone(g).placing) is not None else "unmatched"
 
 
 def _lists(v: View) -> str:
@@ -308,17 +308,21 @@ def _no_time(v: View) -> list[str]:
 
 
 def _no_zone(v: View) -> list[str]:
-    """The phones whose times are in UTC, because no one time zone is known for them."""
+    """The phones whose times are in UTC, because no one time zone is known for them, and those
+    whose zone the examiner said was another."""
     lost: dict[str, list[Phone]] = {}
     for p in v.data.phones.values():
-        if zone(p.tz) is None:
+        if zone(p.placing) is None:
             why = "changed" if p.changed_zone else f"unread {p.tz}" if p.tz else "unsaid"
+            why = "denied" if p.zone_state == "denied" else why
             lost.setdefault(why, []).append(p)
     out = []
     for why, phones in lost.items():
         one = len(phones) == 1
         if why == "changed":
             said = "recorded more than one time zone or a change of zone"
+        elif why == "denied":  # the examiner's answer to the question about it
+            said = f"{'was' if one else 'were'} in another time zone than stated, by your answer"
         elif why == "unsaid":
             said = f"{'does' if one else 'do'} not state the phone's time zone"
         else:
@@ -326,11 +330,14 @@ def _no_zone(v: View) -> list[str]:
                 f"{'gives' if one else 'give'} a time zone Mabillon cannot read ({q(phones[0].tz)})"
             )
         its = "its" if one else "their"
-        said += f", so {its} times are in UTC"
+        effects = [] if why == "denied" else [f"{its} times are in UTC"]
         if v.documents:
-            said += f" and {its} gaps are not matched to dates in the document"
+            effects.append(f"{its} gaps are not matched to dates in the document")
+        if not effects:
+            continue
+        said += f", so {' and '.join(effects)}"
         out.append(f"{k.listed(q(p.file_name) for p in phones)} {said}.")
-        if why == "unsaid":  # only then can the examiner give one (core/zones.py)
+        if why == "unsaid" or why.startswith("unread"):  # then the examiner can give one
             out[-1] += (
                 f" You can give the time zone{'' if one else 's'} on "
                 f"<a href='{e(S.HREF[S.PHONES])}'>Set up and run</a>."

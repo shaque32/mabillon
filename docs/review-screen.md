@@ -136,7 +136,12 @@ view on its closed rows.
    decide instead of coming back inconclusive. The document's own paragraph about the phones and
    the way the claims write each name stand beside the fields. A phone may be left without a user,
    once you tick at step 5 that its sender checks may come back inconclusive. Here too: what the
-   document calls each phone.
+   document calls each phone. When the case already has somebody a name could mean, such as the
+   user of another phone, the page asks who it is, and nothing is recorded until you say. When a
+   phone already has a user, it asks whether only the name changes or somebody else used it: the
+   accounts, other names and decisions you confirmed for a person stay with that person
+   (`core/identity/phone_users.py`; `mabillon stipulate` asks the same with `--same-as` and
+   `--another-person`).
 5. **Run the audit.** The step says what will be checked, on which phones, by which AI and for how
    long (a rough estimate: about 25 model calls per claim, from synthetic case01, at 3.2 s per
    call in the cloud, or on this computer at the seconds per call measured there, else 43 s from a
@@ -203,14 +208,28 @@ eval or re-decided.
    report prints them. An item the expert has
    decided is one row (stance, tier, quote, record; a dismissed item says "dismissed by an
    expert"); its "Details" fold holds the messages around it, the form to change the decision,
-   the exported values, the link to the item's own page and "Flag this label".
+   the exported values, the link to the item's own page and "Flag this label". A decision
+   belongs to the claim as it read when it was made. Once a claim is reworded, or its type set
+   back, the next full audit asks again about every record decided before that, whoever decided
+   it, and the page shows the earlier decision with the words it was made for
+   (`core/review/reworded.py`).
 4. **Re-run verdicts.** Decisions do not change a verdict by themselves. "Re-run verdicts" runs
    `core/audit/rules.py` and the invariants again on the stored evidence with the current review
    statuses (`core/review/redecide.py`, also `mabillon redecide`). No model is called, so it takes
-   seconds. Claims edited or added since the audit need a full audit (Set up and run).
+   seconds. Claims edited or added since the audit need a full audit (Set up and run). So does
+   every claim once something else the audit read has changed: who used a phone, a person or
+   another name, an account's link, a phone's or an account's name, a phone's time zone, an event
+   the document defines, or a phone report added. The checks read all of these, so a re-run would
+   decide on checks that no longer hold: it is refused, and every page offers the audit instead.
 5. **Confirm or override** each verdict. An override needs a note and prints as an expert
-   override. If a model rationale on the claim's evidence is withheld (below), acknowledge each
-   one first: the confirm and the override are refused until you do.
+   override. Confirming an override keeps it one, with its note and the name of the expert who
+   set it; the claim page and the report add who confirmed it since. If a model rationale on the
+   claim's evidence is withheld (below), acknowledge each one first: the confirm and the override
+   are refused until you do.
+
+   A decision counts only for what its page showed. When the claim, its verdict or a decision on
+   the record changed after the page opened, in another tab or by a re-run, the press records
+   nothing and the page asks you to read it as it stands now (`core/review/as_shown.py`).
 6. **People and accounts** (Identities in the menu). One question at a time: "Did this person use
    this account?", with the records for and against beside the answer, and "Who is this?" for a
    name in the claims that nobody here has. Code proposes a link only from names in the records;

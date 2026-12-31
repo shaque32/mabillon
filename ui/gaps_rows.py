@@ -15,16 +15,25 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from core import pipeline
+from core.audit import document_zone
 from core.enrich.local_time import epoch_note
 from core.ingest import forwarded
 from core.ingest.govdoc import whole_paragraphs
 from core.report.fmt import e, q
 from core.review.status import claim_name, claim_sort_key
-from core.selection.picks import Facts, folded_texts, same_message
+from core.selection.parties import Who
+from core.selection.picks import Facts, facts, folded_texts, same_message
 from core.timeline.check import fmt_delta
 from core.timeline.gaps import Gap, _stated_in
 from core.timeline.records import CaseRecords, Phone, Record, zone
-from core.timeline.stated import StatedTime, _years, each_day, read_paragraph
+from core.timeline.stated import (
+    StatedTime,
+    _years,
+    each_day,
+    in_the_documents_zone,
+    phone_zones,
+    read_paragraph,
+)
 from ui import parts as k
 from ui import records as screen_records
 from ui.gaps_chart import day
@@ -57,6 +66,7 @@ class View:
     untimed: Counter[tuple[str, str]]  # source id and app: its records with no usable time
     claims: dict[str, list[tuple[str, str]]]  # gap id: the claims about its days, name and address
     senders: dict[str, Sender]  # by message id
+    who: dict[str, Who | None]  # by message id: who it is between, to tell a copy of it
     documents: int  # the government's documents in the case
     years: bool  # the records fall in more than one year, so a date is written with its year
 
@@ -94,6 +104,7 @@ def read(conn: sqlite3.Connection, data: CaseRecords, gaps: list[Gap]) -> View:
         times[r.source_id][app_of(r)].append(r.ts_utc)  # type: ignore[arg-type]
     order = {sid: i for i, sid in enumerate(data.phones)}
     dated = _dated_claims(conn)
+    ends = {r.id for g in gaps for r in (g.before, g.after) if r.kind == "message"}
     return View(
         data=data,
         sources=screen_records.Sources(conn),
@@ -102,9 +113,9 @@ def read(conn: sqlite3.Connection, data: CaseRecords, gaps: list[Gap]) -> View:
         times=times,
         untimed=Counter((r.source_id, app_of(r)) for r in data.records if r.ts_utc is None),
         claims={gap_id(g): _claims_on(g, dated, data) for g in gaps},
-        senders=_senders(
-            conn, {r.id for g in gaps for r in (g.before, g.after) if r.kind == "message"}
-        ),
+        senders=_senders(conn, ends),
+        # only another phone's file holds a copy of a message
+        who={i: f.who for i, f in facts(conn, list(ends) if len(data.phones) > 1 else []).items()},
         documents=conn.execute("SELECT COUNT(*) FROM govdocs").fetchone()[0],
         years=bool(data.timed) and local(data.timed[0]).year != local(data.timed[-1]).year,
     )
@@ -139,7 +150,8 @@ def _to_a_week(st: StatedTime) -> bool:
 
 def _dated_claims(conn: sqlite3.Connection) -> list[Dated]:
     """The claims whose own words name a date, in document order, each with its dates as the
-    document's are read (core/timeline/stated.py). A date with no year is read as it is in the
+    document's are read (core/timeline/stated.py), in the zone the claim or its document states
+    if either does. A date with no year is read as it is in the
     document: with the one year the claim states, else its paragraph, else its document. With
     none, or several, it is not read, and the claim is linked to no gap by it."""
     whole = whole_paragraphs(conn)
@@ -149,10 +161,16 @@ def _dated_claims(conn: sqlite3.Connection) -> list[Dated]:
     years = {
         part: _years(w.text) or by_document[w.first.govdoc_id] for w in whole for part in w.part_ids
     }
+    said = document_zone.by_document(conn)
+    zones = {part: said.get(w.first.govdoc_id, []) for w in whole for part in w.part_ids}
+    phones = phone_zones(conn)
     out = []
     for c in sorted(pipeline.load_claims(conn), key=lambda c: claim_sort_key(c.id)):
         found = read_paragraph(c.id, 0, 0, None, c.text, years.get(c.paragraph_id, set()))
-        dates = tuple(st for st in found if _to_a_week(st))
+        zone = zones.get(c.paragraph_id, [])
+        dates = tuple(
+            st for st in (in_the_documents_zone(x, zone, phones) for x in found) if _to_a_week(st)
+        )
         if dates:
             out.append((claim_name(conn, c.id, c.paragraph_id), link("/claim", id=c.id), dates))
     return out
@@ -523,7 +541,7 @@ def _facts(g: Gap, v: View) -> list[tuple[str, str]]:
         same = "".join(
             f" {q(v.names[x.series.source_id])} has the same gap, between the same two messages."
             for x in v.listed
-            if _same_gap(g, x)
+            if _same_gap(g, x, v)
         )
         none = "No other phone holds a record in the same time."
         out.append(("Other phones", (_elsewhere(g, v) or none) + same))
@@ -551,16 +569,17 @@ def _again(n: int) -> str:
     return "" if n == 1 else " (given twice)" if n == 2 else f" (given {n:,} times)"
 
 
-def _same_gap(g: Gap, other: Gap) -> bool:
+def _same_gap(g: Gap, other: Gap, v: View) -> bool:
     """Another phone's file has the same app quiet between copies of the same two messages."""
     return (
         g.series.scope == other.series.scope == "app"
         and g.series.app == other.series.app
-        and same_message(_copy(g.before), _copy(other.before))
-        and same_message(_copy(g.after), _copy(other.after))
+        and same_message(_copy(g.before, v), _copy(other.before, v))
+        and same_message(_copy(g.after, v), _copy(other.after, v))
     )
 
 
-def _copy(r: Record) -> Facts:
+def _copy(r: Record, v: View) -> Facts:
     """What decides whether two messages are copies of one message."""
-    return Facts(r.id, r.thread_id or "", r.source_id, folded_texts(r.what), r.ts_utc)
+    who = v.who.get(r.id)
+    return Facts(r.id, r.thread_id or "", r.source_id, folded_texts(r.what), r.ts_utc, who)

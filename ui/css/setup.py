@@ -298,6 +298,9 @@ CSS = """
 .pg-setup .su-user small { display: block; }
 .pg-setup .su-user b { font-weight: 500; }
 .pg-setup .su-user .do { margin: var(--s1) 0 0; }
+/* who a name is, under its field */
+.pg-setup .su-whom { margin: var(--s4) 0 0; }
+.pg-setup .su-user .su-whom { margin: var(--s4) 0; }
 .pg-setup .su-names { max-width: none; margin: 0 0 var(--s4); }
 .pg-setup .su-names b { font-weight: 500; }
 .pg-setup .su-after { padding: var(--s4) 0 0; border-top: 1px solid var(--line); }

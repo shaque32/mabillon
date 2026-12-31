@@ -539,10 +539,10 @@ def _after_a_change(page: Page, s: Setup, st: S.Standing) -> str:
     asks = "" if chosen else "<small>Asks first where the AI runs</small>"
     return (
         "<section class='su-again' aria-labelledby='ag'><h2 id='ag'>Changed something since the "
-        "audit?</h2><div class='k-list'><div class='su-ch'><p><b>A decision on a record, or who "
-        "used a phone</b></p><p>Re-run verdicts, on <a href='/claims'>Claims</a>. Rules only, no "
-        f"AI runs.</p><div class='r'>{current}</div></div><div class='su-ch'><p><b>A file, a "
-        "claim, a name, a time zone or an event</b></p><p>Run the full audit again. Every claim "
-        f"goes through the AI again. Your decisions are kept.{rough}</p><div class='r'>"
+        "audit?</h2><div class='k-list'><div class='su-ch'><p><b>A decision on a record</b></p>"
+        "<p>Re-run verdicts, on <a href='/claims'>Claims</a>. Rules only, no AI runs.</p>"
+        f"<div class='r'>{current}</div></div><div class='su-ch'><p><b>Who used a phone, a file, "
+        "a claim, a name, an account, a time zone or an event</b></p><p>Run the full audit again. "
+        f"Every claim goes through the AI again. Your {S.KEPT}.{rough}</p><div class='r'>"
         f"{k.button(_run_again(s), 'Run the full audit again')}{asks}</div></div></div></section>"
     )

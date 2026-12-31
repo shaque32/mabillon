@@ -101,6 +101,7 @@ from eval.fidelity.import_lines import two_lengths  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.phone_zones import PhoneZones  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
+from eval.fidelity.usable import Usable  # noqa: E402
 
 VERSION = "0.20.0"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
@@ -520,7 +521,7 @@ class Rec:
     locator: str
     kind: str
     body: str | None
-    ts_utc: str | None
+    ts_utc: str | None  # None too for a date that cannot be the record's own (usable.py)
     ts_raw: str | None
     duration_s: int | None
     parties: list[str]
@@ -538,6 +539,7 @@ class Rec:
     names: dict[str, str] = field(default_factory=dict)
     # a call whose record the import lists as writing two different lengths
     two_lengths: bool = False
+    stored_utc: str | None = None  # the time as stored, usable or not
 
 
 def _utc_said(r: Rec) -> str:
@@ -550,6 +552,7 @@ def case_records(case_db: Path) -> dict[str, Rec]:
     c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
     acct = dict(c.execute("SELECT id, identifier FROM accounts"))
     recs: dict[str, Rec] = {}
+    usable = Usable(c)
     rcpt = defaultdict(list)
     for mid, aid in c.execute("SELECT message_id, account_id FROM message_recipients"):
         rcpt[mid].append(acct.get(aid) or "")
@@ -564,16 +567,17 @@ def case_records(case_db: Path) -> dict[str, Rec]:
         "SELECT id, source_id, locator, body, ts_utc, ts_raw, sender_account_id FROM messages"
     ):
         recs[rid] = Rec(
-            rid, sid, loc, "message", body, ts, raw, None, [acct.get(snd) or ""] + rcpt[rid],
-            thread_app.get(rid), None, thread_of.get(rid),
+            rid, sid, loc, "message", body, usable(sid, ts), raw, None,
+            [acct.get(snd) or ""] + rcpt[rid], thread_app.get(rid), None, thread_of.get(rid),
+            stored_utc=ts,
         )  # fmt: skip
     for rid, sid, loc, ts, raw, dur, a, b, app in c.execute(
         "SELECT id, source_id, locator, ts_utc, ts_raw, duration_s, from_account_id,"
         " to_account_id, app FROM calls"
     ):
         recs[rid] = Rec(
-            rid, sid, loc, "call", None, ts, raw, dur, [acct.get(a) or "", acct.get(b) or ""],
-            app,
+            rid, sid, loc, "call", None, usable(sid, ts), raw, dur,
+            [acct.get(a) or "", acct.get(b) or ""], app, stored_utc=ts,
         )  # fmt: skip
     for rid, sid, loc, name, ident in c.execute(
         "SELECT id, source_id, locator, name, identifier FROM contacts"
@@ -590,7 +594,7 @@ def case_records(case_db: Path) -> dict[str, Rec]:
             msg = recs.get(mid)
             recs[rid] = Rec(
                 rid, sid, loc, "attachment", name, msg and msg.ts_utc, msg and msg.ts_raw, None,
-                msg.parties if msg else [], msg and msg.app, mid,
+                msg.parties if msg else [], msg and msg.app, mid, stored_utc=msg and msg.stored_utc,
             )  # fmt: skip
     named = {
         aid: (ident, name)
@@ -2958,18 +2962,18 @@ class Tracer:
             elif rec.body and rec.body not in texts:
                 kind = WHITESPACE if any(rec.body == v.strip() for v in texts) else WRONG_VALUE
                 rep.add(kind, "records", f"{rid} body {rec.body[:60]!r}", "not a cell of its row")
-            if rec.ts_utc:
-                t = parse_ts(rec.ts_utc)
+            if rec.stored_utc:
+                t = parse_ts(rec.stored_utc)
                 if t is None or t.replace(microsecond=0) not in times:
                     rep.add(
                         WRONG_TIME,
                         "records",
-                        f"{rid} UTC {rec.ts_utc}",
+                        f"{rid} UTC {rec.stored_utc}",
                         "not a timestamp of its row",
                     )
             if rec.ts_raw:
                 value = rec.ts_raw.split(" (")[0].strip()
-                if not rec.ts_utc and any(
+                if not rec.stored_utc and any(
                     row.twice(rec.ts_raw, _WHEN_FIELDS, " | ") for row in rows
                 ):
                     rep.counts["times a record writes twice"] += 1

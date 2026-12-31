@@ -66,6 +66,7 @@ def _st(css: str, stale: bool = False):
         decision=decision,
         incomplete=False,
         untested=False,
+        not_current=False,
         explain_lines=lambda: [],
     )
 

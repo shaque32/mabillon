@@ -106,7 +106,7 @@ from core.contracts import (
 from core.db import apply_schema
 from core.enrich.records import get_record
 from core.hypotheses import explain
-from core.identity import aliases, links
+from core.identity import aliases, links, phone_users
 from core.ingest import forwarded, rows_digest
 from core.llm import cloud
 from core.report import html as report_html
@@ -1525,29 +1525,32 @@ def _calls(conn: sqlite3.Connection, out: _Out, known: dict[str, str]) -> None:
 
 
 def _stipulations(conn: sqlite3.Connection, out: _Out) -> None:
-    """Each stored stipulation's status, decider, time and statement are what its latest
-    logged expert action (stipulation.confirm or stipulation.withdraw) left them."""
-    state: dict[str, tuple[str, str, str, Any]] = {}
-    person: dict[str, Any] = {}
+    """Each stored stipulation's status, decider, time, statement and person are what its latest
+    logged expert action (stipulation.confirm or stipulation.withdraw) left them, and the person
+    has the last name a logged statement gave them."""
+    state: dict[str, tuple[str, str, str, Any, str | None]] = {}
+    called: dict[str, Any] = {}  # person id -> the last name a logged statement gives them
     for _s, at, actor, act, p in _log(conn):
-        if act == "stipulation.confirm":
-            state[p.get("stipulation_id")] = ("confirmed", actor, at, p.get("statement"))
-            person[p.get("stipulation_id")] = p.get("person")
+        if act == phone_users.STATED:
+            said = phone_users.read(p)
+            who = said.person_id if said is not None else None
+            state[p.get("stipulation_id")] = ("confirmed", actor, at, p.get("statement"), who)
+            if who is not None:
+                called[who] = p.get("person")
         elif act == "stipulation.withdraw":
-            old = state.get(p.get("stipulation_id"), ("", "", "", None))
-            state[p.get("stipulation_id")] = ("rejected", actor, at, old[3])
+            old = state.get(p.get("stipulation_id"), ("", "", "", None, None))
+            state[p.get("stipulation_id")] = ("rejected", actor, at, *old[3:])
         elif act == "case.remove_file":  # a withdrawn stipulation goes with its phone's file
             for sid in p.get("stipulations_removed") or []:
                 state.pop(sid, None)
-                person.pop(sid, None)
     bad = 0
     stored = pipeline.load_stipulations(conn)
     names = dict(conn.execute("SELECT id, name FROM persons"))
     for st in stored:
         logged = state.get(st.id)
+        who = logged[4] if logged is not None else phone_users.first_id(st.subject_id)
         if st.id != stipulation_id(st.kind, st.subject_id) or (
-            st.kind == StipulationKind.DEVICE_OWNER
-            and st.person_id != f"person:{st.subject_id}:owner"
+            st.kind == StipulationKind.DEVICE_OWNER and st.person_id != who
         ):
             out.add(FAIL, "stipulations", f"{st.id}: not about the device and person it names")
             bad += 1
@@ -1557,13 +1560,16 @@ def _stipulations(conn: sqlite3.Connection, out: _Out) -> None:
                 out.add(FAIL, "stipulations", f"{st.id}: decided, but no expert action is logged")
                 bad += 1
             continue
-        status, actor, at, statement = logged
+        status, actor, at, statement, _who = logged
         if (
             st.status.value != status
             or st.decided_by != actor
             or st.decided_at_utc != _dt(at)
             or (statement is not None and st.statement != statement)
-            or (person.get(st.id) is not None and names.get(st.person_id) != person[st.id])
+            or (
+                called.get(st.person_id) is not None
+                and names.get(st.person_id) != called[st.person_id]
+            )
         ):
             out.add(FAIL, "stipulations", f"{st.id}: it is not what the logged expert action left")
             bad += 1
@@ -1590,12 +1596,12 @@ def _identity(conn: sqlite3.Connection, out: _Out) -> None:
         if act == "person.add":
             person_names[p.get("person_id")] = p.get("name")
             person_by[str(p.get("person_id"))] = actor
-        elif act == "stipulation.confirm" and str(p.get("stipulation_id", "")).startswith(
-            "stip:device_owner:"
-        ):
-            device = str(p["stipulation_id"]).removeprefix("stip:device_owner:")
-            person_names[f"person:{device}:owner"] = p.get("person")
-            person_by[f"person:{device}:owner"] = actor
+        elif act == phone_users.STATED and (said := phone_users.read(p)) is not None:
+            person_names[said.person_id] = p.get("person")
+            if p.get("person_id") is None:  # before 1.7.0 the last one to state it wrote the row
+                person_by[said.person_id] = actor
+            else:
+                person_by.setdefault(said.person_id, actor)
         if act == links.PROPOSE_ACTION:
             for lid in p.get("added") or []:
                 state.setdefault(lid, ("proposed", None, None, None))
@@ -1611,6 +1617,10 @@ def _identity(conn: sqlite3.Connection, out: _Out) -> None:
             for lid in p.get("links_removed") or []:
                 state.pop(lid, None)
                 basis.pop(lid, None)  # a link made again later has its own basis
+            left = [p.get("person_id")] if act == "person.remove" else p.get("persons_removed")
+            for pid in left or []:
+                person_names.pop(pid, None)
+                person_by.pop(pid, None)
     bad = 0
     stored = conn.execute(
         "SELECT id, account_id, person_id, status, tier, basis, decided_by, decided_at_utc"
@@ -2263,23 +2273,26 @@ def _stipulations_at(
     full = run["config"].get("mode") != "rules_only"
     started = _dt(run["started_at_utc"])
     read_at = run.get("stipulations_seq")  # the log position a full audit read them at
-    state: dict[str, tuple[str, str, str, str]] = {}  # id -> (status, actor, at, statement)
+    # id -> (status, actor, at, statement, the person it named)
+    state: dict[str, tuple[str, str, str, str | None, str | None]] = {}
     for s, at, actor, act, p in log:
         if full and isinstance(read_at, int):
             if s > read_at:
                 continue
         elif s >= position or (full and _dt(at) > started):
             continue
-        if act == "stipulation.confirm":
-            state[p["stipulation_id"]] = ("confirmed", actor, at, p.get("statement"))
+        if act == phone_users.STATED:
+            said = phone_users.read(p)
+            who = said.person_id if said is not None else None
+            state[p["stipulation_id"]] = ("confirmed", actor, at, p.get("statement"), who)
         elif act == "stipulation.withdraw":
-            old = state.get(p["stipulation_id"], ("", "", "", None))
-            state[p["stipulation_id"]] = ("rejected", actor, at, old[3])
+            old = state.get(p["stipulation_id"], ("", "", "", None, None))
+            state[p["stipulation_id"]] = ("rejected", actor, at, *old[3:])
     out = []
     for st in pipeline.load_stipulations(conn):
         if st.id not in state:
             continue
-        status, actor, at, statement = state[st.id]
+        status, actor, at, statement, who = state[st.id]
         out.append(
             st.model_copy(
                 update={
@@ -2287,6 +2300,7 @@ def _stipulations_at(
                     "decided_by": actor,
                     "decided_at_utc": _dt(at),
                     "statement": statement or st.statement,
+                    "person_id": who or st.person_id,
                 }
             )
         )
@@ -2589,7 +2603,10 @@ def _compare(decision: Any, stored: Any, actions: list[tuple[str, str, dict]]) -
         else:
             if p.get("verdict") != verdict.value:
                 return "a logged confirmation names another verdict than the one it confirmed"
-            by, note = actor, None
+            if "override_by" not in p:  # before bundle 1.7.0 it took an override's name and note
+                by, note = actor, None
+            elif note is None or p["override_by"] != by:
+                return "a logged confirmation names an override that the log does not hold"
     for name, want in (
         ("cited_evidence_ids", cited_evidence),
         ("cited_check_ids", decision.cited_check_ids),

@@ -11,20 +11,36 @@ a form of its own: a withdrawal, a second name, another zone."""
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import asdict, dataclass
 
 from core import pipeline
 from core.audit import case_events
 from core.contracts import Stipulation, StipulationStatus
-from core.identity.links import UnplacedName, claims_naming, load_persons, unplaced_names
+from core.identity import phone_users
+from core.identity.links import (
+    UnplacedName,
+    claims_naming,
+    load_persons,
+    resolves,
+    unplaced_names,
+)
 from core.ingest.govdoc import whole_paragraphs
 from core.report.fmt import e, q, typed
-from core.review import account_names, device_names
+from core.review import account_names, as_shown, device_names
 from core.review.status import claim_names
-from core.zones import ZONE_CHANGED, device_files, given_zones, recorded_spans, set_aside_zones
+from core.zones import (
+    ZONE_CHANGED,
+    device_files,
+    given_zones,
+    recorded_spans,
+    set_aside_zones,
+    stated_zone,
+)
 from ui import parts as k
 from ui import records as screen_records
 from ui import standing as S
@@ -52,6 +68,11 @@ class Phone:
     @property
     def used(self) -> bool:
         return self.said is not None and self.said.status == StipulationStatus.CONFIRMED
+
+    @property
+    def user(self) -> str:
+        """That person's id; "" for a phone nobody was named for."""
+        return self.said.person_id if self.said is not None else ""
 
     @property
     def short(self) -> str:
@@ -119,7 +140,7 @@ def step(page: Page, conn: sqlite3.Connection, s: Setup) -> Shown:
         + para
         + (_names(names) if empty and not s.locked else "")
         + _device_notes(conn)
-        + "".join(_phone(page, conn, s, p, i, bool(empty)) for i, p in enumerate(each, 1))
+        + "".join(_phone(page, conn, s, p, i, bool(empty), each) for i, p in enumerate(each, 1))
         + _after(conn, s, each, empty, seen)
         + _bar(page, s, empty)
         + "</section>"
@@ -207,6 +228,13 @@ def unplaced(conn: sqlite3.Connection, but: str = "") -> list[UnplacedName]:
     return [n for n in found if not n.matches and not (but and _written(n.name, but))]
 
 
+def shared(conn: sqlite3.Connection) -> list[UnplacedName]:
+    """The names the claims use that fit more than one person here: the audit gives such a name to
+    nobody."""
+    found = _people(conn, unplaced_names(conn, load_persons(conn)))
+    return [n for n in found if n.matches > 1]
+
+
 def others(conn: sqlite3.Connection) -> list[UnplacedName]:
     """The names in the claims that are nobody's yet, apart from the phones' own users: while a
     phone has none, a name that the document gives beside the phones is likely that user, whom
@@ -234,7 +262,13 @@ def who_is(conn: sqlite3.Connection, names: list[UnplacedName]) -> str:
 
 
 def _phone(
-    page: Page, conn: sqlite3.Connection, s: Setup, p: Phone, nth: int, together: bool
+    page: Page,
+    conn: sqlite3.Connection,
+    s: Setup,
+    p: Phone,
+    nth: int,
+    together: bool,
+    each: list[Phone],
 ) -> str:
     """One phone: what it is and which file it came from, then who used it. together: the form
     under the phones is there to take its time zone, too (_bar)."""
@@ -245,7 +279,8 @@ def _phone(
         f"<section class='su-phone' id='dev-{e(p.id)}' aria-labelledby='ph{nth}'>"
         f"<div>{icon('phone')}<div><h2 id='ph{nth}'>{p.title}</h2><small>{q(p.file)} \u00b7 "
         f"{records}{model}<br>{zone}</small></div></div>"
-        f"<div>{_user(page, conn, s, p, nth) if p.used else _ask(s, p, nth)}{control}</div>"
+        f"<div>{_user(page, conn, s, p, nth, each) if p.used else _ask(conn, s, p, nth, each)}"
+        f"{control}</div>"
         "</section>"
     )
 
@@ -270,8 +305,9 @@ def _field(p: Phone, id: str, name: str, of: str = "", kept: str = "", why: str 
     )
 
 
-def _ask(s: Setup, p: Phone, nth: int) -> str:
-    """The field for its user: one of the form under the phones (_bar)."""
+def _ask(conn: sqlite3.Connection, s: Setup, p: Phone, nth: int, each: list[Phone]) -> str:
+    """The field for its user, and who that is when the name did not tell: of the form under the
+    phones (_bar)."""
     gone = (
         f"<p class='su-was'>You withdrew {typed(p.person)}.</p>"
         if p.said is not None and p.said.status == StipulationStatus.REJECTED and p.person
@@ -280,24 +316,129 @@ def _ask(s: Setup, p: Phone, nth: int) -> str:
     if s.locked:
         return f"<p class='muted'>No user stated.</p>{gone}"
     kept, why = _refused(s, p, "/stipulate", "person")
-    return _field(p, f"u{nth}", f"person.{p.id}", OF, kept or "", why) + gone
+    people = asked(_refused(s, p, "/stipulate", "asked")[0] or "")
+    return (
+        _field(p, f"u{nth}", f"person.{p.id}", OF, kept or "", why)
+        + (_whom(conn, s, p, people, kept or "", each, f".{p.id}", OF) if people else "")
+        + _shown(conn, p, f".{p.id}", OF)
+        + gone
+    )
 
 
-def _user(page: Page, conn: sqlite3.Connection, s: Setup, p: Phone, nth: int) -> str:
+def _shown(conn: sqlite3.Connection, p: Phone, of: str = "", form: str = "") -> str:
+    """The user this page shows, which the form sends back: nobody is named over, or withdrawn in
+    place of, somebody it did not show (core/review/as_shown.py)."""
+    return f"<input type='hidden' name='user{e(of)}' value='{as_shown.of_user(conn, p.id)}'{form}>"
+
+
+def to_ask(people: Collection[phone_users.Known]) -> str:
+    """Whom a name could mean, as the form carries it, so that a refused form asks the same."""
+    return json.dumps([asdict(x) for x in people]) if people else ""
+
+
+def asked(sent: str) -> tuple[phone_users.Known, ...]:
+    """The same as the form sent it back."""
+    try:
+        return tuple(
+            phone_users.Known(
+                str(x["person_id"]),
+                str(x["name"]),
+                tuple(map(str, x["devices"])),
+                str(x["here"]),
+                tuple(map(str, x["before"])),
+            )
+            for x in json.loads(sent)
+        )
+    except (ValueError, TypeError, KeyError):
+        return ()
+
+
+def _whom(
+    conn: sqlite3.Connection,
+    s: Setup,
+    p: Phone,
+    people: Collection[phone_users.Known],
+    name: str,
+    each: list[Phone],
+    of: str = "",
+    form: str = "",
+) -> str:
+    """Who a name is, where it does not tell: one of these people, or another. Nothing is chosen
+    beforehand. With the phone's own user alone it is what changes, their name or the person."""
+    chosen = _refused(s, p, "/stipulate", "who")[0] or ""
+    alone = all(x.here == "confirmed" for x in people)
+    choices = [(x.person_id, *_known(x, alone, each)) for x in people]
+    stays = p.used and phone_users.holds(conn, p.user)
+    choices.append(
+        (phone_users.ANOTHER, "Another person", "Whom this case does not have yet.")
+        if not alone
+        else (
+            phone_users.ANOTHER,
+            "The person",
+            "Someone else used it."
+            + (f" What you confirmed for {typed(p.person)} stays with them." if stays else ""),
+        )
+    )
+    return (
+        f"<fieldset class='k-choices su-whom'><legend>"
+        f"{'What changes?' if alone else f'Who is {typed(name)}?'}</legend>"
+        + "".join(
+            f"<label><input type='radio' name='who{e(of)}' value='{e(id)}' required"
+            f"{' checked' if id == chosen else ''} autocomplete='off'{form}><span><b>{title}</b>"
+            f"<small>{means}</small></span></label>"
+            for id, title, means in choices
+        )
+        + f"</fieldset><input type='hidden' name='asked{e(of)}' value='{e(to_ask(people))}'{form}>"
+    )
+
+
+def _known(x: phone_users.Known, alone: bool, each: list[Phone]) -> tuple[str, str]:
+    """Somebody the case has, as a choice: who, and what choosing them means. HTML."""
+    if x.here == "confirmed":
+        same = "the same person used this phone."
+        if alone:
+            return "Only the name", f"{same[0].upper()}{same[1:]}"
+        return f"Still {typed(x.name)}", f"Only the name changes: {same}"
+    if x.here:
+        return typed(x.name), "Whom you withdrew. Only the name changes."
+    phones = _apart(each)
+    used, before = (
+        k.listed([f"the {phones[d]}" for d in of if d in phones]) for of in (x.devices, x.before)
+    )
+    if used:
+        return typed(x.name), f"Who used {used}."
+    if before:
+        return typed(x.name), f"Named before as the user of {before}."
+    return typed(x.name), "Already in this case, under People and accounts."
+
+
+def _apart(each: Iterable[Phone]) -> Mapping[str, str]:
+    """Each phone as a sentence names it, with its file where two have one name. HTML."""
+    each = list(each)
+    many = Counter(p.short for p in each)
+    return {p.id: q(p.short) + (f" in {q(p.file)}" if many[p.short] > 1 else "") for p in each}
+
+
+def _user(
+    page: Page, conn: sqlite3.Connection, s: Setup, p: Phone, nth: int, each: list[Phone]
+) -> str:
     """Who was stated to have used it, how the claims write them, and how to change it."""
     if p.said is None:
         return ""
     back, of = at(S.PHONES), f"the {q(p.short)}"
     kept, why = _refused(s, p, "/stipulate", "person")
+    people = asked(_refused(s, p, "/stipulate", "asked")[0] or "")
+    own = phone_users.Known(p.user, p.person, (p.id,), p.said.status.value)
     change = (
         ""
         if s.locked
-        else f"<div class='do'><details{' open' if kept is not None else ''}><summary>Name someone "
-        f"else<span class='vh'> for {of}</span></summary>"
+        else f"<div class='do'><details{' open' if kept is not None else ''}><summary>Change the "
+        f"name<span class='vh'> for {of}</span></summary>"
         + page.form(
             "/stipulate",
-            f"<input type='hidden' name='device' value='{e(p.id)}'>"
+            f"<input type='hidden' name='device' value='{e(p.id)}'>{_shown(conn, p)}"
             + _field(p, f"u{nth}", "person", kept=kept or "", why=why)
+            + _whom(conn, s, p, people or (own,), kept or "", each)
             + "<button type='submit'>Save the name</button>",
             "",
             back,
@@ -306,31 +447,50 @@ def _user(page: Page, conn: sqlite3.Connection, s: Setup, p: Phone, nth: int) ->
         + "</details>"
         + page.form(
             "/stipulation/withdraw",
-            f"<input type='hidden' name='id' value='{e(p.said.id)}'><button type='submit' "
-            f"class='rm'>Withdraw<span class='vh'> {typed(p.person)} for {of}</span></button>",
+            f"<input type='hidden' name='id' value='{e(p.said.id)}'>{_shown(conn, p)}"
+            f"<button type='submit' class='rm'>Withdraw<span class='vh'> {typed(p.person)} for "
+            f"{of}</span></button>",
             "inline",
             back,
             f"dev-{p.id}",
         )
         + "</div>"
     )
-    written, n = named_in_claims(conn, p)
+    written, n, _alone = named_in_claims(conn, p)
     uses = f"{q(written) if written else 'Named'} in {k.count(n, 'claim')}. " if n else ""
     if not n and conn.execute("SELECT 1 FROM claims LIMIT 1").fetchone() is not None:
         uses = "No claim uses this name. "
     return (
-        f"<div class='su-user'><p><b>{typed(p.person)}</b><small>{uses}Stipulated by "
-        f"{stated_by(p)}</small></p>{change}</div>"
+        f"<div class='su-user'><p><b>{typed(p.person)}</b><small>{uses}{_elsewhere(p, each)}"
+        f"Stipulated by {stated_by(p)}</small></p>{change}</div>"
     )
 
 
-def named_in_claims(conn: sqlite3.Connection, p: Phone) -> tuple[str, int]:
-    """How the claims write the phone's user ("PETROV"), which is how the audit finds them, and in
-    how many claims."""
-    person = [x for x in load_persons(conn) if p.said is not None and x.id == p.said.person_id]
+def _elsewhere(p: Phone, each: list[Phone]) -> str:
+    """Whether the other phones that have a user of this name were this person's too, or somebody
+    else's: the examiner said which. HTML."""
+    phones = _apart(each)
+    others = [x for x in each if x.used and x.id != p.id]
+    same = [f"the {phones[x.id]}" for x in others if x.user == p.user]
+    alike = [
+        f"the {phones[x.id]}"
+        for x in others
+        if x.user != p.user and phone_users.same_name(x.person, p.person)
+    ]
+    return (f"Also used {k.listed(same)}. " if same else "") + (
+        f"Not the person of that name who used {k.listed(alike)}. " if alike else ""
+    )
+
+
+def named_in_claims(conn: sqlite3.Connection, p: Phone) -> tuple[str, int, bool]:
+    """How the claims write the phone's user ("PETROV"), which is how the audit finds them, in how
+    many claims, and whether that name is theirs alone in this case."""
+    persons = load_persons(conn)
+    person = [x for x in persons if p.said is not None and x.id == p.said.person_id]
     named = claims_naming(conn, person[0]) if person else []
     last = p.person.split()[-1] if p.person.strip() else ""
-    return next((w for _id, text in named if (w := _written(last, text))), ""), len(named)
+    written = next((w for _id, text in named if (w := _written(last, text))), "")
+    return written, len(named), len(resolves(persons, written or p.person)) < 2
 
 
 def _zone(
@@ -347,7 +507,8 @@ def _zone(
                 "is set aside and not read."
             )
         return "Its times: more than one time zone", k.limit(said)
-    if p.zone:
+    unread = p.zone if p.zone and stated_zone(p.zone) is None else ""
+    if p.zone and not unread:
         return f"Its times: {e(p.zone)}", ""
     given = given_zones(conn).get(p.id)
     one = together and given is None  # saved with the names, in one press
@@ -359,7 +520,12 @@ def _zone(
         f"<input type='text' id='z-{e(p.id)}' name='{f'zone.{e(p.id)}' if one else 'zone'}'"
         f" maxlength='60' autocomplete='off' placeholder='America/New_York' value='{e(now)}'"
         f"{OF if one else ''}>",
-        help="Its report records none. Without one, no time range on it can be read.",
+        help=(
+            f"Its file says {q(unread)}, which Mabillon does not read. "
+            if unread
+            else "Its report records none. "
+        )
+        + "Without one, no time range on it can be read.",
         error=e(why),
     )
     # the file this phone is from, as shown: a zone saved once another file took its id is refused
@@ -383,6 +549,8 @@ def _zone(
         )
     )
     if given is None:
+        if unread:
+            return f"Its times: {q(unread)}, a time zone Mabillon does not read", form
         return "Its times: no time zone recorded", form
     by = typed(screen_records.by(given[1]))
     return (
@@ -402,12 +570,22 @@ def _after(
 ) -> str:
     """What a phone without a user means, and the names in the claims that are nobody's yet."""
     what = "checks on who sent a message come back inconclusive"
-    it = "it" if all(p.zone for p in empty) else "the name"  # beside a field for the time zone
+    it = (
+        "it" if all(p.zone and stated_zone(p.zone) for p in empty) else "the name"
+    )  # beside a field for the time zone
     leave = f"Leave {it} empty" if empty else "Withdraw the name"
     if not s.locked:
         out = f"<p>Not sure, or disputed? {leave}: {what}.</p>"
     else:
         out = f"<p>For a phone with no user, {what}.</p>" if empty else ""
+    if both := shared(conn):
+        n = len({id for name in both for id in name.claim_ids})
+        means = "this claim means" if n == 1 else f"these {n} claims mean"
+        out += (
+            f"<p>{who_is(conn, both)}, {'fits' if len(both) == 1 else 'each fit'} more than one "
+            f"person here. The audit cannot tell which one {means}, so it does not check who it "
+            "was.</p>"
+        )
     names = unplaced(conn, seen if empty else "")  # as others() has it, its paragraph at hand
     if names:
         whose = {1: "is not this phone's user?", 2: "is neither phone's user?"}.get(
@@ -540,8 +718,8 @@ def _device_notes(conn: sqlite3.Connection) -> str:
                 notes.append(
                     f"The phones in {q(files.get(a, a))} and {q(files.get(b, b))} list the same "
                     "number as their own. They may be one handset in two report formats (or two "
-                    "handsets that shared a SIM). Mabillon keeps them apart: stipulate each, "
-                    "the same way if they are one phone."
+                    "handsets that shared a SIM). Mabillon keeps them apart: say who used each, "
+                    "and choose the same person if they are one phone."
                 )
     numbers = {
         _digits(m)
