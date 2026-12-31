@@ -1,4 +1,4 @@
-## 2026-12-31: Claude Opus 5.6 by default, chosen per case, with Opus 5.5 beside it (#PR)
+## 2026-12-31: Claude Opus 5.6 by default, chosen per case, with Opus 5.5 beside it (#422)
 - Changed: a cloud case runs on Claude Opus 5.6 unless its examiner chooses Opus 5.5 in step 2 of
   Set up and run. The model is kept with the choice in the case's audit log, so a later default or a
   setting on the computer never moves a case. A case from before the choice stays on the model that
@@ -11,7 +11,7 @@
   and is never read, even when it is whole JSON.
   `PROBE_PASSED` in `core/llm/cloud.py` gains ("claude-opus-5-6", "medium",
   "sha256:2863d8dbf66960f6") and keeps the Opus 5.5 entry. No prompt, rule or check changes.
-- Where: PR #PR
+- Where: PR #422
 - Verified: paid check of Opus 5.6 at medium effort, 2026-12-31, on Arsh's Mac through the Anthropic
   API, synthetic data only, 915 of 915 requests answered by claude-opus-5-6, $12.79; all 19 marks set
   beforehand were met. Signed stance set: supports 33 of 33, contradicts 11 of 11, nothing
