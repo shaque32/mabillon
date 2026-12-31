@@ -60,7 +60,7 @@ def _retype(conn, was: str, now: str, audited: bool) -> str:  # noqa: ANN001
 
 @pytest.fixture
 def case(tmp_path):  # noqa: ANN001, ANN201
-    conn = _build(tmp_path / "case01.db", START)
+    conn = _build(tmp_path / "case01.db", START, people_first=True)
     yield conn
     conn.close()
 

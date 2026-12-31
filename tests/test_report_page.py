@@ -287,17 +287,16 @@ def test_out_of_date_verdicts_are_said_before_a_copy_is_saved(app):
     page = _page(app)
     said = _said(page)
     assert (
-        "The verdicts are out of date. You made 2 decisions after the last update. No AI runs."
+        "The verdicts are out of date. 2 decisions were made after the last update. No AI runs."
         in said
     )
-    assert (
-        "A copy saved now shows your 2 decisions, but its verdicts do not count them yet." in said
-    )
+    assert "A copy saved now shows the 2 decisions, but its verdicts do not count them yet." in said
     assert (
         "Re-run the verdicts first. A copy saved now prints verdicts that are out of date" in said
     )
     assert "expert evidence decisions were made after this run" in get(app, "/report/read").text
-    assert "Not finished: 2 claims need you" in said and _listed(page) == ["D03", "C16"]
+    # Claims lists C05 too, to re-run
+    assert "Not finished: 3 claims need you" in said and _listed(page) == ["D03", "C16"]
     assert "C05 is not current: you accepted its record after the last update." in said
     assert _tally(page) == _summary(get(app, "/report.html").text)
     form = _between(page, '<form method="post" action="/redecide"', "</form>")
@@ -624,6 +623,11 @@ def test_the_limits_name_who_said_who_used_each_phone(app):
         ):
             assert f'<span class="q">{html.escape(name)}</span>' in limits
     _change(app, lambda c: c.execute("UPDATE stipulations SET status = 'rejected'"))
+    limits = _between(_page(app), "<ul class='rep-limits'>", "</ul>")
+    gone = "What was said of who used each phone was withdrawn, so a finding that names a person"
+    assert gone in limits
+    assert "No device-ownership stipulation stands." in _said_report(app)
+    _change(app, lambda c: c.execute("DELETE FROM stipulations"))
     limits = _between(_page(app), "<ul class='rep-limits'>", "</ul>")
     assert "Nobody has said who used each phone, so a finding that names a person" in limits
     assert "No device-ownership stipulation was recorded." in _said_report(app)

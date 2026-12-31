@@ -632,7 +632,7 @@ def _when(v: _View) -> str:
         words = (
             "<p>Re-running the verdicts is not enough. A full audit checks every claim again: "
             f"{_audit_time(live + 1, v.page.cloud)}. Add all that is missing first, then run it "
-            "once. Your decisions on the records are kept.</p>"
+            f"once. Your {S.KEPT}.</p>"
         )
     return f"<section class='nc-when'><h2>{title}</h2>{words}</section>"
 

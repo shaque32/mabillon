@@ -5,6 +5,7 @@ override to Supported keeps the checked basis there; the screen still says exper
 
 from __future__ import annotations
 
+import json
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,27 +24,46 @@ from core.review.status import verdict_label
 from eval import demo
 
 EXPERT = "expert:Test Expert"
-CHECKED = demo.LEFT_OPEN[0]  # C05: its code checks pass
+CHECKED = "K01"  # its code checks pass, and it names nobody
+CHECKED_CLAIM = {
+    "claim_id": CHECKED,
+    "page": 1,
+    "para_no": 6,
+    "claim_type": "timing",
+    "text": 'A message that reads "need 2 more by friday" was sent on March 12, 2026.',
+    "template_id": "record_time",
+    "is_core": True,
+    "params": {
+        "quoted_text": "need 2 more by friday",
+        "window": {
+            "start_utc": "2026-03-12T04:00:00Z",
+            "end_utc": "2026-03-13T03:59:59.999999Z",
+            "raw": "on March 12, 2026",
+            "tz": "America/New_York",
+        },
+    },
+}
+
+
+def demo_with_a_checked_claim(root: Path) -> Path:
+    """The demo case with CHECKED_CLAIM among its claims, audited with the others. Rules 0.8.0
+    (rule 3c'') hold a claim that names a person only through a phone's stated user, such as the
+    demo's C05, for the expert; CHECKED names nobody, so its code checks carry it alone."""
+    root.mkdir(parents=True, exist_ok=True)
+    claims = root / "claims.jsonl"
+    claims.write_text(
+        demo.DEMO_CLAIMS.read_text(encoding="utf-8") + json.dumps(CHECKED_CLAIM) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(demo, "DEMO_CLAIMS", claims)
+        demo.reset(root)
+    return root
 
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> Path:
-    """The demo case with item1's owner stipulation withdrawn. Rules 0.8.0 (rule 3c'') hold C05
-    for the expert while it names PETROV only through that stipulation; without it, C05's stored
-    checks carry it alone, which is the checked verdict these tests override."""
-    root = tmp_path_factory.mktemp("demo-override")
-    demo.reset(root)
-    (case,) = cases.list_cases(demo.cases_dir(root))
-    c = connect(case.db)
-    try:
-        (sid,) = c.execute(
-            "SELECT id FROM stipulations WHERE status = 'confirmed' AND subject_id = 'dev:item1'"
-        ).fetchone()
-        actions.withdraw_stipulation(c, sid, EXPERT)
-        redecide(c, EXPERT)
-    finally:
-        c.close()
-    return root
+    return demo_with_a_checked_claim(tmp_path_factory.mktemp("demo-override"))
 
 
 @pytest.fixture

@@ -11,7 +11,10 @@ asks the AI about an item that already has a decision.
 Verdict confirmations and overrides apply to the verdict of the latest completed pipeline run.
 A re-run makes new verdicts, which the expert confirms again. Neither is accepted while a model
 rationale on the claim's evidence is withheld for a forbidden word and not yet acknowledged
-(core/review/withheld.py).
+(core/review/withheld.py). An override stays one, whoever confirms it after.
+
+A decision taken from a page names what that page showed (`seen`, core/review/as_shown.py), and is
+refused once that has changed: the expert would sign what they never read.
 
 Phone ownership. Every case01 claim rests on "Item 1 is PETROV's phone, Item 2 is REYES's".
 Nothing in the extraction data can raise that above inferred, so the expert stipulates it once
@@ -23,8 +26,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
+from typing import Any
 
 from core import db
 from core.audit.invariants import FORBIDDEN_WORDS
@@ -45,7 +50,7 @@ from core.contracts import (
     review_id,
     stipulation_id,
 )
-from core.review import audit_log
+from core.review import as_shown, audit_log
 
 Clock = Callable[[], datetime]
 
@@ -68,6 +73,37 @@ def _expert(actor: str) -> str:
     return actor
 
 
+@contextmanager
+def _deciding(conn: sqlite3.Connection) -> Iterator[None]:
+    """The case taken for writing before anything is read, so that nothing changes between what a
+    decision is checked against and what it records."""
+    with conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        yield
+
+
+def _refuse_an_old_page(
+    conn: sqlite3.Connection, claim_id: str, seen: str | None, evidence_id: str | None = None
+) -> None:
+    """Nothing is decided from a page that showed another claim, verdict or decision than there is
+    now. seen: what the page showed of the verdict, or of one record (core/review/as_shown.py);
+    None when no page asked."""
+    from core.review.status import claim_state  # it imports this package
+
+    if seen is None:
+        return
+    st, what = claim_state(conn, claim_id), "its sign-off"
+    now = as_shown.of_verdict(st) if st else None
+    if st and evidence_id is not None:
+        now, what = as_shown.of_item(conn, st, evidence_id), "a decision on this record"
+    if now != seen:
+        raise ReviewError(
+            f"the claim, its verdict or {what} changed after the page opened. Read it as it stands"
+            " now, then decide"
+        )
+
+
 # ---------------------------------------------------------------- evidence
 
 
@@ -78,33 +114,42 @@ def decide_evidence(
     actor: str,
     reason: str,
     clock: Clock | None = None,
+    *,
+    seen: str | None = None,
 ) -> ReviewDecision:
-    """Accept, dismiss or reopen one evidence item. Overrides whatever the AI reviewer decided."""
+    """Accept, dismiss or reopen one evidence item. Overrides whatever the AI reviewer decided.
+    seen: the page's as_shown.of_item, when a page asked."""
     _expert(actor)
     if not reason.strip():
         raise ReviewError("say why, in one sentence")
-    if conn.execute("SELECT 1 FROM evidence_items WHERE id = ?", (evidence_id,)).fetchone() is None:
-        raise ReviewError(f"no evidence item {evidence_id}")
-    seq = (
-        conn.execute(
-            "SELECT COALESCE(MAX(seq), 0) FROM evidence_reviews WHERE evidence_id = ?",
+    with _deciding(conn):
+        of = conn.execute(
+            "SELECT a.claim_id FROM evidence_items e LEFT JOIN assumptions a"
+            " ON a.id = e.assumption_id WHERE e.id = ?",
             (evidence_id,),
-        ).fetchone()[0]
-        + 1
-    )
-    now = _now(clock)
-    d = ReviewDecision(
-        id=review_id(evidence_id, seq),
-        evidence_id=evidence_id,
-        seq=seq,
-        reviewer_kind=ReviewerKind.EXPERT,
-        reviewer=actor,
-        status=status,
-        reason=reason,
-        model_run_id=None,
-        decided_at_utc=now,
-    )
-    with conn:
+        ).fetchone()
+        if of is None:
+            raise ReviewError(f"no evidence item {evidence_id}")
+        _refuse_an_old_page(conn, of[0], seen, evidence_id)
+        seq = (
+            conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) FROM evidence_reviews WHERE evidence_id = ?",
+                (evidence_id,),
+            ).fetchone()[0]
+            + 1
+        )
+        now = _now(clock)
+        d = ReviewDecision(
+            id=review_id(evidence_id, seq),
+            evidence_id=evidence_id,
+            seq=seq,
+            reviewer_kind=ReviewerKind.EXPERT,
+            reviewer=actor,
+            status=status,
+            reason=reason,
+            model_run_id=None,
+            decided_at_utc=now,
+        )
         conn.execute(
             "INSERT INTO evidence_reviews (id, evidence_id, seq, reviewer_kind, reviewer, status,"
             " reason, model_run_id, model_call_id, decided_at_utc)"
@@ -369,22 +414,33 @@ def _withheld_acknowledged(conn: sqlite3.Connection, claim_id: str) -> None:
 
 
 def confirm_verdict(
-    conn: sqlite3.Connection, claim_id: str, actor: str, note: str = "", clock: Clock | None = None
-) -> None:
+    conn: sqlite3.Connection,
+    claim_id: str,
+    actor: str,
+    note: str = "",
+    clock: Clock | None = None,
+    *,
+    seen: str | None = None,
+) -> bool:
+    """The expert's sign-off on the verdict the screen shows. An override stays an override, with
+    its note and the name of the expert who set it: only the log says who confirmed it since, and
+    its entry names that expert (`override_by`). Before this, a confirm took both, and the
+    expert's own verdict read as one the rules gave. Returns whether it is an override."""
     _expert(actor)
-    vid, verdict = _current_verdict(conn, claim_id)
-    _withheld_acknowledged(conn, claim_id)
-    with conn:
-        conn.execute(
-            "UPDATE verdicts SET confirmed_by = ?, override_note = NULL WHERE id = ?", (actor, vid)
-        )
-        audit_log.append(
-            conn,
-            _now(clock),
-            actor,
-            "verdict.confirm",
-            {"verdict_id": vid, "verdict": verdict, "note": note},
-        )
+    with _deciding(conn):
+        vid, verdict = _current_verdict(conn, claim_id)
+        _refuse_an_old_page(conn, claim_id, seen)
+        _withheld_acknowledged(conn, claim_id)
+        by, override = conn.execute(
+            "SELECT confirmed_by, override_note FROM verdicts WHERE id = ?", (vid,)
+        ).fetchone()
+        payload = {"verdict_id": vid, "verdict": verdict, "note": note}
+        if override is None:
+            conn.execute("UPDATE verdicts SET confirmed_by = ? WHERE id = ?", (actor, vid))
+        else:
+            payload["override_by"] = by
+        audit_log.append(conn, _now(clock), actor, "verdict.confirm", payload)
+    return override is not None
 
 
 CHECKED_REASON = "Rule 3c': every core assumption passed its code checks"
@@ -432,6 +488,8 @@ def override_verdict(
     actor: str,
     note: str,
     clock: Clock | None = None,
+    *,
+    seen: str | None = None,
 ) -> None:
     """The expert's own verdict. The report shows it as an expert override, with the note.
 
@@ -449,30 +507,31 @@ def override_verdict(
     _expert(actor)
     if not note.strip():
         raise ReviewError("an override needs a note saying why")
-    vid, was = _current_verdict(conn, claim_id)
-    _withheld_acknowledged(conn, claim_id)
-    payload: dict[str, object] = {"verdict_id": vid, "verdict": verdict.value, "was": was}
-    if verdict == Verdict.SUPPORTED and _rules_checked(conn, vid):
-        # The rules supported this verdict by code checks alone (rule 3c'): it cites checks and
-        # no evidence, and a confirmed basis must cite evidence, so it keeps the checked basis.
-        # The label still says expert override.
-        basis: str | None = SupportedBasis.CHECKED.value
-    elif verdict == Verdict.SUPPORTED:
-        support = _accepted_support(conn, claim_id, vid)
-        if not support:
-            raise ReviewError(
-                "Supported needs supporting evidence you accepted: accept at least one "
-                "supporting record on this claim first (under What has to be true), then "
-                "override or re-run the verdicts"
-            )
-        # The verdicts table ties SUPPORTED to a supported_basis; an override records the
-        # expert as the basis, and cites the support the expert accepted.
-        basis = SupportedBasis.CONFIRMED.value
-        payload["cited_evidence_ids"] = list(support)
-    else:
-        basis = None
-    payload["note"] = note
-    with conn:
+    with _deciding(conn):
+        vid, was = _current_verdict(conn, claim_id)
+        _refuse_an_old_page(conn, claim_id, seen)
+        _withheld_acknowledged(conn, claim_id)
+        payload: dict[str, object] = {"verdict_id": vid, "verdict": verdict.value, "was": was}
+        if verdict == Verdict.SUPPORTED and _rules_checked(conn, vid):
+            # The rules supported this verdict by code checks alone (rule 3c'): it cites checks and
+            # no evidence, and a confirmed basis must cite evidence, so it keeps the checked basis.
+            # The label still says expert override.
+            basis: str | None = SupportedBasis.CHECKED.value
+        elif verdict == Verdict.SUPPORTED:
+            support = _accepted_support(conn, claim_id, vid)
+            if not support:
+                raise ReviewError(
+                    "Supported needs supporting evidence you accepted: accept at least one "
+                    "supporting record on this claim first (under What has to be true), then "
+                    "override or re-run the verdicts"
+                )
+            # The verdicts table ties SUPPORTED to a supported_basis; an override records the
+            # expert as the basis, and cites the support the expert accepted.
+            basis = SupportedBasis.CONFIRMED.value
+            payload["cited_evidence_ids"] = list(support)
+        else:
+            basis = None
+        payload["note"] = note
         conn.execute(
             "UPDATE verdicts SET verdict = ?, supported_basis = ?, confirmed_by = ?,"
             " override_note = ? WHERE id = ?",
@@ -720,7 +779,8 @@ def add_person(conn: sqlite3.Connection, name: str, actor: str, clock: Clock | N
     it ("ALEXANDER SOKOLOV"). A person is only a name: nothing ties them to an account until an
     expert confirms a link. Refused when the name would make another person's name ambiguous
     for the assumption filler (same whole name or same surname). Returns the person id."""
-    from core.identity.links import person_id_for, tokens
+    from core.identity import phone_users
+    from core.identity.links import tokens
 
     _expert(actor)
     name = " ".join(name.split())
@@ -729,7 +789,7 @@ def add_person(conn: sqlite3.Connection, name: str, actor: str, clock: Clock | N
     clash = person_clash(conn, name)
     if clash is not None:
         raise ReviewError(clash[1])
-    pid = person_id_for(name, (r[0] for r in conn.execute("SELECT id FROM persons")))
+    pid = phone_users.somebody_new(conn, name)
     now = _now(clock)
     with conn:
         conn.execute(
@@ -743,25 +803,15 @@ def person_clash(conn: sqlite3.Connection, name: str) -> tuple[str, str] | None:
     """What a new person of this name would also match, so that the audit could not tell the two
     apart: what it is ("Daniel Petrov"), and the sentence that refuses the name. None when the
     name can be added."""
-    from core.identity.aliases import forms, name_keys, person_names
-    from core.identity.links import tokens
+    from core.identity.aliases import meant_by, name_keys
     from core.review import account_names
 
-    words = tokens(name)
-    for pid, other in conn.execute("SELECT id, name FROM persons ORDER BY id"):
-        theirs = tokens(other)
-        if words and theirs and {" ".join(words), words[-1]} & {" ".join(theirs), theirs[-1]}:
-            return other, (
-                f"{name} would also match {other} ({pid}); the audit could not tell them apart"
-            )
+    for pid, other, alias in meant_by(conn, name):
+        called = f", whom the document also calls {alias}" if alias else ""
+        return other, (
+            f"{name} would also match {other} ({pid}){called}; the audit could not tell them apart"
+        )
     taken = name_keys(name)
-    for pid, (other, aliases) in person_names(conn).items():
-        for a in aliases:
-            if forms(a) & taken:
-                return other, (
-                    f"{name} would also match {other} ({pid}), whom the document also calls "
-                    f"{a}; the audit could not tell them apart"
-                )
     for f, what in account_names.forms(conn).items():
         if f in taken:  # a number named first (Codex on #209)
             return what, (
@@ -778,8 +828,6 @@ def remove_person(
     phone owner (withdraw the stipulation instead) and for a person with a confirmed link
     (reject it first), so nothing an expert confirmed disappears silently. The person's aliases
     go with them, named in the log entry."""
-    from core.identity.aliases import stored as stored_aliases
-
     _expert(actor)
     row = conn.execute("SELECT name FROM persons WHERE id = ?", (person_id,)).fetchone()
     if row is None:
@@ -790,31 +838,46 @@ def remove_person(
         "SELECT 1 FROM identity_links WHERE person_id = ? AND status = 'confirmed'", (person_id,)
     ).fetchone():
         raise ReviewError("reject this person's confirmed links first")
-    now = _now(clock)
     with conn:
-        gone = [
-            r[0]
-            for r in conn.execute(
-                "SELECT id FROM identity_links WHERE person_id = ? ORDER BY id", (person_id,)
-            )
-        ]
-        aliases = [a.alias for a in stored_aliases(conn) if a.person_id == person_id]
-        conn.execute("DELETE FROM identity_links WHERE person_id = ?", (person_id,))
-        if aliases:
-            conn.execute("DELETE FROM person_aliases WHERE person_id = ?", (person_id,))
-        conn.execute("DELETE FROM persons WHERE id = ?", (person_id,))
-        audit_log.append(
-            conn,
-            now,
-            actor,
-            "person.remove",
-            {
-                "person_id": person_id,
-                "name": row[0],
-                "links_removed": gone,
-                "aliases_removed": aliases,
-            },
+        _take_out(conn, person_id, actor, _now(clock))
+
+
+def _take_out(
+    conn: sqlite3.Connection, person_id: str, actor: str, now: datetime, user_of: str = ""
+) -> None:
+    """Take a person out of the case with their links and other names, inside the caller's
+    transaction. user_of: the phone that has another user now, for somebody who leaves with it."""
+    from core.identity.aliases import stored as stored_aliases
+
+    (name,) = conn.execute("SELECT name FROM persons WHERE id = ?", (person_id,)).fetchone()
+    gone = [
+        r[0]
+        for r in conn.execute(
+            "SELECT id FROM identity_links WHERE person_id = ? ORDER BY id", (person_id,)
         )
+    ]
+    aliases = [a.alias for a in stored_aliases(conn) if a.person_id == person_id]
+    conn.execute("DELETE FROM identity_links WHERE person_id = ?", (person_id,))
+    if aliases:
+        conn.execute("DELETE FROM person_aliases WHERE person_id = ?", (person_id,))
+    conn.execute("DELETE FROM persons WHERE id = ?", (person_id,))
+    said = {
+        "person_id": person_id,
+        "name": name,
+        "links_removed": gone,
+        "aliases_removed": aliases,
+    }
+    audit_log.append(
+        conn, now, actor, "person.remove", said | ({"user_of": user_of} if user_of else {})
+    )
+
+
+def check_user(conn: sqlite3.Connection, device_id: str, person_name: str) -> None:
+    """Refuse a statement that names nobody, or a phone the case does not have."""
+    if not person_name.strip():
+        raise ReviewError("person name is empty")
+    if not conn.execute("SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone():
+        raise ReviewError(f"no device {device_id}")
 
 
 def stipulate_device_owner(
@@ -823,66 +886,166 @@ def stipulate_device_owner(
     person_name: str,
     actor: str,
     clock: Clock | None = None,
+    *,
+    person_id: str | None = None,
+    apart_from: Collection[str] | None = None,
 ) -> str:
     """The expert stipulates who used a device. Returns the stipulation id.
 
     This is a case-level statement the expert makes, not a finding: Mabillon never verifies it.
     Reports print every confirmed stipulation as a limitation.
-    """
+
+    person_id: who that is, when the expert says it is somebody the case has or had: the user of
+    another phone, a person the document names, or this phone's own user, whose name was written
+    wrong. They are called person_name from then on, on every phone. Without one, the name means
+    whom it meant in an earlier statement about this phone, or somebody new, never a person from
+    elsewhere in the case: nothing here joins two people by itself. apart_from: the expert said it
+    is another person than these, whom they were shown, so it is somebody new.
+
+    What an expert confirmed for an earlier user of the phone stays theirs. With nothing confirmed
+    for them they leave the case (`_let_go`). A statement that says nothing new records nothing."""
+    from core.identity import phone_users
+
     _expert(actor)
-    if not person_name.strip():
-        raise ReviewError("person name is empty")
-    dev = conn.execute("SELECT label FROM devices WHERE id = ?", (device_id,)).fetchone()
-    if dev is None:
-        raise ReviewError(f"no device {device_id}")
-    now = _now(clock)
-    person_id = f"person:{device_id}:owner"
     sid = stipulation_id(StipulationKind.DEVICE_OWNER, device_id)
-    statement = f"{person_name} used {dev[0]} ({device_id})."
-    with conn:
+    with _deciding(conn):
+        check_user(conn, device_id, person_name)
+        if person_id is None:
+            person_id = phone_users.id_for(conn, device_id, person_name, apart_from)
+        elif person_id not in phone_users.everybody(conn):
+            raise ReviewError(f"no person {person_id}")
+        stated = conn.execute(
+            "SELECT person_id, status FROM stipulations WHERE id = ?", (sid,)
+        ).fetchone()
+        had = conn.execute("SELECT name FROM persons WHERE id = ?", (person_id,)).fetchone()
+        renamed = had is not None and had[0] != person_name
+        if stated == (person_id, StipulationStatus.CONFIRMED.value) and not renamed:
+            return sid
+        now = _now(clock)
+        who: dict[str, Any] = {"name_was": had[0]} if renamed else {}
+        called = phone_users.everybody(conn) if apart_from else {}
+        if others := [
+            _somebody(conn, p, called[p], device_id) for p in apart_from or () if p in called
+        ]:
+            who["another_than"] = others
         conn.execute(
             "INSERT INTO persons (id, name, created_by) VALUES (?, ?, ?)"
-            " ON CONFLICT(id) DO UPDATE SET name = excluded.name, created_by = excluded.created_by",
+            " ON CONFLICT(id) DO UPDATE SET name = excluded.name",
             (person_id, person_name, actor),
         )
-        conn.execute(
-            "INSERT INTO stipulations (id, kind, subject_id, person_id, statement, status,"
-            " decided_by, decided_at_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT(id) DO UPDATE SET person_id = excluded.person_id,"
-            " statement = excluded.statement, status = excluded.status,"
-            " decided_by = excluded.decided_by, decided_at_utc = excluded.decided_at_utc",
-            (
-                sid,
-                StipulationKind.DEVICE_OWNER.value,
-                device_id,
-                person_id,
-                statement,
-                StipulationStatus.CONFIRMED.value,
-                actor,
-                _iso(now),
-            ),
-        )
-        audit_log.append(
-            conn,
-            now,
-            actor,
-            "stipulation.confirm",
-            {"stipulation_id": sid, "person": person_name, "statement": statement},
-        )
+        # what is stated of their other phones names them too
+        for phone in [device_id, *(_phones_of(conn, person_id, device_id) if renamed else ())]:
+            _state_user(conn, phone, person_id, person_name, actor, now, who)
+        if stated is not None and stated[0] != person_id:
+            _let_go(conn, stated[0], device_id, actor, now)
     return sid
 
 
-def withdraw_stipulation(
-    conn: sqlite3.Connection, stipulation_id_: str, actor: str, clock: Clock | None = None
+def _state_user(
+    conn: sqlite3.Connection,
+    device_id: str,
+    person_id: str,
+    name: str,
+    actor: str,
+    now: datetime,
+    who: Mapping[str, Any],
 ) -> None:
+    """One phone's statement and its log entry. who: what the expert said of who that is: the name
+    this person had until now, and whom they are not."""
+    sid = stipulation_id(StipulationKind.DEVICE_OWNER, device_id)
+    statement = f"{name} used {_phone(conn, device_id)}."
+    conn.execute(
+        "INSERT INTO stipulations (id, kind, subject_id, person_id, statement, status,"
+        " decided_by, decided_at_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT(id) DO UPDATE SET person_id = excluded.person_id,"
+        " statement = excluded.statement, status = excluded.status,"
+        " decided_by = excluded.decided_by, decided_at_utc = excluded.decided_at_utc",
+        (
+            sid,
+            StipulationKind.DEVICE_OWNER.value,
+            device_id,
+            person_id,
+            statement,
+            StipulationStatus.CONFIRMED.value,
+            actor,
+            _iso(now),
+        ),
+    )
+    said = {
+        "stipulation_id": sid,
+        "person": name,
+        "statement": statement,
+        "person_id": person_id,
+        **who,
+    }
+    if also := _phones_of(conn, person_id, device_id):
+        said["also_used"] = [_phone(conn, d) for d in also]
+    audit_log.append(conn, now, actor, "stipulation.confirm", said)
+
+
+def _phone(conn: sqlite3.Connection, device_id: str) -> str:
+    """A phone as a statement and the log name it: its label, and its id in brackets."""
+    (label,) = conn.execute("SELECT label FROM devices WHERE id = ?", (device_id,)).fetchone()
+    return f"{label} ({device_id})"
+
+
+def _phones_of(conn: sqlite3.Connection, person_id: str, but: str) -> list[str]:
+    """The other phones this person is stated to have used."""
+    return [
+        r[0]
+        for r in conn.execute(
+            "SELECT subject_id FROM stipulations WHERE person_id = ? AND subject_id != ?"
+            " AND status = ? ORDER BY subject_id",
+            (person_id, but, StipulationStatus.CONFIRMED.value),
+        )
+    ]
+
+
+def _somebody(conn: sqlite3.Connection, person_id: str, name: str, but: str) -> str:
+    """A person as the log names them beside a statement about the phone `but`: their name, and the
+    other phones that tell them apart from somebody of that name."""
+    phones = " and ".join(_phone(conn, d) for d in _phones_of(conn, person_id, but))
+    return f"{name} ({person_id})" + (f", who used {phones}" if phones else "")
+
+
+def _let_go(
+    conn: sqlite3.Connection, person_id: str, device_id: str, actor: str, now: datetime
+) -> None:
+    """Somebody who no longer is any phone's user leaves the case, unless the case has them for
+    another reason: the expert added them by name, or confirmed an account or gave another name for
+    them. Left in, a name with a slip in it would be a second person, whom every claim with that
+    last name could mean as well."""
+    from core.identity import phone_users
+
+    used = conn.execute("SELECT 1 FROM stipulations WHERE person_id = ?", (person_id,)).fetchone()
+    if used or phone_users.holds(conn, person_id) or person_id in phone_users.added(conn):
+        return
+    _take_out(conn, person_id, actor, now, _phone(conn, device_id))
+
+
+def withdraw_stipulation(
+    conn: sqlite3.Connection,
+    stipulation_id_: str,
+    actor: str,
+    clock: Clock | None = None,
+    *,
+    seen: str | None = None,
+) -> None:
+    """Take back a statement of who used a phone. seen: the user the page showed, whom alone it
+    withdraws."""
     _expert(actor)
-    if (
-        conn.execute("SELECT 1 FROM stipulations WHERE id = ?", (stipulation_id_,)).fetchone()
-        is None
-    ):
-        raise ReviewError(f"no stipulation {stipulation_id_}")
-    now = _now(clock)
-    with conn:
+    with _deciding(conn):
+        row = conn.execute(
+            "SELECT subject_id FROM stipulations WHERE id = ?", (stipulation_id_,)
+        ).fetchone()
+        if row is None:
+            raise ReviewError(f"no stipulation {stipulation_id_}")
+        if seen is not None and seen != as_shown.of_user(conn, row[0]):
+            raise ReviewError(
+                "who used this phone changed after the page opened. Read it as it stands now, then"
+                " decide"
+            )
+        now = _now(clock)
         conn.execute(
             "UPDATE stipulations SET status = ?, decided_by = ?, decided_at_utc = ? WHERE id = ?",
             (StipulationStatus.REJECTED.value, actor, _iso(now), stipulation_id_),
@@ -1261,6 +1424,7 @@ def add_event(
     digit, or would also match a person, an alias or another event. Returns the name as
     recorded."""
     from core.audit import case_events as ev
+    from core.audit.assumption_filler import no_such_year
     from core.identity.aliases import forms
 
     _expert(actor)
@@ -1277,6 +1441,9 @@ def add_event(
         raise ReviewError("enter each day as YYYY-MM-DD") from None
     if last < first:
         raise ReviewError("the last day is before the first day")
+    for day in (first, last):
+        if no_such_year(day.year):
+            raise ReviewError(f"the year {day.year:04}; not read")
     row = conn.execute(
         "SELECT text FROM govdoc_paragraphs WHERE id = ?", (paragraph_id,)
     ).fetchone()

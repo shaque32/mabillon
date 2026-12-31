@@ -102,6 +102,17 @@ def events(conn) -> sqlite3.Connection:
     return conn
 
 
+def test_a_year_with_no_next_day_does_not_break_the_screen(conn):
+    words = "On December 31, 9999, police stopped the WAGON"
+    conn.execute("UPDATE govdoc_paragraphs SET text = text || ? WHERE id = ?", (words, PARA))
+    # the words' date is not read, so the day is the expert's
+    actions.add_event(conn, "WAGON", "2026-03-07", "2026-03-07", PARA, words, EXPERT, _clock)
+    for year in ("9999", "0001"):
+        day = f"{year}-12-31"
+        with pytest.raises(ReviewError, match=f"the year {year}; not read"):
+            actions.add_event(conn, "CART", day, day, PARA, words, EXPERT, _clock)
+
+
 def _log(conn: sqlite3.Connection, action: str) -> list[dict]:
     return [
         json.loads(p)

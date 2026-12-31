@@ -29,7 +29,7 @@ def _stored(conn, claim_id: str):  # noqa: ANN001, ANN202
 
 @pytest.fixture
 def reviewed(tmp_path: Path):  # noqa: ANN201
-    conn = _build(tmp_path / "case01.db", START)
+    conn = _build(tmp_path / "case01.db", START, people_first=True)
     yield conn
     conn.close()
 
@@ -139,7 +139,7 @@ def test_a_rerun_says_so_when_the_phone_zone_hold_did_not_judge_the_checks(
     monkeypatch.setattr(pipeline, "real_components", components)
     if hold == "not there yet":
         monkeypatch.setattr(pipeline.Components, "names", before_the_hold)
-    conn = _build(tmp_path / "case01.db", START)
+    conn = _build(tmp_path / "case01.db", START, people_first=True)
     try:
         assert ("zone_hold" in pipeline.last_run(conn)["components"]) is (hold != "not there yet")
         first, second = redecide(conn, EXPERT), redecide(conn, EXPERT)

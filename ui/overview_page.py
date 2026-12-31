@@ -11,6 +11,7 @@ import sqlite3
 from collections import OrderedDict
 
 from core import encryption, pipeline
+from core.casework.cloud import SENT
 from core.casework.remove import NOT_CLEARED, to_wipe
 from core.contracts import Stance, StipulationStatus
 from core.enrich.local_time import parse_utc
@@ -53,6 +54,7 @@ from ui.pages import (
     link,
     partial_banner,
 )
+from ui.quotes import no_time
 from ui.records import UNREAD
 
 PURPOSE = "Where this case stands, from the files to the saved report."
@@ -85,7 +87,7 @@ def overview(
     st = S.standing(conn, ready, busy=page.busy)
     held = S.held(conn)
     summary = audit_log_summary(conn)
-    out = [_head(page, st, held)]
+    out = [_head(conn, page, st, held)]
     if not summary["chain_ok"]:
         out.append(
             "<div class='flash err' role='alert'><strong>Audit log hash chain FAILED "
@@ -103,7 +105,7 @@ def overview(
     if early:
         out.append(zones)
     out.append(_withheld(st.states))
-    out.append(_steps(conn, st, held, cloud))
+    out.append(_steps(conn, st, held, cloud, bool(page.cloud_used)))
     if held.reports:
         out.append(_beyond(conn, held, timeline or Settings()))
     if not early:
@@ -120,19 +122,20 @@ def overview(
 # ---------------------------------------------------------------- the head and the next step
 
 
-def _head(page: Page, st: S.Standing, held: S.Held) -> str:
+def _head(conn: sqlite3.Connection, page: Page, st: S.Standing, held: S.Held) -> str:
     # the case name is the expert's own text, so it is cited, not Mabillon's words
     title = q(page.case_name) if page.case_name else "Case overview"
-    words, more = _stands(st, held)
+    words, more = _stands(st, held, S.audited_at(conn, st.run)[0])
     # while the audit runs nothing has to be done, and a report can always be saved again
     waits = st.next_step != S.SAVE and not st.busy
     return k.head(title, PURPOSE, k.state(words, more=more, you=waits))
 
 
-def _stands(st: S.Standing, held: S.Held) -> tuple[str, str]:
-    """How things stand in one line, and a quieter one after it."""
+def _stands(st: S.Standing, held: S.Held, at: str) -> tuple[str, str]:
+    """How things stand in one line, and a quieter one after it. at: when the audit started, not
+    when the rules last ran on it again."""
     n = len(st.states)
-    audited = f"Audited {k.day(_audit_start(st.run))}." if st.run is not None else ""
+    audited = f"Audited {k.day(at)}." if st.run is not None else ""
     now = f"{audited} The verdicts are up to date."
     if st.next_step == S.FILES:
         return (
@@ -168,7 +171,7 @@ def _stands(st: S.Standing, held: S.Held) -> tuple[str, str]:
         return "The verdicts need a new audit", audited
     if st.next_step == S.RERUN:
         return "The verdicts are out of date", (
-            f"You made {k.listed(st.decided)} after the last update." if st.decided else audited
+            f"{st.made} after the last update." if st.decided else audited
         )
     if st.next_step == S.REVIEW:
         waits = len(st.waiting)
@@ -178,17 +181,20 @@ def _stands(st: S.Standing, held: S.Held) -> tuple[str, str]:
         return (
             f"{left} of {k.count(len(st.judged), 'verdict')} {_wait(left)} for you to confirm "
             f"{'it' if left == 1 else 'them'}",
-            "Every record is decided. The verdicts are up to date.",
+            f"{_decided(st)} The verdicts are up to date.",
         )
     return "Every verdict is confirmed", now
 
 
+def _decided(st: S.Standing) -> str:
+    """No claim waits for a decision on a record: whether every record has one."""
+    if not st.settled_open:
+        return "Every record is decided."
+    return f"No claim waits for a decision. {st.settled_open}."
+
+
 def _wait(n: int) -> str:
     return "waits" if n == 1 else "wait"
-
-
-def _audit_start(run: dict | None) -> str:
-    return str((run or {}).get("started_at_utc") or "")
 
 
 def _next(page: Page, st: S.Standing, held: S.Held) -> str:
@@ -541,12 +547,14 @@ def _withheld(states: tuple[ClaimState, ...]) -> str:
 # ---------------------------------------------------------------- the nine steps
 
 
-def _steps(conn: sqlite3.Connection, st: S.Standing, held: S.Held, cloud: object | None) -> str:
+def _steps(
+    conn: sqlite3.Connection, st: S.Standing, held: S.Held, cloud: object | None, used: bool
+) -> str:
     """Every step, done or not, with what it holds now. A step that needs the audit first is not
     a link before it: its page would be empty."""
     said = {
         S.FILES: _files(held),
-        S.AI: _ai(st, cloud),
+        S.AI: _ai(st, cloud, used),
         S.CLAIMS: _claims(st),
         S.PHONES: _phones(conn, st),
         S.AUDIT: _audited(conn, st),
@@ -601,7 +609,7 @@ def _files(held: S.Held) -> str:
     return "".join(out)
 
 
-def _ai(st: S.Standing, cloud: object | None) -> str:
+def _ai(st: S.Standing, cloud: object | None, used: bool) -> str:
     out = []
     line = next((r for r in st.ready if r.step == "model"), None)
     if line is not None and line.ok:
@@ -609,6 +617,8 @@ def _ai(st: S.Standing, cloud: object | None) -> str:
         out.append(
             f"In the cloud: Claude, by Anthropic{f' ({e(model)})' if model else ''}"
             if getattr(cloud, "use", False)
+            else "From now on, on this computer"
+            if used
             else "On this computer"
         )
     elif st.run is None:
@@ -617,6 +627,8 @@ def _ai(st: S.Standing, cloud: object | None) -> str:
         out.append(e(line.text))  # chosen, but it cannot run: why, and what to do
     else:
         out.append("Not chosen yet. Needed only to propose claims or to run the audit again.")
+    if used and not getattr(cloud, "use", False):
+        out.append(SENT)
     if pipeline.scripted_demo(st.run):
         out.append("No AI ran in this demo: its labels are scripted.")
     return "".join(f"<p>{x}</p>" for x in out)
@@ -691,7 +703,12 @@ def _review(st: S.Standing) -> str:
     if st.empty:
         return "<p>You accept or dismiss each record it found, with a reason.</p>"
     if not st.to_review:
-        return "<p>Every record is decided</p>" if st.audited else "<p>None waits now</p>"
+        said = (
+            f"No claim waits. {st.settled_open}" if st.settled_open else "Every record is decided"
+        )
+        return f"<p>{said}</p>" if st.audited else "<p>None waits now</p>"
+    if len(st.waiting) > len(st.to_review):  # a verdict to bring up to date needs them too
+        return f"<p>{st.need}</p>"
     if len(st.to_review) > 3:
         n = st.decisions
         return f"<p>{k.count(n, 'decision')} to make, on {k.count(len(st.to_review), 'claim')}</p>"
@@ -795,6 +812,9 @@ def _found(conn: sqlite3.Connection, held: S.Held, s: Settings) -> dict[str, str
             "/gaps": _gaps([g for g in views.gaps if g.series.scope != "thread"], held, s),
             "/exhibits": _exhibits(conn, counted=True),
         }
+        if not held.documents:
+            said["/timeline"] = "No government document yet, so there are no dates to compare."
+            said["/selection"] = "No government document yet, so there are no quotes to place."
         _COUNTED[key] = said
         while len(_COUNTED) > 8:
             _COUNTED.popitem(last=False)
@@ -815,12 +835,17 @@ def _quoted(audit: SelectionAudit) -> str:
         return "The document quotes no message."
     if not any(u.passages for u in units):
         return "No quote in the document is tied to one message."
+    passages = [p for u in units for p in u.passages]
+    unknown = no_time(passages)
+    if unknown and all(p.untimed for p in passages):
+        return unknown
+    after = f" {unknown}" if unknown else ""
     left = totals(units, audit.same).left_out
     if not left:
-        return "No message found around the document's quotes is left out."
+        return f"No message found around the document's quotes is left out.{after}"
     return (
         f"{k.count(left, 'message')} around the document's quotes {'is' if left == 1 else 'are'} "
-        "not quoted in it."
+        f"not quoted in it.{after}"
     )
 
 

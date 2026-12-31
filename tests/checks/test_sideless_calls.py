@@ -511,8 +511,14 @@ def test_a_one_sided_row_on_a_phone_no_party_owns_keeps_a_caller_fail_open(third
     # B's call to A on B's phone, "A called B" must not read Contradicted.
     conn = _no_owner_on_p1(third_owner)
     checks, v = _a_called_b_anywhere(conn)
-    assert [c.outcome for c in checks] == [CheckOutcome.FAIL], [c.detail for c in checks]
-    assert v.verdict is Verdict.CONTRADICTED, v.reasons  # the control: the fail stands
+    if third_owner:
+        # A and the phone's confirmed user share the number B called, so the call does not show
+        # which of them it was (caller 1.2.8)
+        assert [c.outcome for c in checks] == [CheckOutcome.INCONCLUSIVE], checks[0].detail
+        assert "has 2 confirmed users, person:a and person:c" in checks[0].detail
+    else:
+        assert [c.outcome for c in checks] == [CheckOutcome.FAIL], [c.detail for c in checks]
+        assert v.verdict is Verdict.CONTRADICTED, v.reasons  # the control: the fail stands
     conn.execute(_ONE_SIDE, (None, "2026-03-10T15:05:00Z"))
     checks, v = _a_called_b_anywhere(conn)
     assert [c.outcome for c in checks] == [CheckOutcome.INCONCLUSIVE], [c.detail for c in checks]

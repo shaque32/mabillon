@@ -82,7 +82,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -103,7 +103,7 @@ from eval.fidelity.phone_zones import PhoneZones  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 from eval.fidelity.usable import Usable  # noqa: E402
 
-VERSION = "0.16.0"
+VERSION = "0.21.0"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -1334,6 +1334,7 @@ class Tracer:
             self.stored_time,
             self.alternatives,
             self.irrelevant,
+            self.unanswered,
             self.claim_page,
             self.unread_times,
         ):
@@ -2800,22 +2801,44 @@ class Tracer:
 
     def irrelevant(self, page: str, text: str, rep: Report) -> None:
         """A claim page's list of the records labeled irrelevant: a line a record."""
-        fold = re.search(r"<details class='fold' id='irrelevant'>.*?</ul>", text, re.S)
-        if fold is None:
-            return
-        for li in re.finditer(r"<li>(.*?)</li>", fold.group(0), re.S):
-            line = li.group(1)
+
+        def of(line: str) -> Rec | None:
             ev = _EV_ID.search(line)
             rid = urllib.parse.unquote(html.unescape(ev.group(2) or "")).split("|") if ev else []
-            rec = self.recs.get(rid[1]) if len(rid) == 3 else None
+            return self.recs.get(rid[1]) if len(rid) == 3 else None
+
+        fold = re.search(r"<details class='fold' id='irrelevant'>.*?</ul>", text, re.S)
+        if fold is not None:
+            self._record_lines(page, fold, of, "an irrelevant record", rep)
+
+    def unanswered(self, page: str, text: str, rep: Report) -> None:
+        """A claim page's list of the records the AI gave no usable answer about: a line a record,
+        under the same rules as the irrelevant ones."""
+        box = re.search(r"<div class='no-answer'>.*?</ul>", text, re.S)
+        if box is not None:
+            self._record_lines(page, box, lambda x: self._placed(x)[0], "a record to read", rep)
+
+    def _record_lines(
+        self,
+        page: str,
+        block: re.Match[str],
+        of: Callable[[str], Rec | None],
+        what: str,
+        rep: Report,
+    ) -> None:
+        for li in re.finditer(r"<li>(.*?)</li>", block.group(0), re.S):
+            line = li.group(1)
+            if line.startswith("And "):
+                continue  # how many more there are: read with the page's words
+            rec = of(line)
             rows = self.rows_of(rec.id) if rec is not None else []
             if rec is None or not rows:
-                rep.add(UNTRACED, page, _text(line)[:120], "an irrelevant record no check reads")
+                rep.add(UNTRACED, page, _text(line)[:120], f"{what} no check reads")
                 continue
-            rep.counts["irrelevant records shown"] += 1
+            rep.counts[f"{what.split(' ', 1)[1]} shown in a list"] += 1
             lt = _LT_RE.search(line)
             if lt is not None:
-                at = fold.start() + li.start(1)
+                at = block.start() + li.start(1)
                 self._read.append((at + lt.start(), at + lt.end()))
                 if not self.reading_agrees(lt.group(1), lt.group(2)):
                     rep.add(WRONG_TIME, page, lt.group(0), "the two forms differ")
@@ -2823,6 +2846,8 @@ class Tracer:
             if loc is None or html.unescape(loc.group(1)) != rec.locator:
                 rep.add(WRONG_VALUE, page, _text(line)[-80:], f"its place is {rec.locator}")
             body, _, rest = line.partition("</span> · ")
+            if body.endswith("(no text)") and not (rec.body or "").strip():
+                body = rec.body or ""
             way = re.search(r"\((incoming|outgoing)\)", rest)
             if rec.kind == "contact":
                 continue  # its words are read as a cited span
@@ -2833,7 +2858,12 @@ class Tracer:
                 {
                     "local": html.unescape(lt.group(1)) if lt else None,
                     # the line gives the label's quote, which may be part of the message
-                    "body": rec.body if _text(body).strip() in (rec.body or "") else _text(body),
+                    # and a call's line is Mabillon's own, read as one
+                    "body": rec.body
+                    if _text(body).strip() in (rec.body or "")
+                    else f"[call] {_text(body).strip().removeprefix('[call] ')}"
+                    if rec.kind == "call"
+                    else _text(body),
                     "who": _text(rest.split(" in <span", 1)[0]),
                     "way": way.group(1) if way else None,
                 },

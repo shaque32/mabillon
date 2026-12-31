@@ -224,3 +224,22 @@ def person_names(conn: sqlite3.Connection) -> dict[str, tuple[str, list[str]]]:
         )
         for pid, name in persons
     }
+
+
+def meant_by(conn: sqlite3.Connection, name: str) -> list[tuple[str, str, str]]:
+    """The people a name would also match, so that the audit could not tell them apart: each one's
+    id and name, and the other name of theirs it matches ("" for their own name, whole or by its
+    last word). Matches by a person's own name come first."""
+    from core.identity.links import tokens
+
+    words, whole = tokens(name), key(name)
+    found = []
+    for pid, other in conn.execute("SELECT id, name FROM persons ORDER BY id"):
+        theirs = tokens(other)
+        alike = words and theirs and {" ".join(words), words[-1]} & {" ".join(theirs), theirs[-1]}
+        if alike or (whole and whole == key(other)):
+            found.append((pid, other, ""))
+    taken = name_keys(name)
+    for pid, (other, others) in person_names(conn).items():
+        found += [(pid, other, alias) for alias in others if forms(alias) & taken]
+    return found

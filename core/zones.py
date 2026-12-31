@@ -509,8 +509,8 @@ def record_stretches(times: Iterable[datetime]) -> list[Stretch]:
 
 def stretches_cover(stretches: Iterable[Stretch], start: datetime, end: datetime) -> bool:
     """Whether the phone's zone records cover the time from start to end: one stands at most a
-    day before the start, one at most a day after the end, and no part of the window longer than a
-    day has no record in it."""
+    day before the start, one at most a day after the end, and no part of the window longer than
+    25 hours (_LONGEST_DAY) has no record in it."""
     before = after = False
     at, longest = start, timedelta(0)  # where the window is followed to; its longest empty part
     for first, last in sorted(stretches):

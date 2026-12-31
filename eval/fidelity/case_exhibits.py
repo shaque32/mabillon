@@ -34,7 +34,7 @@ from eval.fidelity.printed_beside import (
 )
 from eval.fidelity.signs import same_signs, text_of
 
-MATCHER = "1.2.0"  # the matcher whose results are current; an older one's are due a search
+MATCHER = "1.3.0"  # the matcher whose results are current; an older one's are due a search
 AROUND = 20  # messages shown on each side of a match
 RELATED = 40  # messages shown of a related conversation
 _CYRILLIC = re.compile(r"[\u0400-\u04ff]")

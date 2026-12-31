@@ -296,7 +296,7 @@ class CaseTimeline:
             s: z for s, z in facts.zone_names.items() if zones is None or not zones.denied(s)
         }
         self.pad = timedelta(minutes=tolerance)
-        self.said = read_times(words)
+        self.said = read_times(words, set(facts.zone_names.values()))
         self.text = {p.id: p.whole for p in words.paragraphs.values()}
         used = {self.placed.get(s.id) for s in facts.sources.values() if s.kind != "govdoc"}
         self.shared = next(iter(used)) if len(used) == 1 else None
@@ -583,12 +583,13 @@ class CaseTimeline:
         zone = s.zone or self.shared
         if zone is None or not s.compared:
             return ""
+        whose = ", the zone the document states for all its times" if s.of_document else ""
 
         def span(*ts: datetime | None) -> str:
             return " to ".join(f"{t:%Y-%m-%d %H:%M}" if t else "open" for t in ts)
 
         return (
-            f"Read as {span(s.start, s.end)} {zone} ({span(*s.utc(zone))} UTC); the end is"
+            f"Read as {span(s.start, s.end)} {zone}{whose} ({span(*s.utc(zone))} UTC); the end is"
             " exclusive."
         )
 

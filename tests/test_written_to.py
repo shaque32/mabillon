@@ -67,7 +67,9 @@ def test_ones_own_message_never_supports_a_claim_that_the_other_said_it(act: str
                 got = audit(conn, text, who=sender, time_names=(REYES, "DIAZ"))[0]
                 if a == REYES:  # the claim is right
                     assert got is not Verdict.CONTRADICTED
-                    assert got is Verdict.SUPPORTED or act in ("answered", "contacted")
+                    # a reply is the expert's where nothing came before it (filler 45)
+                    left = ("answered", "contacted", "replied to")
+                    assert got is Verdict.SUPPORTED or act in left
                 else:
                     assert got is not Verdict.SUPPORTED
 

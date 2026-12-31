@@ -215,7 +215,7 @@ def _stands(page: Page, st: S.Standing) -> str:
     elif step == S.RERUN:
         words, act = "The verdicts are out of date", "Re-run verdicts, on Claims"
         if st.decided:
-            more = f"You made {k.listed(st.decided)} after the last update."
+            more = f"{st.made} after the last update."
     elif step == S.REVIEW and st.next_claim is not None:
         waits = len(st.waiting)
         words = f"{k.count(waits, 'claim')} {'needs' if waits == 1 else 'need'} you"
@@ -335,7 +335,7 @@ def _by_check(x: ClaimState) -> bool:
 
 def _box_shows(st: S.Standing) -> bool:
     """Whether Claims shows the box with Re-run verdicts now (ui/pages.py run_banner)."""
-    return bool(st.decided) and not st.partial and not st.busy
+    return bool(st.decided) and not st.rebuild and not st.partial and not st.busy
 
 
 def _tested() -> str:
@@ -426,9 +426,12 @@ def _questions(here: Here | None) -> tuple[tuple[str, tuple[Question, ...]], ...
                     "update",
                     "I accepted a record. Why did the verdict not change?",
                     _say(
-                        "Your decision is saved. It counts once you press <b>Re-run verdicts</b>, "
-                        "in the box at the top of Claims or of the claim. That applies the fixed "
-                        "rules to your decisions and runs no AI.",
+                        "Your decision is saved. It counts from the next full audit, because "
+                        "something else the audit reads has changed since the last one."
+                        if st is not None and st.rebuild
+                        else "Your decision is saved. It counts once you press <b>Re-run "
+                        "verdicts</b>, in the box at the top of Claims or of the claim. That "
+                        "applies the fixed rules to your decisions and runs no AI.",
                         "Still Unproven after that? Usually another part of the claim is not "
                         "established yet, or a record that raises doubt still waits for you.",
                     ),
@@ -469,7 +472,8 @@ def _questions(here: Here | None) -> tuple[tuple[str, tuple[Question, ...]], ...
                             (
                                 "Confirm contradiction",
                                 "You agree that one record contradicts a part of the claim. The "
-                                "verdicts are re-run at once.",
+                                "verdicts are re-run at once, unless something changed that needs "
+                                "a full audit.",
                             ),
                             (
                                 "Confirm this verdict",
@@ -485,7 +489,8 @@ def _questions(here: Here | None) -> tuple[tuple[str, tuple[Question, ...]], ...
                     _say(
                         "Yes. On the claim, under <b>Already decided</b>, open the record's "
                         "<b>Reason and details</b> and decide again. The new choice counts once "
-                        "the verdicts are re-run, and the audit log keeps both.",
+                        "the verdicts are re-run or a full audit has run, and the audit log keeps "
+                        "both.",
                         "If that changes a verdict you had confirmed, confirm it again.",
                     ),
                     go(("/log", "See every decision in the Audit log")),

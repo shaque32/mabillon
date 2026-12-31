@@ -14,7 +14,8 @@ import re
 from collections import Counter
 from datetime import datetime, timedelta
 
-from eval.fidelity import read_exhibits
+from eval.fidelity import no_answers, read_exhibits
+from eval.fidelity.case_facts import utc
 from eval.fidelity.case_timeline import moved
 from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
@@ -45,7 +46,7 @@ TIERS = (
     "observed: Read straight from the extraction.",
     "derived: Worked out by code from observed records, such as a local time.",
     "inferred: A model's reading, such as a label on a record.",
-    "ai_reviewed: Accepted by the local AI reviewer. It never counts as confirmed.",
+    "ai_reviewed: Accepted by the AI reviewer. It never counts as confirmed.",
     "counsel_reviewed: Accepted by the named defense lawyer, as work product. It never counts as"
     " confirmed.",
     "confirmed: Accepted by a human expert.",
@@ -257,10 +258,21 @@ def _withheld_part(r: PageReader) -> list[Part] | None:
 # ---------------------------------------------------------------- limitations
 
 
+TOO_LATE = (
+    "The audit in this report ran before this was said, so it used only what had been said by then."
+)
+
+
 def _limits(r: PageReader) -> list[Part]:
     w, f = r.words, r.facts
     out = [" ".join(TIERS)]
     owned = [x for x in w.stipulations if x["status"] == "confirmed"]
+    gone = [x for x in w.stipulations if x["status"] == "rejected"]
+
+    def rests(at: str, words: str) -> str:
+        """What the audit did with something an expert said; it read nothing said after it began."""
+        return TOO_LATE if utc(at) > utc(w.audit_began) else words
+
     for x in owned:
         out.append(
             f"Device ownership is a stipulation, not a finding. {x['decided_by']} stipulated on"
@@ -269,9 +281,16 @@ def _limits(r: PageReader) -> list[Part]:
         )
     if not owned:
         out.append(
-            "No device-ownership stipulation was recorded. Findings that name a person do not"
-            " establish who used each phone."
+            f"No device-ownership stipulation {'stands' if gone else 'was recorded'}. Findings that"
+            " name a person do not establish who used each phone."
         )
+    for x in gone:
+        if utc(x["decided_at_utc"]) > utc(w.run[1]):
+            out.append(
+                "A device-ownership stipulation was withdrawn after the verdicts were set."
+                f" {x['decided_by']} withdrew on {x['decided_at_utc']}: {x['statement']} A verdict"
+                " in this report may rest on it until a new full audit has run."
+            )
     said = {a: {} for a in ("device.names", "device.timezone")}
     for _, at, by, action, payload, _ in _log(r):
         if action in said:
@@ -283,8 +302,8 @@ def _limits(r: PageReader) -> list[Part]:
         out.append(
             f"Which phone the document means is an expert statement, not a finding. {by} said on"
             f" {at} that the document's {', '.join(x['names'])} is {f.phones[d].label} ({d})."
-            " Mabillon did not verify it. Every claim that names the phone this way was audited on"
-            " that device."
+            " Mabillon did not verify it. "
+            + rests(at, "Every claim that names the phone this way was audited on that device.")
         )
     aside = []  # each given zone of a phone that its import found to have changed zone
     for d, (x, by, at) in sorted(said["device.timezone"].items()):
@@ -305,8 +324,8 @@ def _limits(r: PageReader) -> list[Part]:
             out.append(
                 "The phone's time zone is an expert statement, not a finding. The extraction of"
                 f" {phone} {said_so}; {by} said on {at} that it kept time in"
-                f" {x['zone']}. Mabillon did not verify it. Every time range on this phone was read"
-                " in that zone."
+                f" {x['zone']}. Mabillon did not verify it. "
+                + rests(at, "Every time range on this phone was read in that zone.")
             )
     out += aside + r.zones.limits()
     for x in w.links:
@@ -315,8 +334,11 @@ def _limits(r: PageReader) -> list[Part]:
             out.append(
                 f"Who uses an account is an expert decision, not a finding. {x['decided_by']}"
                 f" confirmed on {x['decided_at_utc']} that {app} {ident} is used by"
-                f" {f.name(x['person_id'])}. Mabillon did not verify it. Every check that ties this"
-                " person to that account rests on it."
+                f" {f.name(x['person_id'])}. Mabillon did not verify it. "
+                + rests(
+                    x["decided_at_utc"],
+                    "Every check that ties this person to that account rests on it.",
+                )
             )
     sources = sorted(f.sources.values(), key=lambda s: s.id)
     for s in sources:
@@ -413,7 +435,7 @@ def _meanings(r: PageReader) -> list[str]:
             f"{SUPPORT} means Mabillon found records it reads as supporting the claim and no expert"
             " has accepted or dismissed them yet. Until an expert does, the verdict is unproven."
             " The labels are model output and can be wrong, so the expert checks each item. The"
-            " local AI reviewer's acceptances only sort evidence for the expert; they never make a"
+            " AI reviewer's acceptances only sort evidence for the expert; they never make a"
             " claim supported."
         )
     if CONFIRM in used:
@@ -466,6 +488,22 @@ def _claim(r: PageReader, n: Node) -> object:
     return GO
 
 
+def _check_decided(c: Claim) -> str:
+    """Why no record went to the model: a failed check had decided the claim."""
+    v = c.verdict
+    said = "A check on the phone records failed on a core part of this claim, so the"
+    if v is not None and v.verdict == "contradicted":
+        said += " verdict rules contradict it whatever the evidence says."
+    else:
+        said += " audit contradicted it."
+        said += " An expert set the verdict instead." * (v is not None and v.note is not None)
+    cite = sum(k.outcome == "fail" and bool(k.records) for k in c.checks)
+    if not cite:
+        return f"{said} The model was not asked to label any evidence."
+    what = "What each failed check cites" if cite > 1 else "What that check cites"
+    return f"{said} {what} is the evidence; the model was not asked to label any."
+
+
 def _cited(c: Claim) -> list[Item]:
     return [x for x in c.items if x.stance != "irrelevant"]
 
@@ -502,7 +540,7 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
         return [*out, UNREADABLE.format("a claim that has no verdict")]
     if _open(c) and s.support(c):
         out.append(
-            "Mabillon found supporting evidence: 0 item(s) accepted by the local AI reviewer and"
+            "Mabillon found supporting evidence: 0 item(s) accepted by the AI reviewer and"
             f" {s.support(c)} not reviewed, waiting for an expert to agree or disagree. Until an"
             " expert accepts the key evidence, the claim stays unproven."
         )
@@ -535,14 +573,18 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
                 ],
             )
         )
-    if why := (run.get("unlabeled") or {}).get(c.id):
-        out.append(shown(why))
+    if (run.get("unlabeled") or {}).get(c.id):
+        out.append(_check_decided(c))
+    if ids := r.unanswered(c):
+        recs = [r.facts.recs[i] for i in ids[: no_answers.SHOWN]]
+        out.append(no_answers.told(len(ids)))
+        out.append([f"{r.facts.exported(f)} · {f.id}" for f in recs] + no_answers.more(len(ids)))
     if s.untested(c):
         out += [(run.get("not_tested") or {}).get(c.id) or NOT_SET_UP, HOLDINGS, r.held_files()]
     cited = _cited(c)
     if cited:
         out.append((HEADS["items"].split("|"), [_item(r, x) for x in cited]))
-    else:
+    elif not ids:
         out.append("No relevant evidence items were stored for this claim.")
     if hidden := len(c.items) - len(cited):
         out.append(f"{hidden} retrieved records were labeled irrelevant.")
@@ -607,6 +649,8 @@ def _trace(r: PageReader, c: Claim) -> Cells:
     parts = {a.id: a for a in c.assumptions}
     stips = {x["id"]: x for x in r.words.stipulations}
     used = [i for k in ("evidence", "checks", "stipulations") for i in v.cited.get(k) or ()]
+    r.states.why(c)
+    alike = r.states.numbered  # the lines' numbers, beside the ids they stand for
 
     def row(label: str, i: str, relied: bool = True) -> list[str]:
         lead = "Relied on" if relied else "Found, not relied on"
@@ -616,7 +660,8 @@ def _trace(r: PageReader, c: Claim) -> Cells:
             return [
                 label,
                 lead,
-                f"Evidence {i}: {it.stance}, record {it.record}",
+                f"Evidence {i}: {it.stance}, record {it.record}"
+                + (f", {alike[it.record]}" if it.record in alike else ""),
                 f"{who}: model proposed",
                 "Not reviewed: model proposed, no expert has decided it",
             ]
@@ -849,6 +894,7 @@ def _run_part(r: PageReader) -> list[Part]:
         f"Run {run['id']}, started {run['started']}. Mabillon {_build(run)}, pipeline"
         f" {run['pipeline']}, contracts {run['contracts']}, rule version {run['rules']}, quote"
         f" check {run['config'].get('quote_check')}. {len(r.words.items)} evidence items stored;"
+        f" {run.get('irrelevant_labels')} answers called a record irrelevant;"
         f" {run.get('dropped_labels')} labels discarded; {run.get('reviewer_failures')} reviewer"
         " failures counted as dismissals.",
         (["Step", "Component"], [[k, str(v)] for k, v in sorted(run["components"].items())]),

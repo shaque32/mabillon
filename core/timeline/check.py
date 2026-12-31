@@ -10,13 +10,15 @@ Each quote or number goes with the stated time nearest to it in the same sentenc
 sentence puts the record before or after the stated time ("after that call PETROV sent ..."),
 the check tests that order instead of closeness.
 
-Comparison. A stated time without a zone is read in the record's phone's own zone (the
-importer's devices.timezone), never in the offset a report printed. A phone the examiner said was
-in another zone is not compared. A record
+Comparison. A stated time with no zone beside it is read in the zone the document states for all
+its times, else in the record's phone's own zone (the importer's devices.timezone), never in the
+offset a report printed. A phone the examiner said was in another zone is not compared. A record
 inside the stated time, or within the case's tolerance of it, matches; otherwise the difference
 is shown. Where the report printed a different offset than the phone's zone, the check also says
 whether the stated time agrees with the printed clock instead: that is how a report's display
-setting turns into a wrong time in a government document.
+setting turns into a wrong time in a government document. A time
+of day the clocks showed twice or never, on the day they changed, is compared with nothing, and
+the row says why (clock_change).
 
 A statement with no tied record shows the records the phones hold around it. Nothing here
 says a record is or is not the one the document means; the expert decides that.
@@ -25,12 +27,12 @@ says a record is or is not the one the document means; the expert decides that.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from core.audit.quotes import find_quote
+from core.audit.checks._common import fold_text, holds_quote, sentence_aligned
 from core.enrich.local_time import epoch_note
 from core.identity.aliases import KEY_MARK as ALIAS_MARK
 from core.identity.aliases import key as alias_key
@@ -38,7 +40,7 @@ from core.identity.aliases import stored as stored_aliases
 from core.ingest.govdoc import whole_paragraphs
 from core.timeline.records import CaseRecords, Phone, Record, zone
 from core.timeline.settings import Settings
-from core.timeline.stated import StatedTime, quotes
+from core.timeline.stated import StatedTime, quotes, sentences
 from core.zones import stretches_cover
 
 MAX_SHOWN = 4  # records shown per quote or number, nearest first
@@ -384,6 +386,30 @@ def window_utc(st: StatedTime, tz: str) -> tuple[datetime | None, datetime | Non
     return conv[0], conv[1]
 
 
+def _came(t: datetime, tz: str) -> int:
+    """How often the clocks in tz showed this wall-clock time: once, twice when they were set back
+    over it, never when they were set forward over it."""
+    z = zone(tz)
+    each = {t.replace(tzinfo=z, fold=f).astimezone(UTC) for f in (0, 1)}
+    return sum(x.astimezone(z).replace(tzinfo=None) == t for x in each)
+
+
+def clock_change(st: StatedTime, zones: Iterable[str]) -> str:
+    """Why a stated time of day is no one time: the clocks changed over it in the zone it is read
+    in, or in one of the phones' own zones when the document names none. "" when it is one time.
+    A day is never in doubt: it runs from its first midnight to the next day's."""
+    for tz in [st.zone] if st.zone else sorted(zones):
+        came = {_came(t, tz) for t in st.clock} - {1}
+        if came:
+            return (
+                f"the clocks in {tz} were set back that day, so this time came twice and the "
+                "document does not say which one it means"
+                if max(came) == 2
+                else f"the clocks in {tz} were set forward that day and never showed this time"
+            )
+    return ""
+
+
 def _distance(t: datetime, start: datetime | None, end: datetime | None) -> float:
     """Signed seconds from the range [start, end): 0 inside, negative before, positive after."""
     if start is not None and t < start:
@@ -461,16 +487,20 @@ def _names(data: CaseRecords) -> set[str]:
         "SELECT title FROM threads WHERE title IS NOT NULL",
         "SELECT name FROM persons",
     ):
-        out |= {" ".join(r[0].split()).casefold() for r in data.conn.execute(sql) if r[0]}
+        out |= {_name(r[0]) for r in data.conn.execute(sql) if r[0]}
     for a in stored_aliases(data.conn):  # a person's other names (#181), also by alias key
-        out |= {" ".join(a.alias.split()).casefold(), ALIAS_MARK + alias_key(a.alias)}
+        out |= {_name(a.alias), ALIAS_MARK + alias_key(a.alias)}
     return out
+
+
+def _name(text: str) -> str:
+    return fold_text(text).strip().casefold()
 
 
 def _is_name(words: str, names: set[str]) -> bool:
     """True when the quoted words are one of `names`, or an alias in another spelling the alias
     matcher reads alike ("Big Owen" for "Big-Owen"; Codex on #186)."""
-    return words.casefold() in names or ALIAS_MARK + alias_key(words) in names
+    return _name(words) in names or ALIAS_MARK + alias_key(words) in names
 
 
 def _relation(
@@ -539,7 +569,11 @@ def _digits(s: str) -> str:
     return re.sub(r"\D", "", s)
 
 
-def _nearest(stated: list[StatedTime], pos: int) -> StatedTime | None:
+def _nearest(stated: list[StatedTime], pos: int, text: str) -> StatedTime | None:
+    """The stated time nearest to a quote or a number. Where the sentence may be two ("met JONES in
+    Tenn. SMITH wrote ..."), one stated in the same part goes first."""
+    s, e = next((x for x in sentences(text, cut_in_doubt=True) if x[0] <= pos < x[1]), (0, 0))
+    stated = [st for st in stated if s <= st.start_i < e] or stated
     best = None
     for st in stated:
         d = min(abs(pos - st.start_i), abs(pos - st.end_i))
@@ -567,7 +601,17 @@ def tie_records(
         if st.compared:
             by_sentence.setdefault((st.paragraph_id, st.sentence_start), []).append(st)
     messages = [r for r in data.records if r.kind == "message"]
+    folded = [fold_text(r.what) for r in messages]  # the marks as the audit's checks read them
     calls = [r for r in data.records if r.kind == "call"]
+
+    def holding(words: str, holds: Callable[[str, str], bool]) -> list[Record]:
+        want = fold_text(words)
+        return [
+            r
+            for r, text in zip(messages, folded, strict=True)
+            if want in text and holds(words, r.what)
+        ]
+
     for (pid, s0), group in by_sentence.items():
         text = texts[pid]
         # the words of every quote blanked, so a quoted "see you after work" is no order word
@@ -588,10 +632,15 @@ def tie_records(
             words = q.text
             if len(words.split()) < 2 or _is_name(words, names):
                 continue
-            st = _nearest(group, q.start)
+            st = _nearest(group, q.start, text)
             if st is None:
                 continue
-            found = [r for r in messages if words in r.what and find_quote(words, r.what)]
+            found = holding(words, holds_quote)
+            if not found and re.search(r"\w[.,]$", words):
+                # a sentence's own full stop or comma goes inside the closing mark: the words
+                # without it, where they end a sentence or a clause of the message too
+                found = holding(words[:-1], sentence_aligned)
+                words = words[:-1] if found else words
             gap = plain[st.end_i : q.start] if q.start > st.start_i else plain[q.end : st.start_i]
             rel, far, said = _relation(
                 gap, plain[s0 : st.start_i], st.raw, q.start > st.start_i, st.kind == "moment"
@@ -621,7 +670,7 @@ def tie_records(
                 continue
             tail = digits[-10:]
             found = [r for r in calls if _call_has(r, tail)]
-            st = _nearest(group, m.start())
+            st = _nearest(group, m.start(), text)
             if st is None:
                 continue
             gap = (
@@ -658,7 +707,8 @@ def _call_has(rec: Record, tail: str) -> bool:
 
 def _zone_label(st: StatedTime, data: CaseRecords) -> str:
     if st.zone is not None:
-        return f"{st.zone_words}, as the document states"
+        every = " for all its times" if st.zone_of_document else ""
+        return f"{st.zone_words}, as the document states{every}"
     shared = data.shared_zone()
     if shared:
         return f"{shared}, the phones' own zone (the document names none)"
@@ -723,6 +773,11 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
         what = st.note or "not read"
         if st.readings:
             what += " (" + " or ".join(f"{d:%B} {d.day}, {d.year}" for d in st.readings) + ")"
+        if st.weekday_ok is False:  # the weekday stays flagged; why it is not compared is a note
+            notes = [f"Not compared: {what}.", *(n for n in notes if n != st.weekday_note)]
+            return TimelineRow(st, "weekday", st.weekday_note or "", "", None,
+                               notes=tuple(notes),
+                               note_parts=tuple(((n, False),) for n in notes))  # fmt: skip
         return TimelineRow(st, "not_compared", f"Not compared: {what}.", "", None,
                            notes=tuple(notes),
                            note_parts=tuple(((n, False),) for n in notes))  # fmt: skip
@@ -974,6 +1029,12 @@ def timeline(data: CaseRecords, stated: list[StatedTime], s: Settings) -> list[T
     """One row per stated time: compared rows in time order, then the ones not compared."""
     texts = dict(data.conn.execute("SELECT id, text FROM govdoc_paragraphs"))
     texts.update((w.first.id, w.text) for w in whole_paragraphs(data.conn))  # as stated.py reads
+    stated = [
+        replace(st, kind="unread", note=why)
+        if st.compared and (why := clock_change(st, data.zones()))
+        else st
+        for st in stated
+    ]
     links = tie_records(data, stated, texts, s.tolerance_min * 60)
     rows = [_row(st, data, links.get(st.id, []), s) for st in stated]
     far = datetime.max.replace(tzinfo=UTC)

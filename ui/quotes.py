@@ -315,6 +315,19 @@ def count_left(audit: SelectionAudit, units: Sequence[Unit]) -> int:
     return totals(units, audit.same).left_out
 
 
+def no_time(passages: Iterable[Passage]) -> str:
+    """The quoted messages that have no time: nothing was looked for around them, so no page says
+    that nothing was found. "" when every one has a time. Plain text."""
+    n = len({m for p in passages if p.untimed for m in p.picked_ids})
+    if not n:
+        return ""
+    has, it = ("has", "it") if n == 1 else ("have", "them")
+    return (
+        f"{n:,} quoted message{'' if n == 1 else 's'} {has} no time, so what was sent around {it} "
+        "is not known."
+    )
+
+
 def quoting(audit: SelectionAudit) -> list[Unit]:
     """The paragraphs with a quote placed on a message, each document's in turn: those that leave
     out the most messages first, then as the document has them. The order of the list on Quoted

@@ -45,8 +45,10 @@ def pages(tmp_path: Path):
         CREATE TABLE assumptions (id TEXT, claim_id TEXT, kind TEXT, is_core INTEGER, text TEXT,
             template_id TEXT, params_json TEXT);
         CREATE TABLE verdicts (id TEXT, claim_id TEXT, pipeline_run_id TEXT, decided_at_utc TEXT,
-            verdict TEXT, supported_basis TEXT, override_note TEXT, reasons_json TEXT);
-        CREATE TABLE evidence_items (id TEXT, assumption_id TEXT, stance TEXT, rationale TEXT);
+            verdict TEXT, supported_basis TEXT, override_note TEXT, reasons_json TEXT,
+            confirmed_by TEXT);
+        CREATE TABLE evidence_items (id TEXT, assumption_id TEXT, record_id TEXT,
+            stance TEXT, rationale TEXT);
         CREATE TABLE evidence_reviews (evidence_id TEXT, seq INTEGER, reviewer_kind TEXT,
             status TEXT);
         CREATE TABLE check_results (id TEXT, assumption_id TEXT, check_name TEXT,
@@ -68,11 +70,12 @@ def pages(tmp_path: Path):
              'record_content', '{"count_op": "eq", "expected_count": 3, "channels": ["Signal"]}'),
             ('asm2', 'C01', 'time', 1, 'It was sent then', 'record_time', '{}');
         INSERT INTO verdicts VALUES
-            ('v1', 'C01', 'r1', '2024-02-01T00:00:00Z', 'unproven', NULL, NULL, '[]'),
-            ('v2', 'C02', 'r1', '2024-02-01T00:00:00Z', 'unproven', NULL, NULL, '[]');
+            ('v1', 'C01', 'r1', '2024-02-01T00:00:00Z', 'unproven', NULL, NULL, '[]', NULL),
+            ('v2', 'C02', 'r1', '2024-02-01T00:00:00Z', 'unproven', NULL, NULL, '[]', NULL);
         INSERT INTO evidence_items VALUES
-            ('ev1', 'asm1', 'supports', ''), ('ev2', 'asm1', 'supports', ''),
-            ('ev3', 'asm2', 'complicates', ''), ('ev4', 'asm2', 'irrelevant', '');
+            ('ev1', 'asm1', 'msg:p:1', 'supports', ''), ('ev2', 'asm1', 'msg:p:2', 'supports', ''),
+            ('ev3', 'asm2', 'msg:p:1', 'complicates', ''),
+            ('ev4', 'asm2', 'msg:p:2', 'irrelevant', '');
         INSERT INTO check_results VALUES
             ('chk1', 'asm2', 'absence', 'fail', '', '', '["msg:p:1", "msg:p:2", "msg:p:3"]');
         INSERT INTO pipeline_runs VALUES ('r1', 'complete');
@@ -82,7 +85,8 @@ def pages(tmp_path: Path):
         INSERT INTO audit_log VALUES
             (1, '2024-02-01T00:00:00Z', 'expert:x', 'claim.accept', '{}'),
             (2, '2024-02-01T00:00:01Z', 'mabillon', 'pipeline.claim', '{"not_tested": null,
-                "stored_items": 4, "dropped_labels": 9, "reviewer_failures": 0}');
+                "stored_items": 4, "irrelevant_labels": 7, "dropped_labels": 9,
+                "reviewer_failures": 0}');
         CREATE TABLE model_runs (params_json TEXT);
         INSERT INTO model_runs VALUES ('{"code_version": "26"}');
         INSERT INTO identity_links VALUES ('a1', 'person:x', 'confirmed');
@@ -145,8 +149,8 @@ TRUTHS = (
         ("report.html", NOTES, "3 items to"),
         ("report.html", NOTES, "anyone: 5."),
         ("report.html", LETTER, "3. The summary"),
-        ("report.html", "<p>4 evidence items stored; 9 labels discarded; 0 reviewer failures "
-         "counted</p>", "8 labels"),
+        ("report.html", "<p>4 evidence items stored; 7 answers called a record irrelevant; "
+         "9 labels discarded; 0 reviewer failures counted</p>", "8 labels"),
         ("report.html", "<h3>Model runs</h3><table><td class='mono'>{&quot;code_version&quot;:"
          "&quot;26&quot;}</td></table>", "&quot;27&quot;"),
         ("report.html", "<p>2 entries from 2024-02-01T00:00:00Z to 2024-02-01T00:00:01Z. Hash "

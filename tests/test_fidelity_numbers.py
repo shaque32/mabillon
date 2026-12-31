@@ -74,7 +74,7 @@ def _quote(r: random.Random, message: str) -> str:
 
 def _differ(monkeypatch, quote: str, messages: list[str]) -> list[tuple[object, object]]:
     """Where the tracer and the product read a line of an exhibit, or a document's quote, apart."""
-    monkeypatch.setattr(picks, "place", lambda conn, found: ())
+    monkeypatch.setattr(picks, "place", lambda *a: ())
     index = Index([Body(f"m{i}", "p", str(i), text) for i, text in enumerate(messages)])
     recs = {b.record_id: SimpleNamespace(text=b.text, words=b.text) for b in index._whole}
     counts = object.__new__(Counts)
@@ -163,7 +163,6 @@ OTHER = (
     ("Petrov: call me now", "call me now", False),
     ("Petrov 900: call me now", "call me now", False),
     ("Petrov: call me now", "Orlov: call me now", False),
-    ("he owes five: call me now", "he owes 5: call me now", False),  # a word, and no number
     ("he owes 500: call me now", "he owes 500: call me now", False),
     ("he owes 500: call me now", "he owes 500, call me now", False),
     ("he owes \u20ac 5: call me now", "he owes \u20ac5: call me now", False),

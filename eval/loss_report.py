@@ -23,10 +23,10 @@ earlier audit of the same case left in the tables are not counted: a claim the f
 this time is "refused" even if an earlier audit gave it assumptions.
 
 It also splits the run's dropped labels by reason, from the stored model calls
-(model_calls.outcome plus the stance in raw_output). An irrelevant label carries no quote, so
-the pipeline drops it at the quote check and stores the call as quote_failed: that is a stance
-outcome, not a quote failure, and it is counted as "irrelevant" here. "quote_failed" counts
-only real labels (supports, contradicts, complicates) whose quote did not verify.
+(model_calls.outcome plus the stance in raw_output). An irrelevant label may carry no quote, and
+then nothing is stored for it: that is a stance outcome, not a failure, and it is counted as
+"irrelevant" here (audits before pipeline 0.2.4 stored such a call as quote_failed). "quote_failed"
+counts only real labels (supports, contradicts, complicates) whose quote did not verify.
 
 The stance step is one model run. Every retrieved candidate is labelled (core/pipeline.py), so
 the call subjects (assumption id, record id) are what retrieval returned for the claims the run
@@ -47,6 +47,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from core.audit._local_model import _quoted_nothing
 from core.contracts import GoldClaim
 from core.pipeline import CLAIM_ACTION
 from eval.run_eval import load_jsonl
@@ -163,10 +164,10 @@ def _raw_stance(raw: str) -> str | None:
     return s if isinstance(s, str) else None
 
 
-def _pair_outcome(outcome: str, stance: str | None) -> str:
+def _pair_outcome(outcome: str, stance: str | None, empty: bool) -> str:
     """One labelled pair's outcome: 'stored' or a DROP_REASONS entry."""
-    if outcome == "ok":
-        return "stored"
+    if outcome == "ok":  # an irrelevant answer with no quote is usable, and nothing is stored
+        return "irrelevant" if empty and stance == "irrelevant" else "stored"
     if outcome == "quote_failed":
         return "irrelevant" if stance == "irrelevant" else "quote_failed"
     return "invalid_output" if outcome == "invalid_output" else "error"
@@ -196,7 +197,7 @@ def build(
     }
 
     # The last call per (assumption, record) is the label the pipeline kept or dropped.
-    last: dict[tuple[str, str], tuple[str, str | None]] = {}
+    last: dict[tuple[str, str], tuple[str, str | None, bool]] = {}
     for subject, raw, outcome in conn.execute(
         "SELECT subject_json, raw_output, outcome FROM model_calls WHERE model_run_id = ?"
         " ORDER BY seq",
@@ -205,11 +206,11 @@ def build(
         ids = json.loads(subject)
         if len(ids) < 2:
             continue
-        last[(ids[0], ids[1])] = (outcome, _raw_stance(raw))
+        last[(ids[0], ids[1])] = (outcome, _raw_stance(raw), _quoted_nothing(raw or ""))
 
     pair: dict[tuple[str, str], str] = {}
-    for (aid, rid), (outcome, stance) in last.items():
-        result = _pair_outcome(outcome, stance)
+    for (aid, rid), (outcome, stance, empty) in last.items():
+        result = _pair_outcome(outcome, stance, empty)
         pair[(aid, rid)] = result
         if result != "stored":
             report.dropped[result] += 1

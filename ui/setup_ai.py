@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 
-from core.casework.cloud import ATTESTATION, CSAM_NOTE, FAST_EXPLAINED
+from core.casework.cloud import ATTESTATION, CSAM_NOTE, FAST_EXPLAINED, SENT
 from core.llm.cloud import NO_KEY, key_env_in_use
 from core.report.fmt import e, typed
 from ui import parts as k
@@ -59,7 +59,8 @@ def fact(s: Setup, now: bool) -> str:
         return "In the cloud, or on this computer"
     if not s.on_cloud:
         checked = {True: " The model passed its check.", False: " The model failed its check."}
-        return "On this computer." + checked.get(s.model.ok, "")
+        where = f"From now on, on this computer. {SENT}" if s.cloud_used else "On this computer."
+        return where + checked.get(s.model.ok, "")
     said = "In the cloud: Claude, by Anthropic"
     if now:
         return said
@@ -121,7 +122,9 @@ def _card(page: Page, s: Setup) -> str:
         "this computer. If unsure, tick it.</span></label>"
         + _places(s, mode, of, wrong.get("mode", ""))
         + f"<p class='su-stays'>{icon('computer')}<span><b>This case stays on this computer.</b> "
-        "You ticked the box above, so the cloud is not offered.</span></p>"
+        "You ticked the box above, so the cloud is not offered."
+        + (f" {SENT}" if s.cloud_used else "")
+        + "</span></p>"
         + _here(page, s)
         + _means()
         + "<div class='su-sign' id='statement'><h2>Your statement, needed for the cloud</h2>"

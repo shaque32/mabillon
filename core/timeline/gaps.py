@@ -22,7 +22,7 @@ from datetime import date, datetime, timedelta
 from core.timeline.check import window_utc
 from core.timeline.records import CaseRecords, Record, zone
 from core.timeline.settings import Settings
-from core.timeline.stated import StatedTime
+from core.timeline.stated import StatedTime, each_day
 
 MIN_EXPECTED = 8
 MAX_DAYS_SHOWN = 120  # the daily strip; longer spans are shown by week
@@ -109,11 +109,13 @@ def _stated_in(stated: Iterable[StatedTime], data: CaseRecords, g_start, g_end, 
     out = []
     tz = data.phone(source_id).placing
     for st in stated:
-        if not st.compared or (st.zone is None and zone(tz) is None):
-            continue
-        start, end = window_utc(st, st.zone or tz)  # type: ignore[arg-type]
-        if (start is None or start < g_end) and (end is None or end > g_start):
-            out.append(st)
+        for part in each_day(st):
+            if not part.compared or (st.zone is None and zone(tz) is None):
+                continue
+            start, end = window_utc(part, st.zone or tz)  # type: ignore[arg-type]
+            if (start is None or start < g_end) and (end is None or end > g_start):
+                out.append(st)
+                break
     return tuple(out)
 
 

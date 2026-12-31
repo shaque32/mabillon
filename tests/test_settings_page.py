@@ -25,6 +25,7 @@ from core.audit import rules
 from core.casework import cases, jobs
 from core.db import connect
 from core.llm import cloud
+from tests.deciding import drawn_now
 from tests.test_account import NOW, make
 from tests.test_account_screen import Browser, FakeServer, signin
 from tests.test_read_more import app as demo  # noqa: F401 - the scripted demo, one per module
@@ -299,6 +300,7 @@ def test_the_page_says_whether_the_name_is_on_a_decision_here_and_how_one_reads(
         ).fetchone()
         conn.close()
         decision = {"id": item, "status": "accepted", "reason": "Read it."}
+        decision = drawn_now(demo, "/evidence/decide", decision)
         assert send(demo, "POST", "/evidence/decide", {}, decision).status == 303
         assert "already on decisions in this case" in reads(section(page(), "name"))
         assert reads(examples[0]) in reads(send(demo, "GET", "/claim", {"id": "C05"}).text)
@@ -337,7 +339,8 @@ def test_a_key_needs_no_case_and_no_name_and_is_never_shown_again(screen, capfd)
     assert screen.app.expert is None  # nobody was asked
     pages = [screen.open()]
     assert toast(pages[0]) == (
-        "AI key saved on this computer. Cases whose AI runs in the cloud use it from now on.",
+        "AI key saved on this computer. Cases whose AI runs in the cloud use it from now on, "
+        "except a case with a key of its own.",
         False,
     )
     key = reads(section(pages[0], "key"))

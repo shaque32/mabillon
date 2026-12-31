@@ -759,7 +759,7 @@ def test_a_refused_second_name_comes_back_in_its_open_fold(app, conn):
     page = step(app, "owners")
     press(app, page, "/stipulate", person="??")  # the first form: the named phone's own
     page = step(app, "owners")
-    fold = page.split("<details open><summary>Name someone else", 1)[1].split("</details>", 1)[0]
+    fold = page.split("<details open><summary>Change the name", 1)[1].split("</details>", 1)[0]
     assert "value='??'" in fold and "Enter the person's full name" in words(fold)
     assert "Daniel Petrov" in in_view(opened(page))  # still the phone's user
     assert "<details open>" not in step(app, "owners")  # said once
@@ -768,7 +768,7 @@ def test_a_refused_second_name_comes_back_in_its_open_fold(app, conn):
 def test_a_users_withdrawal_leaves_the_field_and_says_whose_name_it_was(app, conn):
     post(app, "/stipulate", device="dev:item1", person="Daniel Petrov")
     page = step(app, "owners")
-    assert "Name someone else<span class='vh'> for the " in page
+    assert "Change the name<span class='vh'> for the " in page
     press(app, page, "/stipulation/withdraw")
     page = step(app, "owners")
     assert "You withdrew Daniel Petrov." in words(page)
@@ -880,8 +880,9 @@ def test_a_stopped_audit_starts_again_when_the_case_has_another_ai_by_then(
     shown = words(opened(page))
     assert (
         f"The audit stopped after 2 of 5 claims. This case {moved}, so the audit reads all 5 "
-        "claims again: one case never mixes two AIs. Your decisions are kept, and they count where "
-        "the two AIs agree."
+        "claims again: one case never mixes two AIs. Your decisions on records are kept where "
+        "the claim is unchanged and the audit asks the same question about the same record and "
+        "gets the same answer. They count where the two AIs agree."
     ) in shown
     assert "Rough estimate for 5 claims: " in shown and "claims left" not in shown
     assert "Resume" not in page
@@ -962,7 +963,10 @@ def test_a_name_saved_while_an_audit_is_stopped_counts_when_it_goes_on(app, conn
 
 def test_running_the_audit_again_on_another_ai_says_when_the_decisions_count(app, conn):
     audited(app, conn)
-    kept = "your evidence decisions are kept."
+    kept = (
+        "your decisions on records are kept where the claim is unchanged and the audit asks the "
+        "same question about the same record and gets the same answer."
+    )
     assert f"{kept} To apply decisions you made since" in words(opened(step(app, "run")))
     page = words(opened(drawn(app, "run", chosen(allowed=True))))
     assert (

@@ -44,6 +44,7 @@ from core.review.redecide import redecide
 from core.review.status import claim_state, queue
 from eval import run_pipeline
 from eval.run_eval import load_jsonl
+from tests.deciding import drawn_now
 from ui.app import App, Request
 from ui.server import make_server
 
@@ -159,7 +160,7 @@ def get(app: App, path: str, **query: str):  # noqa: ANN201
 
 
 def post(app: App, path: str, headers: dict | None = None, **form: str):  # noqa: ANN201
-    form.setdefault("token", app.token)
+    form = {"token": app.token} | drawn_now(app, path, form)
     return app.handle(Request("POST", path, {}, {**HOST, **(headers or {})}, form))
 
 
@@ -294,11 +295,15 @@ def test_claims_and_stipulations_from_the_screen(db, conn):
         conn.execute("SELECT status FROM stipulations WHERE id = ?", (stip,)).fetchone()[0]
         == "rejected"
     )
-    # the new claim and the reworded one need a full audit, so that is the case page's next step;
-    # it lists the change that waits, and Claims offers the re-run
+    # the new claim, the reworded one and the withdrawn user need a full audit, so that is the
+    # case page's next step; Claims says what changed and offers no re-run, which could not help
     case = get(app, "/").text
-    assert "2 claims have no verdict yet" in case and "Waiting: 1 stipulation change" in case
-    assert "Verdicts are out of date" in get(app, "/claims").text
+    assert "2 claims have no verdict yet" in case and "Waiting: " not in case
+    claims = get(app, "/claims").text
+    assert "Who used a phone changed after the last audit." in claims
+    assert "Verdicts are out of date" in claims and "/redecide" not in claims
+    with pytest.raises(ReviewError, match="who used a phone changed after the audit"):
+        redecide(conn, EXPERT)
     dev = conn.execute("SELECT subject_id FROM stipulations WHERE id = ?", (stip,)).fetchone()[0]
     post(app, "/stipulate", device=dev, person="Daniel Petrov")
     assert (
@@ -319,8 +324,8 @@ def test_the_document_names_for_a_phone_from_the_screen(db, conn):
     assert logged_names(conn) == {"dev:item1": ["TARGET PHONE", "Item 1"]}
     # The names change which phone the audit's assumptions mean: only a full audit is current.
     assert case_changed_after(conn, pipeline.view_run(conn))
-    redecide(conn, EXPERT)
-    assert case_changed_after(conn, pipeline.view_run(conn))
+    with pytest.raises(ReviewError, match="a phone's names changed after the audit"):
+        redecide(conn, EXPERT)
     assert "value='TARGET PHONE, Item 1'" in get(app, "/setup", open="owners").text
     post(app, "/device/names", device="dev:item2", names="target phone")  # names item1 already
     assert "dev:item2" not in logged_names(conn)

@@ -206,9 +206,7 @@ class ScriptedLabeler:
         self.demo_key = {d["claim_id"]: frozenset(d["key_evidence"]) for d in load_agent_claims()}
 
     def label(self, assumption: Assumption, candidate: EvidenceCandidate) -> StanceLabel:
-        text = record_text(self.conn, candidate.record_id)
-        if not text:
-            raise LookupError(f"{candidate.record_id} has no citable text")
+        text = record_text(self.conn, candidate.record_id) or ""  # a photo alone has no words
         g = self.gold.get(assumption.claim_id)
         doubt = CHALLENGE_DOUBT.get(assumption.claim_id, frozenset())
         if assumption.template_id == "authorship" and candidate.record_id in doubt:

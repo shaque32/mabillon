@@ -29,6 +29,7 @@ from pathlib import Path
 
 from core import db as casedb
 from core.casework.cases import Case, _logged, _now, discard
+from core.identity import phone_users
 from core.review import audit_log
 from core.review.actions import ReviewError, _expert
 
@@ -78,14 +79,16 @@ def _blockers(conn: sqlite3.Connection, source_id: str) -> list[str]:
         ).fetchone()
     ):
         out.append("a stipulated user for its phone (withdraw it under Who used each phone)")
-    # Names the expert gave the phone, or other names for its owner, are kept by device id: a
-    # later report with the same file name gets the same id and would inherit them.
+    # Names the expert gave the phone are kept by device id: a later report with the same file name
+    # gets the same id and would inherit them.
     from core.review.device_names import logged_names
 
     named = logged_names(conn)
     if any(named.get(d) for d in devices):
         out.append("document names for its phone (clear them under Who used each phone)")
-    owners = [f"person:{d}:owner" for d in devices]
+    # Somebody in the case as this phone's user alone goes with its file (delete_rows), and nothing
+    # an expert confirmed may go with them.
+    owners = phone_users.only_of(conn, devices)
     if (
         owners
         and _has(conn, "person_aliases")
@@ -104,8 +107,7 @@ def _blockers(conn: sqlite3.Connection, source_id: str) -> list[str]:
         ).fetchone()
     ):
         out.append("a confirmed account link to a person (reject it on Identities)")
-    # A confirmed link from another file's account to this phone's user: the user's person row
-    # is kept by device id, so a later report with the same file name would take it over.
+    # A confirmed link from another file's account to this phone's user.
     if (
         owners
         and conn.execute(
@@ -172,19 +174,18 @@ def delete_rows(conn: sqlite3.Connection, source_id: str) -> dict[str, list[str]
         conn.execute(f"DELETE FROM identity_links WHERE {where}", part)  # noqa: S608
     if devices:
         # Only withdrawn stipulations can be left (a confirmed one blocks the removal); they go
-        # with the phone, and so does its owner's person row when nothing else uses it. The
-        # audit log keeps both decisions.
+        # with the phone, and so does the person who is in the case as its user alone. The audit
+        # log keeps both decisions.
+        owners = phone_users.only_of(conn, devices)
         where = f"subject_id IN ({_in(devices)}) AND status != 'confirmed'"
         gone["stipulations_removed"] = _ids(conn, _select("stipulations", where), *devices)
         conn.execute(f"DELETE FROM stipulations WHERE {where}", devices)  # noqa: S608
-        # Links not confirmed from any account to this phone's user go too (a confirmed one
-        # blocks the removal), so no later phone with the same id inherits them.
-        owners = [f"person:{d}:owner" for d in devices]
+        # Links not confirmed from any account to that person go too (a confirmed one blocks the
+        # removal).
         where = f"person_id IN ({_in(owners)}) AND status != 'confirmed'"
         gone["links_removed"] += _ids(conn, _select("identity_links", where), *owners)
         conn.execute(f"DELETE FROM identity_links WHERE {where}", owners)  # noqa: S608
-        for d in devices:
-            owner = f"person:{d}:owner"
+        for owner in owners:
             used = any(
                 conn.execute(
                     f"SELECT 1 FROM {t} WHERE person_id = ?",  # noqa: S608

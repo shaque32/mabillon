@@ -13,7 +13,8 @@ Display rules:
   rules-only re-decide after expert review; core/review/redecide.py), or a newer audit that has
   not finished yet. Then a banner says so, and every claim it has not finished prints as
   "Labeling incomplete" with no verdict and no evidence. Evidence review status is shown as it
-  is now; if an expert decided anything after the run, a banner says to re-run the verdicts.
+  is now; if an expert decided anything after the run, a banner says to re-run the verdicts, or
+  to run the full audit again once something the audit reads has changed.
 - Verdict labels come from core/review/status.py, which the review screen uses too.
   "Supported (expert-confirmed)" only when the verdict's supported_basis is confirmed, which
   rules.py sets only if an expert accepted every supporting item it cites (the invariants
@@ -98,12 +99,15 @@ from core.audit import (
     zone_hold,
 )
 from core.audit.assumption_filler import WIDER_APPS
+from core.audit.checks._common import account_key, covered_by_name, name_only
 from core.contracts import (
     AssumptionKind,
     AssumptionParams,
+    CheckOutcome,
     EvidenceItem,
     Fidelity,
     Stance,
+    Stipulation,
     StipulationStatus,
     Verdict,
     VerdictDecision,
@@ -112,7 +116,7 @@ from core.contracts import (
 from core.enrich.local_time import epoch_note, parse_utc
 from core.enrich.records import TEXTS_APART, side_row
 from core.hypotheses import explain
-from core.identity import aliases
+from core.identity import aliases, phone_users
 from core.ingest import coverage as import_coverage
 from core.ingest import forwarded, tested
 from core.ingest.account_codes import decoder
@@ -134,18 +138,22 @@ from core.report import timeline as timeline_html
 from core.report import why
 from core.report.fmt import e, q, said, typed
 from core.report.record_names import Labels, RecordNames
-from core.review import account_names, activity, audit_log, device_names
+from core.review import account_names, activity, audit_log, device_names, reworded
+from core.review.redecide import refused
 from core.review.status import (
     AWAITING_EXPERT,
     CONTRADICTION_FOUND,
     HOLDINGS,
+    NO_ANSWER_MORE,
     SUPPORTED_AI,
     SUPPORTED_CHECKED,
     SUPPORTED_COUNSEL,
     SUPPORTED_EXPERT,
     ClaimState,
     case_holdings,
+    changes_said,
     claim_states,
+    no_answer_line,
     signoff,
 )
 from core.review.status import verdict_label as _verdict_label
@@ -349,14 +357,36 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 # 0.60.0: the Timeline does not compare a phone the examiner said was in another zone, and says
 #   when a phone's zone is stated by its file alone, or in words Mabillon does not read; a zone
 #   given to such a phone is listed in Limitations with the file's words.
-REPORT_VERSION = "0.60.0"
+# 0.60.1: the Timeline reads a time with no zone beside it in the zone the document states for all
+#   its times.
+# 0.61.0: an account the export shows by name only is named "(shown by name only)" and never
+#   joined with another account of the same shown name.
+# 0.62.0: a claim with a word no check reads is "not tested" and names the word; a time called
+#   approximate and a round call length say why they stay open, and a claim whose records were
+#   searched no longer says that none was.
+# 0.63.0 (what is decided after an audit): once something the audit reads has changed (who used a
+#   phone, a person, a name, an account, a phone's time zone, an event, a phone report added), a
+#   banner names it and says to run the full audit again, and "Not current" says the same; "Re-run
+#   the verdicts" stands only where that is enough. A record decided before its claim was reworded
+#   reads "Not reviewed", with who decided it and what was done to the claim since. An expert's
+#   override that somebody confirms stays one, with its note, and names both; a sign-off that a
+#   re-run kept has the date it was made on. After "used by" in Limitations: that the expert said
+#   the same person used another phone, or that another person of the case has this name.
+# 0.64.0: quoted lines that are one and the same message in the phone records are said to be; an
+#   exhibit's search is out of date once a file is added or replaced after it; the Timeline reads
+#   several days written as one phrase and a day before its month, keeps a sentence whole at an
+#   abbreviation, and compares nothing with a time the clocks showed twice or never.
+# 0.65.0: the run line counts the answers that called a record irrelevant apart from the labels
+#   discarded; a claim lists the records the AI gave no usable answer about; the AI reviewer is
+#   no longer called local, since in a case on cloud AI it is not.
+REPORT_VERSION = "0.65.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
     ("observed", "Read straight from the extraction."),
     ("derived", "Worked out by code from observed records, such as a local time."),
     ("inferred", "A model's reading, such as a label on a record."),
-    ("ai_reviewed", "Accepted by the local AI reviewer. It never counts as confirmed."),
+    ("ai_reviewed", "Accepted by the AI reviewer. It never counts as confirmed."),
     (
         "counsel_reviewed",
         "Accepted by the named defense lawyer, as work product. It never counts as confirmed.",
@@ -591,6 +621,8 @@ def review_label(conn: sqlite3.Connection, item: EvidenceItem) -> str:
         return "Not reviewed"
     kind, who, status, reason = r
     if kind == "expert":
+        if status == "open" and (again := reworded.asked_again(conn, item.id)):
+            return f"Not reviewed: {_not_for_these_words(again)} this item."
         what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
         return f"{what} by {typed(who)}: {said(reason)}"
     if kind == "counsel":
@@ -608,7 +640,17 @@ def review_label(conn: sqlite3.Connection, item: EvidenceItem) -> str:
         return f"Reopened by {typed(who)}{words}"
     what = {"ai_accepted": "Accepted", "dismissed": "Dismissed"}[status]
     tail = " Not confirmed by an expert." if status == "ai_accepted" else ""
-    return f"{what} by the local AI reviewer: {ai_reason(reason)}{tail}"
+    return f"{what} by the AI reviewer: {ai_reason(reason)}{tail}"
+
+
+def _not_for_these_words(again: reworded.Again) -> str:
+    """Why an item's last decision no longer counts, up to the item: "the claim was reworded after
+    expert:Dana accepted"."""
+    who = {
+        "ai": "the AI reviewer",
+        "counsel": f"{typed(again.who)} (counsel's work product, not an expert)",
+    }.get(again.kind, typed(again.who))
+    return f"{again.since} after {who} {again.did}"
 
 
 def ai_reason(reason: str) -> str:
@@ -622,6 +664,17 @@ def ai_reason(reason: str) -> str:
         f"reason not shown, since it uses the word {withheld_word(word)}, which Mabillon does "
         "not print."
     )
+
+
+def signoff_html(conn: sqlite3.Connection, decision: VerdictDecision) -> str:
+    """Who signed the verdict off, an override with its note, and under it who confirmed that
+    override since. "" when nobody signed it."""
+    signed = [f"<strong>{e(line)}</strong>" for line in signoff(conn, decision)]
+    if not signed:
+        return ""
+    if decision.override_note:
+        signed[0] += f" Note: {said(decision.override_note)}"
+    return f"<p class='signoff'>{'<br>'.join(signed)}</p>"
 
 
 def _latest_review(conn: sqlite3.Connection, evidence_id: str) -> tuple | None:
@@ -641,6 +694,8 @@ def _expert_step(conn: sqlite3.Connection, x: EvidenceItem, decided_at: datetime
     at = datetime.fromisoformat(at.replace("Z", "+00:00"))
     later = " (after this verdict was decided)" if at > decided_at else ""
     if kind == "expert":
+        if status == "open" and (again := reworded.asked_again(conn, x.id)):
+            return f"Not reviewed: {_not_for_these_words(again)} it"
         what = {
             "accepted": "Expert confirmed",
             "dismissed": "Expert dismissed",
@@ -652,8 +707,8 @@ def _expert_step(conn: sqlite3.Connection, x: EvidenceItem, decided_at: datetime
             return f"Counsel accepted: {typed(who)}; not confirmed by an expert{later}"
         return f"Counsel reopened: {typed(who)}; no expert has decided it{later}"
     if status == "ai_accepted":
-        return f"Local AI reviewer accepted; not confirmed by an expert{later}"
-    return f"Local AI reviewer dismissed; no expert has decided it{later}"
+        return f"AI reviewer accepted; not confirmed by an expert{later}"
+    return f"AI reviewer dismissed; no expert has decided it{later}"
 
 
 def _near_step(answer: near_miss.Answer | None) -> str:
@@ -692,6 +747,10 @@ def verdict_trace(
     names = (names or case_names.Names(conn)).for_claim(
         st.claim.text, near_miss.record_texts(conn, st.checks)
     )
+    # records the plain lines can only tell apart by a number: which id each number is
+    alike = why.numbered(
+        conn, decision.reasons, st.assumptions, st.checks, st.evidence, names=names
+    )
 
     def row(label: str, cited: str, relied: bool = True) -> str:
         if cited in evidence:
@@ -699,6 +758,7 @@ def verdict_trace(
             what = (
                 f"Evidence <a href='#{e(x.id)}' class='mono'>{e(x.id)}</a>: "
                 f"{STANCE_LABEL[x.stance]}, record <span class='mono'>{e(x.record_id)}</span>"
+                + (f", {alike[x.record_id]}" if x.record_id in alike else "")
             )
             who = f"{e(labelled_by(conn, x.model_run_id))}: model proposed"
             step = _expert_step(conn, x, decision.decided_at_utc)
@@ -914,6 +974,11 @@ _ZONE_ANSWER_MEANS = {
 _ZONE_ANSWER_AFTER = "The audit in this report ran before this answer and did not use it."
 
 
+_NOT_READ = (
+    "The audit in this report ran before this was said, so it used only what had been said by then."
+)
+
+
 def _audit_started(conn: sqlite3.Connection) -> tuple[datetime | None, list[dict]]:
     """(when the audit whose checks the report's verdicts rest on started, that audit's claim
     entries): the run the report shows (pipeline.view_run: the latest completed run, or a newer
@@ -982,6 +1047,34 @@ def zone_answers(
     return items
 
 
+def _who_else(conn: sqlite3.Connection, st: Stipulation, stips: list[Stipulation]) -> str:
+    """Which other phones a phone's user used, and whether somebody else in the case has their
+    name, whom the expert told them apart from (core/identity/phone_users.py): a claim is audited
+    on every phone of the person it names. HTML."""
+    label = {
+        id: f"{q(name)} ({e(id)})" for id, name in conn.execute("SELECT id, label FROM devices")
+    }
+    used: dict[str, list[str]] = {}
+    for x in stips:
+        if x.subject_id != st.subject_id:
+            used.setdefault(x.person_id, []).append(label.get(x.subject_id, e(x.subject_id)))
+    said = ""
+    if st.person_id in used:
+        said = f" The expert said the same person used {' and '.join(used[st.person_id])}."
+    names = dict(conn.execute("SELECT id, name FROM persons ORDER BY id"))
+    others = [
+        p
+        for p, name in names.items()
+        if p != st.person_id and phone_users.same_name(name, names.get(st.person_id, ""))
+    ]
+    apart = [
+        f" Another person of this name used {' and '.join(used[p])}." for p in others if p in used
+    ]
+    if others and not apart:
+        apart = [" The case has another person of this name."]
+    return said + "".join(apart)
+
+
 def _limitations(
     conn: sqlite3.Connection,
     srcs: list[tuple],
@@ -992,33 +1085,52 @@ def _limitations(
     (None: define every label). `states`: the report's claims, so a phone whose results wait
     for an answer about its time zone that nobody gave yet is listed."""
     items: list[str] = [tier_legend()]
+    started, _ = _audit_started(conn)
 
     def used(label: str) -> bool:
         return labels is None or label in labels
 
-    stips = [
-        st for st in pipeline.load_stipulations(conn) if st.status == StipulationStatus.CONFIRMED
-    ]
+    def rests(at_utc: str | None, words: str) -> str:
+        """What the audit did with something the expert said, or that it was said too late."""
+        at = _utc(at_utc) if at_utc else None  # a link of an old case may hold no time
+        return _NOT_READ if started is not None and at is not None and at > started else words
+
+    said_who = pipeline.load_stipulations(conn)
+    stips = [st for st in said_who if st.status == StipulationStatus.CONFIRMED]
+    withdrawn = [st for st in said_who if st.status == StipulationStatus.REJECTED]
     if stips:
         for st in stips:
             items.append(
                 "<li><strong>Device ownership is a stipulation, not a finding.</strong> "
                 f"{e(st.decided_by)} stipulated on {e(pipeline.iso(st.decided_at_utc))}: "
-                f"{q(st.statement)} Mabillon did not verify who used the phone. Every finding that "
-                "names this person rests on the stipulation.</li>"
+                f"{q(st.statement)}{_who_else(conn, st, stips)} Mabillon did not verify who used "
+                "the phone. Every finding that names this person rests on the stipulation.</li>"
             )
     else:
+        none = "stands" if withdrawn else "was recorded"
         items.append(
-            "<li><strong>No device-ownership stipulation was recorded.</strong> Findings that "
+            f"<li><strong>No device-ownership stipulation {none}.</strong> Findings that "
             "name a person do not establish who used each phone.</li>"
+        )
+    run = pipeline.view_run(conn)  # the verdicts printed here: the last time the rules ran
+    decided = _utc(run["started_at_utc"]) if run is not None else None
+    for st in withdrawn:
+        if decided is None or st.decided_at_utc is None or st.decided_at_utc <= decided:
+            continue
+        items.append(
+            "<li><strong>A device-ownership stipulation was withdrawn after the verdicts were "
+            f"set.</strong> {e(st.decided_by)} withdrew on {e(pipeline.iso(st.decided_at_utc))}: "
+            f"{q(st.statement)} A verdict in this report may rest on it until a new full audit "
+            "has run.</li>"
         )
     for did, label, by, at, names in device_names.named_by(conn):
         said = ", ".join(q(n) for n in names)
         items.append(
             "<li><strong>Which phone the document means is an expert statement, not a "
             f"finding.</strong> {e(by)} said on {e(at)} that the document's {said} is "
-            f"{q(label)} ({e(did)}). Mabillon did not verify it. Every claim that names the "
-            "phone this way was audited on that device.</li>"
+            f"{q(label)} ({e(did)}). Mabillon did not verify it. "
+            + rests(at, "Every claim that names the phone this way was audited on that device.")
+            + "</li>"
         )
     device_labels = dict(conn.execute("SELECT id, label FROM devices"))
     in_file = dict(conn.execute("SELECT id, timezone FROM devices"))
@@ -1032,7 +1144,7 @@ def _limitations(
             "<li><strong>The phone's time zone is an expert statement, not a finding.</strong> "
             f"The extraction of {q(device_labels.get(did, did))} ({e(did)}) {zone_words}; "
             f"{e(by)} said on {e(at)} that it kept time in {e(zone)}. Mabillon did not verify "
-            "it. Every time range on this phone was read in that zone.</li>"
+            f"it. {rests(at, 'Every time range on this phone was read in that zone.')}</li>"
         )
     for did, (zone, by, at) in sorted(set_aside_zones(conn).items()):
         items.append(
@@ -1046,9 +1158,13 @@ def _limitations(
         items.append(
             "<li><strong>Which number or account the document means is an expert statement, not "
             f"a finding.</strong> {e(by)} said on {e(at)} that the document's {said} is "
-            f"{q(ident)}. Mabillon did not verify it. A claim that names it this way was audited "
-            "on the accounts that hold that number or id. The name says nothing about who used "
-            "it.</li>"
+            f"{q(ident)}. Mabillon did not verify it. The name says nothing about who used it. "
+            + rests(
+                at,
+                "A claim that names it this way was audited on the accounts that hold that number "
+                "or id.",
+            )
+            + "</li>"
         )
     people = dict(conn.execute("SELECT id, name FROM persons"))
     given: dict[tuple[str, str, str], list[str]] = {}
@@ -1059,8 +1175,9 @@ def _limitations(
         items.append(
             "<li><strong>Whom the document means by another name is an expert statement, not a "
             f"finding.</strong> {e(by)} said on {e(at)} that the document's {said} is "
-            f"{q(people.get(pid, pid))}. Mabillon did not verify it. Every claim that names the "
-            "person this way was audited as that person.</li>"
+            f"{q(people.get(pid, pid))}. Mabillon did not verify it. "
+            + rests(at, "Every claim that names the person this way was audited as that person.")
+            + "</li>"
         )
     paras = {
         pid: (label, page)
@@ -1096,16 +1213,24 @@ def _limitations(
             f"that these words are the paragraph's own, not that the event happened then. {dated}"
             "</li>"
         )
-    for app, ident, person, by, at in conn.execute(
-        "SELECT a.app, a.identifier, p.name, l.decided_by, l.decided_at_utc"
+    for aid, app, ident, shown, person, by, at in conn.execute(
+        "SELECT a.id, a.app, a.identifier, a.display_name, p.name, l.decided_by, l.decided_at_utc"
         " FROM identity_links l JOIN accounts a ON a.id = l.account_id"
         " JOIN persons p ON p.id = l.person_id WHERE l.status = 'confirmed' ORDER BY l.id"
     ):
         items.append(
             "<li><strong>Who uses an account is an expert decision, not a finding.</strong> "
-            f"{e(by)} confirmed on {e(at)} that {q(f'{app} {ident}')} is used by {q(person)}. "
-            "Mabillon did not verify it. Every check that ties this person to that account rests "
-            "on it.</li>"
+            f"{e(by)} confirmed on {e(at)} that {q(f'{app} {ident}')}"
+            + (
+                f" (shown by name only, {e(aid)})"
+                if name_only(account_key(aid, app, ident, shown))
+                else ""
+            )
+            + f" is used by {q(person)}. "
+            + (f"It covers {e(covers)}. " if (covers := covered_by_name(conn, aid)) else "")
+            + "Mabillon did not verify it. "
+            + rests(at, "Every check that ties this person to that account rests on it.")
+            + "</li>"
         )
     for s in srcs:
         if s[2] == Fidelity.CURATED_REPORT.value:
@@ -1165,7 +1290,7 @@ def _limitations(
     )
     if used(SUPPORTED_AI):
         supported += (
-            f"<strong>{SUPPORTED_AI}</strong> would mean a local AI reviewer accepted the "
+            f"<strong>{SUPPORTED_AI}</strong> would mean the AI reviewer accepted the "
             "supporting evidence and no human expert has confirmed it; under the current rules "
             "no claim reaches supported on AI review alone."
         )
@@ -1192,7 +1317,7 @@ def _limitations(
             f"<li><strong>{AWAITING_EXPERT}</strong> means Mabillon found records it reads as "
             "supporting the claim and no expert has accepted or dismissed them yet. Until an "
             "expert does, the verdict is unproven. The labels are model output and can be wrong, "
-            "so the expert checks each item. The local AI reviewer's acceptances only sort "
+            "so the expert checks each item. The AI reviewer's acceptances only sort "
             "evidence for the expert; they never make a claim supported.</li>"
         )
     if used(CONTRADICTION_FOUND):
@@ -1629,7 +1754,7 @@ def _claim_block(
     if st.awaiting_expert:
         out.append(
             f"<p>Mabillon found supporting evidence: {st.ai_accepted} item(s) accepted by the "
-            f"local AI reviewer and {st.open_support} not reviewed, waiting for an expert to agree "
+            f"AI reviewer and {st.open_support} not reviewed, waiting for an expert to agree "
             "or disagree. Until an expert accepts the key evidence, the claim stays unproven.</p>"
         )
     out += [
@@ -1637,7 +1762,8 @@ def _claim_block(
     ]
     if st.edited_after_run:
         out.append(
-            f"<p><strong>The claim {st.changed} changed after this audit.</strong> Re-run it.</p>"
+            f"<p><strong>The claim {st.changed} changed after this audit.</strong> Run the full "
+            "audit again.</p>"
         )
     if decision is not None:
         # plain lines here, as on the claim page; the rules' exact words, with every id, and the
@@ -1650,10 +1776,7 @@ def _claim_block(
             f"core assumption was covered: <a href='#{e(appendix_anchor(claim.id))}'>Appendix, "
             f"{e(st.name)}</a>.</p>"
         )
-        signed = signoff(conn, decision)
-        if signed:
-            note = f" Note: {said(decision.override_note)}" if decision.override_note else ""
-            out.append(f"<p class='signoff'><strong>{e(signed)}</strong>{note}</p>")
+        out.append(signoff_html(conn, decision))
     coverage = {cv.assumption_id: cv for cv in (decision.coverage if decision else ())}
 
     # beside the window, which the assumptions below state: for each window a result held on
@@ -1694,8 +1817,19 @@ def _claim_block(
                 f"</td><td>{names.html(c.searched)}</td><td>{names.html(c.detail)}</td></tr>"
             )
         out.append("</table>")
-    if st.unlabeled:
-        out.append(f"<p class='muted'>{names.html(st.unlabeled)}</p>")
+    if st.settled_by_check:
+        cite = [c for c in st.checks if c.outcome is CheckOutcome.FAIL and c.record_ids]
+        what = "What each failed check cites" if len(cite) > 1 else "What that check cites"
+        asked = f"{what} is the evidence; the model was not asked to label any."
+        asked = asked if cite else "The model was not asked to label any evidence."
+        out.append(f"<p class='muted'>{e(st.settled_by_check)} {asked}</p>")
+    if st.no_answer:
+        ids, more = st.no_answer_shown
+        lis = "".join(
+            f"<li>{record_line(conn, i)} · <span class='mono'>{e(i)}</span></li>" for i in ids
+        )
+        lis += f"<li>{e(NO_ANSWER_MORE.format(n=more))}</li>" if more else ""
+        out.append(f"<p>{e(no_answer_line(len(st.no_answer)))}</p><ul>{lis}</ul>")
     if st.untested:
         out.append(f"<p><strong>{names.cite(st.not_tested)}</strong></p>")
         if case is not None:
@@ -1729,7 +1863,7 @@ def _claim_block(
                 "</td></tr>"
             )
         out.append("</table>")
-    elif decision is not None:
+    elif decision is not None and not st.no_answer:
         out.append("<p class='muted'>No relevant evidence items were stored for this claim.</p>")
     if hidden:
         out.append(f"<p class='muted'>{hidden} retrieved records were labeled irrelevant.</p>")
@@ -1863,7 +1997,7 @@ def forwarded_label(conn: sqlite3.Connection) -> str:
     )
 
 
-def auto_contradict_label(run: dict | None) -> str:
+def auto_contradict_label(conn: sqlite3.Connection, run: dict | None) -> str:
     """Which claim types a model's contradiction marks contradicted with no expert (rule 1b),
     and the probe run that qualified each, under the current rules."""
     auto = rules.auto_contradict()
@@ -1874,9 +2008,10 @@ def auto_contradict_label(run: dict | None) -> str:
         text = "none: every model contradiction counts once an expert confirms it"
     text = f"{text} (rules {rules.RULE_VERSION})"
     if run and run.get("rule_version") != rules.RULE_VERSION:
+        step = "run the full audit again" if refused(conn, run) else "re-run the verdicts"
         text += (
-            f". This audit was decided under rules {run.get('rule_version')}; re-run the verdicts "
-            "to apply the current rules"
+            f". This audit was decided under rules {run.get('rule_version')}; {step} to apply the "
+            "current rules"
         )
     return text
 
@@ -1911,7 +2046,7 @@ def _versions(conn: sqlite3.Connection, run: dict | None) -> str:
     ):
         rows.append((f"Importer for {sid}", f"{name} {version}"))
     rows.append(("Forwarded marks", forwarded_label(conn)))
-    rows.append(("Model contradictions without an expert", auto_contradict_label(run)))
+    rows.append(("Model contradictions without an expert", auto_contradict_label(conn, run)))
     model_rows = list(
         conn.execute(
             "SELECT purpose, model_name, model_sha256, prompt_version, seed FROM model_runs"
@@ -1941,6 +2076,17 @@ class Header:
     case_name: str
     examiner: str | None
     made_at_utc: datetime
+
+
+def _labels_left(run: dict[str, object]) -> str:
+    """The answers of an audit's model that are not evidence. Audits before pipeline 0.2.4 logged
+    one number for the irrelevant ones and those Mabillon could not use."""
+    dropped = run["dropped_labels"]
+    if "irrelevant_labels" not in run:
+        return f"{dropped} labels not kept (irrelevant, or failed a check)"
+    return (
+        f"{run['irrelevant_labels']} answers called a record irrelevant; {dropped} labels discarded"
+    )
 
 
 def render_report(
@@ -2010,6 +2156,13 @@ def render_report(
                 "<div class='banner'><strong>Verdict rules are not written yet.</strong> Every "
                 "claim is shown as unproven because no verdict was decided.</div>"
             )
+        changed = changes_said(conn, run)
+        if changed:
+            parts.append(
+                f"<div class='banner'><strong>The verdicts are out of date.</strong> "
+                f"{e(changed[0].upper() + changed[1:])} after the audit, and the verdicts do not "
+                "reflect that yet. Run the full audit again.</div>"
+            )
         later = conn.execute(
             "SELECT COUNT(*) FROM evidence_reviews WHERE reviewer_kind = 'expert'"
             " AND decided_at_utc > ?",
@@ -2019,7 +2172,8 @@ def render_report(
             parts.append(
                 f"<div class='banner'><strong>{later} expert evidence decisions were made after "
                 "this run.</strong> The review column shows them, but the verdicts do not reflect "
-                "them yet. Re-run the verdicts.</div>"
+                f"them yet. {'Run the full audit again' if changed else 'Re-run the verdicts'}."
+                "</div>"
             )
         awaiting = sum(1 for st in states if st.awaiting_expert)
         if awaiting:
@@ -2118,8 +2272,8 @@ def render_report(
             f"{e(build_label(run))}, pipeline {e(run['baker_version'])}, contracts "
             f"{e(run['contracts_version'])}, rule version "
             f"{e(run['rule_version'])}, quote check {e(quote_check_label(run))}. "
-            f"{e(run['stored_items'])} evidence items stored; {e(run['dropped_labels'])} labels "
-            f"discarded; {e(run['reviewer_failures'])} reviewer failures counted as dismissals."
+            f"{e(run['stored_items'])} evidence items stored; {e(_labels_left(run))}; "
+            f"{e(run['reviewer_failures'])} reviewer failures counted as dismissals."
             f"{mode}</p><table><thead><tr><th>Step</th><th>Component</th></tr></thead>"
         )
         comps = run["components"]
@@ -2329,7 +2483,7 @@ def stand_in_banner(run: dict) -> str:
                 else ""
             )
             + " The checks, quote checks and verdict rules are Mabillon's own. On a real "
-            "case the local model labels the evidence and the expert decides every item.</div>"
+            "case the AI model labels the evidence and the expert decides every item.</div>"
         )
     return (
         "<div class='banner'><strong>Test run with stand-in components.</strong> Some "

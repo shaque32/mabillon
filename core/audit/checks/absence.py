@@ -94,7 +94,17 @@ class AbsenceCheck(TemplateCheck):
     # 1.4.5: a message stored with no words and no attachment is never contact found; it leaves
     # the absence open. So does a sent MMS that names another receiver, where its source may
     # leave out others (`may_name_more`).
-    version = "1.4.5"
+    # 1.4.6: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`). A vague time ("at midnight on March 12") holds the
+    # result open where another reading of it gives the other one (`base._loose_time`).
+    # 1.4.7: an account the export shows by name only is that one account, never every account
+    # shown so (`account_key`), and one with two confirmed users never settles which of them it
+    # was (`_shared_accounts`).
+    # 1.4.8: a time the claim calls approximate holds a fail open where half an hour either way
+    # changes the result (`base._about_a_time`).
+    # 1.4.9: where a name the claim writes may be on another account too, by a saved contact or in
+    # other letters, the answer stands only if that account gives the same (`Party.also`).
+    version = "1.4.9"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

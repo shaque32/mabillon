@@ -51,6 +51,7 @@ from core.review import audit_log, status
 from core.review.status import LABELING_INCOMPLETE, claim_state
 from eval import run_pipeline
 from eval.run_eval import load_jsonl
+from tests.deciding import drawn_now
 from ui import setup_claims, upload
 from ui.app import App, Request
 from ui.setup_claims import _claim_marks
@@ -146,7 +147,7 @@ def get(app: App, path: str, **query: str):  # noqa: ANN201
 
 
 def post(app: App, path: str, **form: str):  # noqa: ANN201
-    form.setdefault("token", app.token)
+    form = {"token": app.token} | drawn_now(app, path, form)
     return app.handle(Request("POST", path, {}, dict(HOST), form))
 
 

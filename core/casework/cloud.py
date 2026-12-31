@@ -39,6 +39,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from core import db
+from core.audit._local_model import SENT_ACTION
 from core.llm import cloud as cloud_llm
 from core.review.actions import _expert
 
@@ -100,6 +101,31 @@ class CloudChoice:
             out["model"] = self.config.model
             out["effort"] = self.config.effort
         return out
+
+
+SENT = "Questions from this case were sent to Anthropic."
+
+
+class Sent:
+    """Whether a case's audit log holds a question sent to the cloud. Every page asks, so each
+    entry is read once: the last one read is kept with its hash, and a log that no longer holds
+    it is another case's file and is read from its start."""
+
+    def __init__(self) -> None:
+        self._last: tuple[int, str] = (0, "")
+        self._found = False
+
+    def any(self, conn: sqlite3.Connection) -> bool:
+        seq, seen = self._last
+        row = conn.execute("SELECT hash FROM audit_log WHERE seq = ?", (seq,)).fetchone()
+        if row is None or row[0] != seen:
+            seq, self._found = 0, False
+        for at, digest, action in conn.execute(
+            "SELECT seq, hash, action FROM audit_log WHERE seq > ? ORDER BY seq", (seq,)
+        ):
+            self._last = (at, digest)
+            self._found = self._found or action == SENT_ACTION
+        return self._found
 
 
 def case_cloud(conn: sqlite3.Connection) -> dict[str, Any]:

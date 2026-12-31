@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from core.report.fmt import e
 from core.report.letter import letter_body
 from core.report.paired import paired_html
-from core.report.restore import METHOD_WORDS, context_table, highlighted, q
+from core.report.restore import METHOD_WORDS, context_table, highlighted, q, same_sentence
 from core.restore.store import FIDELITY_WORDS
 from core.review.status import ClaimState, claim_states
 from core.selection.audit import (
@@ -37,7 +37,7 @@ from core.selection.audit import (
     summary,
 )
 from core.selection.paired import paired_check
-from core.selection.picks import Lookup
+from core.selection.picks import Lookup, one_message
 from core.timeline.settings import Settings
 
 CSS = """
@@ -224,6 +224,10 @@ def _glance(audit: SelectionAudit) -> list[str]:
                 f"{'is' if t.left_out == 1 else 'are'} not in the exhibit."
                 if t.exchanges
                 else "."
+            )
+            + "".join(
+                f" {same_sentence(seqs, 'quoted message')}"
+                for seqs in one_message((lk.seq, lk.places) for lk in u.lookups)
             )
         )
     for label in audit.unsearched:

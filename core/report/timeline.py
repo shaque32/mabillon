@@ -126,7 +126,8 @@ def read_as(st: StatedTime, data: CaseRecords) -> str:
     start, end = window_utc(st, tz)
     wall = " to ".join(f"{t:%Y-%m-%d %H:%M}" if t else "open" for t in (st.start, st.end))
     utc = " to ".join(f"{t:%Y-%m-%d %H:%M}" if t else "open" for t in (start, end))
-    return f"Read as {wall} {tz} ({utc} UTC); the end is exclusive."
+    whose = ", the zone the document states for all its times" if st.zone_of_document else ""
+    return f"Read as {wall} {tz}{whose} ({utc} UTC); the end is exclusive."
 
 
 def status_chip(row: TimelineRow) -> str:
@@ -274,7 +275,8 @@ DATES_AS_WRITTEN = (
 
 
 def timeline_summary(rows: list[TimelineRow], s: Settings) -> str:
-    compared = [r for r in rows if r.status not in ("not_compared", "absent", "denial", "times")]
+    aside = ("not_compared", "absent", "denial", "times")
+    compared = [r for r in rows if r.stated.compared and r.status not in aside]
     n = {k: sum(1 for r in rows if r.status == k) for k in STATUS_TEXT}
     parts = [
         f"The document states {len(rows)} date{'s' if len(rows) != 1 else ''} or time"
@@ -473,8 +475,12 @@ def report_section(conn: sqlite3.Connection, s: Settings) -> str:
         )
         out.append(timeline_rows(views.rows, views.data))
     else:
-        out.append("<p class='muted'>The government document states no date Mabillon could read."
-                   "</p>")  # fmt: skip
+        said = (
+            "The government document states no date Mabillon could read."
+            if conn.execute("SELECT 1 FROM govdocs LIMIT 1").fetchone()
+            else "No government document is imported, so there are no dates to compare."
+        )
+        out.append(f"<p class='muted'>{said}</p>")
     out.append("<h2>Quiet stretches</h2>")
     wide = sorted((g for g in views.gaps if g.series.scope != "thread"), key=lambda g: -g.expected)
     n_thread = sum(1 for g in views.gaps if g.series.scope == "thread")

@@ -7,7 +7,8 @@ person:dev:item1:owner" met a phone that showed the same sender as "Dan P":
 
 - a phone is its source id, as the screens name a source: "item1";
 - a phone's stipulated user is "<name> (the user of item1)" while an expert's stipulation of
-  that phone stands confirmed, and "the user of item1" otherwise;
+  that phone stands confirmed, and "the user of item1" otherwise; once the phone has another
+  user, the earlier one is read by name;
 - a person the document names is the name as the document writes it: "Rita Vance";
 - an account is "<App> <identifier>", as its sender line starts: "Telegram 5550147", printed
   once even when two phones list it;
@@ -37,12 +38,13 @@ import sqlite3
 import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 
 from core.audit.assumptions import TEMPLATES, Names
-from core.audit.checks._common import CaseData, Key, key, person_party
+from core.audit.checks._common import CaseData, Key, person_party
 from core.contracts import Assumption, AssumptionParams
+from core.identity import phone_users
 
 COUNT_WORDS = {"eq": "exactly", "ge": "at least", "le": "at most"}
 OWNER_PERSON = re.compile(r"^person:(.+):owner$")  # core.review.actions.stipulate_device_owner
@@ -68,14 +70,11 @@ class AccountName:
     app: str
     identifier: str
     own: bool  # the phone's own account (accounts.device_id is set)
+    key: Key  # what makes two stored accounts one (`Account.key`)
 
     @property
     def label(self) -> str:
         return f"{self.app} {self.identifier}"
-
-    @property
-    def key(self) -> Key:
-        return key(self.app, self.identifier)
 
 
 @dataclass(frozen=True)
@@ -87,6 +86,8 @@ class CaseNames(Names):
     users: Mapping[str, tuple[str, ...]]  # persons.id -> devices a confirmed stipulation gives
     account_names: Mapping[str, AccountName]  # accounts.id -> app, identifier, own
     confirmed: Mapping[Key, tuple[str, ...]]  # account key -> person ids confirmed for it
+    # people whose phone has another user since, or who left the case -> their name
+    former: Mapping[str, str] = field(default_factory=dict)
 
     def phone(self, device_id: str) -> str:
         return self.phones.get(device_id, device_id.removeprefix("dev:"))
@@ -103,6 +104,8 @@ class CaseNames(Names):
             user = "the user of " + " and ".join(self.phone(d) for d in devices)
             name = self.people.get(person_id)
             return f"{name} ({user})" if name else user
+        if person_id in self.former:
+            return self.former[person_id]
         owner = OWNER_PERSON.match(person_id)
         if owner:  # a phone's user with no confirmed stipulation: the phone, never a name
             return f"the user of {self.phone(owner.group(1))}"
@@ -113,13 +116,14 @@ class CaseNames(Names):
         shown = {  # people whose name is printed
             pid: name
             for pid, name in self.people.items()
-            if pid in self.users or not OWNER_PERSON.match(pid)
+            if pid in self.users or pid in self.former or not OWNER_PERSON.match(pid)
         }
         shared = Counter(_fold(name) for name in shown.values())
+        left = {pid: name for pid, name in self.former.items() if pid not in shown}
         out = {}
-        for pid, name in shown.items():
+        for pid, name in (shown | left).items():
             label = self._person(pid)
-            if shared[_fold(name)] > 1 and pid not in self.users:
+            if shared[_fold(name)] > (pid in shown) and pid not in self.users:
                 label = f"{label} ({pid})"
             out[pid] = label
         return out
@@ -190,9 +194,16 @@ def case_names(conn: sqlite3.Connection) -> CaseNames:
     }
     people = {pid: name for pid, name in conn.execute("SELECT id, name FROM persons")}
     users: dict[str, set[str]] = defaultdict(set)
+    stated = {}
     for _sid, device_id, person_id, status in data.stipulations:
+        stated[device_id] = person_id
         if status == "confirmed":
             users[person_id].add(device_id)
+    former = {}
+    for pid, name in (phone_users.names_given(conn) | people).items():
+        owner = OWNER_PERSON.match(pid)
+        if pid not in people or (owner and stated.get(owner.group(1), pid) != pid):
+            former[pid] = name
     confirmed: dict[Key, set[str]] = defaultdict(set)
     for person_id in sorted({*users, *(pid for _, _, pid in data.links)}):
         for k in person_party(data, person_id).keys:
@@ -202,7 +213,9 @@ def case_names(conn: sqlite3.Connection) -> CaseNames:
         people=people,
         users={p: tuple(sorted(d)) for p, d in users.items()},
         account_names={
-            aid: AccountName(a.app, a.identifier, a.is_owner) for aid, a in data.accounts.items()
+            aid: AccountName(a.app, a.identifier, a.is_owner, a.key)
+            for aid, a in data.accounts.items()
         },
         confirmed={k: tuple(sorted(v)) for k, v in confirmed.items()},
+        former=former,
     )

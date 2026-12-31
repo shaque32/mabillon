@@ -178,7 +178,8 @@ sends nothing; a stored cloud answer that failed its quote or format check is no
 Which model labeled an item. Evidence ids come from content (assumption, record, stance,
 quote), so a case that switches between cloud and local can produce the same item twice. The
 row then names the model of the latest run that produced it, with that run's rationale; the
-expert's reviews of that content carry over, as on any re-run.
+expert's reviews of that content carry over, as on any re-run, unless the claim itself was
+reworded or given another type since: then the audit asks again (`core/review/reworded.py`).
 
 Retention at Anthropic. Mabillon sends to the Claude API (`api.anthropic.com`) under the key the
 expert saved, so Anthropic's terms for that key's organization apply. Read them rather than our summary:

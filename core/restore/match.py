@@ -31,13 +31,21 @@ from bisect import bisect_left
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache, partial
-from itertools import pairwise
+from itertools import islice, pairwise
 from typing import NamedTuple
 
 from core import encryption
 from core.contracts import MatchMethod, SourceRef
 from core.enrich.records import TEXTS_APART
-from core.restore.fold import Level, even_variants, fold, folded_text, has_cyrillic, plain_form
+from core.restore.fold import (
+    QUOTE_MARKS,
+    Level,
+    even_variants,
+    fold,
+    folded_text,
+    has_cyrillic,
+    plain_form,
+)
 
 # 1.1.0: a name and time printed on the lines above a message, and a time printed after it, are
 # set aside like a label in front of it.
@@ -46,7 +54,9 @@ from core.restore.fold import Level, even_variants, fold, folded_text, has_cyril
 # 1.2.0: words that cut a number of the message short are not found: "need 2" in "need 2.5",
 # "6 kilos" in "5-6 kilos". Nor are the words after a colon or dash alone, where a message holds the
 # whole line but for a number.
-MATCHER_VERSION = "1.2.0"
+# 1.3.0: nor are words that cut a word short at its apostrophe ("I can" in "I can't") or a number
+# written as words ("two" in "two hundred").
+MATCHER_VERSION = "1.3.0"
 MAX_MATCHES = 25  # per excerpt; more than this and the text is too common to place
 LABEL_SCAN = 120  # a printed label (time, sender) is looked for in this many leading characters
 
@@ -136,6 +146,11 @@ _MIXED = (
 _ONE = f"(?:{_LEAD}(?:{_MIXED}|{_WRITTEN}){_TRAIL})"
 _JOIN = r"(?:-|(?<=\d)'(?=\d)|(?<=\d)\u00a0(?=\d{3}(?!\d)))"
 _WHOLE_RE = re.compile(f"{_ONE}(?:{_JOIN}{_ONE})*")
+_APOSTROPHE_RE = re.compile(
+    "['" + "".join(re.escape(c) for c, plain in QUOTE_MARKS.items() if plain == "'") + "]"
+)
+# what a word's apostrophe is followed by where the word goes on: "can't", "it's", "y'all"
+_ENDING_RE = re.compile(r"(?:t|s|d|m|ll|re|ve|all|em)(?!\w)", re.IGNORECASE)
 # one to three digits, then groups of exactly three; but not a phone number's ("555 010 2233",
 # "1 555-010-2233")
 _SPACED_RE = re.compile(
@@ -175,9 +190,10 @@ CLOCK_RE = re.compile(
     r"(?:\s?\(?(?:(?:utc|gmt)(?:\s?[+−-]\d{1,2}(?::?\d{2})?)?|[ecmp][sd]t)\b\)?)?",
     re.IGNORECASE,
 )
-_STAMP_RE = re.compile(
-    r"(?<![\w:])\d{1,2}:\d{2}(?::\d{2})?\s?\(?[+−-]\d{2}:?\d{2}\b"
-)  # "20:14 +0000"
+_STAMP_RE = re.compile(  # "20:14 +0000"; no clock is further from UTC than -12:00 or +14:00
+    r"(?<![\w:])\d{1,2}:\d{2}(?::\d{2})?\s?\(?"
+    r"(?:(?:\+(?:0\d|1[0-3])|[−-](?:0\d|1[01])):?(?:00|15|30|45)|(?:\+14|[−-]12):?00)\b"
+)
 DATE_RE = re.compile(
     r"(?<!\w)(?:\d{1,4}([/.-])\d{1,2}\1\d{2,4}"
     rf"|{_MONTH}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?"
@@ -231,8 +247,8 @@ class Outcome:
     total: int = 0  # verified matches before the MAX_MATCHES cap
     dropped: int = 0  # candidate matches that failed verification
     core: tuple[int, int] | None = None  # the part of the excerpt that was searched for, if found
-    # messages that hold the words but only by cutting a number short, so they are not found, and
-    # where in the excerpt those words start (find_every)
+    # messages that hold the words but only by cutting a number or a word short, so they are not
+    # found, and where in the excerpt those words start (find_every)
     cut: dict[str, int] = field(default_factory=dict)
     # those of them that hold the words whole, but only behind another number than the excerpt has
     # right in front of them: "call me" of "2) call me" in "at 7, call me"
@@ -482,9 +498,82 @@ def digits_at(text: str, last: bool = False) -> int:
     return sum(c.isdigit() for c in m[0]) if m else 0
 
 
+# Numbers written as words, each phrase as one number: "twenty two", "two hundred and fifty", "two
+# dozen", "five thirty", "two and a half". A closed list, in English. "a" before "hundred" is left
+# out, so the words from "hundred" on are whole.
+_GAP = r"(?:[^\S\r\n]+|[-\u2010\u2011])"
+_UNITS = "one|two|three|four|five|six|seven|eight|nine"
+_TEENS = "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
+_TENS = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+_NTHS = "first|third|fourth|fifth|sixth|seventh|eighth|ninth"
+_SCALES = "hundred|thousand|million|billion|dozen|grand"
+_TWO_DIGITS = (
+    rf"(?:(?:{_TENS})(?:{_GAP}(?:{_UNITS}|{_NTHS})|-second)?|{_TEENS})"  # not "twenty second wait"
+)
+# "five thirty" and "one twenty" are one number unless they go on to say what there are twenty of:
+# "the last one ten minutes ago"
+_ALONE = (
+    rf"(?!{_GAP}(?!(?:[ap]m|sharp|ish|tomorrow|tonight|today|bucks|dollars|and|or|on|in|at|for|to"
+    r"|ok|okay|then|but|so|if|when|because|cause|with|is|was|near|outside|my|your|the|here|there"
+    r"|please|pls)\b)[^\W\d_])"
+)
+_UNDER_100 = (
+    rf"(?:(?:{_UNITS}|ten|eleven|twelve|1[0-2]|[1-9]){_GAP}{_TWO_DIGITS}(?!\w){_ALONE}"
+    rf"|(?:{_UNITS}|[1-9]){_GAP}(?:oh|o){_GAP}(?:{_UNITS})|{_TWO_DIGITS}|{_UNITS})"
+)
+_DIGITS = r"\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+"
+_PARTS = r"half|halves|thirds?|quarters?"
+_SPELLED_RE = re.compile(
+    rf"(?<!\w)(?<!\d[.,:])(?:(?:(?:half{_GAP}an?|couple(?:{_GAP}of)?|few|several|{_UNDER_100}"
+    rf"|{_DIGITS}){_GAP})?(?:{_SCALES})(?:(?:{_GAP}and)?{_GAP}(?:{_UNDER_100}|\d+)\b"
+    rf"|{_GAP}(?:{_SCALES})\b)*|{_UNDER_100}|{_DIGITS})"
+    rf"(?:{_GAP}and{_GAP}(?:an?|{_UNITS}){_GAP}(?:{_PARTS})|{_GAP}(?:{_PARTS}))?(?!\w)",
+    re.IGNORECASE,
+)
+
+
+@lru_cache(maxsize=50_000)
+def _spelled_numbers(text: str) -> tuple[tuple[int, int], ...]:
+    """Where the numbers of a message written as words are, for the text as stored. Digits alone
+    are whole_numbers' to read."""
+    return tuple(m.span() for m in _SPELLED_RE.finditer(text) if re.search(r"[^\W\d_]", m[0]))
+
+
+def numbers_in(text: str) -> tuple[tuple[int, int], ...]:
+    """Where every number of a message is, in digits or in words. Two may share a part."""
+    return (*whole_numbers(text), *_spelled_numbers(text))
+
+
+def word_endings(text: str) -> list[tuple[int, int]]:
+    """Where the last letters of a word stand after its apostrophe ("can't", "car's")."""
+    return [
+        m.span()
+        for i in (x.start() for x in _APOSTROPHE_RE.finditer(text))
+        if _in_a_word(text, i) and (m := _ENDING_RE.match(text, i + 1))
+    ]
+
+
+encryption.on_lock(_spelled_numbers.cache_clear)
+
+
+def _in_a_word(text: str, at: int) -> bool:
+    """Whether the character at `at` is an apostrophe inside a word: "can't", "car's"."""
+    return (
+        0 < at < len(text) - 1
+        and QUOTE_MARKS.get(text[at], text[at]) == "'"
+        and text[at - 1].isalpha()
+        and text[at + 1].isalpha()
+    )
+
+
 def cuts_short(text: str, start: int, end: int) -> bool:
-    """text[start:end] begins or ends inside a number of the text. One that has seven digits or
-    more of it, up to a break between its groups, says which number it is and does not cut it."""
+    """Whether words quoted from start to end of a text cut something of it short, so that they are
+    not what it says: a number or an amount ("5" in "5:30", "1" in "1,500", "$1" in "$1.5k", "two"
+    in "two hundred"), or a word at its apostrophe ("I can" in "I can't"). The words after an
+    elision are whole ("argent" in "l'argent"). Seven digits or more of a number, up to a break
+    between its groups, say which number it is and do not cut it. The one rule for the audit
+    (core/audit/quotes.py), the exhibits and the claim search. start and end are places in the text
+    as stored, not in a folded copy, and lie at word edges as every caller checks."""
     for numbers in (whole_numbers(text), spaced_thousands(text)):
         for at in (start, end):
             k = bisect_left(numbers, (at,))  # the numbers from k on start at or after it
@@ -492,7 +581,13 @@ def cuts_short(text: str, start: int, end: int) -> bool:
                 enough = digits_at(text[start:end], at == end) >= LONG_NUMBER
                 if not (enough and between_groups(text, at, numbers[k - 1])):
                     return True
-    return False
+    return (
+        any(a < at < b for a, b in _spelled_numbers(text) for at in (start, end))
+        or _in_a_word(text, end)
+        or _in_a_word(text, end - 1)
+        or _in_a_word(text, start)
+        or (_in_a_word(text, start - 1) and _ENDING_RE.match(text, start) is not None)
+    )
 
 
 # one long message is looked in for each part of a line, one after the other
@@ -532,7 +627,7 @@ def _front_number(excerpt: str, at: int, level: Level) -> str:
 
 
 class _Word(NamedTuple):
-    text: str  # folded; of a number, all that belongs to it
+    text: str  # folded; of a number or of "can't", all that belongs to it
     at: int  # where it starts in the text as stored
     end: int
     number: bool
@@ -550,25 +645,31 @@ _SENDER = "sender"  # in place of the mark, behind a number as long as the phone
 
 
 def _words(text: str, level: Level) -> list[_Word]:
-    """The words of a text in order, each number whole ("500.50", "$500", "2 1/2" are one)."""
+    """The words of a text in order, each number whole ("500.50", "$500", "2 1/2" and "two
+    hundred" are one) and each word with its ending ("can't")."""
     f = _folded_once(text, level)
-    numbers = whole_numbers(text)
+    numbers = sorted(numbers_in(text))
+    endings = dict(word_endings(text))
     out: list[_Word] = []
     end = first = 0  # where the last word ends in the text as stored, and the first number after it
     for m in WORD_RE.finditer(f.text):
         a, b = f.span(m.start(), m.end())
         if a < end:
             continue  # a part of the number before it
+        if a in endings and out and not out[-1].number and end == a - 1:
+            out[-1] = out[-1]._replace(text=f"{out[-1].text}'{m.group()}", end=b)
+            end = b
+            continue
         while first < len(numbers) and numbers[first][1] <= a:
             first += 1
-        last = first
-        while last < len(numbers) and numbers[last][0] < b:
-            last += 1
-        held = numbers[first:last]
-        if held:
-            a, b = min(a, held[0][0]), max(b, held[-1][1])
+        held = False
+        for x, y in islice(numbers, first, None):
+            if x >= b:
+                break
+            if y > a:
+                a, b, held = min(a, x), max(b, y), True
         whole = _written(text, level, a, b) if held else m.group()
-        out.append(_Word(whole, a, b, any(ch.isdigit() for ch in whole)))
+        out.append(_Word(whole, a, b, held or any(ch.isdigit() for ch in whole)))
         end = b
     return out
 
@@ -583,11 +684,11 @@ _Piece = list[_Word | _Numbers]
 
 
 def _shape(words: Iterable[_Word | _Numbers]) -> str:
-    """The words with one mark for the numbers side by side: " owe him # call ". A piece whose
-    shape is not in a message's is not in it with any number."""
+    """The words with one mark for the numbers side by side: " owe him # call "; of "can't" the
+    "can". A piece whose shape is not in a message's is not in it with any number."""
     marks: list[str] = []
     for w in words:
-        mark = "#" if isinstance(w, _Numbers) or w.number else w.text
+        mark = "#" if isinstance(w, _Numbers) or w.number else w.text.partition("'")[0]
         if mark != "#" or marks[-1:] != ["#"]:  # a word said twice stays twice ("no, no")
             marks.append(mark)
     return " " + " ".join(marks) + " "
@@ -605,10 +706,13 @@ def _in_shape(pieces: list[str], shape: str) -> bool:
 
 
 def _runs(
-    pieces: list[_Piece], held: list[_Word], same: Callable[[_Numbers, list[_Word]], bool]
+    pieces: list[_Piece],
+    held: list[_Word],
+    same: Callable[[_Numbers, list[_Word]], bool],
+    cut: bool = False,
 ) -> bool:
     """Each piece is a run of the held words, in order and not overlapping. same tells whether the
-    numbers held side by side in one place will do for the line's."""
+    numbers held side by side in one place will do for the line's; cut: "can" will for "can't"."""
 
     def end_of(piece: _Piece, k: int) -> int:
         """Where the piece that starts at held[k] ends, or -1."""
@@ -620,7 +724,9 @@ def _runs(
                 inside = w is piece[0] and first > 0 and held[first - 1].number
                 if k == first or inside or not same(w, held[first:k]):
                     return -1
-            elif k < len(held) and w.text == held[k].text:
+            elif k < len(held) and (
+                w.text == held[k].text or (cut and held[k].text.startswith(f"{w.text}'"))
+            ):
                 k += 1
             else:
                 return -1
@@ -661,8 +767,8 @@ def _find_in_order(
     behind: Callable[[int], bool] | None = None,
 ) -> list[tuple[int, int]] | None:
     """Leftmost word-aligned placement of each needle, in order, not overlapping, that cuts no
-    number of the message short, the first one not behind another number, if behind tells so. With
-    last, the final needle is placed where it occurs last."""
+    number or word of the message short, the first one not behind another number, if behind tells
+    so. With last, the final needle is placed where it occurs last."""
 
     def refused(i: int, j: int) -> bool:
         return cuts(i, j) or (behind is not None and behind(i))
@@ -748,8 +854,8 @@ class Index:
         cut: dict[str, bool] | None = None,
     ) -> list[Found]:
         """The messages that hold the pieces. With cut, it gets the ids of those that hold them
-        only by cutting a number of the message short, or, and then True, behind another number
-        than the excerpt has right in front of them. These are never returned."""
+        only by cutting a number or a word of the message short, or, and then True, behind another
+        number than the excerpt has right in front of them. These are never returned."""
         out: list[Found] = []
         # a time was set aside after these words, so they count only at a message's end (verify)
         last = WORD_RE.search(excerpt, segs[-1][1]) is not None
@@ -813,8 +919,9 @@ class Index:
     def other_number(
         self, excerpt: str, parts: Iterable[tuple[int, int]], refuses: int | None = None
     ) -> dict[str, int]:
-        """The messages that hold a part of the excerpt word for word but for its numbers, and
-        where the fullest such part starts: "owe him 500: call now" and "owe him 900: call now".
+        """The messages that hold a part of the excerpt word for word but for its numbers or
+        a word it cuts short ("can" of "can't"), and where the fullest such part starts: "owe him
+        500: call now" and "owe him 900: call now".
         Numbers are compared as written, so "1,500" is not "1500". The time and date of a printed
         label are not the message's, so a message with others there does not count. With refuses,
         the first message that refuses the words from there on is enough."""
@@ -833,15 +940,16 @@ class Index:
                 pieces = [
                     _piece(excerpt, x, y, level, printed, ends) for x, y in segments(excerpt, a, b)
                 ]
-                plain = {w.text for p in pieces for w in p if isinstance(w, _Word) and not w.number}
+                words = [w for p in pieces for w in p if isinstance(w, _Word) and not w.number]
+                plain = {w.text for w in words if w.text.isalnum()}
                 if not sought <= plain:
                     held_in, sought = range(len(texts)), set()
                 new = sorted(plain - sought, key=len, reverse=True)
                 for word in new:
                     held_in = [i for i in held_in if word in texts[i]]
                 sought = plain
-                if not plain or not any(isinstance(w, _Numbers) for p in pieces for w in p):
-                    continue  # no number, or no word that would make it the same line
+                if not words:
+                    continue  # no word that would make it the same line
                 cyrillic = has_cyrillic(excerpt[a:b])
                 asked.append((a, pieces, held_in, cyrillic))
             for a, pieces, held_in, cyrillic in reversed(asked):  # the fullest decides
@@ -864,7 +972,7 @@ class Index:
                             return False
                         return n is not front or not n.mark or self._opens(i, run, n)
 
-                    if _runs(pieces, held, another) and not _runs(
+                    if _runs(pieces, held, another, cut=True) and not _runs(
                         pieces,
                         held,
                         lambda n, run, i=i, level=level: self._as_one(i, level, run) == n.text,

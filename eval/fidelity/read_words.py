@@ -284,6 +284,10 @@ class PageReader:
             )
         return self._timeline
 
+    def unanswered(self, c: Claim) -> list[str]:
+        """The records the audit's log says the AI gave no usable answer about for this claim."""
+        return [str(x) for x in self.words.logged.get(c.id, {}).get("no_answer") or ()]
+
     @property
     def hours(self) -> int:
         """The shortest quiet stretch the case lists."""

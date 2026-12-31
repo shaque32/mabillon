@@ -51,7 +51,13 @@ from pydantic import BaseModel, ConfigDict
 
 from core import encryption
 from core.audit import about_a_day
-from core.audit.checks._common import SERVICE_CHANNELS, key, phone_message_app
+from core.audit.checks._common import (
+    SERVICE_CHANNELS,
+    account_key,
+    key,
+    name_only,
+    phone_message_app,
+)
 from core.audit.context import DEFAULT_WINDOW, context_ids
 from core.audit.record_index import Entry, Records, parse_ts
 from core.contracts import Assumption, EvidenceCandidate, ProvenanceTier, SourceRef
@@ -61,7 +67,9 @@ from core.enrich.text import digits, extract_terms, normalize, quoted
 # 0.4.1: two spellings the checks read as one account ("live:..." and "8:live:..." on Skype) are one
 # account here too, so a check never rests on a record the expert is not shown.
 # 0.4.2: a copy on another phone is found by either text of a record that writes two.
-RETRIEVER_VERSION = "0.4.2"
+# 0.4.3: an account shown by name only is not joined to others shown by that name.
+# 0.4.4: a claim's quoted words are found with any shape of quote mark, in the claim or the record.
+RETRIEVER_VERSION = "0.4.4"
 ALL_KINDS = ("message", "call", "contact", "attachment")
 QUOTE_EDGE = timedelta(hours=24)  # quoted text this close outside a window is still returned
 MAX_QUOTE_EDGES = 4
@@ -220,7 +228,12 @@ def same_identifier_accounts(conn: sqlite3.Connection, account_ids: Iterable[str
     ids = list(dict.fromkeys(account_ids))
     if not ids:
         return []
-    rows = conn.execute("SELECT id, app, identifier FROM accounts ORDER BY id").fetchall()
+    # an account the export shows by a name alone is not every account shown by that name
+    held = conn.execute(
+        "SELECT id, app, identifier, display_name FROM accounts ORDER BY id"
+    ).fetchall()
+    keys = {aid: account_key(aid, app, ident, shown) for aid, app, ident, shown in held}
+    rows = [(aid, app, ident) for aid, app, ident, _ in held if not name_only(keys[aid])]
     wanted = set(ids)
     named = {aid: (app.casefold(), ident) for aid, app, ident in rows if aid in wanted}
     out = list(ids)
@@ -230,7 +243,8 @@ def same_identifier_accounts(conn: sqlite3.Connection, account_ids: Iterable[str
             for napp, nident in named.values()
         ):
             out.append(aid)
-    return out
+    by_name = {k for aid in ids if (k := keys.get(aid)) and name_only(k)}
+    return out + [aid for aid, k in keys.items() if k in by_name and aid not in wanted]
 
 
 def _has_table(conn: sqlite3.Connection, name: str) -> bool:

@@ -364,12 +364,13 @@ def discard(path: Path) -> None:
         path.unlink()
 
 
-def _place(case: Case, upload: Path, file_name: str) -> Path:
-    """Move the finished upload to its own name in inputs/ and make it read-only."""
+def _place(case: Case, upload: Path, file_name: str, taken: frozenset[str] = frozenset()) -> Path:
+    """Move the finished upload to its own name in inputs/ and make it read-only. taken: the names
+    the case's files have, since an encrypted case keeps none of them in inputs/ (_hide_name)."""
     target = case.inputs / file_name
     stem, suffix = target.stem, target.suffix
     n = 1
-    while target.exists():
+    while target.exists() or target.name in taken:
         n += 1
         target = case.inputs / f"{stem} ({n}){suffix}"
     os.replace(upload, target)
@@ -433,7 +434,8 @@ def import_upload(
         discard(upload)
         raise
 
-    path = _place(case, upload, name)
+    taken = frozenset(n for (n,) in conn.execute("SELECT file_name FROM sources"))
+    path = _place(case, upload, name, taken)
     stored_sha: str | None = None  # the hash a committed source was stored under
     left_out: list[dict[str, Any]] = []  # what the document reader left out, for the log
     try:

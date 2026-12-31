@@ -103,10 +103,23 @@ def _audit(
     pipeline.run_audit(conn, comps, clock=lambda: at, progress=progress)
 
 
+def _people(conn: sqlite3.Connection, at: datetime) -> None:
+    """Restate a device-owner stipulation and link an account to a person (both print their
+    time). An audit reads both, so after one its verdicts wait for a full audit."""
+    actions.stipulate_device_owner(conn, "dev:item1", "Daniel Petrov", EXPERT, lambda: at)
+    actions.link_account(
+        conn,
+        "acct:item1:Instagram:m.reyes.auto",
+        "person:dev:item2:owner",
+        EXPERT,
+        "Bio.",
+        lambda: at,
+    )
+
+
 def _review(conn: sqlite3.Connection, start: datetime) -> None:
     """One expert's review, each step at its own time after start: accept C05's key evidence,
-    dismiss a supporting item on C06, re-run the verdicts, confirm C05, override C07, restate
-    a device-owner stipulation and link an account to a person (both print their time)."""
+    dismiss a supporting item on C06, re-run the verdicts, confirm C05, override C07."""
     at = lambda h: lambda: start + timedelta(hours=h)  # noqa: E731
     for eid in key_items(conn, "C05"):
         actions.decide_evidence(conn, eid, EvidenceStatus.ACCEPTED, EXPERT, "Matches.", at(1))
@@ -115,16 +128,18 @@ def _review(conn: sqlite3.Connection, start: datetime) -> None:
     redecide(conn, EXPERT, at(2))
     actions.confirm_verdict(conn, "C05", EXPERT, clock=at(3))
     actions.override_verdict(conn, "C07", Verdict.CONTRADICTED, EXPERT, "Reads x.", clock=at(3))
-    actions.stipulate_device_owner(conn, "dev:item1", "Daniel Petrov", EXPERT, at(3))
-    actions.link_account(
-        conn, "acct:item1:Instagram:m.reyes.auto", "person:dev:item2:owner", EXPERT, "Bio.", at(3)
-    )
 
 
-def _build(path: Path, start: datetime) -> sqlite3.Connection:
+def _build(path: Path, start: datetime, *, people_first: bool = False) -> sqlite3.Connection:
+    """case01, audited and reviewed. The people come last, so its verdicts wait for a full audit;
+    with people_first they come before the audit, and its verdicts can be re-run."""
     conn = run_pipeline.build_case("case01", path)
+    if people_first:
+        _people(conn, start - timedelta(hours=1))
     _audit(conn, start)
     _review(conn, start)
+    if not people_first:
+        _people(conn, start + timedelta(hours=3))
     return conn
 
 
@@ -235,6 +250,8 @@ def test_screen_and_report_agree_on_every_claim_through_a_review(tmp_path):
         _review(conn, START)
         labels = _assert_agree(app, conn)
         assert labels[SUPPORTED_EXPERT] >= 1 and labels["Contradicted (expert override)"] == 1
+        _people(conn, START + timedelta(hours=3))  # every verdict now waits for a full audit
+        _assert_agree(app, conn)
 
         # decided after the run, a claim added, one edited and one removed after the audit
         later = lambda: START + timedelta(hours=4)  # noqa: E731
@@ -585,7 +602,7 @@ def test_a_confirmed_verdict_traces_each_item_to_the_model_and_the_expert(first_
     block = _claim_html(first_report, "C05")
     trace = block[block.index("<h4>How this verdict was reached</h4>") :]
     assert "model proposed" in trace and "Expert confirmed: expert:" in trace
-    assert "Local AI reviewer accepted" not in trace
+    assert "AI reviewer accepted" not in trace
     assert "(after this verdict was decided)" not in trace
 
 
@@ -601,8 +618,7 @@ def test_an_unconfirmed_verdict_shows_what_was_found_and_not_relied_on(first_rep
     blocks = [_claim_html(first_report, cid) for cid in waiting]
     traced = [b[b.index("How this verdict was reached") :] for b in blocks]
     assert any(
-        "Found, not relied on" in t and "Local AI reviewer accepted; not confirmed" in t
-        for t in traced
+        "Found, not relied on" in t and "AI reviewer accepted; not confirmed" in t for t in traced
     )
     for t in traced:
         assert "Expert confirmed" not in t

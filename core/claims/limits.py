@@ -643,7 +643,7 @@ def _statements(paragraph: str) -> list[tuple[int, int]]:
     an abbreviation ("dated before Feb." / "25, 2026") and split where one runs on after a time
     ("at 9:18 p.m. The phone ..."), so a "not" is never read into the next sentence."""
     parts: list[tuple[int, int]] = []
-    for s, e in sentences(paragraph):
+    for s, e in sentences(paragraph, cut_in_doubt=True):
         opens = paragraph[s:e].lstrip()[:1]
         if parts and (opens.isdigit() or opens.islower()) and not _LABEL.match(paragraph[s:e]):
             parts[-1] = (parts[-1][0], e)
@@ -753,9 +753,15 @@ def _quote_cut(text: str, paragraph: str) -> list[Limit]:
             messages.append((f"{first} ... {then}", words(first) + words(then)))
     out = []
     for q, whole in messages:
-        rest = whole
+        # every quote of the claim is looked for in the message as it stands: taken out one by one,
+        # a short one ("the kiddo") could break the whole message that the claim quotes as well
+        left = list(whole)
         for part in mine:
-            rest = rest.replace(part, "  ")
+            at = whole.find(part)
+            while at >= 0:
+                left[at + 1 : at + len(part) - 1] = " " * (len(part) - 2)
+                at = whole.find(part, at + 1)
+        rest = "".join(left)
         if rest != whole and _TURNS.search(rest):
             out.append(Limit("quote", q))
     return out

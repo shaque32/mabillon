@@ -202,6 +202,19 @@ class CaseQuotes:
                 )
         return self.counts.totals(passages)
 
+    def no_time(self) -> tuple[bool, str]:
+        """(whether no quoted message has a time, what a page says of those that have none)."""
+        runs = [y for xs in self.exchanges.values() for x in xs for y in (x, *x.copies)]
+        none = [x for x in runs if x.run[0].utc is None]
+        n = len({x.row[i].id for x in none for i in x.picks})
+        if not n:
+            return False, ""
+        has, it = ("has", "it") if n == 1 else ("have", "them")
+        return len(none) == len(runs), (
+            f"{counted(n, 'quoted message')} {has} no time, so what was sent around {it} is not"
+            " known."
+        )
+
     def noted(self, p: Paragraph) -> str:
         """The line a claim's page has on its paragraph's quotes."""
         t = self.around([p])

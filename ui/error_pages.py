@@ -155,11 +155,16 @@ _OURS = (
 )
 
 
-def _kept(typed: Typed) -> str:
+def kept(typed: Typed) -> str:
+    """What a refused form of a page held, to copy, for the top of that page."""
+    return f"<div class='pg-errors'>{_kept(typed, 'It was not saved.')}</div>" if typed else ""
+
+
+def _kept(typed: Typed, how: str = "Paste it into the form when you are back.") -> str:
     """What a form that was not saved held, to copy; nothing when nothing was typed."""
     if not typed:
         return ""
-    title, how = "What you typed, to copy", "Paste it into the form when you are back."
+    title = "What you typed, to copy"
     if len(typed) == 1:
         return f"<div class='er-kept'>{_box(0, title, typed[0][1], how)}</div>"
     return (

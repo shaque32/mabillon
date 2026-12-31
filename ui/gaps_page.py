@@ -202,7 +202,7 @@ def _limits(v: View, stated: list[StatedTime]) -> list[str]:
         )
     out += _no_time(v)
     out += _no_zone(v)
-    unread = [st for st in stated if not st.compared and st.note != NO_DATE]
+    unread = [st for st in stated if not st.compared and st.note != NO_DATE and not st.days]
     if unread:
         one = len(unread) == 1
         out.append(

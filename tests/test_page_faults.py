@@ -1620,7 +1620,7 @@ def test_a_message_left_out_beside_one_that_holds_more_of_the_line(conn) -> None
 
 
 def test_a_long_run_of_codes_is_looked_up_in_time(monkeypatch) -> None:
-    monkeypatch.setattr("core.selection.picks.place", lambda conn, found: ())
+    monkeypatch.setattr("core.selection.picks.place", lambda *_: ())
     for group in ("123", "000"):
         message = "codes " + "-".join([group] * 1500)
         index = Index([Body("0", "s", "0", message)])

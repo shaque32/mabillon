@@ -593,7 +593,7 @@ def test_messages_found_in_two_files_are_drawn_once(db, conn) -> None:  # noqa: 
     said = record(page)
     assert "The same message is also in item2.xlsx:" in said and "903" in said
     assert "sent at most 2 minutes apart" not in said  # that is said on Quoted messages
-    assert "times are at most 2 minutes apart." in said
+    assert "times are at most 2 minutes apart, unless the app or the people differ." in said
 
 
 # ---------------------------------------------------------------- Quoted messages, in every case

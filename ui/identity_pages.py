@@ -21,6 +21,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from core.audit.checks._common import covered_by_name
 from core.contracts import Fidelity
 from core.identity import aliases, set_aside
 from core.identity import links as L
@@ -321,7 +322,7 @@ def _waiting(f: Facts) -> str:
         f" verdicts does not apply {'them' if many else 'it'}, and the claims read"
         ' "Not current" until it runs.',
         "The full audit sends every claim through the AI again, which can take hours. Your"
-        " decisions on records are kept.",
+        f" {S.KEPT}.",
     )
 
 
@@ -582,9 +583,11 @@ def _account_answer(
                 was,
             ),
         ]
+    covers = covered_by_name(f.conn, group.account_ids[0])
+    what = limit(f"This covers {e(covers)}.") if covers else ""
     return page.form(
         action,
-        f"{held}{_choices(choices)}<div class='k-field'><label for='why'>Your reason, in one"
+        f"{held}{what}{_choices(choices)}<div class='k-field'><label for='why'>Your reason, in one"
         f" sentence</label><small>Needed for {needed}. The audit log keeps it with your name."
         f"</small><textarea id='why' name='note' rows='2' maxlength='300'{FRESH}>"
         f"{e(kept.get('note', ''))}</textarea>{_refusal(kept)}</div><button type='submit'"
@@ -994,6 +997,12 @@ def _person_cell(
         kind = (
             f"Was stipulated as the user of the {value(f.phones.get(withdrawn, withdrawn))}. That"
             f" is withdrawn on {set_up}Set up and run</a>."
+        )
+    elif (before := f.earlier.get(person.id)) is not None:
+        phones = k.listed(f"the {value(f.phones[d])}" for d in before)
+        kind = (
+            f"Was stipulated as the user of {phones or 'a phone no longer in this case'}, until"
+            f" another person was named on {set_up}Set up and run</a>."
         )
     else:
         kind = f"Named in the document. Added by {typed(records.by(person.created_by))}."

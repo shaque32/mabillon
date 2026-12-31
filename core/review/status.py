@@ -41,6 +41,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from core import pipeline, zones
@@ -72,6 +73,22 @@ from core.review.withheld import Withheld
 def _count(n: int, noun: str) -> str:
     """'1 record', '2 records': a count with its noun in the right number."""
     return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+NO_ANSWER_SHOWN = 10  # the records with no usable answer a claim lists; the audit log has all
+NO_ANSWER_MORE = "And {n} more, listed in the audit log's entry for this claim."
+
+
+def no_answer_line(n: int) -> str:
+    """What the claim's page and the report say over the records the AI gave no usable answer
+    about. One question asks about one record and one part of the claim, so another part may have
+    its answer: the line speaks of a question, never of the whole record."""
+    what, one = _count(n, "record"), n == 1
+    return (
+        f"The AI gave no usable answer to a question about {what} for this claim, so the audit may "
+        f"have missed what {'it says' if one else 'they say'}. Read {'it' if one else 'them'} "
+        "yourself:"
+    )
 
 
 SUPPORTED_AI = "Supported (AI-reviewed)"
@@ -163,11 +180,18 @@ OWNER_ONLY = (
     "phone it is does not say who used it. No supporting record waits for your review: check "
     "who used the phone yourself. It stays unproven until you accept a supporting record.",
 )
+# a verdict that a later change made out of date, by the step that puts it right: a decision on its
+# records or its checks needs only the rules again, anything an audit reads needs a full audit
+# (changed_since_audit)
 STALE = (
     "Not current",
-    "Something this verdict rests on changed after the run. Re-run the verdicts, or the full "
-    "audit after a claim edit, an identity or person change or an answer about a phone's time "
-    "zone, to see what is still not established.",
+    "Something this verdict rests on changed after the run. Re-run the verdicts to see what is "
+    "still not established.",
+)
+STALE_AUDIT = (
+    "Not current",
+    "Something the audit reads changed after it, so its checks may no longer hold. Run the full "
+    "audit again to see what is still not established.",
 )
 GAP_TEXT: dict[AssumptionKind, str] = {
     AssumptionKind.MEANING: "What the words mean, as the claim reads them, is not established.",
@@ -200,14 +224,20 @@ class ClaimState:
     open_against: int = 0  # other contradicting or complicating items with no expert decision
     # contradicting items on a core assumption with no expert decision (rule 1b, rules 0.3.0)
     open_contradicts: int = 0
+    # how many records those of open_support and open_contradicts are: one record can be read
+    # against several parts of the claim, an item for each
+    support_records: int = 0
+    contradict_records: int = 0
     expert_decided: int = 0
     decided_after_run: bool = False  # an expert decided one of its items after the run
     edited_after_run: bool = False  # the expert changed the claim text or type after the run
     type_changed: bool = False  # of the two, the type (core/review/actions.set_type_back)
     text_changed: bool = False  # and the text: one claim can have both changed
-    # a stipulation, person or identity-link decision was made after the run (case-wide)
+    # something else the audit reads changed after it, for every claim (changed_since_audit)
     case_changed_after_run: bool = False
     unlabeled: str | None = None  # why the run did not send this claim's evidence to the model
+    # the records the model gave no usable answer about for this claim, on any part of it
+    no_answer: Sequence[str] = ()
     not_tested: str | None = None  # why nothing was checked: the claim got no core assumption
     incomplete: bool = False  # the run shown has not finished labeling this claim
     # the testability step proposed assumptions for this untested claim and no expert has
@@ -222,6 +252,11 @@ class ClaimState:
     near: list[near_miss.NearMiss] = field(default_factory=list)
     # evidence items whose rationale is withheld for a forbidden word (core/review/withheld.py)
     withheld: list[Withheld] = field(default_factory=list)
+
+    @property
+    def no_answer_shown(self) -> tuple[Sequence[str], int]:
+        """The records with no usable answer that the claim lists, and how many more there are."""
+        return self.no_answer[:NO_ANSWER_SHOWN], max(0, len(self.no_answer) - NO_ANSWER_SHOWN)
 
     @property
     def withheld_waiting(self) -> int:
@@ -260,7 +295,7 @@ class ClaimState:
         and in the report: the contradicting items, then the failed checks on agent assumptions."""
         if not self.contradiction_found:
             return []
-        out = [CONFIRM_STEP.format(n=self.open_contradicts)] if self.open_contradicts else []
+        out = [CONFIRM_STEP.format(n=self.contradict_records)] if self.open_contradicts else []
         if self.agent_fails:
             out.append(agent_fail_step(len(self.agent_fails)))
         return out
@@ -320,9 +355,14 @@ class ClaimState:
     @property
     def stale(self) -> bool:
         """Something the verdict rests on changed after the run: an evidence decision, the claim
-        text, or a case-wide stipulation, person or identity-link decision. Case-wide changes
-        mark every claim, which only asks for a re-run that is cheap (rules only, no model)."""
-        return self.decided_after_run or self.edited_after_run or self.case_changed_after_run
+        text, or anything else the audit reads (changed_since_audit), which marks every claim."""
+        return self.decided_after_run or self.needs_audit
+
+    @property
+    def needs_audit(self) -> bool:
+        """Only a new full audit brings the verdict up to date: a re-run of the rules reuses the
+        audit's checks, and what they read has changed."""
+        return self.edited_after_run or self.case_changed_after_run
 
     @property
     def changed(self) -> str:
@@ -366,15 +406,8 @@ class ClaimState:
         nobody overrode that a later change made stale; else for an unproven claim one line per
         gap, or, when every core assumption is covered and nothing waits on the expert, one line
         pointing to the other rule that holds it."""
-        d = self.decision
-        if (
-            self.stale
-            and d is not None
-            and d.override_note is None
-            and not (self.incomplete or self.untested)
-            and pipeline.RULES_PENDING_REASON not in d.reasons  # nothing was decided
-        ):
-            return [STALE]
+        if self.not_current:
+            return [STALE_AUDIT if self.needs_audit else STALE]
         kinds = self.gaps()
         if kinds:
             return [(GAP_TOPICS[k], GAP_TEXT[k]) for k in kinds]
@@ -383,6 +416,19 @@ class ClaimState:
         ):
             return [OWNER_ONLY if self.owner_only else OTHER_RULE]
         return []
+
+    @property
+    def not_current(self) -> bool:
+        """The claim reads "Not current": a later change made its verdict stale, and nobody
+        overrode it."""
+        d = self.decision
+        return (
+            self.stale
+            and d is not None
+            and d.override_note is None
+            and not (self.incomplete or self.untested)
+            and pipeline.RULES_PENDING_REASON not in d.reasons  # nothing was decided
+        )
 
     @property
     def owner_only(self) -> bool:
@@ -408,6 +454,21 @@ class ClaimState:
         return verdict_label(self.decision, self.awaiting_expert, self.contradiction_found)[1]
 
     @property
+    def settled_by_check(self) -> str:
+        """For a claim whose evidence the audit sent to no model, since a check had decided it: what
+        the check found, and who changed the verdict when it is no longer that contradiction. The
+        claim page and the report print this and never the run's own note, which names a rule and a
+        command (pipeline.settled_by_check). "" for any other claim. Plain text."""
+        d = self.decision
+        if not self.unlabeled or d is None:
+            return ""
+        failed = "A check on the phone records failed on a core part of this claim, so the "
+        if d.verdict == Verdict.CONTRADICTED and not self.stale:
+            return f"{failed}verdict rules contradict it whatever the evidence says."
+        then = " An expert set the verdict instead." if d.override_note is not None else ""
+        return f"{failed}audit contradicted it.{then}"
+
+    @property
     def verdict_reviewed(self) -> bool:
         return self.decision is not None and self.decision.confirmed_by is not None
 
@@ -429,7 +490,7 @@ class ClaimState:
             out.append((0, f"{changed} Run the full audit again."))
         if self.untested and self.agent_waiting:
             out.append((1, AGENT_STEP))
-        if self.untested:
+        if self.untested and not self.verdict_reviewed:  # confirmed or overridden: it is done
             out.append(
                 (
                     1,
@@ -455,11 +516,12 @@ class ClaimState:
             out.append(
                 (
                     5 if more else 2,
-                    f"Mabillon found {_count(self.open_support, 'record')} it reads as support. "
+                    f"Mabillon found {_count(self.support_records, 'record')} it reads as support. "
                     "Check each one: accept the ones you agree with and dismiss the rest.",
                 )
             )
-        if self.owner_only and not (
+        # who used the phone is said where people are set up; a signed verdict took it into account
+        if (self.owner_only and not self.verdict_reviewed) and not (
             self.gaps() or self.awaiting_expert or self.contradiction_found or self.open_against
         ):
             out.append((2, OWNER_ONLY[1]))
@@ -467,7 +529,8 @@ class ClaimState:
         if against:
             out.append((3, f"{_count(against, 'contradicting or complicating item')} to review."))
         if self.decided_after_run:
-            out.append((4, "You decided evidence after the last verdict run. Re-run verdicts."))
+            step = "Run the full audit again." if self.needs_audit else "Re-run verdicts."
+            out.append((4, f"Something was decided after the last verdict run. {step}"))
         if self.ai_dismissed:
             out.append(
                 (
@@ -577,30 +640,42 @@ def claim_names(conn: sqlite3.Connection, claim_ids: list[str] | set[str]) -> li
     return [n for _k, n in sorted(named)]
 
 
-def signoff(conn: sqlite3.Connection, decision: VerdictDecision) -> str | None:
-    """The expert's sign-off on this verdict, in words, with its time from the audit log:
-    "Verdict confirmed by Dana Reyes, 2026-11-04 01:20 UTC". None when nobody signed it off.
-    Distinct from "expert-confirmed", which says the expert accepted its supporting evidence."""
+def signoff(conn: sqlite3.Connection, decision: VerdictDecision) -> list[str]:
+    """Who signed this verdict off, in words, with the time from the audit log: "Verdict confirmed
+    by Dana Reyes, 2026-11-04 01:20 UTC." Empty when nobody did. After an override, a line for
+    each expert who confirmed it since. A sign-off a re-run kept has the time it was made at, not
+    the re-run's. Distinct from "expert-confirmed", which says the expert accepted its supporting
+    evidence."""
     if not decision.confirmed_by:
-        return None
-    at, how = "", "confirmed"
-    for action, at_utc, payload in conn.execute(
-        "SELECT action, at_utc, payload_json FROM audit_log WHERE action IN"
+        return []
+    entries: dict[object, list[tuple[str, str, str, dict]]] = {}
+    for action, at_utc, actor, payload in conn.execute(
+        "SELECT action, at_utc, actor, payload_json FROM audit_log WHERE action IN"
         " ('verdict.confirm', 'verdict.override', 'verdict.carry') ORDER BY seq"
     ):
         p = json.loads(payload)
-        if p.get("verdict_id") != decision.id:
-            continue
-        at = str(at_utc)
-        how = {"verdict.override": "overridden", "verdict.carry": "carried forward"}.get(
-            action, "confirmed"
-        )
-        if action == "verdict.carry":
-            how = "overridden" if decision.override_note is not None else "confirmed"
-            how += " (kept from the earlier run: nothing it rests on changed)"
-    who = decision.confirmed_by.removeprefix("expert:")
-    when = f", {at[:16].replace('T', ' ')} UTC" if at else ""
-    return f"Verdict {how} by {who}{when}."
+        entries.setdefault(p.get("verdict_id"), []).append((action, str(at_utc), str(actor), p))
+    how = "confirmed" if decision.override_note is None else "overridden"
+    at, since = "", {}  # since: who confirmed the override, and when, the latest first
+    left = entries.pop(decision.id, [])
+    while left:
+        action, when, actor, p = left.pop()
+        if action == "verdict.carry":  # what was signed is on the verdict it was kept from
+            if "kept" not in how:
+                how += " (kept from the earlier run: nothing it rests on changed)"
+            left = entries.pop(p.get("from_verdict_id"), [])
+        elif "override_by" in p:
+            since.setdefault(actor, when)
+        else:
+            at = when
+            break
+    signed = [(how, decision.confirmed_by, at)]
+    signed += [("confirmed", who, when) for who, when in reversed(since.items())]
+    return [
+        f"Verdict {what} by {who.removeprefix('expert:')}"
+        + (f", {when[:16].replace('T', ' ')} UTC." if when else ".")
+        for what, who, when in signed
+    ]
 
 
 def claim_sort_key(claim_id: str) -> tuple:
@@ -743,48 +818,82 @@ def _agent(conn: sqlite3.Connection, run: dict | None) -> _Agent:
     )
 
 
-def case_changed_after(conn: sqlite3.Connection, run: dict) -> bool:
-    """A stipulation, person, identity-link, device-name, device-zone, account-name or
-    defined-event decision the run's verdicts did not see: case-wide, read once. A stipulation
-    counts from the run itself, since a rules-only re-run reloads them; the others from the full
-    audit it came from (needs_full_audit)."""
-    return (
-        conn.execute(
-            "SELECT 1 FROM audit_log WHERE action LIKE 'stipulation.%' AND at_utc > ? LIMIT 1",
-            (run["started_at_utc"],),
-        ).fetchone()
-        is not None
-    ) or needs_full_audit(conn, run)
-
-
-def needs_full_audit(conn: sqlite3.Connection, run: dict) -> bool:
-    """A case-wide change that only a new full audit takes in. A rules-only re-run reuses the
-    assumptions, checks and searches of the full audit it came from, so identity, person,
-    device-name, device-zone (the filler and the checks read time ranges in it), account-name and
-    event changes (case_events: the filler reads a claim's day by them) count from that audit's
-    start. A proposed link counts too: it confirms nothing, but it widens what the audit
-    searches."""
-    built = run["started_at_utc"]
+def audit_start(conn: sqlite3.Connection, run: Mapping[str, object]) -> str:
+    """When the full audit started that gave the run its assumptions, searches and checks: the
+    run itself, or for a re-run of the rules the audit it took them from. As stored, in UTC."""
+    started = str(run.get("started_at_utc") or "")
     source = run.get("evidence_from_run")
-    if source and source != run.get("run_id"):
-        row = conn.execute(
-            "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (source,)
-        ).fetchone()
-        built = row[0] if row else built
-    return (
-        conn.execute(
-            "SELECT 1 FROM audit_log WHERE (action LIKE 'identity.%' OR action LIKE 'person.%'"
-            " OR action IN (?, ?, ?, ?) OR action LIKE 'case.event.%') AND at_utc > ? LIMIT 1",
-            (
-                device_names.ACTION,
-                account_names.ACTION,
-                zones.GIVEN_ACTION,
-                zone_hold.ANSWER_ACTION,  # the checks hold results by the answer
-                built,
-            ),
-        ).fetchone()
-        is not None
+    if not source or source == run.get("run_id"):
+        return started
+    row = conn.execute(
+        "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (source,)
+    ).fetchone()
+    return str(row[0]) if row else started
+
+
+def came_after(conn: sqlite3.Connection, run: Mapping[str, object] | None) -> frozenset[str]:
+    """The phone reports that came in after that audit started, by id. No verdict rests on them,
+    and running the rules again does not change that: only an audit searches the records."""
+    if run is None:
+        return frozenset()
+    return frozenset(
+        id
+        for (id,) in conn.execute(
+            "SELECT id FROM sources WHERE kind != 'govdoc' AND imported_at_utc > ?",
+            (audit_start(conn, run),),
+        )
     )
+
+
+# What a full audit reads beside the records: the log entries that change it, and what each one
+# changed, in words. The filler, the searches and the checks all read these, so a re-run of the
+# rules, which reuses what they gave, would decide on what no longer holds. A proposed link counts
+# too: it confirms nothing, but it widens what the audit searches.
+AUDIT_READS: tuple[tuple[str, str], ...] = (
+    ("stipulation.%", "who used a phone changed"),
+    ("identity.%", "an account's link to a person changed"),
+    ("person.%", "a person or their other names changed"),
+    (device_names.ACTION, "a phone's names changed"),
+    (account_names.ACTION, "an account's names changed"),
+    (zones.GIVEN_ACTION, "a phone's time zone changed"),
+    (zone_hold.ANSWER_ACTION, "a phone's time zone changed"),  # the checks hold results by it
+    ("case.event.%", "an event the document defines changed"),
+)
+REPORT_ADDED = "a phone report was added"
+
+
+def changed_since_audit(conn: sqlite3.Connection, run: Mapping[str, object]) -> list[str]:
+    """What changed after the full audit the run's checks come from, of all such an audit reads
+    beside the records, in words and each said once: case-wide, so read once for all claims.
+    Empty when a re-run of the rules is enough. A change to one claim's own text or type is not
+    here (edited_after, type_changed_after): a re-run leaves that claim out."""
+    since = audit_start(conn, run)
+    said = [
+        words
+        for action, words in AUDIT_READS
+        if conn.execute(
+            "SELECT 1 FROM audit_log WHERE action LIKE ? AND at_utc > ?"
+            # somebody who left with their phone's statement: that changed, and is said already
+            " AND json_extract(payload_json, '$.user_of') IS NULL LIMIT 1",
+            (action, since),
+        ).fetchone()
+    ]
+    if came_after(conn, run):
+        said.append(REPORT_ADDED)
+    return list(dict.fromkeys(said))
+
+
+def changes_said(conn: sqlite3.Connection, run: Mapping[str, object]) -> str:
+    """The same as one list in words, "" for none: "who used a phone changed, a phone's names
+    changed and a phone report was added". The pages, the report, the refused re-run and the
+    command line all say it this way."""
+    *first, last = changed_since_audit(conn, run) or [""]
+    return f"{', '.join(first)} and {last}" if first else last
+
+
+def case_changed_after(conn: sqlite3.Connection, run: Mapping[str, object]) -> bool:
+    """Only a new full audit brings the run's verdicts up to date (changed_since_audit)."""
+    return bool(changed_since_audit(conn, run))
 
 
 def _state(
@@ -815,6 +924,7 @@ def _state(
         return st
     st.case_changed_after_run = changed
     st.unlabeled = (run or {}).get("unlabeled", {}).get(claim.id)
+    st.no_answer = (run or {}).get("no_answer", {}).get(claim.id) or ()
     st.assumptions = pipeline.load_assumptions(conn, items["assumptions"])
     if not asks_the_records(st.assumptions):
         # Runs before this was recorded have no reason stored; the claim is untested either way.
@@ -835,6 +945,7 @@ def _state(
     st.evidence = pipeline.load_evidence(conn, items["evidence"])
     st.last_reviewer = last_reviewers(conn, [e.id for e in st.evidence])
     st.withheld = withheld_rationales.for_items(conn, st.evidence)
+    read: dict[Stance, set[str]] = {Stance.SUPPORTS: set(), Stance.CONTRADICTS: set()}
     for e in st.evidence:
         if e.stance == Stance.IRRELEVANT:
             continue
@@ -849,11 +960,15 @@ def _state(
                 st.ai_dismissed += 1
             else:
                 st.open_support += 1
+                read[Stance.SUPPORTS].add(e.record_id)
         elif e.stance in AGAINST and e.status != EvidenceStatus.DISMISSED:
             if st.to_confirm(e):
                 st.open_contradicts += 1
+                read[Stance.CONTRADICTS].add(e.record_id)
             else:
                 st.open_against += 1
+    st.support_records = len(read[Stance.SUPPORTS])
+    st.contradict_records = len(read[Stance.CONTRADICTS])
     if st.evidence:
         marks = ",".join("?" * len(st.evidence))
         later = conn.execute(

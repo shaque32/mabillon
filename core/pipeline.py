@@ -24,6 +24,9 @@ only moves data between them, stores it, and refuses anything that breaks a rule
 - Each evidence item is reviewed once. After an expert decision, the AI never reviews the item
   again, so a human decision always overrides the AI reviewer (evidence_reviews is append-only
   and the latest row is the status).
+- A decision belongs to the claim's words it was made for. An item decided before its claim was
+  reworded, or given another type, is put back to open by the audit that reads the claim as it is
+  now, with the reason (core/review/reworded.py).
 - The verdict comes from the rule (core/audit/rules.py). While the rules are a stub, the claim
   is stored as unproven with a reason saying no verdict was decided.
 - core/audit/invariants.py re-checks every decision against the stored records. A violation
@@ -79,6 +82,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import re
 import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -95,6 +99,7 @@ from core.audit import (
     rules,
     stance,
     told_or_typed,
+    whole_claim,
     zone_hold,
 )
 from core.audit import testability as testability_mod
@@ -146,15 +151,21 @@ from core.contracts import (
 from core.enrich.records import get_record, kind_of, side_row
 from core.hypotheses import explain
 from core.ingest import forwarded
-from core.review import audit_log
+from core.review import audit_log, reworded
+from core.support import errors as support_errors
 from core.usable_time import usable_sql
 
 # 0.2.0 (#104): the audit log records cloud.received per hosted answer, and pipeline.claim and
 # pipeline.run entries carry digests (model_calls and rows_sha256, hashes over per-item hashes;
 # claim_sha256, run_sha256) and decision times; each run's row stores this version, so a case
 # says which log format its runs wrote (core/bundle/verify.py). 0.2.1: pipeline.claim also
-# carries progress_sha256, a hash of the claim's run_claims row.
-PIPELINE_VERSION = "0.2.1"
+# carries progress_sha256, a hash of the claim's run_claims row. 0.2.3: an audit puts back to open
+# each record decided for other words of its claim (core/review/reworded.py). 0.2.4: dropped_labels
+# counts only the answers Mabillon could not use; both entries also carry questions_asked,
+# irrelevant_labels (the answers that called a record irrelevant) and no_answer (the records of a
+# claim with no usable answer), and an irrelevant answer that quotes no words is stored as ok, not
+# quote_failed.
+PIPELINE_VERSION = "0.2.4"
 RUN_ACTION = "pipeline.run"
 # The screen's labeled count is rewritten at most this often. Each write is a commit, and with a
 # fast labeler (model-free, rules-only, tests) per-item commits cost more than the labels did.
@@ -478,7 +489,7 @@ def real_components(
 ) -> Components:
     """The product's components. Each module exposes create(conn).
 
-    ai_review adds the local AI reviewer pass (core.audit.review). It is off by default: under
+    ai_review adds the AI reviewer pass (core.audit.review). It is off by default: under
     rules 0.2.0 it only sorts evidence for the expert. A reviewer given in replace is used
     whatever ai_review says.
 
@@ -564,7 +575,9 @@ class RunResult:
     run_id: str
     fake: bool
     decisions: list[VerdictDecision] = field(default_factory=list)
-    dropped_labels: int = 0
+    dropped_labels: int = 0  # answers Mabillon could not use: none came, or one failed a check
+    questions_asked: int = 0  # one asks about one record and one part of a claim; reused ones too
+    irrelevant_labels: int = 0  # answers that called the record irrelevant, stored or not
     stored_items: int = 0
     reviewer_failures: int = 0
     model_outputs_reused: int = 0
@@ -574,6 +587,8 @@ class RunResult:
     # claim id -> the calls and messages code named in that reason (told_or_typed): a bundle holds
     # them (core/bundle/export.py)
     not_tested_records: dict[str, list[str]] = field(default_factory=dict)
+    # claim id -> the records the model gave no usable answer about, in the order they were asked
+    no_answer: dict[str, list[str]] = field(default_factory=dict)
     # claim id -> the challenge step's searches (core/audit/challenge.py), one audit entry each
     challenge: dict[str, list[dict[str, object]]] = field(default_factory=dict)
     # claim id -> the testability step's tries at it (core/audit/testability.py)
@@ -594,15 +609,42 @@ MAYBE_SPOKEN = (
     "unproven."
 )
 
+# the checks ran on the records, and the claim's own words keep their answer from settling it
+# (filler 45: the refusals that open with `whole_claim.NOT_SETTLED`)
+UNSETTLED = (
+    "Not tested: Mabillon searched the records for this claim, but its checks do not settle the "
+    "claim as it is worded. So the claim stays unproven."
+)
+
+# one claim's words made Mabillon's own code fail; the kind of error follows (`_Run._errored`)
+ERRORED = (
+    "Not tested: Mabillon hit an error of its own while it checked this claim, so it has no answer "
+    "for it and the claim stays unproven. The other claims were checked as usual."
+)
+# What a fault in reading one claim raises. A model that stops answering, a full disk, a locked
+# database and a broken invariant are none of these: they stop the run, as before.
+_CODE_ERRORS = (
+    ValueError,
+    TypeError,
+    LookupError,
+    AttributeError,
+    ArithmeticError,
+    RecursionError,
+    re.error,
+)
+
 
 def not_tested_reason(refused: Sequence[str], limit: int = 4) -> str:
     """The sentence the screen and report show for a claim with no core assumption."""
     seen = list(dict.fromkeys(r.strip() for r in refused if r and r.strip()))
     if not seen:
         return NOT_TESTED
-    spoken = [r for r in seen if r.startswith(told_or_typed.SPOKEN)]
-    lead = MAYBE_SPOKEN if spoken else NOT_TESTED
-    seen = [*spoken, *(r for r in seen if r not in spoken)]  # the reason the lead gives is shown
+    lead, first = NOT_TESTED, []
+    if spoken := [r for r in seen if r.startswith(told_or_typed.SPOKEN)]:
+        lead, first = MAYBE_SPOKEN, spoken
+    elif searched := [r for r in seen if whole_claim.NOT_SETTLED in r]:
+        lead, first = UNSETTLED, searched
+    seen = [*first, *(r for r in seen if r not in first)]  # the reason the lead gives is shown
     more = f" (and {len(seen) - limit} more)" if len(seen) > limit else ""
     return f"{lead} Refused: {'; '.join(seen[:limit])}{more}."
 
@@ -960,8 +1002,10 @@ def latest_attempt(conn: sqlite3.Connection) -> dict | None:
                 if p.get("not_tested_records")
             },
             "components": config.get("components", {}),
+            "no_answer": {p["claim_id"]: p["no_answer"] for p in finished if p.get("no_answer")},
             "stored_items": last.get("stored_items", 0),
             "dropped_labels": last.get("dropped_labels", 0),
+            **{k: last[k] for k in ("irrelevant_labels",) if k in last},
             "reviewer_failures": last.get("reviewer_failures", 0),
         }
     return None
@@ -1158,6 +1202,8 @@ class _Run:
         # Rows a claim's model work produces wait here until the claim's model work is done,
         # so no write transaction is open while the model runs (see the module docstring).
         self.pending: list[tuple[str, tuple]] | None = None
+        self.written: list[tuple[str, tuple]] = []  # what the claim's transaction began with
+        self.saved = False  # whether it has begun
         self.forwarded = forwarded.affected(conn)
         # The model calls stored while the current claim ran, bound into its audit-log entry
         # (calls_digest), so a stored call edited later no longer matches.
@@ -1193,6 +1239,7 @@ class _Run:
 
     def _write_pending(self) -> None:
         pending, self.pending = self.pending or [], None
+        self.written = pending
         for sql, params in pending:
             self.conn.execute(sql, params)
 
@@ -1233,17 +1280,25 @@ class _Run:
     # -- stance
 
     def _label(self, a: Assumption, cand) -> EvidenceItem | None:  # noqa: ANN001
+        self.result.questions_asked += 1
         try:
             label = self.c.labeler.label(a, cand)
         except ModelUnavailable:
             raise  # no model at all stops the run; it is not a dropped label
         except Exception:  # noqa: BLE001 - bad model output is dropped, never guessed at
             self.flush_calls()
-            return self._drop()
+            return self._drop(a, cand)
         if label.assumption_id != a.id or label.record_id != cand.record_id:
             self.flush_calls()
-            return self._drop()
+            return self._drop(a, cand)
         rec = get_record(self.conn, cand.record_id)
+        wordless = not any(ch.isalnum() for ch in label.quote)
+        if rec is not None and label.stance is Stance.IRRELEVANT and wordless:
+            # the prompt lets an irrelevant answer leave the quote empty, and a record of "?" or
+            # an emoji has no words to quote: there is nothing to verify and nothing to store
+            self.flush_calls()
+            self.result.irrelevant_labels += 1
+            return None
         text = rec.text if rec else None
         if (
             rec is None
@@ -1252,8 +1307,9 @@ class _Run:
             or not quotes.cites_record(label.quote, text, rec.own)
         ):
             self.flush_calls({label.model_call_id} if label.model_call_id else set())
-            return self._drop()
+            return self._drop(a, cand)
         self.flush_calls()
+        self.result.irrelevant_labels += label.stance is Stance.IRRELEVANT
         stance_, note = stance.subject_label(a, text, label.stance)
         rationale = note + label.rationale  # the model call log keeps the raw label
         if cand.record_id in self.forwarded and stance_ in (Stance.SUPPORTS, Stance.CONTRADICTS):
@@ -1274,8 +1330,12 @@ class _Run:
             model_run_id=label.model_run_id,
         )
 
-    def _drop(self) -> None:
+    def _drop(self, a: Assumption, cand) -> None:  # noqa: ANN001
+        """An answer Mabillon cannot use: counted, and its record named on the claim."""
         self.result.dropped_labels += 1
+        named = self.result.no_answer.setdefault(a.claim_id, [])
+        if cand.record_id not in named:
+            named.append(cand.record_id)
         return None
 
     # -- review
@@ -1358,8 +1418,11 @@ class _Run:
                         continue  # retrieval already sent it to the labeler
                     labelled.add((aid, rid))
                     cand = challenge.candidate(self.conn, rid)
+                    unusable = self.result.dropped_labels
                     item = self._label(by_id[aid], cand) if cand is not None else None
-                    if item is None:
+                    if item is None and cand is not None and self.result.dropped_labels == unusable:
+                        entry["discarded"] += 1  # type: ignore[operator]  # irrelevant: no doubt
+                    elif item is None:
                         entry["dropped"] += 1  # type: ignore[operator]
                     elif not challenge.keep(item):
                         entry["discarded"] += 1  # type: ignore[operator]
@@ -1425,9 +1488,43 @@ class _Run:
         return a if r is None or r[0] == a.text else a.model_copy(update={"text": r[0]})
 
     def claim(self, claim: Claim, stipulations: list[Stipulation]) -> VerdictDecision:
+        """The claim's verdict. A claim that makes Mabillon's own code fail ends not tested, with
+        the error's kind, and never stops the claims after it."""
+        stored = self.result.stored_items
+        self.saved = False
+        try:
+            return self._claim(claim, stipulations)
+        except _CODE_ERRORS as e:
+            support_errors.note("audit", e)  # its kind and place, for a bug report; no case text
+            self.result.stored_items = stored
+            return self._errored(claim, stipulations, e)
+
+    def _errored(
+        self, claim: Claim, stipulations: list[Stipulation], error: Exception
+    ) -> VerdictDecision:
+        """Stores the claim as not tested: nothing it wrote is kept but the model calls it made."""
+        if self.saved:
+            self.conn.execute("ROLLBACK TO claim_rows")
+        calls = [w for w in self.pending or self.written if "INTO model_calls" in w[0]]
+        self.pending = None
+        for sql, params in calls:
+            self.conn.execute(sql, params)
+        self.flush_calls()
+        r = self.result
+        for kept in (r.unlabeled, r.testability, r.challenge, r.not_tested_records, r.manifest):
+            kept.pop(claim.id, None)
+        self.near_phones.pop(claim.id, None)
+        r.not_tested[claim.id] = f"{ERRORED} Refused: the code stopped with {type(error).__name__}."
+        if self.c.rules_pending():
+            decision = self._rules_pending(claim)
+        else:
+            decision = self.c.rule(claim, [], [], [], stipulations, self.run_id)
+        return self._save_verdict(claim, [], [], [], stipulations, decision)
+
+    def _claim(self, claim: Claim, stipulations: list[Stipulation]) -> VerdictDecision:
         conn, c = self.conn, self.c
         self.progress.started(claim.id)
-        self.pending = []  # nothing is written until this claim's model work is done
+        self.pending, self.written = [], []  # nothing is written until its model work is done
         assumptions = list(c.assumptions.build(claim))
         if not asks_the_records(assumptions):
             refused = getattr(c.assumptions, "refused", None)
@@ -1569,19 +1666,14 @@ class _Run:
             challenged = self._challenge(claim, assumptions, labelled, evidence_ids)
 
         self.flush_calls()  # calls a component made after the last label (the filler's)
+        conn.execute("SAVEPOINT claim_rows")
+        self.saved = True
         self._write_pending()  # the claim's write transaction starts here
+        reworded.ask_again(conn, claim, evidence_ids, self.now)
         evidence = load_evidence(conn, evidence_ids)
         invariants.check_challenge([e for e in evidence if e.id in set(challenged)])
         if c.rules_pending():
-            decision = VerdictDecision(
-                id=verdict_id(claim.id, self.run_id),
-                claim_id=claim.id,
-                pipeline_run_id=self.run_id,
-                verdict=Verdict.UNPROVEN,
-                rule_version=c.rule_version,
-                reasons=(RULES_PENDING_REASON,),
-                decided_at_utc=self.now,
-            )
+            decision = self._rules_pending(claim)
         else:
             # rule 1c: the near misses an expert confirmed; a rule given none decides without it
             confirmed = near_miss.confirmed(conn, claim.id, assumptions, checks)
@@ -1593,6 +1685,33 @@ class _Run:
             decision = c.rule(  # type: ignore[call-arg]
                 claim, assumptions, evidence, checks, stipulations, self.run_id, **agent, **near
             )
+        return self._save_verdict(
+            claim, assumptions, evidence, checks, stipulations, decision, evidence_ids
+        )
+
+    def _rules_pending(self, claim: Claim) -> VerdictDecision:
+        return VerdictDecision(
+            id=verdict_id(claim.id, self.run_id),
+            claim_id=claim.id,
+            pipeline_run_id=self.run_id,
+            verdict=Verdict.UNPROVEN,
+            rule_version=self.c.rule_version,
+            reasons=(RULES_PENDING_REASON,),
+            decided_at_utc=self.now,
+        )
+
+    def _save_verdict(
+        self,
+        claim: Claim,
+        assumptions: list[Assumption],
+        evidence: list[EvidenceItem],
+        checks: list[CheckResult],
+        stipulations: list[Stipulation],
+        decision: VerdictDecision,
+        evidence_ids: Sequence[str] = (),
+    ) -> VerdictDecision:
+        conn = self.conn
+        if not self.c.rules_pending():
             # rules.py stamps the wall clock; the run's clock decides, so a run is repeatable.
             decision = decision.model_copy(update={"decided_at_utc": _now(self.clock)})
         invariants.check_decision(
@@ -1625,7 +1744,7 @@ class _Run:
         self.result.manifest[claim.id] = {
             "assumptions": [a.id for a in assumptions],
             "checks": [r.id for r in checks],
-            "evidence": evidence_ids,
+            "evidence": list(evidence_ids),
         }
         return decision
 
@@ -1778,9 +1897,12 @@ def run_audit(
                         "unlabeled": result.unlabeled.get(claim.id),
                         "not_tested": result.not_tested.get(claim.id),
                         "not_tested_records": result.not_tested_records.get(claim.id, []),
+                        "no_answer": result.no_answer.get(claim.id, []),
                         # running totals, so an unfinished run's report can print them
                         "stored_items": result.stored_items,
                         "dropped_labels": result.dropped_labels,
+                        "irrelevant_labels": result.irrelevant_labels,
+                        "questions_asked": result.questions_asked,
                         "reviewer_failures": result.reviewer_failures,
                         "model_calls": calls_digest(conn, run.claim_calls),
                         "rows_sha256": rows_digest(conn, result.manifest[claim.id], claim.id),
@@ -1832,6 +1954,9 @@ def run_audit(
                     "components": components.names(),
                     "manifest": result.manifest,
                     "dropped_labels": result.dropped_labels,
+                    "irrelevant_labels": result.irrelevant_labels,
+                    "questions_asked": result.questions_asked,
+                    "no_answer": result.no_answer,
                     "stored_items": result.stored_items,
                     "reviewer_failures": result.reviewer_failures,
                     "model_outputs_reused": result.model_outputs_reused,

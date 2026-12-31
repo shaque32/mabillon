@@ -15,6 +15,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from core.audit.checks._common import BY_NAME_ONLY, name_only
 from core.identity import aliases
 from core.identity import links as L
 from core.report.fmt import e, q, value
@@ -54,6 +55,11 @@ def apart(f: Facts, person: L.Person) -> str:
         return ""
     if person.devices:
         return f" (the {k.listed(value(f.short[d]) for d in person.devices)}'s user)"
+    if (phone := f.withdrawn.get(person.id)) is not None:
+        return f" (withdrawn as the {value(f.short.get(phone, phone))}'s user)"
+    if (before := f.earlier.get(person.id)) is not None:
+        phones = k.listed(f"the {value(f.short[d])}" for d in before)
+        return f" ({phones}'s earlier user)" if phones else " (an earlier phone's user)"
     return " (named in the document)"
 
 
@@ -70,8 +76,10 @@ def copy(f: Facts, link_: Link | None) -> str:
 
 
 def account(group: L.AccountGroup) -> str:
-    """An account's app and identifier, the identifier as the file's text."""
-    return f"{value(group.app)} {q(group.identifier)}"
+    """An account's app and identifier, the identifier as the file's text. One known only by a
+    name says so, as AccountGroup.label does."""
+    only = BY_NAME_ONLY if name_only(group.key) else ""
+    return f"{value(group.app)} {q(group.identifier)}{only}"
 
 
 def asks(link_: Link | None, group: L.AccountGroup, person: L.Person) -> str:

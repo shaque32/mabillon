@@ -19,7 +19,7 @@ from eval.fidelity.case_people import counted, listed
 from eval.fidelity.case_quotes import CaseQuotes
 from eval.fidelity.case_timeline import far, moved, unread
 from eval.fidelity.check_counts import AT_LEAST, Stretch
-from eval.fidelity.doc_times import Said, times_in, years_of
+from eval.fidelity.doc_times import Said, document_zones, in_zone, times_in, years_of
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import PageReader, rule
 
@@ -129,11 +129,13 @@ class Gaps:
         by_doc: dict[str, set[int]] = {}
         for p in w.paragraphs.values():
             by_doc.setdefault(p.doc, set()).update(years_of(p.whole))
+        zones = document_zones(w)
         out = {}
         for i in w.order:
             c = w.claims[i]
             p = w.paragraphs[c.paragraph]
             found = times_in(i, c.text, years_of(p.whole) or by_doc[p.doc])
+            found = in_zone(found, zones[p.doc], set(self.f.zone_names.values()))
             if near := [s for s in found if to_a_week(s)]:
                 out[i] = near
         return out

@@ -13,7 +13,6 @@ from datetime import date, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.audit.checks._common import (
-    TEXT_MATCH,
     CaseData,
     channel_maybe,
     channel_ok,
@@ -22,9 +21,11 @@ from core.audit.checks._common import (
     involves_all,
     local_str,
     messages_with_text,
+    none_found,
     not_shown_as_sent,
     parties,
     sentences,
+    text_match,
     two_texts,
     why_unplaced,
 )
@@ -65,7 +66,15 @@ class WeekdayCheck(TemplateCheck):
     # 1.2.7: a sent MMS with the words that names another receiver, where its source may leave out
     # others, keeps it from passing (`CaseData.more_receivers`).
     # A message its source does not show as sent leaves the day open (`CaseData.not_sent`).
-    version = "1.2.7"
+    # 1.2.8: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`).
+    # 1.2.9: a claim's "text message" reads any phone message service on the app (`any_service`),
+    # and a quote of emoji alone is looked for (quote check 1.2.2).
+    # 1.2.11: where a name the claim writes may be on another account too, by a saved contact or in
+    # other letters, the answer stands only if that account gives the same (`Party.also`).
+    # 1.2.12: the quoted words cut no number and no word short ("need 2" in "need 2.5", "I can" in
+    # "I can't"), and every shape of quote mark is one (`holds_quote`).
+    version = "1.2.12"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:
@@ -75,8 +84,9 @@ class WeekdayCheck(TemplateCheck):
         party_ids = [data.account_ids(x.keys) for x in found]
         text = p.quoted_text
         searched = (
-            f"Messages containing {text!r} ({TEXT_MATCH}) in {', '.join(sources)}; the weekday it "
-            f'names, counted forward from the send date on the phone, against "{p.window.raw}".'
+            f"Messages containing {text!r} ({text_match(text)}) in {', '.join(sources)}; the "
+            "weekday it names, counted forward from the send date on the phone, against "
+            f'"{p.window.raw}".'
         )
         notes = [n for x in found for n in x.notes]
 
@@ -144,7 +154,9 @@ class WeekdayCheck(TemplateCheck):
             )
         rows = [r for r in rows if not party_ids or involves_all(r, party_ids)]
         if not rows:
-            return inconclusive("None found. Not found does not mean the message was never sent")
+            return inconclusive(
+                f"{none_found(p.quoted_text)}. Not found does not mean the message was never sent"
+            )
 
         if held := [r for r in rows if r.id in data.not_sent]:
             return inconclusive([not_shown_as_sent(r) for r in held], tuple(r.id for r in held))
