@@ -36,6 +36,7 @@ _ZONES = {
     **{f"{x} STANDARD": _FIXED[f"{x[0]}ST"] for x in _REGIONS},
     **{f"{x} DAYLIGHT": _FIXED[f"{x[0]}DT"] for x in _REGIONS},
     **_CITIES,
+    **{z.upper(): z for z in _REGIONS.values()},  # "America/New_York"
 }
 _R = "(?:Eastern|Central|Mountain|Pacific)"
 _CITY = "|".join(c.title().replace(" ", r"\s+") for c in _CITIES)
@@ -50,7 +51,10 @@ ODD = re.compile(
     rf"|U\.?S\.?\s+{_R}\b|(?!(?:Local|Phone|Device|The|This|That)\b)[A-Z][a-z]+"
     r"(?:\s+[A-Z][a-z]+)?\s+time\b)"
 )
-_NAME = rf"(?:(?:Coordinated\s+Universal|Greenwich\s+Mean)(?=\s+time\b)|{ZONE})\b(?:\s+time\b)?"
+_AREA = "|".join(_REGIONS.values())  # "America/New_York"
+_NAME = (
+    rf"(?:(?:Coordinated\s+Universal|Greenwich\s+Mean)(?=\s+time\b)|{_AREA}|{ZONE})\b(?:\s+time\b)?"
+)
 _TIMES = r"(?:dates?\s*(?:and|/|&)\s*times|times|time\s?stamps)"
 _ALL = re.compile(
     r"[\s(]*(?:unless\s+[^,]+,\s+)?(?:(?:I|your\s+affiant)\s+(?:have\s+)?converted\s+)?"
@@ -66,8 +70,9 @@ _ALL = re.compile(
 # a phone set to a zone, a place that lies in one and a name that holds a zone's word do not.
 OTHER_WORDS = "the document writes about its times or a time zone in words Mabillon does not read"
 TWO = "the document states two time zones for its times"
+SET_TO = "the document says a phone was set to another time zone than the one Mabillon reads it in"
 APPROXIMATE = "the document says that its times are approximate"
-_W = re.compile(r"[+\-\u2212\u00b1]?\d+(?::\d+)*|(?:[A-Za-z]\.\s?){2,3}|[A-Za-z]+|[^\w\s]")
+_W = re.compile(r"[+\-\u2212\u00b1]?\d+(?::\d+)*|(?:[A-Za-z]\.\s?){2,3}|[A-Za-z_]+|[^\w\s]")
 _CAPS = set(
     """UCT ACDT ACST ADDT ADT AEDT AEST AHDT AHST AKDT AKST AST AWDT AWST BDT BRT BST CDT CEST CET
     CST CHST EDT EEST EET EST GDT GST HDT HKST HKT HST ICT IDT IST JST KDT KST MDT MEST MMT MSD MSK
@@ -89,7 +94,8 @@ _AREAS = set(
 _NO_PLACE = set(
     """my our your his her its their from at in on for to by with of if as since until during while
     after before some one another much many long such clock local phone device the this that real
-    first last same each every any all no what when a an and or but so then more most start end sent
+    over christmas lunch dinner first last same each every any all no what
+    when a an and or but so then more most start end sent
     received created modified read delivered call message event date meeting entry record total
     elapsed talk response arrival departure travel network connect server face screen prime show
     spare full part run air game approximate extraction report seizure text activity monday tuesday
@@ -119,7 +125,7 @@ _LEADS = set(
 )
 _ABOUT_TIME = re.compile(
     r"times?|(?:time)?stamps?|dates|hours?|clocks?|(?:time)?zones?|offsets?"
-    r"|(?:convert|convers|adjust|chang|translat|shift|normali[sz]|standardi[sz]|switch|refer)\w*"
+    r"|(?:convert|convers|adjust|chang|translat|shift|normali[sz]|standardi[sz]|switch|refer)\w*|set|configured"
 )
 _USED = set("the used applied given meant shown assumed kept selected chosen".split())
 _THEN = set(
@@ -601,10 +607,21 @@ def gives_a_zone(s: str, lead: str = "") -> bool:
     for z in zones:
         rest, last = f"{rest}{s[last : z.a]}@", z.b
     rest = " ".join((rest + s[last:]).split())
-    if m := _PHONE_SET.fullmatch(rest):
-        whose = {re.sub(r"['\u2019]s$", "", w) for w in m["whose"].lower().split()}
-        return bool(whose & _NOT_WHOSE)
-    return not (len(zones) == 1 and zones[0].region and _LIES_IN.fullmatch(rest))
+    return not phone_set_to(s, lead) and not (
+        len(zones) == 1 and zones[0].region and _LIES_IN.fullmatch(rest)
+    )
+
+
+def phone_set_to(s: str, lead: str = "") -> str | None:
+    """The zone the sentence says a phone was set to, when it says no more and the zone is one
+    that is read ("The phone was set to UTC.")."""
+    zones = _zones_away(s, lead)
+    if len(zones) != 1 or not re.fullmatch(_NAME, s[zones[0].a : zones[0].b], re.I):
+        return None
+    m = _PHONE_SET.fullmatch(" ".join(f"{s[: zones[0].a]}@{s[zones[0].b :]}".split()))
+    if not m or {re.sub(r"['\u2019]s$", "", w) for w in m["whose"].lower().split()} & _NOT_WHOSE:
+        return None
+    return zone_called(s[zones[0].a : zones[0].b])
 
 
 def plain(text: str) -> str:
@@ -639,6 +656,16 @@ def odd_beside(text: str, zone_at: int, end: int) -> bool:
 def zone_called(words: str) -> str:
     """The zone these words name."""
     return _ZONES[re.sub(r"\s+TIME$", "", " ".join(words.upper().split()))]
+
+
+def phones_in(sentences: Iterable[str]) -> set[str]:
+    """Every zone these sentences say a phone was set to."""
+    lead, out = "", set()
+    for s in sentences:
+        lead, before = s if s.endswith(" ") else f"{s} ", lead
+        if not _ALL.fullmatch(s) and (z := phone_set_to(s, before)):
+            out.add(z)
+    return out
 
 
 def of_sentences(sentences: Iterable[str]) -> tuple[str | None, str]:

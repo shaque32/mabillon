@@ -13,7 +13,7 @@ never that it is read in the phone's zone.
 - not read: any other sentence that names a zone, an offset or a time zone away from a clock time,
   whatever else it says ("UTC applies", "The software was set to UTC"), and any other sentence
   whose subject is the document's times, whether or not it names a zone ("All times are the
-  server's"). Let through is a closed list: a phone set to a zone, a place that lies in one, a
+  server's"). Let through is a closed list: a phone set to its own zone, a place that lies in one, a
   zone's word inside a name, and "The times of the calls are listed below".
 A zone right beside a clock time ("at 9:07 p.m. EST") says nothing of other times. Words in
 quotation marks are a message's, not the document's, unless they are a zone and no more.
@@ -160,7 +160,7 @@ _A_REGION = (
 _NOT_PLACES = (
     r"(?:My|Our|Your|His|Her|Its|Their|From|At|In|On|For|To|By|With|Of|If|As|Since|Until|During"
     r"|While|After|Before|Some|One|Another|Much|Many|Long|Such|Clock|Local|Phone|Device|The|This"
-    r"|That|Real|First|Last|Same|Each|Every|Any|All|No|What|When|A|An|And|Or|But|So|Then|More|Most"
+    r"|Over|Christmas|Lunch|Dinner|That|Real|First|Last|Same|Each|Every|Any|All|No|What|When|A|An|And|Or|But|So|Then|More|Most"
     r"|Start|End|Sent|Received|Created|Modified|Read|Delivered|Call|Message|Event|Date|Meeting|Entry"
     r"|Record|Total|Elapsed|Talk|Response|Arrival|Departure|Travel|Network|Connect|Server|Face|Screen"
     r"|Prime|Show|Spare|Full|Part|Run|Air|Game|Approximate|Extraction|Report|Seizure|Text|Activity"
@@ -176,7 +176,7 @@ _NAMES_ZONE = re.compile(
     r"(?<![\w'\u2019/])(?P<z>"
     r"(?:utc|gmt)\s*[+\-\u2212\u00b1]?\s*\d{1,2}(?::?\d\d)?(?!\d)|utc|gmt"
     rf"|(?-i:{_AREAS}/[A-Z][\w+/-]+)"
-    r"|(?:coordinated\s+)?universal\s+time(?:,?\s+coordinated)?|coordinated\s+universal|greenwich\s+mean|zulu"
+    r"|(?:coordinated\s+)?universal\s+time(?:,?\s+coordinated)?|coordinated\s+universal|greenwich\s+mean(?:\s+time)?|zulu"
     rf"|{_A_REGION}(?:{_ANY_KIND}(?:\s+time)?|\s+time)"
     r"|(?:standard|daylight)\s+time|daylight[\s-]+savings?(?:\s+time)?"
     r"|time[\s-]?zones?|(?-i:TZ)|(?:the|this|that|same)\s+zone(?!\s+(?:where|around|near)\b)|zone(?=\s*[:=])"
@@ -211,7 +211,7 @@ _THE = re.compile(r"\bthe\s+$", re.IGNORECASE)
 # "to PT" may be a person: a zone only where the sentence speaks of time or of converting
 _ABOUT_TIME = re.compile(
     r"\b(?:times?|time[\s-]?stamps?|dates|hours?|clocks?|zones?|offsets?|conver[ts]\w*|adjust\w*|chang\w*|refer\w*"
-    r"|translat\w*|shift\w*|normali[sz]\w*|standardi[sz]\w*|switch\w*)\b",
+    r"|translat\w*|shift\w*|normali[sz]\w*|standardi[sz]\w*|switch\w*|set|configured)\b",
     re.IGNORECASE,
 )
 _AFTER_ZONE = re.compile(
@@ -358,6 +358,7 @@ class Statement:
     words: str  # the zone as the document writes it
     paragraph_id: str = ""
     approximate: bool = False  # it says that the document's times are approximate
+    phone_set: bool = False  # it says what zone a phone was set to, not the document's times
 
 
 # why a document's times are not read, as the Timeline says it
@@ -365,6 +366,11 @@ NOT_READ = "the document writes about its times or a time zone in words Mabillon
 TWO_ZONES = "the document states two time zones for its times"
 # "9:07 p.m." is then "about 9:07 p.m.", which no check reads yet (overseer, 2026-12-31)
 APPROXIMATE = "the document says that its times are approximate"
+# a time with no zone is read in the phone's zone, so a document that says the phone kept another
+# ("The phone was set to UTC.") leaves it unread (duet's review of PR #419)
+PHONE_SET = (
+    "the document says a phone was set to another time zone than the one Mabillon reads it in"
+)
 
 
 class Unread(ValueError):
@@ -515,12 +521,23 @@ def _gives_a_zone(sentence: str, lead: str = "") -> str | None:
             rest, last = f"{rest}{sentence[last : m.start()]}@", m.end()
         rest = " ".join((rest + sentence[last:]).split())
         region = len(zones) == 1 and _REGION_ZONE.fullmatch(zones[0].group())
-        if _PHONE_SET.fullmatch(rest) or (region and _PLACE_IN.fullmatch(rest)):
+        if region and _PLACE_IN.fullmatch(rest):
             return None
         return zones[0].group()
     if _WHERE_LISTED.fullmatch(sentence):
         return None
     return _of_its_times(sentence)
+
+
+def _phone_set_to(sentence: str, lead: str) -> str | None:
+    """The zone on the closed list a sentence says a phone was set to, and says no more."""
+    zones = _away(sentence, lead)
+    if len(zones) != 1 or not re.fullmatch(_ONE_ZONE, zones[0].group(), re.IGNORECASE):
+        return None
+    a, b = zones[0].span()
+    rest = " ".join(f"{sentence[:a]}@{sentence[b:]}".split())
+    words = " ".join(zones[0].group().split())
+    return words if _PHONE_SET.fullmatch(rest) and _name(words) is not None else None
 
 
 def _of_its_times(sentence: str) -> str | None:
@@ -546,7 +563,10 @@ def statements(text: str, lead: str = "") -> list[Statement]:
                 out.append(Statement(text[a:b].strip(), a, b, _name(words), words))
                 break
         else:
-            if (z := _gives_a_zone(said, (before + plain[:a])[-60:])) is not None:
+            led = (before + plain[:a])[-60:]
+            if (z := _phone_set_to(said, led)) is not None:
+                out.append(Statement(text[a:b].strip(), a, b, _name(z), z, phone_set=True))
+            elif (z := _gives_a_zone(said, led)) is not None:
                 about = _APPROXIMATELY.search(said) is not None and _of_its_times(said) is not None
                 words = " ".join(z.split())
                 out.append(Statement(text[a:b].strip(), a, b, None, words, approximate=about))
@@ -556,7 +576,7 @@ def statements(text: str, lead: str = "") -> list[Statement]:
 def settle(found: Iterable[Statement]) -> Statement | None:
     """The one statement that gives the times their zone, None when there is none. Raises Unread
     when they are approximate, when one is not read, or when two name different zones."""
-    said = list(found)
+    said = [s for s in found if not s.phone_set]
     for s in said:
         if s.approximate:
             raise Unread(f"{APPROXIMATE}: \u201c{short(s.sentence)}\u201d", APPROXIMATE, s)
@@ -597,17 +617,27 @@ def by_document(conn: sqlite3.Connection) -> dict[str, list[Statement]]:
 def of_paragraph(conn: sqlite3.Connection, paragraph_id: str) -> Statement | None:
     """The one statement that gives the times of this paragraph's document their zone, or None.
     Raises Unread (see `settle`)."""
+    return _settled(_texts(conn, paragraph_id))
+
+
+def phones_set(conn: sqlite3.Connection, paragraph_id: str) -> list[Statement]:
+    """What this paragraph's document says its phones were set to ("The phone was set to UTC.")."""
+    return [s for s in _found(_texts(conn, paragraph_id)) if s.phone_set]
+
+
+def _texts(conn: sqlite3.Connection, paragraph_id: str) -> tuple[str, ...]:
+    """The paragraphs of this paragraph's document, each whole."""
     row = conn.execute(
         "SELECT govdoc_id FROM govdoc_paragraphs WHERE id = ?", (paragraph_id,)
     ).fetchone()
     if row is None:
-        return None
+        return ()
     texts = conn.execute(
         "SELECT group_concat(text, char(10)) FROM (SELECT para_no, text FROM govdoc_paragraphs"
         " WHERE govdoc_id = ? ORDER BY para_no, page, char_start, id) GROUP BY para_no",
         (row[0],),
     ).fetchall()
-    return _settled(tuple(t for (t,) in texts))
+    return tuple(t for (t,) in texts)
 
 
 @lru_cache(maxsize=16)

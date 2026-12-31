@@ -83,7 +83,9 @@ GIVES_A_ZONE = (
     "The timeline is in EST.",
     "This timeline is Eastern.",
     "The following log is kept in Coordinated Universal Time.",
-    # the third review's
+    # the third and fourth reviews'
+    "The software was set to ET.",
+    "Physical Analyzer was configured to PT.",
     "All times in this affidavit are in Z.",
     "All times are +00:00.",
     "All times are offset +0000.",
@@ -484,6 +486,7 @@ GIVES_NONE = (
     "The date and time of the meeting were changed.",
     "The time on the receipt was 9:07 p.m.",
     "At that time, MT called DIAZ.",
+    "Over time, I learned that DIAZ used several phones.",
     "The dates and times of the calls are listed below.",
     "The times are listed in Table 2.",
 )

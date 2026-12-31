@@ -28,12 +28,15 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from core.audit import document_zone, loose_time
 from core.ingest.govdoc import whole_paragraphs
+from core.zones import device_zones, stated_zone
 
 ABOUT_MINUTES = 8  # "at about 7:58 p.m." is 7:50 to 8:06 (case01 sheet, C09)
 
@@ -649,9 +652,13 @@ def _unread_beside(text: str, t: _Time) -> bool:
     return unread_zone(" ".join((text[t.s : t.e] + after).split())) is not None
 
 
-def in_the_documents_zone(st: StatedTime, said: list[document_zone.Statement]) -> StatedTime:
+def in_the_documents_zone(
+    st: StatedTime, said: list[document_zone.Statement], phones: Iterable[str]
+) -> StatedTime:
     """A stated time with no zone beside it, in the one its document states for all its times. A
-    document that calls its times approximate has none compared, a zone beside them or not."""
+    document that calls its times approximate has none compared, a zone beside them or not. With
+    no zone it is compared in each phone's own (`phones`), so not where the document says a phone
+    was set to one with another clock then."""
     if not st.compared or not said:
         return st
     about = any(s.approximate for s in said)
@@ -662,9 +669,24 @@ def in_the_documents_zone(st: StatedTime, said: list[document_zone.Statement]) -
     except document_zone.Unread as e:
         return replace(st, kind="unread", start=None, end=None, note=e.note)
     if one is None or one.zone is None:
+        kept = [_ZONES[(s.zone or "").removesuffix(" time")] for s in said if s.phone_set]
+        times = [t for t in (st.start, st.end) if t is not None]
+        if any(not _one_clock(t, a, b) for a in kept for b in phones for t in times):
+            return replace(st, kind="unread", start=None, end=None, note=document_zone.PHONE_SET)
         return st
     zone = _ZONES[one.zone.removesuffix(" time")]
     return replace(st, zone=zone, zone_words=one.words, zone_of_document=True)
+
+
+def _one_clock(t: datetime, a: str, b: str) -> bool:
+    """Whether two zones show the same clock at this wall-clock time."""
+    x, y = ({t.replace(tzinfo=ZoneInfo(z), fold=f).utcoffset() for f in (0, 1)} for z in (a, b))
+    return bool(x & y)
+
+
+def phone_zones(conn: sqlite3.Connection) -> set[str]:
+    """The zones Mabillon reads the case's phones in."""
+    return {z for raw in device_zones(conn).values() if (z := stated_zone(raw)) is not None}
 
 
 def _lead_at(text: str, i: int) -> int:
@@ -739,6 +761,7 @@ def read_document(conn: sqlite3.Connection) -> list[StatedTime]:
     for w in wholes:
         years_by_doc.setdefault(w.first.govdoc_id, set()).update(_years(w.text))
     said = document_zone.by_document(conn)
+    phones = phone_zones(conn)
     out: list[StatedTime] = []
     for w in wholes:
         f = w.first
@@ -746,7 +769,7 @@ def read_document(conn: sqlite3.Connection) -> list[StatedTime]:
         # each time on the page it is printed on, not the page its paragraph starts on
         out += [
             in_the_documents_zone(
-                replace(st, page=w.page_at(st.start_i)), said.get(f.govdoc_id, [])
+                replace(st, page=w.page_at(st.start_i)), said.get(f.govdoc_id, []), phones
             )
             for st in found
         ]

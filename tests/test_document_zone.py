@@ -215,7 +215,8 @@ def test_only_a_seized_phone_can_be_set_to_a_zone(whose):
 
 @pytest.mark.parametrize("sentence", GIVES_NONE)
 def test_a_zone_or_a_time_word_alone_gives_the_document_no_zone(sentence):
-    assert document_zone.statements(sentence) == []
+    assert _zone(sentence) is None
+    assert [s for s in document_zone.statements(sentence) if not s.phone_set] == []
 
 
 def test_two_zones_in_one_document_are_not_read():
@@ -269,6 +270,69 @@ def test_a_true_claim_is_never_contradicted_when_the_zone_is_not_read(sentence):
     _message(conn, "msg:1", "2026-06-02T21:07:10Z")
     made, why = _run(conn, text, "On June 2, 2026, at 9:07 p.m.")
     assert not made and "which code does not read" in why
+
+
+def test_a_phone_the_document_says_was_set_to_another_zone():
+    """The case records New York for the phone and the document says UTC: at 21:07 UTC a true
+    claim failed (duet's review of 35c33a06). The Timeline and the reason say which it is."""
+    text = _said("On June 2, 2026, at 9:07 p.m.")
+    for said in (
+        "The phone was set to UTC.",
+        "The phone's time zone was UTC.",
+        "The device was set to GMT.",
+        "REYES's phone was set to UTC.",
+        "DIAZ's phone was set to Pacific Time.",
+        "The target phone was set to Eastern Standard Time.",  # an hour off in June
+        "The phone was set to Zulu.",
+        "The phone was set to EST/PDT.",
+    ):
+        conn = _case(text, said)
+        _message(conn, "msg:1", "2026-06-02T21:07:10Z")
+        made, why = _run(conn, text, "On June 2, 2026, at 9:07 p.m.")
+        assert not made and said.rstrip(".") in why, said
+        (st,) = [s for s in read_document(conn) if s.paragraph_id == "p0"]
+        assert st.kind == "unread", said
+    conn = _case(text, "The phone was set to UTC.")
+    (st,) = [s for s in read_document(conn) if s.paragraph_id == "p0"]
+    assert st.note == document_zone.PHONE_SET
+
+
+@pytest.mark.parametrize(
+    ("said", "zone", "lead", "ts"),
+    [
+        ("The phone was set to Eastern Time.", "America/New_York", "", "2026-06-03T01:07:10Z"),
+        ("The phone was set to EDT.", "America/New_York", "", "2026-06-03T01:07:10Z"),
+        ("The phone was set to UTC.", "Etc/UTC", "", "2026-06-02T21:07:10Z"),
+        # the claim writes its own zone
+        ("The phone was set to UTC.", "America/New_York", " EDT", "2026-06-03T01:07:10Z"),
+    ],
+)
+def test_a_phone_set_to_its_recorded_zone_stops_no_claim(said, zone, lead, ts):
+    lead = f"On June 2, 2026, at 9:07 p.m.{lead}"
+    conn = _case(_said(lead), said, zone=zone)
+    _message(conn, "msg:1", ts)
+    made, why = _run(conn, _said(lead), lead)
+    assert [r.outcome for r in _checks(conn, made)][:1] == [PASS], why
+    (st,) = [s for s in read_document(conn) if s.paragraph_id == "p0"]
+    assert st.compared
+
+
+def test_the_zone_of_all_the_documents_times_comes_before_a_phones():
+    text = _said("On June 2, 2026, at 9:07 p.m.")
+    conn = _case(text, "The phone was set to Eastern Time.", "All times are in UTC.")
+    _message(conn, "msg:1", "2026-06-02T21:07:10Z")
+    made, why = _run(conn, text, "On June 2, 2026, at 9:07 p.m.")
+    assert [r.outcome for r in _checks(conn, made)][:1] == [PASS], why
+
+
+def test_an_open_date_asks_what_the_phone_was_set_to():
+    text = "Item 1 never communicated with Marcus Reyes on Viber before June 5, 2026."
+    conn = _case(text, "The phone was set to UTC.")
+    _message(conn, "msg:1", "2026-06-02T21:07:10Z")
+    f = LocalAssumptionFiller(FakeModel("{}"), conn)
+    phone = conn.execute("SELECT id FROM devices").fetchone()[0]
+    with pytest.raises(Reject, match="The phone was set to UTC"):
+        f._open_range(claim(text).model_copy(update={"paragraph_id": "p0"}), [phone])
 
 
 def test_with_no_statement_the_claim_is_read_in_the_phones_zone():

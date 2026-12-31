@@ -11,7 +11,9 @@
      any other sentence whose subject is the document's times, whether or not it names a zone ("All
      times are the server's"), means the document's timed claims are not tested, and the reason
      quotes the sentence. So do two sentences that disagree. Let through is a closed list only: a
-     phone or device set to a zone (never software, a report or the examiner's own), a place that
+     phone or device set to the zone it is read in (never software, a report or the examiner's
+     own; "The phone was set to UTC" for a phone read in New York leaves its document's times with
+     no zone beside them untested), a place that
      lies in one, a zone's word inside a name ("Eastern District"), and a sentence that says no more
      than where the times are listed. Abbreviations are those the time zone database has used since
      1970, "Z" and "UT". Those that are also initials, a rank or a word (ET, CT, MT, PT, Z, UT, SGT,
@@ -66,10 +68,12 @@
      practice cases is read another way.
      The reason quotes the sentence and says whether it is unread, names a second zone or calls the
      times approximate; a plain form with "approximate and" is no longer read as exact times.
+     The duet's review of 35c33a06 found the closed list's own gap, now closed: what the document
+     says a phone was set to was let through without comparing it with the phone's recorded zone.
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
 - Where: PR #419, not merged
-- Verified: 737 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
+- Verified: 752 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
   them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
   verdict moves, with the phone-zone question answered or not; two claims not tested before give
@@ -88,7 +92,15 @@
   an odd place. A document that says "All dates
   and times are approximate" has none of its timed claims tested, a zone beside the time or not:
   each waits for the examiner, and its reason says that the document calls its times approximate.
-  Reading that one sentence as "about" on each clock time is for the launch, after v6. A count or an absence "after 9 p.m. on June
+  Reading that one sentence as "about" on each clock time is for the launch, after v6.
+  The rule also stops the timed claims of a document for sentences that give no zone, and real
+  affidavits hold some of them: a zone in brackets after a date with no clock time ("On June 2, 2025
+  (EDT) Diaz called Reyes"); a phone set to a zone with more words after it ("The iPhone was set to
+  UTC when it was seized"); letters that are also a zone ("plate CST 4411"); the times of calls
+  compared with something ("The times of the calls match the toll records"); "All times relevant
+  herein", "All times DIAZ called"; a capital word before "time" that is no place ("Response times",
+  "a standard time trial"). Passed over besides the three above: a zone in small letters ("est"),
+  and "The clock was Raleigh's". A count or an absence "after 9 p.m. on June
   2" ends at that day's midnight, as on main.
   "In September and October 2026" is not read as one range (another fix's find).
 - Affects: capabilities (more ways to write a time are read; fewer wrong Contradicted), customer-facing

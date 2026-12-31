@@ -16,7 +16,7 @@ from core.timeline.stated import _ZONES, read_paragraph, sentences
 from eval import run_pipeline
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.doc_times import times_in
-from eval.fidelity.doc_zone import of_sentences
+from eval.fidelity.doc_zone import of_sentences, phones_in
 from eval.fidelity.doc_zone import plain as unquoted
 from tests.test_fidelity_reader import fake_components
 from tests.zone_sentences import GIVES_A_ZONE, GIVES_NONE, IN_ONE_NUMBER, REFUSED_ALL_THE_SAME
@@ -72,6 +72,19 @@ def test_the_two_readers_agree_on_every_sentence_of_the_class(texts):
     for text in texts:
         for z in ZONE_NAMES if "{}" in text else [""]:
             _both_sides(text.format(z))
+
+
+@pytest.mark.parametrize("whose", ["The phone", "DIAZ's phone's clock", "My phone", "The laptop"])
+def test_the_two_readers_agree_on_what_a_phone_was_set_to(whose):
+    for z in ZONE_NAMES:
+        text = f"{whose} was set to {z}."
+        _both_sides(text)
+        tool = {
+            _ZONES[s.zone.removesuffix(" time")]
+            for s in document_zone.statements(text)
+            if s.phone_set and s.zone
+        }
+        assert phones_in([text]) == tool, text
 
 
 def _both_sides(text: str) -> None:
@@ -142,6 +155,11 @@ def plain(tmp_path_factory) -> Counter:
             UNREAD,
             "writes about its times or a time zone in words Mabillon does not read",
             "states no time zone for its times",
+        ),
+        (
+            "The phone was set to UTC.",
+            "says a phone was set to another time zone than the one Mabillon reads it in",
+            "says a phone was set to the time zone Mabillon reads it in",
         ),
         (
             "All dates and times are approximate.",
