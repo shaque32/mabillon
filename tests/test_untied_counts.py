@@ -34,6 +34,7 @@ from eval.fidelity.check_statements import SENTENCE, Statements, _held
 from tests.checks.helpers import check, stipulate, window
 from tests.fake_model import FakeModel
 from tests.test_affidavit_wording import claim, proposal
+from tests.test_loose_time import _window
 from tests.test_people_accounts_calls import (
     DIAZ,
     FAIL,
@@ -537,3 +538,142 @@ def test_the_tracer_reads_the_line_on_calls_on_another_app(tmp_path: Path) -> No
     s.check("C1 x", r.detail.replace("read: call:p1:2", "read: call:p1:1"), "", list(r.record_ids))
     assert any("in the phone's own call log" in x for _, x in s.bad)
     s.close()
+
+
+# ------------------------------------------------------------------ messages that name no side
+
+
+def in_chat(conn: sqlite3.Connection, *rids: str) -> sqlite3.Connection:
+    """Puts these messages in a chat of their own."""
+    conn.execute("INSERT INTO threads VALUES ('t:other', 'p1', 'x', NULL, 'Viber', NULL)")
+    marks = ",".join("?" * len(rids))
+    conn.execute(f"UPDATE messages SET thread_id = 't:other' WHERE id IN ({marks})", rids)
+    return conn
+
+
+# Reyes to Diaz, one from such a number, and the phone's own three in that number's chat, stored
+# with no sender and no receiver as LEAPP's chat imports store them
+SILENT = texts((HIS, MINE), (SPARE, None), *[(None, None)] * 3)
+CHAT = tuple(f"msg:p1:{i}" for i in range(2, 6))
+NO_SIDE = "3 messages in a chat with viber +13475550144 store no sender and no receiver"
+
+
+def silent(links: Any = None, msgs: Any = SILENT, chat: tuple[str, ...] = CHAT) -> Any:
+    return in_chat(held(msgs, links=links), *chat)
+
+
+@pytest.mark.parametrize(("op", "n"), [("le", 2), ("le", 4), ("eq", 1)])
+def test_the_phones_own_messages_in_such_a_chat_may_be_with_that_number(op: str, n: int) -> None:
+    r = count(silent(), op, n)
+    assert r.outcome is OPEN
+    assert "1 message is with viber" in r.detail and NO_SIDE in r.detail
+    assert set(r.record_ids) == {f"msg:p1:{i}" for i in range(1, 6)}
+    assert count(silent(), "le", 5).outcome is PASS
+
+
+def test_messages_with_no_side_in_the_chat_of_a_third_person_hold_nothing() -> None:
+    assert count(silent({SPARE: (ORLOV,)}), "eq", 1).outcome is PASS
+    assert count(silent({SPARE: (REYES,)}), "le", 2).outcome is OPEN
+    apart = silent()
+    apart.execute(
+        "INSERT INTO identity_links VALUES ('l:no', ?, ?, 'rejected', 'inferred', 't',"
+        " 'expert:test', '2026-12-01T00:00:00Z')",
+        (f"a:p1:Viber:{SPARE}", REYES),
+    )
+    assert count(apart, "eq", 1).outcome is PASS
+
+
+@pytest.mark.parametrize(
+    ("way", "by", "outcome"),
+    [
+        ("outgoing", REYES, PASS),  # Diaz's phone wrote them, so none is from Reyes
+        ("outgoing", DIAZ, OPEN),
+        ("incoming", REYES, OPEN),
+        ("incoming", DIAZ, PASS),
+        ("unknown", REYES, OPEN),
+        ("unknown", DIAZ, OPEN),
+    ],
+)
+def test_the_side_that_may_have_sent_such_a_message(way: str, by: str, outcome: Any) -> None:
+    msgs = texts((HIS, MINE), (MINE, HIS), (None, None), (SPARE, None))
+    conn = silent(msgs=msgs, chat=("msg:p1:3", "msg:p1:4"))
+    conn.execute("UPDATE messages SET direction = ? WHERE id = 'msg:p1:3'", (way,))
+    conn.execute("UPDATE messages SET ts_utc = '2026-06-04T12:00:00Z' WHERE id = 'msg:p1:4'")
+    assert count(conn, "le", 1, sent_by=[by]).outcome is outcome
+
+
+def test_a_whole_claim_waits_for_such_a_chat() -> None:
+    """The number wrote on another day; only the phone's own message there is in the window."""
+    msgs = texts((HIS, MINE), (None, None))
+    other = (("msg:p1:3", SPARE, None, "2026-06-04T12:00:00Z", "x", "Viber"),)
+    conn = silent(msgs=(*msgs, *other), chat=("msg:p1:2", "msg:p1:3"))
+    assert audit(conn, "at most", 1)[0] is Verdict.UNPROVEN
+    r = absent(silent(msgs=(LATER, *msgs[1:], *other), chat=("msg:p1:2", "msg:p1:3")))
+    assert r.outcome is OPEN and "Found none" not in r.detail
+    assert "1 message in a chat with viber +13475550144 stores no sender" in r.detail
+    assert "msg:p1:2" in r.record_ids
+
+
+def test_the_tracer_reads_the_line_on_messages_that_name_no_side(tmp_path: Path) -> None:
+    kind = "records with no side in a chat with an account nobody is tied to"
+    msgs = texts((HIS, MINE), (SPARE, None), *[(None, None)] * 12)
+    many = silent(msgs=msgs, chat=tuple(f"msg:p1:{i}" for i in range(2, 15)))
+    for name, conn, op, cited in (
+        ("few", silent(), "le", 5), ("all", many, "eq", 14), ("ten", many, "le", 12),
+    ):  # fmt: skip
+        r = count(conn, op, 1)
+        assert len(r.record_ids) == cited
+        conn.commit()
+        with sqlite3.connect(tmp_path / f"{name}.db") as to:
+            conn.backup(to)
+        s = Statements(tmp_path / f"{name}.db")
+        s.check("C1 x", r.detail, r.searched, list(r.record_ids))
+        assert s.bad == [] and s.read[kind] == 1, name
+        for true, untrue in (
+            (f"in a chat with viber {SPARE}", f"in a chat with viber {HIS}"),
+            ("receiver. No confirmed link", "receiver. No link"),
+            ("the two: msg:p1:1", "the two: msg:p1:9"),
+            ("msg:p1:4, ", "msg:p1:2, "),
+            ("Counted 1", "Counted 2"),
+        ):
+            s.bad = []
+            s.check("C1 x", r.detail.replace(true, untrue), r.searched, list(r.record_ids))
+            assert true not in r.detail or s.bad, untrue
+        s.close()
+
+
+# ------------------------------------------------------------------ a vague time
+
+
+MIDNIGHT = _window("At midnight on June 2, 2026", "2026-06-02T00:00", "2026-06-02T00:01")
+STARTS, ENDS = "2026-06-02T04:00:10Z", "2026-06-03T04:00:10Z"  # the two midnights it can mean
+
+
+def at_midnight(*rows: tuple[str, str]) -> sqlite3.Connection:
+    """Messages to Diaz at one midnight or the other, each (from, when)."""
+    return held(
+        tuple((f"msg:p1:{i}", frm, MINE, at, f"words {i}", "Viber")
+              for i, (frm, at) in enumerate(rows, 1))
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("op", ["le", "eq"])
+def test_such_a_number_at_the_other_midnight_never_makes_a_count_fail(op: str) -> None:
+    conn = at_midnight((HIS, STARTS), (HIS, STARTS), (HIS, ENDS), (SPARE, ENDS))
+    r = count(conn, op, 1, window=MIDNIGHT)
+    assert r.outcome is OPEN and "can mean another time" in r.detail
+    conn = at_midnight((HIS, STARTS), (HIS, STARTS), (HIS, ENDS), (HIS, ENDS))
+    assert count(conn, op, 1, window=MIDNIGHT).outcome is FAIL
+
+
+def test_such_a_number_at_the_other_midnight_never_makes_an_absence_fail() -> None:
+    r = absent(at_midnight((HIS, STARTS), (SPARE, ENDS)), window=MIDNIGHT)
+    assert r.outcome is OPEN and "can mean another time" in r.detail
+
+
+@pytest.mark.parametrize("op", ["le", "eq"])
+def test_such_a_number_at_the_other_midnight_holds_a_pass_open(op: str) -> None:
+    conn = at_midnight((HIS, STARTS), (HIS, ENDS), (SPARE, ENDS))
+    assert count(conn, op, 1, window=MIDNIGHT).outcome is OPEN
+    # fewer at the other midnight takes nothing away
+    assert count(at_midnight((HIS, STARTS)), op, 1, window=MIDNIGHT).outcome is PASS

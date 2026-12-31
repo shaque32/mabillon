@@ -42,7 +42,7 @@ from core.audit.checks._common import (
     writes_two_lengths,
     zone_notes,
 )
-from core.audit.checks._elsewhere import names_no_app, untied_line, untied_rows
+from core.audit.checks._elsewhere import names_no_app, untied_cited, untied_line, untied_rows
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity
 from core.enrich.records import TEXTS_APART
@@ -702,7 +702,7 @@ class CountCheck(TemplateCheck):
             for r in counted
             + no_time
             + ((unknown_sender + unplaced + other_service) if held_open else [])
-            + _cited(untied, op)
+            + untied_cited(untied, op)
         ]
         if twins_open:
             ids += [r.id for r in peers]
@@ -1023,7 +1023,7 @@ class CountCheck(TemplateCheck):
                 if held_open
                 else []
             )
-            + _cited(untied, op)
+            + untied_cited(untied, op)
         ]
         return self.done(
             assumption_id,
@@ -1033,14 +1033,6 @@ class CountCheck(TemplateCheck):
             list(dict.fromkeys(ids)),
             [source_id],
         )
-
-
-def _cited(untied: list[Row], op: str) -> list[Row]:
-    """The rows with a number nobody is tied to that a count held open by them cites: for
-    "exactly" every one, since an expert who accepts the count must dismiss each other row it names
-    (rule 2d). No row accepted or dismissed settles an "at most", so it cites those its line
-    lists."""
-    return untied if op == "eq" else untied[:SIDELESS_SHOWN]
 
 
 DUPLICATE_S = 60  # two rows of one call from two databases fall seconds apart

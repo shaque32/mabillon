@@ -55,7 +55,7 @@ SENTENCE = re.compile(
     r"|are stored as|are on another app than\b"
     r"|are on a (?:party's own number|phone the claim|number confirmed))"
     r"| of them carr(?:y|ies)\b| pairs? of counted\b| inside the window: )"
-    r"|\b(?P<n3>\d+)(?= (?:messages?|calls?|records?) (?:is|are) with )"
+    r"|\b(?P<n3>\d+)(?= (?:messages?|calls?|records?) (?:is|are|in a chat|in chats) with )"
     r"|\bCounted (?P<n1>\d+)(?=(?: calls)?; the claim says)|\) sent (?P<n2>\d+)(?= of them|\.)"
 )
 # records with a number nobody is tied to, which may be a party's too
@@ -64,6 +64,11 @@ _NOBODYS = (
     r"(?: and (?P<rest>\d+) more)?\. No confirmed link says who used (?:that account|those"
     rf" accounts), so (?:it|they) may be between the two: (?P<ids>{_IDS}){_MORE}"
 )
+# the same for messages stored with no side, in the chat of such a number
+_SILENT = _NOBODYS.replace(
+    "(?P<what>messages?|calls?|records?) (?:is|are) with ",
+    "(?P<what>messages?) in (?:a chat|chats) with ",
+).replace(r"more)?\. No", r"more)? stores? no sender and no receiver\. No")
 # a result the claim's own words for its time hold open
 _LOOSE = re.compile(
     r'The claim\'s words "(?P<words>[^"]+)" (?:leave room for the time of'
@@ -168,6 +173,16 @@ class Statements:
             "SELECT account_id FROM message_recipients WHERE message_id = ?", (rid,)
         )
         return [str(s)] if s else [], [str(x) for (x,) in to if x]
+
+    def in_chat(self, rid: str) -> list[str]:
+        """The accounts stored on any message of a message's chat."""
+        chat = "SELECT id FROM messages WHERE thread_id = ?"
+        rows = self.c.execute(
+            f"SELECT sender_account_id FROM messages WHERE id IN ({chat})"  # noqa: S608
+            f" UNION SELECT account_id FROM message_recipients WHERE message_id IN ({chat})",
+            (self._one("thread_id", rid),) * 2,
+        )
+        return [str(x) for (x,) in rows if x]
 
     def when(self, rid: str) -> datetime | None:
         ts = Usable(self.c).of(rid)
@@ -354,15 +369,20 @@ class Statements:
             at = cited.index(last) + 1
             return cited[at : at + int(m["more"])]
 
-        def nobodys(m: re.Match[str]) -> list[str]:
+        def nobodys(m: re.Match[str], chat: bool = False) -> list[str]:
             """Each record listed holds an account no confirmed fact ties to anyone, and each
-            account named is such a one, on one of the records unless the list is cut short."""
+            account named is such a one, on one of the records unless the list is cut short. With
+            `chat`, each stores no side, and the accounts are those of its chat."""
             named = [x.casefold() for x in m["who"].split(", ")]
             what = {"m": "msg:", "c": "call:"}.get(m["what"][0], "")
             loose: set[str] = set()
             out = listed(m, what)
             for i in [*re.findall(ID, m["ids"]), *rest_of(m)]:
-                on = {self.account.get(x, "") for s in self.sides(i) for x in s} - self.tied
+                on = {self.account.get(x, "") for s in self.sides(i) for x in s}
+                if chat:
+                    out += [f"{i} stores a side"] if on else []
+                    on = {self.account.get(x, "") for x in self.in_chat(i)}
+                on -= self.tied
                 out += [] if on else [f"{i} holds no account that is not confirmed as someone's"]
                 loose |= on
             if m["more"] is None:
@@ -553,6 +573,11 @@ class Statements:
             nobodys,
         )
         each(
+            "records with no side in a chat with an account nobody is tied to",
+            _SILENT,
+            lambda m: nobodys(m, chat=True),
+        )
+        each(
             "records with both sides missing",
             rf"{_WHAT} name neither side[^:]*: (?P<ids>{_IDS})" + _MORE,
             filled(0),
@@ -698,8 +723,9 @@ class Statements:
             for i in re.findall(ID, m.group(1))
         }
         apart |= {i for m in re.finditer(on_a_side, detail) for i in re.findall(ID, m["ids"])}
-        for m in re.finditer(_NOBODYS, detail):
-            apart |= {*re.findall(ID, m["ids"]), *rest_of(m)}
+        for form in (_NOBODYS, _SILENT):
+            for m in re.finditer(form, detail):
+                apart |= {*re.findall(ID, m["ids"]), *rest_of(m)}
         counted = [i for i in cited if i not in apart]
         each(
             "counts",

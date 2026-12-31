@@ -254,7 +254,9 @@ class TemplateCheck:
         """The result for a claim whose words for its time leave room ("shortly after 9 p.m.",
         "at midnight on March 12", `loose_time`): a pass stands, and a fail stays open where
         another reading of the words passes. A count or an absence, which a wider range can turn
-        either way, stays open where another reading of a time of day gives the other result."""
+        either way, stays open where another reading of a time of day does not fail too, or for a
+        pass where it fails or may: an absence or an "at most" left open there, or an "exactly"
+        that names more records there than the claim says."""
         w = p.window
         said = loose_time.read(w.raw) if w is not None else None
         if w is None or said is None or self.name not in _DATED:
@@ -262,14 +264,21 @@ class TemplateCheck:
         wide = self.name in ("count", "absence")
         if wide and said.is_open:
             return r  # the filler gives these their open end: a record's, or the day's edge
-        turned = {CheckOutcome.FAIL: CheckOutcome.PASS}
-        if wide:
-            turned[CheckOutcome.PASS] = CheckOutcome.FAIL
-        if r.outcome not in turned:
+        if r.outcome is CheckOutcome.INCONCLUSIVE or (r.outcome is CheckOutcome.PASS and not wide):
             return r
+
+        def turns(got: CheckResult) -> bool:
+            if r.outcome is CheckOutcome.FAIL:
+                return got.outcome is CheckOutcome.PASS or (wide and got.outcome is not r.outcome)
+            if got.outcome is not CheckOutcome.INCONCLUSIVE:
+                return got.outcome is CheckOutcome.FAIL
+            few = self.name == "absence" or p.count_op == "le"
+            most = p.expected_count if p.count_op == "eq" else None
+            return few or (most is not None and len(got.record_ids) > most)
+
         for other in loose_time.others(w):
             got = self.evaluate(r.assumption_id, p.model_copy(update={"window": other}), data)
-            if got.outcome is not turned[r.outcome]:
+            if not turns(got):
                 continue
             if wide:
                 ids: tuple[str, ...] = ()

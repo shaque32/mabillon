@@ -23,8 +23,15 @@
      line named twice, or naming several people), now holds "at most" and "exactly" open. Before,
      only a call with a party's own number did. One with no side stored whose kind (voice, video) is
      not the claim's holds nothing.
-  6. The citation tracer reads a named account by its app too, and leaves every record of such a
-     number out of what it counts.
+  6. A message stored with no sender and no receiver, as a LEAPP chat import stores the phone's own,
+     counts as one with whoever is in its chat. Where such a number is, it holds a count or "no
+     contact" open like the rest, on a line of its own.
+  7. A count or "no contact" whose time can mean another ("at midnight on June 2") stays open
+     unless it fails at every time the words can mean. Before, a fail at one midnight stood while the
+     other was only open, which such a number now makes it. A pass stays open too where the count at
+     the other time may be more than the claim's.
+  8. The citation tracer reads a named account by its app too, reads the new lines, and leaves every
+     record of such a number out of what it counts.
   Versions: count 1.6.14, absence 1.4.11, report 0.65.1, citation tracer 0.21.1 (it reads the new
   line without the tool's code).
 - Where: PR #423
@@ -34,7 +41,10 @@
   passed that could be false before, 0 now; 14 more than before stay open though true in every
   reading. 1,400 more made-up call logs across two apps, with a claim that names none: 0; without
   part 5, 7 of the first 700 passed wrongly. After CodeRabbit's review of #423, 1,400 more with
-  sides left out, user ids and group messages: 0. New tests: `tests/test_untied_counts.py`.
+  sides left out, user ids and group messages: 0. After a review of 9e5b4101 found parts 6 and 7,
+  800 more with several chats, messages with no side stored and vague times: 0 wrong passes and 0
+  wrong fails; 9e5b4101 had 5 wrong passes in the first 400. New tests:
+  `tests/test_untied_counts.py`.
   Time on the large made-up phone (200,000 messages, `eval.large_phone`, a cloud container of 4
   cores), a claim over one year of WhatsApp between two people tied by links, where 24,594 messages
   are with numbers nobody is tied to: the count check takes half a second more. The claim's whole

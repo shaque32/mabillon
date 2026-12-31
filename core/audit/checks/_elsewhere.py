@@ -387,7 +387,8 @@ def untied_rows(
     have used too. A side given as a number, a user id or an "@name" is that account alone; a
     person, or a party written by a name (`by_a_name`), may have another (overseer ruling on #304,
     (d)), unless an expert said this one is not theirs. A side a row leaves blank is the phone's
-    own (`may_use`). `first`, 0 or 1, keeps the rows that side may have sent or placed."""
+    own (`may_use`), and a message that names no side is with whoever is in its chat; those come
+    last. `first`, 0 or 1, keeps the rows that side may have sent or placed."""
     wanted, on, done = set(sources), list(channels), set(skip)
     pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
     persons = {i for i, who in enumerate(pids) if who or by_a_name(data, p, calls)}
@@ -410,13 +411,14 @@ def untied_rows(
         and not involves_all(r, list(ids))
     ]
     phones = _phones(data, [r for r in found if incomplete(r)], calls)
+    chats = {} if calls else _in_chats(data, [r for r in found if _names_none(r)])
 
-    def may_use_it(r: Row, side: int) -> set[str]:
-        """The accounts on the row that may be this side's: its own, and those nobody is tied to."""
+    def may_be(accounts: set[str], side: int) -> set[str]:
+        """Those of the accounts that may be this side's: its own, and those nobody is tied to."""
         who = pids[side]
         return {
             a
-            for a in {r.sender, *r.recipients, *r.same_line} - {None}
+            for a in accounts
             if a in ids[side]
             or (
                 side in persons
@@ -427,8 +429,15 @@ def untied_rows(
 
     def holds(r: Row) -> bool:
         either = not r.side_sure or bool(r.same_line)
+        on = {r.sender, *r.recipients, *r.same_line} - {None}
         for x in (0, 1) if first is None else (first,):  # the side that sent it, or may have
-            frm, to = may_use_it(r, x), may_use_it(r, 1 - x)
+            if r.id in chats:  # written on the phone by one side, or by the other in its chat
+                for own, way in ((x, "incoming"), (1 - x, "outgoing")):
+                    here = may_use(data, phones.get(r.id), pids, own, ids[own])
+                    if r.direction != way and here and may_be(chats[r.id] & free, 1 - own):
+                        return True
+                continue
+            frm, to = may_be(on, x), may_be(on, 1 - x)
             got = {*r.recipients, *r.same_line}
             for sent, rest in ((frm, to), (to, frm)) if either else ((frm, to),):
                 y = 1 - x if sent is frm else x
@@ -440,7 +449,43 @@ def untied_rows(
                     return True
         return False
 
-    return sorted((r for r in found if holds(r)), key=lambda r: r.id)
+    return sorted((r for r in found if holds(r)), key=lambda r: (_names_none(r), r.id))
+
+
+def _names_none(r: Row) -> bool:
+    """Whether no account at all is stored on a row."""
+    return not r.accounts and not r.same_line
+
+
+def _in_chats(data: CaseData, rows: Iterable[Row]) -> dict[str, set[str]]:
+    """The accounts in each message's chat, less the phone's own: whom it may have been with."""
+    on: dict[str, set[str]] = {}
+    chat = dict(
+        data.conn.execute(
+            "SELECT id, thread_id FROM messages WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps([r.id for r in rows]),),
+        )
+    )
+    for tid, aid in data.conn.execute(
+        "WITH t(id) AS (SELECT value FROM json_each(?))"
+        " SELECT DISTINCT thread_id, sender_account_id FROM messages WHERE thread_id IN t"
+        " UNION SELECT m.thread_id, r.account_id FROM messages m JOIN message_recipients r"
+        " ON r.message_id = m.id WHERE m.thread_id IN t",
+        (json.dumps(sorted(set(chat.values()))),),
+    ):
+        if aid in data.accounts and not data.accounts[aid].is_owner:
+            on.setdefault(tid, set()).add(aid)
+    return {rid: on.get(tid, set()) for rid, tid in chat.items()}
+
+
+def untied_cited(rows: Sequence[Row], op: str = "le") -> list[Row]:
+    """The rows with a number nobody is tied to that a result held open by them cites: for
+    "exactly" every one, since an expert who accepts the count must dismiss each other row it names
+    (rule 2d). No row accepted or dismissed settles any other, so it cites those its lines list."""
+    if op == "eq":
+        return list(rows)
+    parts = [[r for r in rows if _names_none(r) is none] for none in (False, True)]
+    return [r for part in parts for r in part[:SIDELESS_SHOWN]]
 
 
 def _nobodys(data: CaseData, loose: set[str], calls: bool) -> list[Row]:
@@ -487,23 +532,38 @@ def untied_line(
     """What holds a count or an absence open on such rows, and what an expert can do about it;
     first where the case gives a name of `party` for one of the accounts (`Party.also`)."""
     tied, own = tied_people(data), ids[0] | ids[1]
-    keys = sorted(
-        {
-            a.key
-            for r in rows
-            for x in r.accounts | set(r.same_line)
-            if x not in own and (a := data.accounts.get(x)) is not None and not tied.get(a.key)
-        }
-    )
-    given = replace(party, also={k: v for k, v in party.also.items() if k in keys})
-    whose, it = ("that account", "it is") if len(keys) == 1 else ("those accounts", "they are")
-    n, so = (f"1 {what[:-1]} is", "it") if len(rows) == 1 else (f"{len(rows)} {what} are", "they")
+    bare = [r for r in rows if _names_none(r)]
+    chats = _in_chats(data, bare)
+
+    def loose(accounts: Iterable[str]) -> set[Key]:
+        found = (data.accounts.get(x) for x in accounts if x not in own)
+        return {a.key for a in found if a is not None and not tied.get(a.key)}
+
+    def line(held: Sequence[Row], keys: set[Key], no_side: bool) -> str:
+        one = len(held) == 1
+        n, so = f"{len(held)} {what[:-1] if one else what}", "it" if one else "they"
+        who = first_few([fmt_key(k) for k in sorted(keys)])
+        said = f"{n} {'is' if one else 'are'} with {who}"
+        if no_side:
+            n = f"{len(held)} message{'' if one else 's'}"
+            where = "a chat" if len({frozenset(chats[r.id]) for r in held}) == 1 else "chats"
+            said = f"{n} in {where} with {who} store{'s' if one else ''} no sender and no receiver"
+        return (
+            f"{said}. No confirmed link says who used "
+            f"{'that account' if len(keys) == 1 else 'those accounts'}, so {so} may be between the "
+            f"two: {first_few([r.id for r in held], SIDELESS_SHOWN)}. "
+        )
+
+    named = [r for r in rows if not _names_none(r)]
+    keys = loose(x for r in named for x in r.accounts | set(r.same_line))
+    silent = loose(x for r in bare for x in chats[r.id])
+    given = replace(party, also={k: v for k, v in party.also.items() if k in keys | silent})
     return (
-        "".join(f"{line}. " for line in also_lines(given))
-        + f"{n} with {first_few([fmt_key(k) for k in keys])}. No confirmed link says who used "
-        f"{whose}, so {so} may be between the two: "
-        f"{first_few([r.id for r in rows], SIDELESS_SHOWN)}. To settle this, an expert says under "
-        f"People and accounts whose {it}"
+        "".join(f"{said}. " for said in also_lines(given))
+        + (line(named, keys, False) if named else "")
+        + (line(bare, silent, True) if bare else "")
+        + "To settle this, an expert says under People and accounts whose "
+        + ("it is" if len(keys | silent) == 1 else "they are")
     )
 
 

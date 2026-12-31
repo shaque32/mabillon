@@ -46,7 +46,7 @@ from core.audit.checks._common import (
     window_str,
     zone_notes,
 )
-from core.audit.checks._elsewhere import untied_line, untied_rows
+from core.audit.checks._elsewhere import untied_cited, untied_line, untied_rows
 from core.audit.checks.base import TemplateCheck
 from core.contracts import (
     AssumptionParams,
@@ -472,7 +472,7 @@ class AbsenceCheck(TemplateCheck):
                 for r in unplaced
                 + sideless[:SIDELESS_SHOWN]
                 + several[:SIDELESS_SHOWN]
-                + nobodys[:SIDELESS_SHOWN]
+                + untied_cited(nobodys)
             ],
             sources,
         )
