@@ -320,6 +320,15 @@ FAULTS: dict[str, tuple[list[str], str]] = {
         ["UPDATE messages SET body = substr(body, 1, 4) WHERE locator = 'SMS[2]'"], "text"),
     "one call's length": (
         ["UPDATE calls SET duration_s = duration_s + 1 WHERE locator = 'Call[4]'"], "duration"),
+    "a service's word as the source wrote it": (
+        ["UPDATE message_services SET raw = 'Planted' WHERE rowid ="
+         " (SELECT MIN(rowid) FROM message_services)"], "service"),
+    "a call kind's word as the source wrote it": (
+        ["UPDATE call_kinds SET raw = 'Planted' WHERE rowid ="
+         " (SELECT MIN(rowid) FROM call_kinds)"], "kind"),
+    "a receiver's text from nowhere": (
+        ["UPDATE message_recipients SET raw = 'Planted' WHERE rowid ="
+         " (SELECT MIN(rowid) FROM message_recipients)"], "party"),
     "one receiver of a group lost": (
         [f"DELETE FROM message_recipients WHERE message_id = '{_id(G1)}'"
          f" AND account_id = {_of('cy1')}"], "party"),
@@ -351,6 +360,59 @@ def test_a_fault_in_one_stored_row_is_caught_and_named(tmp_path, monkeypatch, cl
     assert r["i1"]["pass"], "planted so that only the comparison can see it"
     assert not r["i2"]["pass"]
     assert where in _named(r["i2"]["every_row"]), r["i2"]["every_row"]
+
+
+# every table an import stores records in, and its columns' types that take no free text
+RECORD_TABLES = ("messages", "message_recipients", "message_services", "threads", "accounts",
+                 "attachments", "calls", "call_kinds", "contacts")  # fmt: skip
+WAYS = ("incoming", "outgoing", "unknown")
+
+
+def _other_value(column: str, kind: str, now: object) -> object:
+    """Another value the column could hold than the one it holds."""
+    if column == "direction":
+        return next(w for w in WAYS if w != now)
+    if column == "service":
+        return next(w for w in ("sms", "rcs") if w != now)
+    if column == "kind":
+        return next(w for w in ("voice", "video") if w != now)
+    if kind == "INTEGER":
+        return 1 if now != 1 else 0
+    return f"{now}x" if now is not None else "x"
+
+
+def _columns(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
+    return [(table, name, kind) for table in RECORD_TABLES
+            for _n, name, kind, *_ in conn.execute(f"PRAGMA table_info({table})")]  # fmt: skip
+
+
+def _missed(monkeypatch, out: Path, check: Check, package: Path, tmp: Path, i2) -> list[str]:
+    """The columns of which one row's value can change with the check still passing."""
+    with closing(sqlite3.connect(out / "case.db")) as conn:
+        columns = _columns(conn)
+        held = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in RECORD_TABLES}
+    missed = []
+    for n, (table, column, kind) in enumerate(columns):
+        if not held[table]:
+            continue
+
+        def plant(conn: sqlite3.Connection, table=table, column=column, kind=kind) -> None:
+            conn.execute("PRAGMA foreign_keys = OFF")
+            row, now = conn.execute(
+                f"SELECT rowid, {column} FROM {table} ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+            conn.execute(f"UPDATE {table} SET {column} = ? WHERE rowid = ?",
+                         (_other_value(column, kind, now), row))  # fmt: skip
+
+        r = _held(monkeypatch, out, check, package, plant, tmp / f"o{n}")
+        if r["i1"]["pass"] and i2(r):
+            missed.append(f"{table}.{column}")
+    return missed
+
+
+def test_no_column_of_a_stored_ufdr_record_can_change_unseen(tmp_path, monkeypatch, clean):
+    package, out, _r = clean
+    assert _missed(monkeypatch, out, _ufdr, package, tmp_path, lambda r: r["i2"]["pass"]) == []
 
 
 def _renamed(xml: str, old: str, new: str) -> str:
@@ -775,7 +837,13 @@ def test_the_package_is_opened_once_however_many_attachments_it_holds(tmp_path, 
 def leapp(request, tmp_path_factory) -> tuple[str, Path, Path, dict]:
     d = tmp_path_factory.mktemp("leapp")
     build = {"android": _android_edges, "android apps": _android_apps, "ios": _ios_edges}
-    package = build[request.param]().write_zip(d / "p.zip")
+    lv = build[request.param]()
+    if request.param != "ios":  # a voicemail: the one call kind an Android call log states
+        lv.add("get_calllog", **{
+            "Phone Account Address": A_OWNER, "Partner": A_ALICE, "Deleted": "0",
+            "Call Date": "2024-03-01T17:00:00Z", "Phone Account Package": "com.android.phone",
+            "Raw Call Type (as stored)": "4", "Duration in Secs": "12"})  # fmt: skip
+    package = lv.write_zip(d / "p.zip")
     return request.param, package, d / "out", _leapp(package, d / "out")
 
 
@@ -795,6 +863,15 @@ LEAPP_FAULTS = {
     "an account that points to a record not naming it": (
         ["UPDATE accounts SET locator = (SELECT MIN(locator) FROM calls)"
          " WHERE identifier = 'bob@example.com'"], "wrong_name"),
+    "a service's word as the source wrote it": (
+        ["UPDATE message_services SET raw = 'Planted' WHERE rowid ="
+         " (SELECT MIN(rowid) FROM message_services)"], "service"),
+    "a call kind's word as the source wrote it": (
+        ["UPDATE call_kinds SET raw = 'Planted' WHERE rowid ="
+         " (SELECT MIN(rowid) FROM call_kinds)"], "kind"),
+    "a receiver's text from nowhere": (
+        ["UPDATE message_recipients SET raw = 'Planted' WHERE rowid ="
+         " (SELECT MIN(rowid) FROM message_recipients)"], "party"),
     "an account no record names": (
         ["INSERT INTO accounts (id, source_id, locator, app, identifier)"
          " SELECT 'acct:checked:x:invented', source_id, locator, app, 'invented'"
@@ -861,3 +938,12 @@ def test_a_thread_a_sent_mms_opens_is_counted_as_titled_by_the_phones_own_side(
 
     r = _held(monkeypatch, tmp_path / "out", _leapp, package, plant, tmp_path / "again")
     assert r["i2"]["every_row"]["phone"]["threads"]["wrong_title"]["first"] == [loc]
+
+
+def test_no_column_of_a_stored_leapp_record_can_change_unseen(tmp_path, monkeypatch, leapp):
+    _name, package, out, _r = leapp
+
+    def passed(r: dict) -> bool:
+        return r["i2"]["phone_tables_pass"] and r["i2"]["app_tables_pass"]
+
+    assert _missed(monkeypatch, out, _leapp, package, tmp_path, passed) == []

@@ -179,13 +179,13 @@ def thread_problems(
         t for (t,) in conn.execute(
             "SELECT DISTINCT thread_id FROM messages WHERE source_id = ?", (source_id,))
     }  # fmt: skip
-    for tid, loc, device, app, title in conn.execute(
-        "SELECT id, locator, device_id, app, title FROM threads WHERE source_id = ?", (source_id,)
+    for tid, source, loc, device, app, title in conn.execute(  # the case holds one source
+        "SELECT id, source_id, locator, device_id, app, title FROM threads"
     ):
         if not covered(loc):
             continue
         w = want(loc)
-        if w is None or (tid, app) != (thread_id(source_id, w), w["app"]):
+        if w is None or (tid, source, app) != (thread_id(source_id, w), source_id, w["app"]):
             out["wrong_thread_or_app"].append(loc)
         elif title != w["title"]:
             by_from = "title_by_its_from" in w and title == w["title_by_its_from"]

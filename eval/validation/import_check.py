@@ -1036,14 +1036,14 @@ def _stored_at(conn: sqlite3.Connection, table: str, columns: str, loc: str) -> 
     ).fetchall()
 
 
-def _side_value(conn: sqlite3.Connection, record: str, rid: str) -> str | None:
-    """The stored service of a message or kind of a call, None when none is stored."""
+def _side_value(conn: sqlite3.Connection, record: str, rid: str) -> tuple[str | None, str | None]:
+    """The stored service of a message or kind of a call, and the source's own word kept beside
+    it (the audit reads both), None when none is stored."""
     sql = {
-        "message": "SELECT service FROM message_services WHERE message_id = ?",
-        "call": "SELECT kind FROM call_kinds WHERE call_id = ?",
+        "message": "SELECT service, raw FROM message_services WHERE message_id = ?",
+        "call": "SELECT kind, raw FROM call_kinds WHERE call_id = ?",
     }[record]
-    r = conn.execute(sql, (rid,)).fetchone()
-    return r[0] if r else None
+    return conn.execute(sql, (rid,)).fetchone() or (None, None)
 
 
 def _compare(name: str, want: Any, got: Any, out: dict[str, Any]) -> None:
@@ -1148,9 +1148,10 @@ def check_message(
 
     recips = sorted(
         {
-            str(shown(a))
-            for (a,) in conn.execute(
-                "SELECT account_id FROM message_recipients WHERE message_id = ?", (mid,)
+            # no importer read here writes a receiver's own text: any there came from nowhere
+            str(shown(a)) + (f" <raw: {raw}>" if raw is not None else "")
+            for a, raw in conn.execute(
+                "SELECT account_id, raw FROM message_recipients WHERE message_id = ?", (mid,)
             )
         }
     )
@@ -1159,7 +1160,8 @@ def check_message(
     _time_fields(want, {"ts_raw": ts_raw, "ts_utc": ts_utc, "ts_offset_min": off}, out)
     _compare("text", _Text(want["text"]), _Text(body), out)
     _compare("app", want["app"], app, out)
-    _compare("service", want["service"], _side_value(conn, "message", mid), out)
+    _compare("service", (want["service"], want["service_word"]),
+             _side_value(conn, "message", mid), out)  # fmt: skip
     _compare("thread", whole.thread_id(SOURCE_ID, want["thread"]), thread, out)
     _compare("state", want["state"], state, out)
     _compare("attachments", whole.wanted_attachments(SOURCE_ID, loc, files, want["attachments"]),
@@ -1200,7 +1202,7 @@ def check_call(
     # NULL and 0 stay two values: None == 0 is False
     _compare("duration", want["duration"], dur, out)
     _compare("app", want["app"], app, out)
-    _compare("kind", want["kind"], _side_value(conn, "call", cid), out)
+    _compare("kind", (want["kind"], want["kind_word"]), _side_value(conn, "call", cid), out)
     _compare("state", want["state"], state, out)
     return out
 

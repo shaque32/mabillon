@@ -472,6 +472,13 @@ def service(row: dict[str, Any]) -> str | None:
     return next(iter(named)) if len(named) == 1 and stated else None
 
 
+def service_word(row: dict[str, Any]) -> str | None:
+    """The value a stored service was read from, as written: the first that is one whole."""
+    if service(row) is None:
+        return None
+    return next(v.strip() for v in written(row, "type", "messagetype") if squeezed(v) in SERVICES)
+
+
 def service_said(row: dict[str, Any]) -> set[str]:
     """All a message says about its service, read or not, as two copies are compared."""
     return set(every(row, "type", "messagetype"))
@@ -503,6 +510,19 @@ def call_kind(row: dict[str, Any]) -> str | None:
         plain = all(w in BESIDE_VOICEMAIL for w in named)
         return "voicemail" if plain and "video" not in kinds else None
     return kinds.pop() if len(kinds) == 1 else None
+
+
+def call_kind_word(row: dict[str, Any]) -> str | None:
+    """The value a stored kind was read from, as written: the first of Direction, Type and Status
+    that is a word for it whole, else the VideoCall's."""
+    kind = call_kind(row)
+    if kind is None:
+        return None
+    words = {"voice": VOICE_WORDS, "video": VIDEO_WORDS, "voicemail": {"voicemail"}}[kind]
+    marks = {"voice": {"false", "no"}, "video": {"true", "yes"}, "voicemail": set()}[kind]
+    said = [v for v in written(row, "direction", "type", "status") if squeezed(v) in words]
+    said += [v for v in written(row, "videocall") if squeezed(v) in marks]
+    return said[0].strip()
 
 
 def message_direction(row: dict[str, Any]) -> str | None:
@@ -1133,6 +1153,7 @@ def _message(
         "app": app,
         "text": body_of(row),
         "service": service(row),
+        "service_word": service_word(row),
         **time(row, TS),
     }
     apps = frozenset(a for a, _i in own.accounts) if own is not None else frozenset()
@@ -1662,6 +1683,7 @@ def call(row: dict[str, Any], own: Owners | None = None) -> dict[str, Any]:
         },
         "duration": duration(row),
         "kind": call_kind(row),
+        "kind_word": call_kind_word(row),
         **time(row, CALL_TS),
     }
 

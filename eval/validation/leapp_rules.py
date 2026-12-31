@@ -183,6 +183,7 @@ def _message(
     body: str,
     app: str = NATIVE_MESSAGES,
     service: str | None = None,
+    service_word: str | None = None,  # as the table writes it; none where the table itself says it
     *,
     thread: tuple[str, str | None],
     files: Iterable[str | None] = (),
@@ -197,6 +198,7 @@ def _message(
         "text": body,
         "app": app,
         "service": service,
+        "service_word": service_word if service else None,
         "thread": {"app": app, "key": thread[0], "title": thread[1], "scope": thread[0]},
         "attachments": [{"name": f, "type": None, "path": None} for f in dict.fromkeys(files) if f],
         "state": None,
@@ -209,10 +211,10 @@ def _message(
 
 def _call(app: str, frm: str | None, to: str | None, direction: str, ts: dict[str, Any],
           length: int | None, kind: str | None = None, state: int | None = None,
-          owner: str | None = None) -> dict[str, Any]:  # fmt: skip
+          owner: str | None = None, kind_word: str | None = None) -> dict[str, Any]:  # fmt: skip
     return {"party": {"caller": frm, "callee": to}, "direction": direction, **ts,
-            "duration": length, "app": app, "kind": kind, "state": state,
-            "owner": owner}  # fmt: skip
+            "duration": length, "app": app, "kind": kind,
+            "kind_word": kind_word if kind else None, "state": state, "owner": owner}  # fmt: skip
 
 
 def _contact(name: str | None, idents: list[str]) -> dict[str, Any]:
@@ -260,6 +262,7 @@ def ios_sms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
                 time(r.get("Message Timestamp")),
                 body,
                 service=IOS_SERVICES.get((text(r.get("Service")) or "").lower()),
+                service_word=text(r.get("Service")),
                 thread=(
                     f"chat:{chat}" if chat else f"row:{loc}",
                     text(r.get("Chat Name")) or text(r.get("Chat Contact ID")),
@@ -397,6 +400,7 @@ def ios_calls(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
                 time(r.get("Starting Timestamp")),
                 duration(r.get("Call Duration")),
                 IOS_CALL_KINDS.get((text(r.get("Call Type")) or "").lower()),
+                kind_word=text(r.get("Call Type")),
             ),
         )
 
@@ -430,6 +434,7 @@ def android_calls(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]
                 if (gone := text(r.get("Deleted"))) is None
                 else int(gone not in ("0", "False", "false")),
                 owner,
+                text(r.get("Raw Call Type (as stored)")),
             ),
         )
 
