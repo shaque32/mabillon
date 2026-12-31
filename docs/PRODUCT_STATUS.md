@@ -481,7 +481,7 @@ approved (07:29Z). `PROBE_PASSED` lists Opus 5.5 at medium (#101), so a case the
 
 | Outcome | What it needs (rules 0.11.0) |
 |---|---|
-| SUPPORTED | Every core assumption covered (a passing check, or support an expert or counsel accepted); at least one expert- or counsel-accepted support on an observed record; no open complicating or contradicting item; the claim type's key assumption present. Or, for communication, timing and count claims, every core assumption passed all its checks and one cites records (basis checked, no label, no reviewer; rule 3c', #228; not for an "exactly N" count; and no core assumption names a person a confirmed phone-owner stipulation covers, rule 3c'', rules 0.8.0, such a claim waits for the expert); a model's "complicates" nobody reviewed, on a core time assumption whose checks all passed and named records, with every non-dismissed "complicates" on that time unreviewed, in a claim with a core identity assumption, or whose core assumptions have no person_ids (rule 3d'', #288; since filler 21, #311, a checked claim with a time row whose named person is tied only through an account gets a core identity row that needs the expert, so 3d'' does not read it as naming no person; a filler handed in as given, used only by eval paths, is not covered), and no accepted support on an observed record of a core assumption, is listed and does not block (rule 3d', #275); any other open label blocks. On a communication claim with no core sender row, a core count that needs at least one message each way stands in for the sender (rule 3e', rules 0.10.0); a count between two sides names a person, so such a claim waits for an expert or counsel to accept its support, and the page and report say when the each-way count is still open. A claim that states a number is carried by accepted records only when they make the number, and a record the count check counted that an expert dismissed takes the count back (rules 2d and 3g, rules 0.11.0, #391). A claim whose date is not the weekday it writes is never SUPPORTED while that is unconfirmed (rule 1c) |
+| SUPPORTED | Every core assumption covered (a passing check, or support an expert or counsel accepted); at least one expert- or counsel-accepted support on an observed record; no open complicating or contradicting item; the claim type's key assumption present. Or, for communication, timing and count claims, every core assumption passed all its checks and one cites records (basis checked, no label, no reviewer; rule 3c', #228; not for an "exactly N" count; and no core assumption names a person a confirmed phone-owner stipulation covers, rule 3c'', rules 0.8.0, such a claim waits for the expert); a model's "complicates" nobody reviewed, on a core time assumption whose checks all passed and named records, with every non-dismissed "complicates" on that time unreviewed, in a claim with a core identity assumption, or whose core assumptions have no person_ids (rule 3d'', #288; since filler 21, #311, a checked claim with a time row whose named person is tied only through an account gets a core identity row that needs the expert, so 3d'' does not read it as naming no person; a filler handed in as given, used only by eval paths, is not covered), and no accepted support on an observed record of a core assumption, is listed and does not block (rule 3d', #275); any other open label blocks. On a communication claim with no core sender row, a core count that needs at least one message each way stands in for the sender (rule 3e', rules 0.10.0); a count between two sides names a person, so such a claim waits for an expert or counsel to accept its support, and the page and report say when the each-way count is still open. A claim that states a number is carried by accepted records only when they make the number, and accepted records never cover "at most N" (rule 2d). When an expert dismisses a supporting item on a record the count check counted, and accepted no other supporting item on that record, the count is read again on the records left: a passed "exactly N" no longer stands, a passed "at least N" still stands while N or more are left, and a passed "at most N" still stands; where a message from each side is needed (each_way), one from each side must be left too. Dismissing a record the check did not count changes nothing, and neither does the AI reviewer's dismissal (rules 2d and 3g, rules 0.11.0, #391). A claim whose date is not the weekday it writes is never SUPPORTED while that is unconfirmed (rule 1c) |
 | CONTRADICTED | A failed deterministic check on a core assumption, or a "contradicts" an expert accepted on a core assumption; an unaccepted one on a core assumption shows "Contradiction found, confirm to finalize" (unless a failed check or another accepted contradiction already decided the claim). A failed check or "contradicts" on a non-core assumption never contradicts. A failed non-core check always blocks SUPPORTED; a non-core "contradicts" label blocks it until the expert dismisses it. A failed check on an assumption the testability agent proposed counts once the expert confirms it (rules 0.4.0, #166). A near miss that `nearest_record` or `claim_weekday` named on a core assumption contradicts once an expert confirms it (rule 1c, rules 0.9.0, #391). A count that failed on too many records no longer contradicts once an expert dismisses the extra ones; the claim is then Unproven (rule 3g, rules 0.11.0) |
 | UNPROVEN | Anything else, with the uncovered assumptions named |
 
@@ -664,7 +664,7 @@ a Wilson 95% interval. On case01 0 false supported of 12 non-supported claims al
   refresh adds none.
 - Later plans and tooling (main): `eval/validation/PREREGISTERED_v4.md` and
   `PREREGISTERED_v5.md`, the v6 pre-registration hashes (`PREREGISTERED_v6_HASHES.md`, #317),
-  the run driver for two phones and LEAPP packages (#267, #269, #272) and scorer 1.8.0 (header).
+  the run driver for two phones and LEAPP packages (#267, #269, #272) and scorer 1.10.0 (header).
   Their run results are recorded in changelog entries and project records and were not
   re-checked by this refresh; none is an accuracy claim.
 - Citation tracer (`eval/fidelity`, 2026-12-15, reported, #299): v5 LEAPP, A13 and iOS 15 UFDR
@@ -965,7 +965,7 @@ amendment 2, eval only (#367); status refresh (#374); explanation lines on a hel
 their rows show, wording only, absence 1.3.1, caller 1.1.1, count 1.6.1, sender 1.4.1, time 1.6.1,
 weekday 1.2.1, alternatives 1.2.1, report 0.45.1 (#372); the default bundle of a LEAPP case exports
 again, and what two phones each hold of one exchange is counted by text and time, report 0.45.2 (#370); status refresh (#375);
-app look: one font, one pill, flat cards, one column, no status change (#373).
+app look: one font, one pill, flat cards, one column, no status change (#373); status refresh (#378).
 Merged 2026-12-25: the dependency audit ignores one Pillow advisory with no fixed version, CI only (#382);
 LEAPP import 0.4.3, raw times and texts as written and a repeated message id refused, import check 1.3.2,
 report 0.47.0 (#369); claim pages and the report open faster on a large phone, no status change (#381);
@@ -973,7 +973,7 @@ one merge train (#388) that merged citation tracer 0.5.0, eval only (#376), a re
 block the report or a page (#380), claim checks keep true claims and Set up names what a proposal left
 out (#379), LEAPP import 0.4.4 reads every zone source (#336) and Enter never records a decision (#386),
 with report 0.48.0, bundle format 1.4.0 and citation tracer 0.5.1; the CodeRabbit review steps in
-CLAUDE.md, no status change (#387).
+CLAUDE.md, no status change (#387); status refresh (#395).
 Merged 2026-12-29: rules 0.9.0 to 0.11.0 (rules 1c, 3e', 2d and 3g) with the `nearest_record` and
 `claim_weekday` checks and caller 1.2.0, as Arsh signed them (#391); the second merge group (#394),
 which merged five page lines that could be untrue, with request letter 1.2.0 and Context Restore
@@ -1137,8 +1137,10 @@ PRs, never merged.
 13. **Near misses and counts (rules 0.9.0 to 0.11.0, #391).** The near-miss shapes were chosen on
    the development phones, so how often one is shown wrongly on a new phone is unverified. Kept on
    Arsh's decision (2026-12-25): if a true claim's own message is missing from the phone data, the
-   same words on another day, or from another sender, named as a near miss and confirmed by an
-   expert, can make the claim Contradicted. Kept as signed (CodeRabbit on #391): in one corner rules
+   same words on another day, or on a record whose sender or other side no confirmed link settles,
+   named as a near miss and confirmed by an expert, can make the claim Contradicted (a message that
+   a record or a confirmed fact shows to be someone else's is never named,
+   `core/audit/checks/nearest.py`). Kept as signed (CodeRabbit on #391): in one corner rules
    0.11.0 turns an Unproven into a Supported (an accepted record the count does not name, every
    check passed, and an open model "complicates" on the time; 30 of 28,800 review choices tried);
    the next rules version is to correct it (`docs/changelog/2026-12-25-a-count-and-its-records.md`).
