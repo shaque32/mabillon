@@ -54,7 +54,8 @@
   not tested though a reader could settle them: "one message", "a single message", "a
   second call", "REYES or DIAZ", "3/12/26", "in March of 2026", "local time", and a day with no year
   where its paragraph states another year (above), or names its one year only as "the 2026
-  seizure". Other ways to write a year may exist, for example "two summers ago": beside one, the day
+  seizure". Other ways to write a year may exist, for example "FY.25", "Sep25", "CR-25-1234" or "two
+  summers ago": beside one, the day
   is still read in the year the paragraph states, and the page shows the full date searched. Contrived wordings that can still be read wrongly: "with
   each other" of messages in a group, "wrote (quote) with PETROV", and "between March 10 and March 12"
   for a record on one of those two days (read as inside).
