@@ -113,7 +113,7 @@
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
 - Where: PR #419, not merged
-- Verified: 1,822 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
+- Verified: 1,834 test cases in four new test files; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
   them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
   verdict moves, with the phone-zone question answered or not; two claims not tested before give
@@ -144,7 +144,7 @@
   false"); a word for who keeps a clock before "and", "or" or a comma, or meant as a person ("The dates
   of the calls are according to the carrier and bank statements", "according to the machine operator"),
   though harmless: of 2,560 such sentences with "and" or commas that the Claude duet generated, 960 stop
-  on d444fb77; a capital word before "time" that is no place ("Response times",
+  on d444fb77 (2026-12-31); a capital word before "time" that is no place ("Response times",
   "a standard time trial"). With two phones, a sentence about what one was set to also stops the
   claims about the other. So does a phone set to something harmless that is not on the list ("The
   phone was set to Big Mike's plan"), or on somebody whose name is in capitals ("The phone was on DIAZ
@@ -174,14 +174,15 @@
     -05." With minutes ("-05:00") or "UTC" ("UTC-5") none of the generated ones passes, nor does a
     listed abbreviation in capitals or an IANA name.
 
-  `tests/zone_sentences.py` holds these as STILL_PASSED_OVER, all but "the server's timestamps", "the
-  carrier's settings" and "what the bank recorded", and a test fails when one of them no longer passes. How often: of 120 sentences by two writers who had not seen the code, 60 at a time on
+  `tests/zone_sentences.py` holds these as STILL_PASSED_OVER, all but "the server's timestamps" and "the
+  carrier's settings", and a test fails when one of them no longer passes. How often: of 120 sentences by two writers who had not seen the code, 60 at a time on
   the code of then, 2 passed over ("When the TARGET TELEPHONE was powered on, its clock showed the
   time in Denver, Colorado.", "The chat times displayed on the TARGET PHONE are local to Kansas City,
   Missouri."); both are fixed since, no new set was run. Of the Claude duet's generated phone-setting
   sentences, which lean to hard forms: 13.6% of 154,440 on 27bce441 (2026-12-31); the same set gives
   20.1% on a70f03c2 and 15.4% on 8c80a774. Its earlier set of 133,298 gave 10.7% on a70f03c2. The
-  change for dates alone came after these runs; on 7,896 such sentences of our own it moves none.
+  change for dates alone came after these runs; on 7,896 such sentences of our own it moves none
+  (27bce441 against d444fb77, 2026-12-31).
   Of our own generated sentences about dates (nine subjects such as "the dates of the calls", 48 endings,
   written with this fix in view), measured on d444fb77 (2026-12-31), the last code of this PR: with the
   20 keepers tried from the list 900 of 8,640 pass over, 10.4%, all in five wordings ("based on the
