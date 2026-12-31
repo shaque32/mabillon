@@ -86,11 +86,18 @@
      wrote 60 that tell what a phone's clock was set to and 60 harmless ones about phones, locked by
      a hash before the code ran on them (sha256 5cae652a3e37f0f93ee76bfe9788de66b620cf440bc2bc40120acbc7cc3ae0fb).
      On the first run none of the 60 is passed over, and 1 of the 60 harmless ones stops its
-     document ("The auto-lock on the iPhone was set to thirty seconds"); at most 3 were allowed.
+     document ("The auto-lock on the iPhone was set to thirty seconds"); at most 3 were allowed. The duet's
+     review of a70f03c2 then found that a place name with an accent was no place to the reader
+     ("The log is in Medellín time"), which is fixed, with four more plain forms ("switched over
+     to", "configured the phone for", "updated its clock to" or "locked to", "reported COT time").
+     A second set of 60 and 60 by another such writer (sha256
+     33924c112d9c6ff4ec5eff3ccf7fd61490f02149ad424f664f3822fcd3cc6576), run once on that code: 2 of
+     the 60 are passed over and 1 of the 60 harmless ones stops ("REYES set an alarm on his phone to
+     wake him for the early delivery"). The two are in the Open line.
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
 - Where: PR #419, not merged
-- Verified: 1,375 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
+- Verified: 1,534 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
   them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
   verdict moves, with the phone-zone question answered or not; two claims not tested before give
@@ -120,10 +127,17 @@
   claims about the other. So does a phone set to something harmless that is not on the list ("The
   phone was set to Big Mike's plan"), or its clock in a harmless sentence ("I looked at the phone's
   clock"). Passed over besides the three above: a zone in small letters
-  ("est"), "+05 applies" and "COT applies" away from a phone's setting, and a place that a
-  phone only uses, keeps or follows ("The phone used Raleigh as its city", "Raleigh was the city set
-  on the phone"), or a city in small letters with no phone in the sentence ("It was set to
-  chicago"). A count or an absence "after 9 p.m. on June
+  ("est"), "+05 applies" and "COT applies" away from a phone's setting, and some
+  wordings of what a phone was set to; a true claim from such a document can still be Contradicted.
+  Measured on 120 sentences by two writers who had not seen the code: 2 passed over ("When the TARGET
+  TELEPHONE was powered on, its clock showed the time in Denver, Colorado.", "The chat times
+  displayed on the TARGET PHONE are local to Kansas City, Missouri."). Measured on generated
+  sentences: the duet's 133,298 on a70f03c2, 10.7%; this change's own 7,896, weighted to the forms
+  that review names, 28.4% on a70f03c2 and 17.9% now. What passes there: a city in small letters
+  ("The phone was on chicago time", "was changed to chicago"), a phone that "followed" or "used" a
+  place, "DIAZ kept the phone on Chicago", "The phone had Chicago as its home city", "Chicago was the
+  city set on the phone", and a city in capitals after "on" ("was on CHICAGO"). Of the zones on the
+  list, their IANA names and offsets none passes. A count or an absence "after 9 p.m. on June
   2" ends at that day's midnight, as on main.
   "In September and October 2026" is not read as one range (another fix's find).
 - Affects: capabilities (more ways to write a time are read; fewer wrong Contradicted), customer-facing
