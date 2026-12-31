@@ -290,6 +290,12 @@ def wanted_attachments(
     ]
 
 
+def _unmarked(m: dict[str, Any]) -> dict[str, Any]:
+    f = {k: v for k, v in (m.get("fields") or {}).items() if rules.key(k) != "isphoneowner"}
+    again = {k: v for k, v in (m.get("further") or {}).items() if rules.key(k) != "isphoneowner"}
+    return {**m, "fields": f, "further": again}
+
+
 def embedded_rows(
     holders: Iterable[tuple[dict[str, Any], dict[str, Any] | None]], stored: set[str]
 ) -> Iterator[tuple[str, dict[str, Any], dict[str, Any] | None]]:
@@ -300,6 +306,8 @@ def embedded_rows(
     drop = {*rules.TS, "direction"}
     for holder, chat in holders:
         app = rules.text(holder.get("fields") or {}, "source")
+        # who else is in its thread; whose phone it is they say for their own message, not for it
+        members = [_unmarked(x) for x in rules.model_list(holder, "from", "to", "parties")]
         for n, e in enumerate(rules.model_list(holder, "embeddedinstantmessage"), 1):
             loc = f"{holder['locator']}/Embedded[{n}]"
             if loc not in stored:
@@ -309,9 +317,4 @@ def embedded_rows(
                 fields["Source"] = app
             again = {k: v for k, v in (e.get("further") or {}).items() if k not in drop}
             row = {**e, "locator": loc, "fields": fields, "further": again}
-            members = rules.model_list(holder, "from", "to", "parties")
-            yield (
-                loc,
-                row,
-                chat or {"fields": {}, "models": {"Participants": {"many": members, "one": None}}},
-            )
+            yield loc, row, chat or {"fields": {}, "models": {"Participants": {"many": members}}}

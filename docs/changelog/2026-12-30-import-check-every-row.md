@@ -14,14 +14,16 @@
   or false is refused; the text "no" counted as a yes. The validation scorer refuses pass 1 as its
   own repeat: compared with itself, a run always passes bar 6. No bar's threshold and no mark
   changes.
-- Where: branch claude/project-thread-itja5y
+- Where: PR #418
 - Verified: 2026-12-30, on the import fixes (#410 at f3093e21) with this change, cloud container
   (4 cores, 15 GB), $0:
   all 37 planted faults are caught and the clean cases pass. tests/test_import_whole.py plants 33
   on a UFDR and more on ALEAPP and iLEAPP output. The check then ran on the five
   public phones it may read (Android 12, 13 and 14, iOS 15 and 17): all pass, 5,030 messages, 3,178
   calls and 1,168 contacts compared on every field, 0 wrong. These are development phones, not a
-  measure of a new one.
+  measure of a new one. On 2,040 small made-up phones with random records, all but one passed; the
+  one is a person written twice as sender in a chat that names its members by name alone, where
+  the import keeps that person as a receiver too (docs/ingest/sides.md says it should not).
 - Open: import_rules.py and leapp_rules.py restate the importer's documented mapping, so one
   misreading can still sit on both sides; the hand read stays the check on that. An account the
   file marks the owner's only inside a forward's original is counted, not judged. No public phone

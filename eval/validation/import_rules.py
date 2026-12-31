@@ -1233,14 +1233,17 @@ def copy_key(ident: str | None) -> str | None:
     return ident
 
 
-def record_state(row: dict[str, Any]) -> str | None:
-    """The record's state as written (attribute, else field), stripped, lower case."""
+def state_written(row: dict[str, Any]) -> str | None:
+    """The record's state as written: an attribute that is not empty, else a field."""
     attrs = row.get("attrs") or {}
-    state = attrs.get("deleted_state")
-    if state is None:
-        state = attrs.get("deleted")
-    if state is None:
-        state = text(row.get("fields") or {}, "deleted_state", "deletedstate", "recordstatus")
+    if state := attrs.get("deleted_state") or attrs.get("deleted"):
+        return state
+    return text(row.get("fields") or {}, "deleted_state", "deletedstate", "recordstatus")
+
+
+def record_state(row: dict[str, Any]) -> str | None:
+    """The same as compared: stripped, lower case."""
+    state = state_written(row)
     return None if state is None else state.strip().lower()
 
 
@@ -1387,31 +1390,74 @@ def marks(row: dict[str, Any], embedded: bool) -> dict[str, Any]:
 # ---------------------------------------------------------------- two records under one model id
 
 
-def _original(m: dict[str, Any]) -> dict[str, Any]:
-    """What a message embedded in another says: what any message does, the names beside its
-    parties' ids too. A field no import reads is no part of it."""
+def _original(m: dict[str, Any]) -> list[Any]:
+    """What a message embedded in another says, as docs/ingest/ufdr.md compares a copy with its
+    holder: every field the importer reads, as written, and nothing it does not read."""
+    f = m.get("fields") or {}
+
+    def people(ps: list[dict[str, Any]], role: bool = False) -> list[tuple[Any, ...]]:
+        return [
+            (*([p["role"]] if role else []), p["ident"], p["name"], p["owner"], p["not_owner"])
+            for p in ps
+        ]
+
     listed = parties(m, "parties", "participants")
-    sides = {side: parties(m, side) for side in ("from", "to")}
-    return says({**m, "locator": ""}, None) | {
-        "type of record": type_key(m.get("type")),
-        "people": [
-            sorted(str((p["ident"], p["name"], p["owner"], p["not_owner"])) for p in ps)
-            for ps in (
-                [*sides["from"], *(p for p in listed if p["role"] == "from")],
-                [*sides["to"], *(p for p in listed if p["role"] in _RECEIVER_ROLES)],
-                [p for p in listed if p["role"] not in _RECEIVER_ROLES | {"from"}],
-            )
+    holders = ("from", "to", "parties", "participants")
+    to = [*parties(m, "to"), *(p for p in listed if p["role"] in _RECEIVER_ROLES)]
+    carved, unsure = _recovery_marks(m)
+    return [
+        m.get("type"),
+        raw(f, "source"),
+        # a text or a time of blanks alone is one that says so, unlike one left out
+        *(_each_as_written(m, *names) or [raw(f, *names)] for names in (BODY, TS)),
+        [raw(f, n) for n in ("direction", "folder", "status")],
+        service_said(m),
+        people([*parties(m, "from"), *(p for p in listed if p["role"] == "from")]),
+        sorted(people(to), key=repr),
+        people([p for p in listed if p["role"] not in _RECEIVER_ROLES | {"from"}], role=True),
+        # a party that names no one still says whose side is the owner's
+        [
+            (side, raw(x.get("fields") or {}, "role"), raw(x.get("fields") or {}, "isphoneowner"))
+            for side in holders
+            for x in model_list(m, side)
+            if party(x) is None
         ],
-    }
+        state_written(m),
+        sorted(
+            (
+                raw(a.get("fields") or {}, *FILE_NAME) or "",
+                raw(a.get("fields") or {}, *FILE_TYPE) or "",
+            )
+            for a in model_list(m, "attachments", "attachment")
+        ),
+        says_forwarded(m),
+        [_original(e) for e in model_list(m, "embeddedinstantmessage")],
+        (carved, unsure),
+        sorted(
+            (key(n), v[1:])
+            for x in (m, *model_list(m, *holders))
+            for n in x.get("further") or {}
+            if len(v := _each_as_written(x, key(n))) > 1
+        ),
+    ]
 
 
-def _recovered(row: dict[str, Any]) -> bool:
+def _each_as_written(m: dict[str, Any], *names: str) -> list[str]:
+    """Each value of these fields once: two that differ only in the spaces at their ends are one."""
+    one: dict[str, str] = {}
+    for v in written(m, *names):
+        one.setdefault(v.strip(), v)
+    return list(one.values())
+
+
+def _recovery_marks(row: dict[str, Any]) -> tuple[bool, bool]:
+    """Whether the record says it was carved, and whether its decoding confidence is not High."""
     attrs = {k.lower(): (v or "").strip().lower() for k, v in (row.get("attrs") or {}).items()}
     carved = [attrs.get("carved"), attrs.get("iscarved"),
               (text(row.get("fields") or {}, "carved", "iscarved") or "").lower()]  # fmt: skip
-    return bool({*carved} & (_TRUE | {"carved"})) or attrs.get("decoding_confidence", "high") != (
-        "high"
-    )
+    return bool({*carved} & (_TRUE | {"carved"})), attrs.get(
+        "decoding_confidence", "high"
+    ) != "high"
 
 
 def says(row: dict[str, Any], chat: dict[str, Any] | None) -> dict[str, Any]:
@@ -1451,7 +1497,7 @@ def says(row: dict[str, Any], chat: dict[str, Any] | None) -> dict[str, Any]:
             for a in model_list(row, "attachments", "attachment")),
         "forwarded": says_forwarded(row),
         "original": [_original(e) for e in model_list(row, "embeddedinstantmessage")],
-        "recovered": _recovered(row),
+        "recovered": any(_recovery_marks(row)),
         "written again": [
             (key(n), v[1:])
             for m in (row, *model_list(row, "from", "to", "parties", "participants"))

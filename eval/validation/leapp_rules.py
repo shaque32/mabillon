@@ -719,8 +719,10 @@ def app_call_rows(spec: AppCalls, table: str, rows: Rows
                 dated = [t for t in starts if t["ts_utc"] is not None]
                 start = min(dated, key=lambda t: t["ts_utc"]) if dated else starts[0]
                 lengths = [n for _, x in group if (n := duration(x.get(spec.duration))) is not None]
-                yield "call", loc, _call(spec.app, None, None, "unknown", start,
-                                         max(lengths, default=None))  # fmt: skip
+                callers = {i: None for _, x in group if (i := ident(x.get(spec.other)))}
+                length = max(lengths, default=None)
+                want = _call(spec.app, None, None, "unknown", start, length)
+                yield "call", loc, want | {"names": callers}
             continue
         d = (text(r.get(spec.direction)) or "").lower()
         direction = d if d in ("incoming", "outgoing") else "unknown"
@@ -775,12 +777,14 @@ def package_records(lava_dir: Path) -> dict[str, Any]:
     """Every record the covered tables should store, by kind and locator, and what was found of
     each covered table: {"tool", "records": {kind: {locator: want}} (the phone's own tables),
     "app_records": (the same, for the app tables), "tables": {table: {"key", "group" ("phone"
-    or "app"), "kind", "rows", "records", "read"}}}. "read" is False, with why, for a table the
+    or "app"), "kind", "rows", "records", "read"}}, "mentions": {locator: the handles its row's
+    cells hold}}. "read" is False, with why, for a table the
     importer does not read (missing from the database, lacking a column it needs, or a chat
     table whose view names no text, direction or time column)."""
     records: dict[str, dict[str, dict[str, Any]]] = {"message": {}, "call": {}, "contact": {}}
     app_records: dict[str, dict[str, dict[str, Any]]] = {"message": {}, "call": {}, "contact": {}}
     tables: dict[str, dict[str, Any]] = {}
+    mentions: dict[str, set[str]] = {}
     with dump_lava.connect(lava_dir) as conn:
         raw_tool, arts = dump_lava.artifacts(lava_dir, conn)
         tool = TOOLS.get(raw_tool.strip().lower(), raw_tool)
@@ -811,13 +815,32 @@ def package_records(lava_dir: Path) -> dict[str, Any]:
             rows = [r for r in dump_lava.table_rows(conn, art["table"], art["column_map"])
                     if r[0] not in copies]  # fmt: skip
             into = records if group == "phone" else app_records
+            named = _mentions(art["table"], rows)
             got = 0
             for k, loc, want in read(art["table"], rows):
                 into[k][loc] = want
+                mentions[loc] = named.get(loc, set())
                 got += 1
             tables[name] = {**info, "rows": len(rows), "records": got, "read": True,
                             "read_twice_copies": len(copies)}  # fmt: skip
-    return {"tool": tool, "records": records, "app_records": app_records, "tables": tables}
+    return {"tool": tool, "records": records, "app_records": app_records, "tables": tables,
+            "mentions": mentions}  # fmt: skip
+
+
+HANDLE_LONGEST = 200  # a longer cell is a text, not a list of handles
+
+
+def _mentions(table: str, rows: Rows) -> dict[str, set[str]]:
+    """The handles in each row's cells, under every locator a record of that row can have."""
+    out: dict[str, set[str]] = {}
+    for rowid, r in rows:
+        cells = [v for x in r.values() if (v := text(x)) and len(v) <= HANDLE_LONGEST]
+        held = {h for v in cells for h in split(v)}
+        ids = [locator(table, "msg_id", r.get("MSG ID"), rowid),
+               locator(table, "message_row_id", r.get("Message Row ID"), rowid)]  # fmt: skip
+        for loc in {f"{table}/rowid={rowid}", *ids}:
+            out.setdefault(loc, set()).update(held)
+    return out
 
 
 def _headers(conn: sqlite3.Connection, table: str, column_map: dict[str, str]) -> set[str]:

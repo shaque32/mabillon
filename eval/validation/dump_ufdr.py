@@ -119,7 +119,8 @@ def kept(m):
     return {
         k: v
         for k, v in m.attrib.items()
-        if v and (k.lower() in KEPT or (k == "decoding_confidence" and v.strip().lower() != "high"))
+        if (v and k.lower() in KEPT)
+        or (k.lower() == "decoding_confidence" and v.strip().lower() != "high")
     }
 
 

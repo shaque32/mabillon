@@ -559,21 +559,110 @@ def test_a_thread_that_an_embedded_message_opens_is_worked_out_from_that_message
     assert sum(import_check.EMBEDDED in loc for loc in opened) == 2
 
 
-def test_two_originals_differ_by_their_state_and_not_by_a_field_no_import_reads(tmp_path):
-    def said(name: str, *more: str, **attrs: str) -> list[dict]:
-        inner = _msg("o1", "WhatsApp", AL, [ME], "the words", 2, *more, **attrs)
-        held = _msg("m1", "WhatsApp", ME, [AL], "look", 3,
-                    many("EmbeddedInstantMessage", [inner], "InstantMessage"))  # fmt: skip
-        package = write_package(tmp_path / f"{name}.ufdr", report_xml({"InstantMessage": [held]}))
-        rows = import_check.plain_dump(package, tmp_path / name)
-        return import_rules.says(next(iter(rows.full["messages"])), None)["original"]
+def _loose(i: str, frm, to, body: str, n: int, *originals: str) -> str:
+    """A message outside any chat that holds these originals."""
+    held = many("EmbeddedInstantMessage", list(originals), "InstantMessage")
+    return _msg(i, "WhatsApp", frm, to, body, n, held)
 
-    plain = said("plain")
-    assert plain and plain == said("new", field("SomethingNew", "x"))
-    assert plain != said("state", deleted_state="Deleted")
-    assert plain != said("carved", isCarved="True")
-    assert plain != said("confidence", decoding_confidence="Low")
-    assert plain == said("high", decoding_confidence="High")
+
+def test_an_original_outside_a_chat_takes_no_side_from_the_message_that_holds_it(tmp_path):
+    """Its holder's parties are its thread's members; whose phone it is they do not say for it."""
+    originals = [
+        _msg("o1", "WhatsApp", AL, None, "his, to nobody named", 2),
+        _msg("o2", "WhatsApp", BO, None, "another's, passed on", 2),
+        _msg("o3", "WhatsApp", AL, [CY], "to a third", 2),
+        _msg("o4", "WhatsApp", AL, None, "in a sent folder", 2, field("Folder", "Sent")),
+        _msg("o5", "WhatsApp", ME, [AL], "the owner's own", 2),
+        _msg("o6", "WhatsApp", ("me1", "Owner", None), None, "no mark", 2),
+    ]
+    x = [_loose(f"m{n}", *((ME, [AL]) if way else (AL, [ME])), f"look {n}{way}", 3 + n,
+                o.replace('id="o', f'id="{way}o'))
+         for n, o in enumerate(originals) for way in (0, 1)]  # fmt: skip
+    x = [_renamed(m, f"m{n // 2}", f"h{n}") for n, m in enumerate(x)]
+    package = write_package(tmp_path / "p.ufdr", report_xml({"InstantMessage": x}))
+    every = _ufdr(package, tmp_path / "out")["i2"]["every_row"]
+    assert every["embedded message"]["records"] == 12
+    assert every["pass"], every
+
+
+# what the second of two originals writes that the first does not (or how it writes it), and
+# whether the importer compares it (docs/ingest/ufdr.md, copies)
+MARK = many("Parties", [model("Party", field("IsPhoneOwner", "True"))])
+NO_ROLE = [many("Parties", [party(*p) for p in ps]) for ps in ((BO, CY), (CY, BO))]
+TWO_FROM = [many("Parties", [party(*p, "From") for p in ps]) for ps in ((BO, CY), (CY, BO))]
+ORIGINALS: dict[str, tuple[tuple, tuple, dict, bool]] = {
+    # what: (the first's extra models, the second's, the second's attributes, another record)
+    "nothing": ((), (), {}, False),
+    "a field no import reads": ((), (field("SomethingNew", "x"),), {}, False),
+    "a call's fields": ((), (field("VideoCall", "False"), field("Duration", "5")), {}, False),
+    "high confidence": ((), (), {"decoding_confidence": "High"}, False),
+    "a type spelled apart": (
+        (field("Type", "AppMessage"),), (field("Type", "App Message"),), {}, False),
+    "another type": ((field("Type", "SMS"),), (field("Type", "MMS"),), {}, True),
+    "a status": ((), (field("Status", "Read"),), {}, True),
+    "a state": ((), (), {"deleted_state": "Deleted"}, True),
+    "carved": ((), (), {"isCarved": "True"}, True),
+    "low confidence": ((), (), {"decoding_confidence": "Low"}, True),
+    "an owner's mark alone": ((), (MARK,), {}, True),
+    "people of no role, in another order": ((NO_ROLE[0],), (NO_ROLE[1],), {}, True),
+    "senders in another order": ((TWO_FROM[0],), (TWO_FROM[1],), {}, True),
+    "a body written twice": ((), (field("Body", "other words"),), {}, True),
+}  # fmt: skip
+
+
+def test_two_originals_say_the_same_when_the_importer_compares_them_as_the_same(tmp_path):
+    records, others = [], set()
+    for n, (first, second, attrs, other) in enumerate(ORIGINALS.values()):
+        for more, its in ((first, {}), (second, attrs)):
+            inner = _msg(f"o{n}", "WhatsApp", AL, [ME], "the words", 2, *more, **its)
+            records.append(_loose(f"m{n}", ME, [AL], f"look {n}", 3, inner))
+        if other:
+            others.add(f"InstantMessage[{len(records)}]")
+    for body in ("the words", "the words "):  # as written, the spaces at its ends too
+        inner = _msg("last", "WhatsApp", AL, [ME], body, 2)
+        records.append(_loose("m99", ME, [AL], "look", 3, inner))
+    others.add(f"InstantMessage[{len(records)}]")
+    package = write_package(tmp_path / "p.ufdr", report_xml({"InstantMessage": records}))
+    r = _ufdr(package, tmp_path / "out")
+    rows = import_check.Plain(tmp_path / "out/plain", "report.xml")
+    assert set(import_check.repeats(rows)[1]) == others
+    assert r["i1"]["pass"] and r["i2"]["every_row"]["pass"], (r["i1"], r["i2"]["every_row"])
+
+
+def test_a_state_attribute_left_empty_gives_way_to_what_says_the_state(tmp_path):
+    x = [
+        _msg("m1", "WhatsApp", AL, [ME], "a", 1, field("DeletedState", "Deleted"),
+             deleted_state=""),
+        _msg("m2", "WhatsApp", AL, [ME], "b", 2, deleted_state="", deleted="Deleted"),
+        _msg("m3", "WhatsApp", AL, [ME], "c", 3, deleted_state=""),
+    ]  # fmt: skip
+    package = write_package(tmp_path / "p.ufdr", report_xml({"InstantMessage": x}))
+    r = _ufdr(package, tmp_path / "out")
+    assert r["i2"]["every_row"]["pass"], r["i2"]["every_row"]
+    with closing(sqlite3.connect(tmp_path / "out/case.db")) as conn:
+        said = conn.execute("SELECT deleted_flag FROM messages ORDER BY locator").fetchall()
+    assert said == [(1,), (1,), (None,)]
+
+
+def test_an_account_written_with_and_without_a_name_may_take_a_later_one(tmp_path):
+    """The record an account points to writes its id with no name, as a second sender, and with
+    another name in an original's own original, which is not imported: it takes a later name."""
+    not_imported = _msg("o2", "WhatsApp", ("al1", "Alan", False), [ME], "oldest", 1)
+    held = many("EmbeddedInstantMessage", [not_imported], "InstantMessage")
+    first = _msg(
+        "m1", "WhatsApp", BO, [ME], "first", 1,
+        many("Parties", [party("al1", None, False, "From")]),
+        many("EmbeddedInstantMessage", [_msg("o1", "WhatsApp", BO, [ME], "older", 1, held)],
+             "InstantMessage"),
+    )  # fmt: skip
+    x = [first, _msg("m2", "WhatsApp", AL, [ME], "later", 2)]
+    package = write_package(tmp_path / "p.ufdr", report_xml({"InstantMessage": x}))
+    every = _ufdr(package, tmp_path / "out")["i2"]["every_row"]
+    assert every["accounts"]["pass"], every["accounts"]
+    with closing(sqlite3.connect(tmp_path / "out/case.db")) as conn:
+        assert conn.execute(
+            "SELECT locator, display_name FROM accounts WHERE identifier = 'al1'"
+        ).fetchall() == [("InstantMessage[1]", "Al")]
 
 
 def test_a_field_the_rules_cannot_work_out_fails_and_says_where():
@@ -703,6 +792,13 @@ LEAPP_FAULTS = {
          " SELECT 'att:' || id, source_id, locator, id, 'x.jpg' FROM messages LIMIT 1"],
         "attachments"),
     "a name from nowhere": (["UPDATE accounts SET display_name = 'Al'"], "wrong_name"),
+    "an account that points to a record not naming it": (
+        ["UPDATE accounts SET locator = (SELECT MIN(locator) FROM calls)"
+         " WHERE identifier = 'bob@example.com'"], "wrong_name"),
+    "an account no record names": (
+        ["INSERT INTO accounts (id, source_id, locator, app, identifier)"
+         " SELECT 'acct:checked:x:invented', source_id, locator, app, 'invented'"
+         " FROM accounts LIMIT 1"], "wrong_name"),
     "every account the phone's own": (
         ["UPDATE accounts SET device_id = (SELECT id FROM devices)"],
         "marked_but_not_the_phones_own"),

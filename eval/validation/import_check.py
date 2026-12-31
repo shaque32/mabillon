@@ -1401,15 +1401,15 @@ def ufdr_whole(
             said = {rules.text(row.get("fields") or {}, "name")}
         else:
             said = rules.names_beside(row, _chat_of(row, chats), ident)
-        if said != {None}:
+        if None not in said:
             return said
-        # named nowhere there: no name, or the first a later record gives it
+        # written there with no name: none, or the first a later record gives it
         if not everywhere:
             everywhere[""] = set()
             for m in (*rows.full["messages"], *rows.full["calls"], *chats.values()):
                 for i, n in rules.named_parties(m):
                     everywhere.setdefault(i, set()).add(n)
-        return {None, *everywhere.get(ident, ())}
+        return said | everywhere.get(ident, set())
 
     def owned(app: str, ident: str) -> bool | None:
         if own.known((rules.slug(app), ident)):
@@ -1652,14 +1652,23 @@ def leapp_whole(
     out["phone"]["threads"] = whole.thread_problems(
         conn, SOURCE_ID, thread, set(copies), lambda loc: leapp_rules.covered_table(loc) in covered
     )
+
     # only an app chat's table writes a name beside a party's id: any other name stored beside one
     # came from nowhere
+    def names(loc: str, _app: str, ident: str) -> set[str | None]:
+        want = wants["message"].get(loc) or wants["call"].get(loc)
+        if want is None:
+            return set()
+        party = want["party"]
+        sides = {party.get(k) for k in ("sender", "caller", "callee")} | {want["owner"]}
+        said = sides | {*party.get("recipients", ()), *want.get("names", ())}
+        # one whose side is not stored (a draft's From) is still the record's own word
+        if ident not in said and ident not in phone["mentions"].get(loc, ()):
+            return set()  # the record it points to does not name it
+        return {want.get("names", {}).get(ident)}
+
     out["phone"]["accounts"] = whole.account_problems(
-        conn, SOURCE_ID,
-        lambda loc, _app, ident: {
-            (wants["message"].get(loc) or wants["call"].get(loc) or {}).get("names", {}).get(ident)
-        },
-        owned,
+        conn, SOURCE_ID, names, owned,
         lambda loc: leapp_rules.covered_table(loc) in covered,
     )  # fmt: skip
     out["phone"]["pass"] = all(v["pass"] for k, v in out["phone"].items() if k != "pass")
