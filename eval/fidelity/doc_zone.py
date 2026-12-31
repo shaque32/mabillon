@@ -148,6 +148,10 @@ _KEPT_IN = set(
     """stamp stamps entries references values fields columns data notations readings""".split()
 )
 _OF = set("in on of for from under within throughout with beside next by".split())
+_SEEN = set(
+    """displayed recorded printed logged captured extracted recovered saved stored kept seen found
+    visible""".split()
+)
 _ALONE = set("herein here below above throughout alike".split())
 _I_GIVE = set(
     """give gave given state stated list listed mention mentioned cite cited use used quote quoted
@@ -228,6 +232,7 @@ _MOVED = set(
 _DETERMINES = set(
     """the a this that his her their my our its both each every all seized target subject""".split()
 )
+_KEPT = set("kept keeps showed shows displayed displays used uses followed on in".split())
 _TELLS = re.compile(r"(?:display|record|show|stor|report|list|gave|give|kept|keep|tell|told)\w*")
 _WHO_ELSE = set("and but or he she they when while because so who if".split())
 _NOT_CLOCK = set(
@@ -564,7 +569,7 @@ def _past_what_they_are(w: list[str], k: int) -> Iterable[int]:
             continue
         if w[k] == "," and "," in w[k + 1 : k + 16]:  # "the times, which I took from it, are"
             todo.append((w.index(",", k + 1) + 1, n + 1))
-        if w[k] in _GIVEN | _ALONE:
+        if w[k] in _GIVEN | _ALONE | _SEEN:
             todo.append((k + 1 + (w[k : k + 2] in (["referred", "to"], ["set", "forth"])), n + 1))
             if w[k : k + 2] == ["set", "out"]:
                 todo.append((k + 2, n + 1))
@@ -718,7 +723,9 @@ class _Set:
     def clock(self, k: int) -> tuple[int, bool]:
         """Where the words for a clock, its zone or its region end, 0 when none start here; and
         whether they can also be other words: "the phone time"."""
-        k = self.past(self.past(k, *_KIND_OF), *_KIND_OF)
+        for _ in range(2):
+            if self.w[k : k + 2] != ["home", "city"]:
+                k = self.past(k, *_KIND_OF)
         x, y = self.at(k), self.at(k + 1)
         joined = y in {"and", "&", "/"}
         if x in {"date", "dates"} and joined and self.at(k + 2) in {"time", "times"}:
@@ -764,6 +771,10 @@ class _Set:
             c, maybe = self.clock(self.own(e))
             if c:
                 out.append((c, maybe and self.own(e) == e))
+        if self.at(k) in {"its", "their"}:  # "The phone was powered on, and its clock ..."
+            c, maybe = self.clock(k + 1)
+            regions = self.at(k) == "their" and self.at(c - 1) in {"region", "regions"}
+            return [(c, False)] if c and not maybe and not regions else []
         e, maybe = self.clock(k)
         return out + [(d, maybe) for d in (self.on_a_phone(e) if e else [])]
 
@@ -885,9 +896,7 @@ class _Set:
                     if self.at(j) in {"time", "times"} and self.capital(j + 2):
                         if self.at(j + 1) in {"in", "on", "for", "as", "from"}:
                             return True
-                if x in {"kept", "keeps", "showed", "shows", "displayed", "displays", "used"} | {
-                    "uses", "followed", "on", "in"
-                } and self.places_clock(to):  # fmt: skip
+                if x in _KEPT and self.places_clock(to):
                     return True
         k = self.own(k)
         return self.at(k) in {"setting", "settings"} and self.place_soon(k + 1)
@@ -901,7 +910,7 @@ class _Set:
             return False
         i = self.past(i + 1, "still")
         e = self.capital(i + 1) if self.at(i) == "on" else 0
-        if not e or not re.search(r"[a-z\d]$", self.raw[e - 1]) or self.own(e) > e:
+        if not e or not re.search(r"[A-Za-z\d]$", self.raw[e - 1]) or self.own(e) > e:
             return False
         road = self.at(e) in _ROADS
         after = "".join(self.raw[e : e + 1])
@@ -961,6 +970,8 @@ class _Set:
                     return True
                 if maybe and self.at(e) in _SHOWS | {":", "="}:
                     return True
+            if x in {"it", "they"} and self.at(k + 1) in _KEPT and self.places_clock(k + 2):
+                return True
             if x in {"setting", "settings"}:
                 if any(self.place_soon(e) for e in self.on_a_phone(k + 1)):
                     return True

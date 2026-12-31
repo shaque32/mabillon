@@ -36,6 +36,7 @@ from tests.zone_sentences import (
     PHONE_SET_IN_NEW_YORK,
     REFUSED_ALL_THE_SAME,
     SET_TO_NO_ZONE,
+    STILL_PASSED_OVER,
     ZONES,
 )
 from ui.gaps_rows import _dated_claims
@@ -337,6 +338,12 @@ def test_a_phone_set_to_its_own_clock_or_to_no_zone_stops_no_claim(said):
 @pytest.mark.parametrize("sentence", FRESH_ZONE + FRESH_ZONE_2)
 def test_no_fresh_sentence_on_a_phones_clock_is_passed_over(sentence):
     assert document_zone.statements(sentence)
+
+
+@pytest.mark.parametrize("sentence", STILL_PASSED_OVER)
+def test_the_known_limits_the_change_note_names_are_still_true(sentence):
+    """Not wanted, but written down: the note's Open line must not go stale."""
+    assert document_zone.statements(sentence) == []
 
 
 def test_a_city_a_phone_was_only_in_is_not_its_clock():

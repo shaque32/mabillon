@@ -804,6 +804,24 @@ PHONE_SET_ELSEWHERE = (
     "Bogotá time is used.",
     "DIAZ set the phone's clock to Łódź.",
     "The phone's clock was Málaga's.",
+    # the two of the second fresh set that passed on its first run, and the forms around them
+    "When the TARGET TELEPHONE was powered on, its clock showed the time in Denver, Colorado.",
+    "The chat times displayed on the TARGET PHONE are local to Kansas City, Missouri.",
+    "The message times recorded by the phone are local to Raleigh.",
+    "The times printed in the report are those of Raleigh.",
+    "The times extracted from the phone are Raleigh's.",
+    "The call times logged on the device were kept as the carrier wrote them.",
+    "The times saved on DIAZ's phone match Bogotá.",
+    "The dates and times captured in the screenshots are Raleigh's.",
+    "The times seen in the photographs are local to Tampa.",
+    "The times visible in the screenshots are local to Tampa.",
+    "Agents powered on the iPhone and its time zone was London.",
+    "The phone was found in Tampa, but its region was still Bogotá.",
+    "DIAZ's phone was seized, and its clock was five hours ahead.",
+    "The device was unlocked and its date and time were those of Lagos.",
+    "Agents turned on the phone and it showed the time in Denver, Colorado.",
+    "When agents opened the phone, it kept Bogotá's time.",
+    "Agents seized two phones, and their clocks were on London.",
 )
 # Set to something that is no zone, or the phone's place: nothing is said of its clock.
 SET_TO_NO_ZONE = (
@@ -926,6 +944,15 @@ SET_TO_NO_ZONE = (
     "Señora Núñez gave DIAZ time to pay.",
     "The phone was in Bogotá.",
     "DIAZ met Peña at the café three times.",
+    "The device was unlocked, and its clock was correct.",
+    "The phone was found with its case in Raleigh.",
+    "Agents photographed the phone and its contents in Raleigh.",
+    "The calls displayed on the phone were made at various times.",
+    "Agents recorded the times REYES left the house.",
+    "DIAZ was recorded several times in Raleigh.",
+    "The video recorded at that time shows DIAZ in Raleigh.",
+    "The phone rang three times and it showed the name Reyes.",
+    "The screen displayed REYES's name each time he called.",
 )
 # On the list, so compared with the phone's own zone: nothing is said against New York's clock.
 PHONE_SET_IN_NEW_YORK = (
@@ -1093,8 +1120,8 @@ FRESH_NONE = (
     "Two days after the shooting, HOLT changed his telephone number.",
 )
 # A second 60 and 60 by another such writer, also locked by a hash first (sha256 33924c11...). On
-# the first run two of the first were passed over and one of the second stops; they are named in
-# the change note and left out here.
+# the first run two of the first were passed over (now fixed, in PHONE_SET_ELSEWHERE) and one of
+# the second stops, which is left out here.
 FRESH_ZONE_2 = (
     "The TARGET PHONE was set to Eastern Time when agents recovered it from DIAZ's vehicle.",
     "At the time of the seizure, REYES's iPhone 13 displayed Pacific Time.",
@@ -1237,4 +1264,34 @@ FRESH_NONE_2 = (
     "After the shipment was seized in San Juan, Puerto Rico, DIAZ stopped answering calls "
     "from REYES.",
     "The defendant's phone was set to forward all calls to a number used by his brother.",
+)
+# Known limits: each gives a phone's zone and is still passed over, so beside it a true claim with a
+# time and no zone can read Contradicted, as on main. The change note's Open line names
+# every kind; a sentence that is read or refused one day leaves both lists.
+STILL_PASSED_OVER = (
+    "The phone was on est time.",
+    "+05 applies.",
+    "COT applies.",
+    "The phone was on chicago time.",
+    "The phone told time in chicago.",
+    "The device was switched to chicago.",
+    "The phone was changed to chicago.",
+    "It was set to chicago.",
+    "The phone kept CHICAGO time.",
+    "The phone showed CHICAGO time.",
+    "DIAZ kept the phone on CHICAGO time.",
+    "The phone kept the Chicago zone time.",
+    "The phone showed the Chicago zone time.",
+    "It was switched to Chicago.",
+    "It was set for Denver.",
+    "The phone was running COT time.",
+    "The phone was localized to Chicago.",
+    "The phone followed Chicago.",
+    "The phone followed the Chicago clock.",
+    "The phone used Chicago as its city.",
+    "DIAZ kept the phone on Chicago.",
+    "Chicago was the city set on the phone.",
+    "The phone followed -05.",
+    "The phone used -05.",
+    "DIAZ kept the phone on -05.",
 )
