@@ -271,7 +271,7 @@ def test_an_answer_from_any_other_model_pauses_the_run(served):
     assert err.value.sticky and repr(served) in err.value.reason
 
 
-@pytest.mark.parametrize("stop", ["refusal", "max_tokens"])
+@pytest.mark.parametrize("stop", ["refusal", "max_tokens", "schema_enforcement_failed"])
 def test_a_refusal_or_cut_off_answer_falls_back_for_that_call_only(stop):
     model, _ = _model(_resp("", stop))
     with pytest.raises(cloud.CloudError) as err:

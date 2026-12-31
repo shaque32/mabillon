@@ -7,8 +7,8 @@
   Anthropic has not approved for Opus 5.6 gets an error for every request, so it needs Opus 5.5.
   That error now pauses the audit at its first question with a plain sentence that says what to
   choose, and the paused page links to the choice.
-  An answer that the API ends with `schema_enforcement_failed` (new on Opus 5.6) counts as broken and
-  is never read, even when it is whole JSON.
+  An answer that the API ends with `schema_enforcement_failed` (new on Opus 5.6) drops that one answer, as a refusal does,
+  and is never read, even when it is whole JSON.
   `PROBE_PASSED` in `core/llm/cloud.py` gains ("claude-opus-5-6", "medium",
   "sha256:2863d8dbf66960f6") and keeps the Opus 5.5 entry. No prompt, rule or check changes.
 - Where: PR #PR

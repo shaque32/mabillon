@@ -141,7 +141,8 @@ NO_KEY_CLI = f"From the command line, set {KEY_ENV} or save a key in Set up."
 
 class CloudError(RuntimeError):
     """A cloud call that produced no answer. `sticky` failures (no network, a rejected key, the
-    API down) pause the audit; the others (a refusal, an answer cut off) drop this label only.
+    API down) pause the audit; the others (a refusal, an answer cut off or off its schema) drop
+    this label only.
     `retryable` ones (no connection, a timeout, 408, 409, 429, 5xx) may be sent again; Mabillon
     retries them itself (core/audit/_local_model.py SentLog), so every send is logged first.
     `response` is the API's answer when there was one that Mabillon refused (another model, a
@@ -664,8 +665,12 @@ class ClaudeModel:
         if resp.stop_reason == "max_tokens":
             raise CloudError("the cloud model's answer was cut off", sticky=False, response=answer)
         if resp.stop_reason == "schema_enforcement_failed":
-            # it may still read as JSON, but the API says that it did not keep to the schema
-            return replace(answer, error="the answer did not keep to the schema")
+            # raised, since the callers read the raw text themselves and it can be whole JSON
+            raise CloudError(
+                "the cloud model's answer did not keep to the asked form",
+                sticky=False,
+                response=answer,
+            )
         parsed, error = parse_json_output(text, schema)
         return replace(answer, parsed=parsed, error=error)
 

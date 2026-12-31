@@ -18,11 +18,12 @@ from core.casework import cloud as cloud_policy
 from core.contracts import GoldClaim
 from core.db import connect
 from core.llm import cloud
-from core.llm.runtime import ModelOutput
 from eval import run_pipeline as rp
 from eval.run_eval import load_jsonl
+from tests.fake_model import make_assumption
 from tests.test_cloud import (
     KEY,
+    _cand,
     _cloud_entry,
     _resp,
     _screen,
@@ -235,8 +236,8 @@ def test_the_refusal_never_advises_to_turn_retention_on():
 # ---------------------------------------------------------------- an answer the API calls broken
 
 
-def test_an_answer_the_api_says_missed_the_schema_is_never_read():
-    """It can still be whole JSON of the right shape; it counts as a broken answer."""
+def test_an_answer_the_api_says_missed_the_schema_is_never_read(case_db):
+    """It can still be whole JSON of the right shape; the label is dropped and nothing pauses."""
 
     class Client:
         messages = property(lambda self: self)
@@ -244,7 +245,8 @@ def test_an_answer_the_api_says_missed_the_schema_is_never_read():
         def create(self, **_kw: object) -> object:
             return _resp(stop="schema_enforcement_failed")
 
-    out = cloud.ClaudeModel(_key(), client=Client()).generate_json("p", stance_mod.STANCE_SCHEMA)
-    assert isinstance(out, ModelOutput)
-    assert out.parsed is None and out.error == "the answer did not keep to the schema"
-    assert out.raw_text and out.stop_reason == "schema_enforcement_failed"  # kept for the log
+    up = cloud.ClaudeModel(_key(), client=Client())
+    lab = stance_mod.create(case_db, cloud_model=up)
+    got = lab.try_label(make_assumption("They met at the garage."), _cand())
+    assert got.label is None and got.call.outcome.value == "error"
+    assert "did not keep to the asked form" in got.call.error
