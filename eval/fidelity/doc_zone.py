@@ -10,6 +10,7 @@ the page reads and this does not comes out as a difference, which fails the run.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -220,7 +221,10 @@ _PUT = set(
     """set setting configure configured programmed synchronized synchronised synced default defaults
     defaulted defaulting""".split()
 )
-_MOVED = set("""change changed changing switch switched adjust adjusted reset""".split())
+_MOVED = set(
+    """change changed changing switch switched adjust adjusted reset
+    update updated locked""".split()
+)
 _DETERMINES = set(
     """the a this that his her their my our its both each every all seized target subject""".split()
 )
@@ -278,6 +282,7 @@ _DAY = (
     r"(?:(?:on )?(?:(?:[A-Z][a-z]+day,? )?[A-Z][a-z]{2,8}\.? \d{1,2}(?:,? \d{4})?"
     r"|\d{1,2}/\d{1,2}/\d{2,4}))?"
 )
+_KEEPS_TIME = re.compile("report|observ|follow|track|match|record|reflect")
 _CLOCK = re.compile(
     r"(?<![a-z])(?:[ap]\.? ?m\.?|noon|midnight|\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?"
     r"|\d ?(?:hours|hrs\.?))"
@@ -489,6 +494,8 @@ def _can_be_a_zone(s: str, a: int, b: int, after: str) -> bool:
     if re.search(r"\btimes?\s*[/\u2013\u2014-]\s*$" + alone, s[:a], re.I):  # "Call Time / PT"
         return True
     before = [w.lower().replace(" ", "") for w in _W.findall(s[:a])]
+    if re.fullmatch(r"[A-Z]{2,5}\s+time", z) and before and _KEEPS_TIME.match(before[-1]):
+        return True  # "The phone reported COT time."
     while before[-2:-1] and before[-1] in {"(", "["} and before[-2] in _LEADS:
         before.pop()
     if before[-1:] == [","] and before[-2:-1] and before[-2] in _LEADS and before[-2] in ":=([":
@@ -853,7 +860,7 @@ class _Set:
                     to = self.past(to, "up")
                 if x in _PUT and not self.named(i):
                     for t in {to, self.by(to)}:
-                        t = self.past(t, "back")
+                        t = self.past(t, "back", "over")
                         if self.at(t) in {"to", "as"} and not self.harmless(t + 1):
                             return True
                 if x in _PUT | {"ran", "kept"} and not self.named(i):
@@ -864,7 +871,8 @@ class _Set:
                 if self.rests(i):
                     return True
                 if x in _MOVED and not self.named(i):
-                    if any(self.at(t) == "to" and self.capital(t + 1) for t in {to, self.by(to)}):
+                    ends = {self.past(t, "back", "over") for t in (to, self.by(to))}
+                    if any(self.at(t) == "to" and self.capital(t + 1) for t in ends):
                         return True
                 if x in _PUT and (self.at(to) in _NUM or re.fullmatch(r"\d{1,2}", self.at(to))):
                     if re.fullmatch(
@@ -913,14 +921,18 @@ class _Set:
         if self.at(k) in _PUT | _MOVED | {"kept", "left", "put"}:
             for i in self.within(k + 1, 3):
                 for e, _ in self.phones_clock(i):
-                    if self.at(self.past(e, "back")) in set("to on in at for from as".split()):
+                    if self.at(self.past(e, "back", "over")) in set(
+                        "to on in at for from as".split()
+                    ):
                         return True
         if not (sets or self.at(k) in _MOVED):
             return False
         for i in self.within(k + 1, 4):
             for e in self.device(i):
-                t = self.past(e, "back")
+                t = self.past(e, "back", "over")
                 if sets and self.at(t) in {"to", "as"} and not self.harmless(t + 1):
+                    return True
+                if sets and self.at(t) == "for" and self.capital(t + 1):
                     return True
                 if not sets and self.at(t) in {"to", "from"} and self.capital(t + 1):
                     return True
@@ -932,14 +944,14 @@ class _Set:
             e = e + 2 if self.at(e + 1) in {"clock", "time", "region"} else 0
         else:
             e = e + 1 if self.at(e) in {"it", "them"} else 0
-        e = self.past(e, "back") if e else 0
+        e = self.past(e, "back", "over") if e else 0
         if e and self.at(e) in {"to", "on"} and self.capital(e + 1):
             return True
         if not sets or named:
             return False
         if self.w[k : k + 2] == ["configured", "for"] and self.capital(k + 2):
             return True
-        ends = {self.past(j, "back") for j in {k + 1, self.by(k + 1)}}
+        ends = {self.past(j, "back", "over") for j in {k + 1, self.by(k + 1)}}
         return any(self.at(j) == "to" and self.capital(j + 1) for j in ends)
 
     def a_clock(self) -> bool:
@@ -1011,6 +1023,22 @@ def _not_a_seized(whose: str) -> bool:
     return bool({re.sub(r"['\u2019]s$", "", w) for w in whose.lower().split()} & _NOT_WHOSE)
 
 
+def _ascii(text: str) -> str:
+    """Each accented letter as its plain one, one for one: "Bogot\u00e1" is "Bogota"."""
+
+    def letter(m: re.Match[str]) -> str:
+        c = m[0]
+        if len(c) > 1:  # a letter and accents of their own
+            return _ascii(c[0]) + _ascii(c[0]).lower() * (len(c) - 1)
+        one = unicodedata.normalize("NFKD", c)[0]
+        return one if re.match("[A-Za-z]", one) else _OWN_LETTERS.get(c, c)
+
+    return re.sub("\\w[\u0300-\u036f]+|[\u00c0-\u024f\u1e00-\u1eff]", letter, text)
+
+
+_OWN_LETTERS = dict(zip("\u00f8\u00d8\u0142\u0141\u0111\u0110\u0131", "oOlLdDi", strict=True))
+
+
 def plain(text: str) -> str:
     """The text with quoted words blank: a message's, not the document's. A zone alone in quotation
     marks ('Coordinated Universal Time ("UTC")') is the document's."""
@@ -1024,7 +1052,7 @@ def plain(text: str) -> str:
     text = re.sub(
         r"(?<=[(\[])(\s*(?:hereinafter|hereafter|or)\s*)(?=[\"\u201c])",
         lambda m: " " * len(m[0]),
-        text,
+        _ascii(text),
         flags=re.I,
     )
     return re.sub(r"\"[^\"]*\"|\u201c[^\u201d]*\u201d", own, text)
@@ -1033,7 +1061,7 @@ def plain(text: str) -> str:
 def odd_beside(text: str, zone_at: int, end: int) -> bool:
     """Whether the words after a clock time give it a zone in a form that is not read. The zone
     read there, if any, ends at `end`, where the clock time does without one."""
-    if ODD.match(text, end):
+    if ODD.match(_ascii(text), end):
         return True
     # "9:07 p.m. Central Park"
     lone = re.search(rf"{_R}$", text[zone_at:end])

@@ -15,7 +15,7 @@
   - Re-running the verdicts of an audit made under older rules now says that the checks are that
     audit's, and that a check added since runs only in a full audit (app and `mabillon redecide`).
     It says the like when only a check or the assumption filler has changed since.
-- Where: PR #399
+- Where: main (#399, merged 2026-12-29)
 - Verified: `tests/checks/test_nearest.py`, `tests/checks/test_stated_minute.py`,
   `tests/test_rules_count_number.py`, `tests/test_redecide_carry.py`. Free replay (no model call,
   cloud container, 2026-12-25): 663 claims, no verdict moved.

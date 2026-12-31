@@ -36,7 +36,7 @@
   Citation tracer 0.16.0 (eval/fidelity) works out each of these again without the tool's code:
   the covered windows, the answers, both import lines and their count, the notes on the Timeline
   and the quiet stretches, and the report's line on a given zone.
-- Where: PR #412, not merged
+- Where: main (#412, merged 2026-12-31)
 - Verified: 70 new test cases, 20 of them for five points of this PR's own code review; 24 of the first 31 in `tests/test_phone_zone_finds.py` fail on the code
   before (the other 7 are neighbours that must not change). Replay of 663 practice claims (stored
   model answers, no model run), both LEAPP phone pairs imported fresh by each build, 2026-12-30,
@@ -54,10 +54,4 @@
   alone; no such file has been seen.
 - Affects: capabilities (more results wait for the examiner's answer; a phone whose zone words are
   not read can be used), customer-facing claims (none changed)
-- Status doc: pending: in "Phone time zone", replace the sentence on a LEAPP phone whose zone
-  records span the window with "a LEAPP phone's own zone records cover a claim's window only when
-  one stands within a day of each end and no more than 25 hours of the window in a row lack one"; add
-  "a file that states two zones for a phone sets none and lists both" and "a zone in words Mabillon does not read can be
-  given by the examiner"; add to the Timeline row "a phone the examiner said was in another zone is
-  not compared"; set report 0.60.0, zone hold 1.1.0, leapp 0.4.7, ufdr 0.5.6, axiom 0.4.6, citation
-  tracer 0.16.0.
+- Status doc: applied 2026-12-31

@@ -36,7 +36,7 @@
     `site/privacy.html` say that each paragraph is sent on its own with the earlier sentences or
     table rows it cites. Arsh approved it on 2026-12-29, in place of the wording of 2026-12-25 for the
     days call, which is off.
-- Where: PR #396, in place of #385
+- Where: main (#396, in place of #385, merged 2026-12-29)
 - Verified: with Claude Code stand-ins, not the product's model, and two blind graders:
   - Days, last unseen set: 0 wrong in 194 passages where no day may be taken, 0 wrong among 91
     given, 65 of 70 found. An earlier set failed (1 wrong of 102, and 16 of 27 years from a code step
@@ -56,8 +56,4 @@
   name a phone or person once and refer back later will still get claims with a gap.
 - Affects: capabilities; customer-facing privacy wording. Privacy: a paragraph now goes with the
   earlier sentences or table rows it cites, from the same document; no request holds the whole document
-- Status doc: pending: in the claim proposal entry add "'Not covered' also lists paragraphs whose
-  claims point back to something said earlier without naming it (code only)." In "Signed prompts on
-  main", change claims v1.1 to "claims v1.2 (signed 2026-12-25, #385)" and add "claim days v1.0
-  (signed 2026-12-25, switched off in the app since 2026-12-29, #396)", with "no result on the
-  product's model yet".
+- Status doc: applied 2026-12-31

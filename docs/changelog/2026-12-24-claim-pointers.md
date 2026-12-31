@@ -4,7 +4,7 @@
   document, and Set up shows it under the claim until the examiner edits the wording. No date is
   ever chosen: a claim dated only by an event ("on the day of the ...") gets no date shown,
   because the nearest one can be another day.
-- Where: PR #396, in place of #385
+- Where: main (#396, in place of #385, merged 2026-12-29)
 - Verified: `tests/test_claim_pointers.py` and one page test. $0 replay of the 2026-12-24 stored
   answers (development data): 61 of 412 kept claims in pass 1 and 56 of 404 in pass 2 get a
   pointer. Of the 55 distinct claims graded vague, 33 needed another paragraph and 22 of those get
@@ -12,5 +12,4 @@
 - Open: not caught: an event with neither a date nor a defined name, "reported above", a weekday
   alone, a number given elsewhere. A pointer alone does not hold a claim back from "Accept all".
 - Affects: capabilities
-- Status doc: pending: in the claim proposal entry add "Set up shows where the document gives a
-  proposed claim's missing date, table row or cited paragraph (code only; it never picks a date)."
+- Status doc: applied 2026-12-31

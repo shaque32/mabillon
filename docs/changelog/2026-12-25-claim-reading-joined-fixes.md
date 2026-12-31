@@ -62,7 +62,7 @@
     sent, and so is that paragraph's last sentence. A row on a table's later page comes without the
     end of the row before it. Set up no longer says "no date" beside "5-7-2026", nor marks a count
     for a limit of another clause.
-- Where: PR #396
+- Where: main (#396, merged 2026-12-29)
 - Verified: made-up cases on seeds no fixer had seen, main at 55df6292 against this branch. 2,000
   PDFs: documents with a crash, lost text, text in a footnote, a merged or missing paragraph, or a
   header inside a paragraph 557 on main, 3 here. After the last fixes, 1,400 more PDFs: 0 crashes,
@@ -92,6 +92,4 @@
   times slower than on main (8 seconds for 421 pages).
 - Affects: capabilities (claim proposal, Set up, the affidavit reader). No verdict path. Privacy:
   as in the entry for #385.
-- Status doc: pending: in the claim proposal entry add "Set up marks a word the document breaks across a line, and a date, time, length, count or
-  number that the paragraph gives for another record or only inside a quoted message, and a stopped
-  proposal goes on without paying again (#396)".
+- Status doc: applied 2026-12-31

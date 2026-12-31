@@ -45,7 +45,7 @@
   (`_common.reads_kept`). The eval and the scripted demo answer "Yes, it kept this zone" at setup
   (`eval/run_pipeline.run_once`, `eval/demo.build_scripted`); `make eval` prints one more line,
   what is decided with the question unanswered (`eval/zone_unanswered.py`).
-- Where: PR #403 (branch claude/project-thread-igghd5)
+- Where: main (#403, merged 2026-12-30)
 - Verified: Intel Xeon @ 2.10GHz, 4 cores, Linux, Python 3.12, 2026-12-29 and 30, model-free.
   On 3ca41b58 (main 6d869316 with this PR): signed cases (case01 and case03 to case06, 181
   claims), hold off and answered "kept" both give main's verdicts exactly (39 decided, 0 wrong);
@@ -77,17 +77,4 @@
   more claims may stay unproven until answered), performance (small, measured above),
   customer-facing claims (a time read in a file's stated zone is no longer taken as settled when
   another zone would change the result)
-- Status doc: pending: section 2, row 6 (Checks): add "A pass or fail read in a zone only the file
-  states is judged again in one zone per UTC offset that day (and, for a window over an hour, with
-  its two ends in two zones); when another zone gives another result it is stored inconclusive and
-  waits for the examiner's answer about the phone (core/audit/zone_hold.py 1.0.0, signed
-  2026-12-25)". Section 8, after the examiner's phone time zone: add "The examiner answers, once
-  per phone whose zone only its file states (UTC included), whether it was in that zone on every
-  date its claims name (Yes / No / I don't know; audit-log action device.zone_answer); only Yes
-  lets results that wait stand; each answer is listed in Limitations". Report version line: add
-  "0.55.0 the phone-zone answers in Limitations and the waits line beside a window". Section 7:
-  add "With the phone-zone hold on, its own work on a 200,000-message phone is about 0.05 s a
-  claim on the demo's claims, 1.1 s on a month-long absence and 2.2 s on a month-long count
-  (model-free, 2026-12-25, Xeon 2.1 GHz)". Section 10: add "Every eval run answers the phone-zone
-  question 'Yes, it kept this zone' at setup; make eval also prints what is decided with it
-  unanswered".
+- Status doc: applied 2026-12-31

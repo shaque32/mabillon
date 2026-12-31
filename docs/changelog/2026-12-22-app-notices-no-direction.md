@@ -9,7 +9,7 @@
   and M11' in docs/ingest/sides.md. `mabillon ufdr-check` and the import check read the same row on
   their own. Versions: Cellebrite 0.5.1, `ufdr` 0.5.1, AXIOM 0.4.1, ufdr-check 0.6.1, import check
   1.4.1.
-- Where: PR #364
+- Where: main (#364 via #394, merged 2026-12-29)
 - Verified: Full tests pass (17,852 on the whole PR over #388) and make eval prints what it prints
   on main. The three public UFDRs (Android 12, Android 13, iOS 15) imported before and after,
   2026-12-22, cloud container: 45 notices went from incoming to unknown (1, 18, 26), and every other
@@ -28,5 +28,4 @@
   a message's direction on these imports: it no longer fails a claim that the owner sent the
   words because the phone "received" the notice; it stays inconclusive. Verdict rules, privacy
   and customer-facing claims none.
-- Status doc: pending: importer lines `cellebrite` 0.5.0 -> 0.5.1, `ufdr` 0.5.0 -> 0.5.1, `axiom`
-  0.4.0 -> 0.4.1 (an app's own notice with no stated direction is stored with direction unknown).
+- Status doc: applied 2026-12-31
