@@ -21,7 +21,7 @@ from eval.fidelity.case_standing import (
 )
 from eval.fidelity.case_words import Claim
 from eval.fidelity.claim_state import CONFIRM, SUPPORT, UNTESTED
-from eval.fidelity.import_lines import lines, zone_words
+from eval.fidelity.import_lines import lines
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import GO, PageReader, rule
 
@@ -268,8 +268,7 @@ def _each_limit(s: Standing) -> list[str]:
             " against the source tool."
         )
     held = [
-        (r.facts.file(sid), p, zone_words(r.facts.db, sid))
-        for sid, p in sorted(r.words.coverage.items())
+        (r.facts.file(sid), p, r.zones.to_set(sid)) for sid, p in sorted(r.words.coverage.items())
     ]
     if new := [name for name, p, _ in held if p.get("format_support") == "unverified"]:
         out.append(

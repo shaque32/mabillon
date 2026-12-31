@@ -810,7 +810,9 @@ class Counts:
             None if v == "open" else datetime.fromisoformat(v).replace(tzinfo=UTC)
             for v in (m.groups() if m else ("open", "open"))
         )
-        n = re.search(r"The phones hold ([\d,]+) records? within (\d+) min of it", line)
+        n = re.search(
+            r"The phones (?:compared )?hold ([\d,]+) records? within (\d+) min of it", line
+        )
         if n and m:
             pad = timedelta(minutes=int(n[2]))
             held = self.between(t0 and t0 - pad, t1 and t1 + pad)

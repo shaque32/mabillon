@@ -3,6 +3,7 @@ I40, P6, W28) and the overseer's rulings on them. Synthetic case01 and made-up p
 
 from __future__ import annotations
 
+import html
 import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -112,6 +113,17 @@ def test_a_record_dated_before_2000_stands_for_no_day(tmp_path):
     assert all(a >= "2000" for a, _ in device["zone_stretches"])
 
 
+def test_a_stray_zone_date_covers_no_year_beside_the_real_ones(tmp_path):
+    """The duet on #407: one row dated 1970 let June 2020 pass unheld, one dated 2099 April 2024."""
+    days = [datetime(2024, 3, n, 12, tzinfo=UTC) for n in range(1, 11)]
+    strays = [datetime(1970, 1, 1, tzinfo=UTC), datetime(2099, 1, 1, tzinfo=UTC)]
+    for n, odd in enumerate((strays[:1], strays[1:], strays)):
+        (tmp_path / str(n)).mkdir()
+        conn, _ = _leapp(tmp_path / str(n), [*days, *odd])
+        assert _waits(conn, _day(2020, 6, 5)) and _waits(conn, _day(2024, 4, 5))
+        assert not _waits(conn, _day(2024, 3, 5))
+
+
 def test_a_phone_answered_no_or_unknown_is_never_covered(tmp_path):
     conn, did = _leapp(tmp_path, [AT + n * DAY / 4 for n in range(-40, 40)])
     assert not _waits(conn, _day(2024, 3, 5))
@@ -164,6 +176,26 @@ def test_a_claim_that_writes_its_zone_never_waits_where_the_copied_words_leave_i
     assert _held(hold.check(Fake(_flips), _asm(MINUTE), case01)) is waits
 
 
+@pytest.mark.parametrize(
+    ("claim", "waits"),
+    [
+        ("On March 5, 2026, at 2:31 a.m., PETROV wrote. REYES wrote at 2:31 a.m. EDT.", True),
+        ("At 2:31 a.m. EST PETROV wrote. On March 5, 2026, at 2:31 a.m., REYES wrote.", True),
+        ("On March 5, 2026, at 2:31 a.m. EST, PETROV wrote. REYES wrote at 2:31 a.m. EST.", False),
+    ],
+)
+def test_a_zone_beside_the_same_words_elsewhere_is_not_this_time_s_zone(
+    case01,  # noqa: F811
+    claim,
+    waits,
+):
+    """The model copied "2:31 a.m.", and the claim writes that twice."""
+    case01.execute("UPDATE claims SET text = ? WHERE id = 'C10'", (claim,))
+    hold = zone_hold.ZoneHold.build(case01)
+    short = MINUTE.model_copy(update={"raw": "2:31 a.m."})
+    assert _held(hold.check(Fake(_flips), _asm(short), case01)) is waits
+
+
 # ---------------------------------------------------------------- I18: a file that states two zones
 
 
@@ -213,6 +245,24 @@ def test_one_zone_stated_twice_or_in_two_ways_is_one(tmp_path, made):
     assert not [i for i in coverage.summary(conn, "p").items if i.code == "zones_stated_differ"]
 
 
+@pytest.mark.parametrize("made", [_ufdr, _axiom])
+@pytest.mark.parametrize(
+    ("two", "one"),
+    [
+        (("UTC", "Etc/UTC"), True),
+        (("Asia/Calcutta", "Asia/Kolkata"), True),
+        (("US/Eastern", NY), True),
+        ((NY, "America/Detroit"), True),  # one clock at every date a record can have
+        ((NY, "America/Indiana/Indianapolis"), False),  # one clock now, two before 2006
+        (("America/Denver", "America/Phoenix"), False),
+    ],
+)
+def test_two_names_of_one_clock_are_one_zone(tmp_path, made, two, one):
+    conn = made(tmp_path, *two)
+    assert conn.execute("SELECT timezone FROM devices").fetchone() == (two[0] if one else None,)
+    assert (zones.recorded_spans(conn) == {}) is one
+
+
 # ---------------------------------------------------------------- I32: zone words nobody reads
 
 
@@ -242,6 +292,20 @@ def test_the_examiner_gives_the_zone_and_the_report_keeps_the_file_s_words(unrea
     assert json.loads(entry)["file_says"] == UNREAD
     with pytest.raises(actions.ReviewError, match="it is kept"):
         actions.set_device_zone(unread, "dev:item2", "America/Chicago", EXAMINER)
+
+
+def test_once_the_zone_is_given_nothing_says_it_is_still_to_be_set(unread):
+    """The report said "not tested until the phone's zone is set" beside the zone given."""
+    from tests.test_zone_hold import _audit
+
+    before = len(coverage.summary(unread, "item1").attention)
+    actions.set_device_zone(unread, "dev:item1", "America/Indiana/Indianapolis", EXAMINER)
+    assert len(coverage.summary(unread, "item1").attention) == before - 1
+    _audit(unread)
+    page = render_report(unread)
+    assert "until the phone's zone is set" not in html.unescape(page)
+    actions.set_device_zone(unread, "dev:item1", "", EXAMINER)  # taken back: it is to be set again
+    assert len(coverage.summary(unread, "item1").attention) == before
 
 
 @pytest.mark.parametrize("text", ["America", "US/", "../zone", "Etc"])
@@ -329,6 +393,27 @@ def test_a_phone_answered_no_is_not_compared_and_keeps_its_times(case01):  # noq
     stated = [r.stated for r in rows]
     gaps = find_gaps(data, stated, Settings())
     assert not [g for g in gaps if g.series.source_id == "item1" and g.stated]
+
+
+@pytest.mark.parametrize("other", [0, 1, 2])
+def test_a_count_of_records_never_speaks_for_a_phone_not_compared(case01, other):  # noqa: F811
+    """ "The phones hold 0 records within 5 min of it" was printed of phones nobody searched."""
+    for n, phone in enumerate(PHONES):
+        answer = zone_hold.OTHER if n < other else zone_hold.KEPT
+        actions.answer_zone_question(case01, phone, answer, EXAMINER)
+    moments = [r for r in _rows(case01) if r.status == "not_tied" and r.stated.kind == "moment"]
+    said = [r.summary for r in moments if r.stated.zone is None]
+    want = {0: "The phones hold ", 1: "The phones compared hold ", 2: None}[other]
+    assert said and all((want or " hold ") in x for x in said) is bool(want)
+
+
+def test_the_report_says_whose_quiet_stretches_are_not_matched_to_the_document(case01):  # noqa: F811
+    line = "so its quiet stretches are not matched to dates in the document."
+    assert line not in render_report(case01)
+    actions.answer_zone_question(case01, PHONES[0], zone_hold.OTHER, EXAMINER)
+    actions.answer_zone_question(case01, PHONES[1], zone_hold.KEPT, EXAMINER)
+    page = render_report(case01)
+    assert page.count(line) == 1 and "by the examiner's answer, " + line in html.unescape(page)
 
 
 def test_a_zone_only_the_file_states_is_said_beside_each_comparison(case01):  # noqa: F811

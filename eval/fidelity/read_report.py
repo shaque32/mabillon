@@ -331,7 +331,7 @@ def _limits(r: PageReader) -> list[Part]:
             )
     out += _notices(r, {s.id for s in sources})
     for sid, p in sorted(w.coverage.items()):
-        out += _import(r, f.sources[sid].file, p, zone_words(f.db, sid))
+        out += _import(r, f.sources[sid].file, p, r.zones.to_set(sid))
         out += _dates(r, sid)
     return [[*out, *_meanings(r)]]
 
@@ -706,7 +706,23 @@ def _quiet(r: PageReader) -> list[Part]:
     more = f" {threads} more stretches inside single threads are listed on the review screen."
     return [
         f"Stretches of at least {r.hours} h with no records, on each phone and in each app, where"
-        f" the series' own pace would put at least 8 records. {NOT_FOUND}{more if threads else ''}"
+        f" the series' own pace would put at least 8 records. {NOT_FOUND}{more if threads else ''}",
+        *_other_zone(r),
+    ]
+
+
+def _other_zone(r: PageReader) -> list[str]:
+    """The phones the examiner said were in another zone, whose quiet stretches the report does
+    not set beside the document's times."""
+    f = r.facts
+    kept = sorted(sid for sid, s in f.sources.items() if s.kind != "govdoc")
+    names = [f.phone_of[sid].label for sid in kept if r.zones.denied(sid)]
+    if not names or not r.timeline.rows:
+        return []
+    were, their = ("was", "its") if len(names) == 1 else ("were", "their")
+    return [
+        f"{', '.join(names)} {were} in another time zone than stated, by the examiner's answer, so"
+        f" {their} quiet stretches are not matched to dates in the document."
     ]
 
 

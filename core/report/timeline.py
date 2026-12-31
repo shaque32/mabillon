@@ -489,6 +489,14 @@ def report_section(conn: sqlite3.Connection, s: Settings) -> str:
         )  # fmt: skip
         + "</p>"
     )
+    denied = [p for p in views.data.phones.values() if p.zone_state == "denied"]
+    if denied and views.rows:
+        one = len(denied) == 1
+        out.append(
+            f"<p>{', '.join(q(p.label) for p in denied)} {'was' if one else 'were'} in another "
+            f"time zone than stated, by the examiner's answer, so {'its' if one else 'their'} "
+            "quiet stretches are not matched to dates in the document.</p>"
+        )
     if wide:
         out += [gap_card(g, views.data, "") for g in wide]
     else:

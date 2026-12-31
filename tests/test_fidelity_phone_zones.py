@@ -31,7 +31,7 @@ from core.zones import device_zones, record_stretches, resolve_zone, stated_zone
 from eval import run_pipeline
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.check_statements import Statements
-from eval.fidelity.import_lines import headline, lines, zone_words
+from eval.fidelity.import_lines import headline, lines
 from eval.fidelity.phone_zones import covers, reread
 from eval.fidelity.read_gaps import Gaps, _no_zone
 from eval.fidelity.read_report import _limits
@@ -231,6 +231,11 @@ def test_the_timeline_is_the_tools_for_each_answer(tmp_path, answers):
     tool = Counter((" ".join(x.stated.raw.split()), *about(notes(x))) for x in rows)
     mine = Counter((" ".join(x.said.words.split()), *about(x.notes)) for x in r.timeline.rows)
     assert mine == tool
+    counts = Counter(x.summary for x in rows if " hold " in x.summary)
+    assert counts == Counter(x.summary for x in r.timeline.rows if " hold " in x.summary)
+    assert any("The phones compared hold " in x for x in counts) == (
+        answers == ("other", "unknown")
+    )
     said = " ".join(n for x in rows for n in notes(x))
     assert ("in another time zone than " in said) == ("other" in answers)
     assert ("nobody has confirmed" in said) == (answers in ((), ("other", "unknown")))
@@ -273,11 +278,12 @@ def test_what_a_file_says_of_its_zone_is_read_by_both_sides(tmp_path, text, give
     tz = resolve_zone(device_zones(conn)["dev:item1"])
     readable = stated_zone(tz) is not None
     r = tc.page_reader(db, {"item2": ZONES["item2"], **({"item1": tz} if readable else {})})
-    p, words = r.words.coverage["item1"], zone_words(r.facts.db, "item1")
+    p, words = r.words.coverage["item1"], r.zones.to_set("item1")
     summary = coverage.summary(conn, "item1")
     shown = [i.plain for i in summary.attention if i.code.startswith(("zone_not", "zones_st"))]
     assert lines(p, zone=words)[: len(shown)] == shown
-    assert len(shown) == (text in ("two", "America") or "Indiana" in text)
+    # once the examiner gave the zone, nothing says it is still to be set
+    assert len(shown) == (not given and (text in ("two", "America") or "Indiana" in text))
     assert headline(p, words) == summary.headline
     rows = timeline(CaseRecords(conn), read_document(conn), Settings())
     said = {n for x in r.timeline.rows for n in x.notes}

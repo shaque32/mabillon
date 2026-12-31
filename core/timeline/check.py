@@ -893,10 +893,14 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
     if status == "not_tied":
         if st.kind == "moment":
             nearby, nearby_total = _around(data, st, tol_s)
-            summary += (
-                f" The phones hold {nearby_total} record{'s' if nearby_total != 1 else ''} "
-                f"within {tol} of it."
-            )
+            # a phone with no zone to read the time in was not searched: no count speaks for it
+            left_out = len(unplaced) if st.zone is None else 0
+            if left_out < len(data.phones):
+                phones = "phones compared" if left_out else "phones"
+                summary += (
+                    f" The {phones} hold {nearby_total} record{'s' if nearby_total != 1 else ''} "
+                    f"within {tol} of it."
+                )
         else:
             counts = _counts(data, st)
     # the notes so far are the tool's own; each keeps its place beside the printed-time ones

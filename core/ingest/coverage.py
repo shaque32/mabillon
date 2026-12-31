@@ -1126,14 +1126,16 @@ def summaries(conn: sqlite3.Connection) -> list[CoverageSummary]:
 
 def _zone_words(conn: sqlite3.Connection, source_id: str) -> list[str]:
     """A phone's time zone as its file states it, when Mabillon does not read the words
-    ("(UTC-05:00) Indiana (East)"; find I32). Read from the stored zone, so an older import says
-    it too."""
-    from core.zones import stated_zone
+    ("(UTC-05:00) Indiana (East)"; find I32) and the examiner has given none. Read from the
+    stored zone, so an older import says it too."""
+    from core.zones import given_zones, stated_zone
 
     rows = conn.execute(
-        "SELECT timezone FROM devices WHERE source_id = ? ORDER BY id", (source_id,)
+        "SELECT id, timezone FROM devices WHERE source_id = ? ORDER BY id", (source_id,)
     )
-    return [tz for (tz,) in rows if tz and stated_zone(tz) is None]
+    unread = [(did, tz) for did, tz in rows if tz and stated_zone(tz) is None]
+    given = given_zones(conn) if unread else {}
+    return [tz for did, tz in unread if did not in given]
 
 
 UNUSABLE_TIME = "unusable_time"

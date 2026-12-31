@@ -136,6 +136,13 @@ class PhoneZones:
         p = self.facts.phone_of.get(source)
         return p is not None and self.now.get(p.id, ("",))[0] == "other"
 
+    def to_set(self, source: str) -> list[str]:
+        """The words a file gives for its phone's zone, where they name none that can be read and
+        the examiner has given none."""
+        p = self.facts.phone_of.get(source)
+        done = p is not None and self.given.get(p.id)
+        return [] if done else zone_words(self.facts.db, source)
+
     def file_alone(self, source: str, at: tuple[datetime | None, datetime | None]) -> bool:
         """Whether nothing but its file's one word stands for this phone's zone between two
         times: nobody said it kept it, and its own zone records do not cover them."""
