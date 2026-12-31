@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
+from core.audit.document_zone import CITY_TIME
+
 # --- the words -------------------------------------------------------------------------------
 
 # Each kind of word the grammar names. A word is of one kind.
@@ -176,6 +178,7 @@ _NO_NAMES = frozenset(  # "by Text", "to Him", "from Mobile": things and pronoun
 
 _ZONE = (
     r"(?:UTC|GMT)(?:\s?[+\u2212-]\s?\d{1,2}(?::?\d{2})?)?|AK[SD]T|HST|[ECMP][SD]?T|"
+    rf"{CITY_TIME}|"
     r"(?i:(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?(?:\s+(?:time|zone))?|"
     r"(?:(?:local|phone(?:['\u2019]s)?|device(?:['\u2019]s)?)\s+time))"
 )
@@ -215,6 +218,9 @@ _PARTS: tuple[tuple[str, str], ...] = (
     (
         "date2",
         rf"(?i:{_MONTH}\b\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?:,?\s+\d{{4}}\b)?|{_MONTH}\b\.?,?\s+\d{{4}}\b|"
+        # "In March and April 2026": a month in a run of months, never a person (find W30)
+        rf"\b(?-i:March|May)\b(?=(?:\s*(?:,\s*and|,|and|through|thru|to|[-\u2013])\s*{_MONTH}\b)+"
+        rf"\.?,?\s+(?:19|20)\d{{2}}\b(?![\d-]))|"
         r"\b(?-i:January|February|April|June|July|August|September|October|November|December)\b|"
         r"\b(?:19|20)\d{2}\b(?![\d-])|\b\d{1,4}[/-]\d{1,2}[/-]\d{1,4}\b)",
     ),

@@ -262,7 +262,9 @@ class CountCheck(TemplateCheck):
     # and "at most" open and is named. So does a sent MMS that names another receiver, where its
     # source may leave out others (`may_name_more`). Calls the import lists as possible copies hold
     # a count of calls open, as messages do.
-    version = "1.6.8"
+    # 1.6.9: a vague time ("at midnight on March 12") holds the result open where another reading
+    # of it gives the other one (`base._loose_time`).
+    version = "1.6.9"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:

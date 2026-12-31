@@ -349,7 +349,9 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 # 0.60.0: the Timeline does not compare a phone the examiner said was in another zone, and says
 #   when a phone's zone is stated by its file alone, or in words Mabillon does not read; a zone
 #   given to such a phone is listed in Limitations with the file's words.
-REPORT_VERSION = "0.60.0"
+# 0.60.1: the Timeline reads a time with no zone beside it in the zone the document states for all
+#   its times.
+REPORT_VERSION = "0.60.1"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from core import pipeline
+from core.audit import document_zone
 from core.enrich.local_time import epoch_note
 from core.ingest import forwarded
 from core.ingest.govdoc import whole_paragraphs
@@ -24,7 +25,7 @@ from core.selection.picks import Facts, folded_texts, same_message
 from core.timeline.check import fmt_delta
 from core.timeline.gaps import Gap, _stated_in
 from core.timeline.records import CaseRecords, Phone, Record, zone
-from core.timeline.stated import StatedTime, _years, read_paragraph
+from core.timeline.stated import StatedTime, _years, in_the_documents_zone, read_paragraph
 from ui import parts as k
 from ui import records as screen_records
 from ui.gaps_chart import day
@@ -139,7 +140,8 @@ def _to_a_week(st: StatedTime) -> bool:
 
 def _dated_claims(conn: sqlite3.Connection) -> list[Dated]:
     """The claims whose own words name a date, in document order, each with its dates as the
-    document's are read (core/timeline/stated.py). A date with no year is read as it is in the
+    document's are read (core/timeline/stated.py), in the zone the claim or its document states
+    if either does. A date with no year is read as it is in the
     document: with the one year the claim states, else its paragraph, else its document. With
     none, or several, it is not read, and the claim is linked to no gap by it."""
     whole = whole_paragraphs(conn)
@@ -149,10 +151,15 @@ def _dated_claims(conn: sqlite3.Connection) -> list[Dated]:
     years = {
         part: _years(w.text) or by_document[w.first.govdoc_id] for w in whole for part in w.part_ids
     }
+    said = document_zone.by_document(conn)
+    zones = {part: said.get(w.first.govdoc_id, []) for w in whole for part in w.part_ids}
     out = []
     for c in sorted(pipeline.load_claims(conn), key=lambda c: claim_sort_key(c.id)):
         found = read_paragraph(c.id, 0, 0, None, c.text, years.get(c.paragraph_id, set()))
-        dates = tuple(st for st in found if _to_a_week(st))
+        zone = zones.get(c.paragraph_id, [])
+        dates = tuple(
+            st for st in (in_the_documents_zone(x, zone) for x in found) if _to_a_week(st)
+        )
         if dates:
             out.append((claim_name(conn, c.id, c.paragraph_id), link("/claim", id=c.id), dates))
     return out

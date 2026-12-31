@@ -44,7 +44,7 @@ from itertools import combinations
 from typing import ClassVar
 from zoneinfo import ZoneInfo
 
-from core.audit import about_a_day
+from core.audit import about_a_day, loose_time
 from core.audit.assumptions import CLAIM_ONLY_TEMPLATES, template_of
 from core.audit.checks._common import (
     _MSG_SQL,
@@ -486,6 +486,8 @@ def _elsewhere(
         return None
     # a claim may give the same words two times: a message at either is not at another time
     given = [x.params.window for x in _same_words(a, claim) if x.params.window is not None]
+    # nor one at a time the claim's words leave room for ("at midnight on March 12")
+    given = [x for w in given for x in (w, *loose_time.others(w))]
     other_time = bool(windows) and not any(_in_range(r, [w]) for w in given for r in exact)
     if not other_app and not other_time:
         return None
@@ -537,8 +539,8 @@ def _call(data: CaseData, a: Assumption) -> _Found | None:
     p = a.params
     w = p.window
     minute = _stated(w) if w is not None else None
-    if w is None or minute is None or about_a_day.words(w.raw):
-        return None
+    if w is None or minute is None or about_a_day.words(w.raw) or loose_time.others(w):
+        return None  # "on the night of March 12, at 1:30 a.m.": a day later may be that night
     zone = recorded_zone(data, p, [w])
     if zone is None:
         return None
@@ -654,6 +656,8 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
     read = CallerCheck().other_way(p, data)
     if read is None or p.window is None or about_a_day.words(p.window.raw):
         return None  # "on or about March 13": the claim's own call may be on a day near it
+    if loose_time.others(p.window):
+        return None  # "shortly after 9 p.m.": and so may one at another time the words mean
     named, as_claimed, unsettled = read
     sources = data.sources_for(p.device_ids)
     sides = [data.account_ids(side.keys) for side in parties(data, p)]
@@ -820,7 +824,10 @@ class NearestRecordCheck:
     # inside the claim's time is the one named, and a call that names neither side keeps it silent
     # 1.1.4: a date outside 1990 to the import day plus two days is no usable time
     # (core/usable_time.py).
-    version: ClassVar[str] = "1.1.4"
+    # 1.1.6: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`). A time the claim's words leave room for ("at midnight
+    # on March 12") is no near miss (`loose_time`).
+    version: ClassVar[str] = "1.1.6"
 
     def applies_to(self, assumption: Assumption) -> bool:
         return False

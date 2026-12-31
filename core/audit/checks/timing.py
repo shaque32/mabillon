@@ -121,7 +121,11 @@ class TimeCheck(TemplateCheck):
     # 1.6.9: a message the source does not show as sent (a draft, one that failed) never dates a
     # claim, and never fails one. A sent MMS with the words that names another receiver, where its
     # source may leave out others, keeps it from failing (`may_name_more`).
-    version = "1.6.9"
+    # 1.6.10: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`). Words that leave room for the time ("shortly after 9
+    # p.m.", "at midnight on March 12") hold a fail open where another reading passes
+    # (`base._loose_time`).
+    version = "1.6.10"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

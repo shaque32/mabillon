@@ -65,7 +65,9 @@ class WeekdayCheck(TemplateCheck):
     # 1.2.7: a sent MMS with the words that names another receiver, where its source may leave out
     # others, keeps it from passing (`CaseData.more_receivers`).
     # A message its source does not show as sent leaves the day open (`CaseData.not_sent`).
-    version = "1.2.7"
+    # 1.2.8: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`).
+    version = "1.2.8"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:
