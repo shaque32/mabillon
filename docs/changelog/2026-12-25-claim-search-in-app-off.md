@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
   part by part, what they show (`core/audit/claim_search.py` 0.7.0, on
-  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.13.3). It runs after the
+  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.13.4). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -238,7 +238,7 @@
   numbers on 100 messages and 35 ways to name a period (`tests/test_claim_told.py`,
   `test_claim_search_narrowed.py`, `test_claim_together.py`). Checker 0.13.2. Replayed: none of the 2,327 ends another way than after the
   sixth review; both sets of 200 as there (0 wrong ones, 60 and 68 right, 5 and 21 with the key).
-  Eighth review, 2026-12-31: five kinds passed. Refused now, each with a test and its right twin
+  Eighth review, 2026-12-31: five kinds passed. Its examples are refused now, each with a test and its right twin
   (`tests/test_claim_ordinary.py`): a number taken out of the words that say what it is ("needed 7"
   on "need 10 have 7", "5 grams" on "5-10 grams", "four or five" on "bring 4"); a named time that no
   check read ("the second half of March", "Christmas Day 2025", "over the weekend", "10:00 CET"),
@@ -248,6 +248,10 @@
   no name on a side has it; and a count of all that somebody did whose own phone is not in the case
   ("ADEYEMI made two calls": this phone shows only those with its user). Checker 0.13.3. Replayed:
   none of the 2,327 ends another way; both sets of 200 as before (0 wrong, 60 and 68 right).
+  Ninth review, 2026-12-31: other wordings of the same five kinds pass. Two were slips in the code
+  and are fixed: a wrong first name that opens a sentence or follows "from" ("Mario Diaz texted
+  QUILL", from Marco Diaz) and "ADEYEMI made two phone calls". The others are not closed one by one:
+  they are named under "Still open". Checker 0.13.4; the replays end as above.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -280,8 +284,19 @@
   "A-" on "B+"; "a zip" on "two zips", "a few dollars" on "a few hundred", "five five two one" on
   "five five one two", "miles away" on "5 mins away", "all week" on "mon and wed", "3:15 a.m." on
   "3:15", "within three days of March 15" read as the three days after it.
-  "Mrs. Diaz" passes on a record tied to Marco Diaz, since no record holds a title. No list
-  here is whole: each review that wrote wordings against the code found others.
+  "Mrs. Diaz" passes on a record tied to Marco Diaz, since no record holds a title. The kinds the
+  ninth review found, with examples: a number in another role than the message gives it ("asking for
+  7" on "need 10 have 7", "had sent $300" on "paid 200 owe 300", "missing 7 of the 10" on "got 7 of
+  the 10", "asking for five" on "bring 4 or 5", "$200 by Friday" on "need 300 by friday, 200 by
+  monday", "12 guys" on "room 12, 3 guys"); a named time or a clock that code does not know ("Saint
+  Patrick's Day", "one weekend in March", "the second Wednesday in March", "the second quarter of
+  2026", "springtime", "10:00 WAT"); one text on two records when the sentence says it in two verbs
+  ("sent QUILL a text and asked for $300", "texted QUILL; the text asked for $300"), and what a call
+  is said to have asked ("phoned QUILL and asked for $300"); a month, a season or "Eve" as a name
+  before other words than "texted" or "called" ("June's text", "June reached out"), and "Ms. Diaz";
+  and a count of all somebody did in other wordings ("Two calls were made by ADEYEMI", "a couple of
+  calls", "dialed out twice", "was on five calls"). No list here is whole: each review that wrote
+  wordings against the code found others.
   Still open, right ones that are held back: a count split in two ("six by A and five by B"); an
   hour or weekday the message itself speaks of ("a ride on Monday"); "not", "last" and "came first"
   beside a record; a count with no days in its sentence in some wordings; "18 calls in total", "the

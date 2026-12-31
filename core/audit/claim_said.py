@@ -321,6 +321,19 @@ _NTH = re.compile(  # and no "the 3rd payment"
 MONTHS = frozenset(
     "january february march april may june july august september october november december".split()
 )
+_BEFORE_A_NAME = (
+    _PLAIN_CAPITALS - MONTHS
+) | frozenset(  # what opens a sentence right before a name
+    "both all only either neither nor again finally instead also likewise similarly meanwhile later"
+    " eventually still not once whenever wherever whether regarding concerning besides despite"
+    " except unlike like including did does was were is had has have can could would will may"
+    " neither defendant suspect witness victim mister contact user account calls texts"
+    " captain coach chief professor prof reverend rev pastor father nurse councilman senator judge"
+    " special agent agents detective officer sergeant sgt det lieutenant lt inspector deputy"
+    " trooper investigator examiner analyst major colonel corporal private general mayor sheriff"
+    " uncle aunt auntie cousin grandpa grandma sir madam miss mister missus doc dr brother sister"
+    " attorney supplier buyer seller dealer courier driver landlord tenant manager owner".split()
+)
 _SIDE_OF = re.compile(
     r"\b(?P<w>before|b4|by|until|till|til|after|past)\b,? "
     r"(?P<x>(?:the |my |his |her |their |your |ur )?(?:\d{1,2}(?::\d\d)?|[^\W\d_]{3,}))",
@@ -588,10 +601,20 @@ class Said:
         for t in self.check.who.reading(claim).told:
             rest = rest[: t.start] + " " * (t.end - t.start) + rest[t.end :]
         sides = [x for x in self.check.who.reading(claim).people if x.side in (SENT, GOT)]
-        for x in (q for y in sides for q in y.pieces):
+        pieces = [q for y in sides for q in y.pieces]
+        for x in pieces:
             rest = rest[: x.start] + " " * (x.end - x.start) + rest[x.end :]
+
         # a sentence opens with a capital, "Late on March 4", and a zone or a tongue has one
-        text = _OPENS.sub(lambda m: m[0].lower(), claim[:at] + rest[at:end])[at:]
+        def small(m: re.Match[str]) -> str:
+            word = re.match(r"[^\W\d_]+", claim[m.end() - 1 :])
+            after = m.end() + len(word[0]) if word else -1
+            named = any(x.start == after and x.kind == "name" for x in pieces)
+            # "Mario Diaz texted", where the side is a Marco Diaz
+            first = named and word and word[0].casefold() not in _BEFORE_A_NAME
+            return m[0] if first else m[0].lower()
+
+        text = _OPENS.sub(small, claim[:at] + rest[at:end])[at:]
         text = _NOBODY.sub(lambda m: m[0].lower(), text)
         return self._names(text, texts, [r.text for r in near if r.group], False)
 
@@ -610,6 +633,12 @@ class Said:
             return f"no message it cites names {other!r}: it gives that name another title"
         for m in _NAME.finditer(text):
             words = [w.casefold() for w in re.findall(r"[^\W\d_]+", re.sub(r"['’]s\b", "", m[0]))]
+            another = (  # "Mario Diaz", where the side is a Marco Diaz
+                not reported
+                and len(words) > 1
+                and any(w in sides for w in words)
+                and any(len(w) > 1 and w not in apps | sides | _BEFORE_A_NAME for w in words)
+            )
             if (
                 not words
                 or re.match(r"(?:US|CA?|AU?)(?:\$|$)", m[0])
@@ -617,7 +646,9 @@ class Said:
                 or m[0].isupper()
                 and len(m[0]) > 1
                 and not self._somebody_else(m[0])
+                and not another
                 or any(w in apps | sides for w in words)
+                and not another
                 or all(
                     w in plain or w in MONTHS and any(a <= m.start() < b for a, b in dated)
                     for w in words

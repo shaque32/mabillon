@@ -109,10 +109,12 @@ _ALL_THEY_DID = re.compile(
 )
 _IN_THE_FILES = re.compile(  # or the other side is named: a word for it, or what the files show
     r"\b(?:to|from|with|between|among|by) (?!March|April|May|June|July|August|January|February"
-    r"|September|October|November|December|\d)(?:[A-Z(+\d]|the|a|an|his|her|their|him|them|each"
-    r"|one|another|that|this|it)\b"
+    r"|September|October|November|December|\d)(?:[A-Z(+\d]|the|a|an|(?:his|her|their)"
+    r"(?! (?:own )?(?:phone|cell|device|line|number|iphone)\b)|him|them|each|one|another|that|this"
+    r"|it)\b"
     r"|\b(?:extraction|records?|logs?|files?|report|review|data|exhibit|thread|chat|conversation"
-    r"|(?<!['’]s )(?:phone|device|iphone)|exchanged|exchange|other|each other)\b",
+    r"|(?<!['’]s )(?<!\bhis )(?<!\bher )(?<!\btheir )(?:phone(?! calls?\b)|device|iphone)"
+    r"|exchanged|exchange|each other)\b",
     re.I,
 )
 

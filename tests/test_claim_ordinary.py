@@ -165,7 +165,10 @@ def test_a_name_is_the_tied_person_s(name: str, right: bool):
     ("ADEYEMI made two calls", "in", False), ("ADEYEMI placed two calls", "in", False),
     ("ADEYEMI called twice", "in", False), ("ADEYEMI received three calls", "out", False),
     ("ADEYEMI had five calls", "both", False), ("ADEYEMI's phone got three calls", "out", False),
-    ("LIND received two calls", "lind", False),
+    ("LIND received two calls", "lind", False), ("ADEYEMI made two phone calls", "in", False),
+    ("ADEYEMI made two calls from his phone", "in", False),
+    ("ADEYEMI made two calls to other numbers", "in", False),
+    ("ADEYEMI made two phone calls to QUILL", "in", True),
     ("ADEYEMI called QUILL twice", "in", True), ("ADEYEMI made two calls to QUILL", "in", True),
     ("ADEYEMI received three calls from QUILL", "out", True),
     ("QUILL's phone received two calls from ADEYEMI", "in", True),
@@ -183,4 +186,18 @@ def test_a_phone_shows_only_the_calls_of_its_own_user(said: str, which: str, rig
     ids["both"] = ids["in"] + ids["out"]
     search = used(p, "calls", after="2026-03-04", before="2026-03-08")
     why = _says(p, f"{said} {ALL}.", ids[which], search)
+    assert (why == "") is right, why
+
+
+@pytest.mark.parametrize(("name", "right"), [
+    ("Marco Diaz", True), ("Diaz", True), ("MARCO DIAZ", True), ("Mr. Diaz", True),
+    ("Mario Diaz", False), ("Mark Diaz", False),
+    ("Maria Diaz", False), ("Otto Diaz", False), ("MARIO DIAZ", False), ("June Diaz", False),
+])  # fmt: skip
+@pytest.mark.parametrize("claim", [
+    "{} texted QUILL on March 4, 2026.", "On March 4, 2026, {} texted QUILL.",
+    "QUILL got a text from {} on March 4, 2026.",
+])  # fmt: skip
+def test_a_first_name_is_compared_wherever_it_stands(claim: str, name: str, right: bool):
+    why = _one("need 300 asap", claim.format(name), "diaz")
     assert (why == "") is right, why
