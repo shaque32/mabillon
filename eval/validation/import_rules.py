@@ -1555,6 +1555,11 @@ def names_beside(row: dict[str, Any], chat: dict[str, Any] | None, ident: str) -
     return {p["name"] for m in (row, chat or {}) for p in _all_parties(m) if p["ident"] == ident}
 
 
+def names_alone(row: dict[str, Any], chat: dict[str, Any] | None) -> set[str | None]:
+    """The names the record, or its chat, writes for a party with no identifier."""
+    return {p["name"] for m in (row, chat or {}) for p in _all_parties(m) if p["ident"] is None}
+
+
 def _call_parties(
     row: dict[str, Any], direction: str | None = None
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:

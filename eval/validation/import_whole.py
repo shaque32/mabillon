@@ -163,12 +163,37 @@ def recorded(conn: sqlite3.Connection) -> set[str]:
             for (loc,) in conn.execute(f"SELECT locator FROM {t}")}  # noqa: S608  # fmt: skip
 
 
-def orphans(conn: sqlite3.Connection) -> dict[str, Any]:
-    """The rows that hang on a message or a call which is not stored: the comparisons reach these
-    tables only through the record they belong to, and the audit reads some of them alone. And
-    every phone after the first: a package is one phone's."""
+# the tables an import writes; any other is empty in a case that holds an import and nothing else
+IMPORTED = {"sources", "source_coverage", "devices", "accounts", "threads", "messages",
+            "message_recipients", "message_services", "attachments", "calls", "call_kinds",
+            "contacts", "audit_log"}  # fmt: skip
+
+
+def not_this_import(conn: sqlite3.Connection, source_id: str) -> dict[str, list[Any]]:
+    """Every row of another source, and every table with rows that no import writes: the
+    comparisons read this package's rows, and the audit reads all of them."""
+    other: list[Any] = []
+    unwritten: list[Any] = []
+    for (table,) in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+    ).fetchall():
+        columns = {c[1] for c in conn.execute(f"PRAGMA table_info({table})")}
+        if table not in IMPORTED:
+            if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():  # noqa: S608
+                unwritten.append(table)
+        elif key := "id" if table == "sources" else "source_id" if "source_id" in columns else None:
+            shown = "locator" if "locator" in columns else key
+            other += [f"{table} {r[0]}" for r in conn.execute(
+                f"SELECT {shown} FROM {table} WHERE {key} IS NOT ?", (source_id,))]  # noqa: S608  # fmt: skip
+    return {"rows_of_another_source": other, "tables_no_import_writes": unwritten}
+
+
+def orphans(conn: sqlite3.Connection, source_id: str) -> dict[str, Any]:
+    """The rows no comparison reaches: those of another source or a table no import writes, those
+    that hang on a message or a call which is not stored, and every phone after the first (a
+    package is one phone's)."""
     phones = [d for (d,) in conn.execute("SELECT id FROM devices ORDER BY rowid")]
-    out: dict[str, list[Any]] = {"more_than_one_phone": phones[1:]}
+    out = {"more_than_one_phone": phones[1:], **not_this_import(conn, source_id)}
     for table, of, key in (
         ("attachments", "messages", "message_id"),
         ("message_recipients", "messages", "message_id"),
@@ -240,18 +265,21 @@ def thread_id(source_id: str, want: dict[str, str | None]) -> str:
 def account_problems(
     conn: sqlite3.Connection,
     source_id: str,
-    names: Callable[[str, str, str], set[str | None]],
+    place: Callable[[str], tuple[str, str] | None],
+    names: Callable[[str, str, bool], set[str | None]],
     owned: Callable[[str, str], bool | None],
     covered: Callable[[str], bool] = lambda _loc: True,
 ) -> dict[str, Any]:
-    """Every stored account: its name is one `names(locator, app, identifier)` allows, and it is
+    """Every stored account: the record it points to is of its app (`place(locator)`: that app, and
+    the scope a party known by name alone is kept apart in) and names it (`names(locator,
+    identifier, alone)`: the names it may have, none when the record does not name it), and it is
     on the phone exactly when it is the phone's own (`owned(app, identifier)`: None when a mark
     the rules do not restate could make it so; those are counted, never failed). A party known
     only by name is held under that name."""
     phone = phone_of(conn, source_id)
     out: dict[str, list[Any]] = {
         "wrong_name": [], "own_account_not_marked": [], "marked_but_not_the_phones_own": [],
-        "of_no_record": [], "wrong_id": [], "on_no_phone": [],
+        "of_no_record": [], "wrong_id": [], "wrong_app": [], "on_no_phone": [],
     }  # fmt: skip
     records = recorded(conn)
     own, unsettled = 0, 0
@@ -268,9 +296,12 @@ def account_problems(
             continue
         head = f"acct:{source_id}:{rules.slug(app)}:"
         by_name = aid.startswith(f"{head}name:")
-        if aid != f"{head}{ident}" and not (by_name and aid.endswith(f":{ident}")):
+        of, scope = place(loc) or (None, None)
+        if of is None or rules.slug(of) != rules.slug(app):
+            out["wrong_app"].append(loc)
+        if aid != head + (f"name:{scope}:{ident}" if by_name else ident):
             out["wrong_id"].append(loc)  # a second row for an account the case already holds
-        if name not in ({ident} if by_name else names(loc, app, ident)):
+        if name not in names(loc, ident, by_name):
             out["wrong_name"].append(loc)
         mine = owned(app, f"name:{ident}" if by_name else ident)
         own += mine is True

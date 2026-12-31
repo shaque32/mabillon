@@ -1395,10 +1395,22 @@ def ufdr_whole(
 
     everywhere: dict[str, set[str]] = {}
 
-    def names(loc: str, app: str, ident: str) -> set[str | None]:
+    def place(loc: str) -> tuple[str, str] | None:
+        """The app of the record at `loc`, and the scope of a party it knows by name alone."""
+        row = at.get(loc)
+        if row is not None and _type_of(loc) == "UserAccount":
+            return rules.text(row.get("fields") or {}, "source") or "unknown", ""
+        if row is not None and _type_of(loc) == "Call":
+            return rules.call(row, own)["app"], f"row:{loc}"
+        held = thread(loc)
+        return (str(held["app"]), str(held["scope"])) if held else None
+
+    def names(loc: str, ident: str, alone: bool) -> set[str | None]:
         row = at.get(loc.split(EMBEDDED, 1)[0])
         if row is None:
             return set()
+        if alone:
+            return {ident} & rules.names_alone(row, _chat_of(row, chats))
         if _type_of(loc) == "UserAccount":
             said = {rules.text(row.get("fields") or {}, "name")}
         else:
@@ -1419,8 +1431,8 @@ def ufdr_whole(
         return None if ident in own.anywhere else False
 
     out["threads"] = whole.thread_problems(conn, SOURCE_ID, thread, skip)
-    out["accounts"] = whole.account_problems(conn, SOURCE_ID, names, owned)
-    out["rows of no record"] = whole.orphans(conn)
+    out["accounts"] = whole.account_problems(conn, SOURCE_ID, place, names, owned)
+    out["rows of no record"] = whole.orphans(conn, SOURCE_ID)
     out["pass"] = all(v["pass"] for v in out.values())
     return out
 
@@ -1658,23 +1670,29 @@ def leapp_whole(
 
     # only an app chat's table writes a name beside a party's id: any other name stored beside one
     # came from nowhere
-    def names(loc: str, _app: str, ident: str) -> set[str | None]:
+    def names(loc: str, ident: str, alone: bool) -> set[str | None]:
         want = wants["message"].get(loc) or wants["call"].get(loc)
-        if want is None:
+        if want is None or alone:  # a party LEAPP writes no id for has no account
             return set()
         party = want["party"]
         sides = {party.get(k) for k in ("sender", "caller", "callee")} | {want["owner"]}
         said = sides | {*party.get("recipients", ()), *want.get("names", ())}
-        # one whose side is not stored (a draft's From) is still the record's own word
-        if ident not in said and ident not in phone["mentions"].get(loc, ()):
+        if want["direction"] == "unknown" or not any(party.values()):
+            # one whose side is not stored (a draft's From) is still the record's own word
+            said |= phone["mentions"].get(loc, set())
+        if ident not in said:
             return set()  # the record it points to does not name it
         return {want.get("names", {}).get(ident)}
 
+    def place(loc: str) -> tuple[str, str] | None:
+        want = wants["message"].get(loc) or wants["call"].get(loc)
+        return (want["app"], want["thread"]["scope"] if "thread" in want else "") if want else None
+
     out["phone"]["accounts"] = whole.account_problems(
-        conn, SOURCE_ID, names, owned,
+        conn, SOURCE_ID, place, names, owned,
         lambda loc: leapp_rules.covered_table(loc) in covered,
     )  # fmt: skip
-    out["phone"]["rows of no record"] = whole.orphans(conn)
+    out["phone"]["rows of no record"] = whole.orphans(conn, SOURCE_ID)
     out["phone"]["pass"] = all(v["pass"] for k, v in out["phone"].items() if k != "pass")
     return out
 

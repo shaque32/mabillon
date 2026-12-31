@@ -435,23 +435,48 @@ def _stray_rows(conn: sqlite3.Connection) -> dict[str, tuple[str, dict[str, obje
                 other = dict(conn.execute(
                     "SELECT * FROM accounts WHERE device_id IS NULL").fetchone())  # fmt: skip
                 other |= {"id": f"{other['id']}#2", "device_id": phone["id"]}
+                app = other["app"]
+                out["the same account in another app"] = (table, {
+                    **other, "id": f"acct:checked:Signalx:{other['identifier']}",
+                    "app": "Signalx", "device_id": None})  # fmt: skip
+                out["a name its record does not write"] = (table, {
+                    **other, "id": f"acct:checked:{app}:name:x:Zed", "device_id": None,
+                    "identifier": "Zed", "display_name": "Zed"})  # fmt: skip
                 out |= {f"{OWN_ROW} at {p}": (table, {**other, "locator": p})
                         for p in (other["locator"], NOWHERE)}  # fmt: skip
+                other |= {"id": f"acct:other:x:{other['identifier']}", "source_id": "other"}
+                out[f"{OWN_ROW}, of another source"] = (table, other)
+            out[f"{table} of another source"] = (table, {**new, "source_id": "other"})
         else:  # it hangs on a message or a call: one that is not stored
             out[f"{table} of no record"] = (table, {**row, next(iter(row)): "nobody"})
     conn.row_factory = None
     return out
 
 
+def _with_a_second_source(conn: sqlite3.Connection) -> None:
+    columns = [c[1] for c in conn.execute("PRAGMA table_info(sources)")]
+    rest = ", ".join(c for c in columns if c != "id")
+    conn.execute(f"INSERT INTO sources (id, {rest}) SELECT 'other', {rest} FROM sources")
+
+
 def _unseen_strays(monkeypatch, out: Path, check: Check, package: Path, tmp: Path, i2) -> list[str]:
     with closing(sqlite3.connect(out / "case.db")) as conn:
         strays = _stray_rows(conn)
-    assert len(strays) > 12 and f"{OWN_ROW} at {NOWHERE}" in strays
+        assert len(strays) > 12 and f"{OWN_ROW} at {NOWHERE}" in strays
+        of_others = {k: v for k, v in strays.items() if v[1].get("source_id") == "other"}
+        # a table an import never writes, in the smallest row it takes
+        strays["a person"] = ("persons", dict.fromkeys(
+            (c[1] for c in conn.execute("PRAGMA table_info(persons)")), "x"))  # fmt: skip
+    assert len(of_others) == 7
+    listed = [(k, *v, False) for k, v in strays.items()]
+    listed += [(f"{k}, the source stored", *v, True) for k, v in of_others.items()]
     unseen = []
-    for n, (what, (table, row)) in enumerate(strays.items()):
+    for n, (what, table, row, second) in enumerate(listed):
 
-        def plant(conn: sqlite3.Connection, table=table, row=row) -> None:
+        def plant(conn: sqlite3.Connection, table=table, row=row, second=second) -> None:
             conn.execute("PRAGMA foreign_keys = OFF")
+            if second:
+                _with_a_second_source(conn)
             conn.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES"
                          f" ({', '.join('?' * len(row))})", tuple(row.values()))  # fmt: skip
 
