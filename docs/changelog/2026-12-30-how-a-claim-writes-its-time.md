@@ -99,7 +99,7 @@
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
 - Where: PR #419, not merged
-- Verified: 1,569 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
+- Verified: 1,598 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
   them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
   verdict moves, with the phone-zone question answered or not; two claims not tested before give
@@ -127,20 +127,35 @@
   herein", "All times DIAZ called"; a capital word before "time" that is no place ("Response times",
   "a standard time trial"). With two phones, a sentence about what one was set to also stops the
   claims about the other. So does a phone set to something harmless that is not on the list ("The
-  phone was set to Big Mike's plan"), or its clock in a harmless sentence ("I looked at the phone's
+  phone was set to Big Mike's plan"), or on somebody whose name is in capitals ("The phone was on DIAZ
+  when he was arrested"), or its clock in a harmless sentence ("I looked at the phone's
   clock"). Passed over besides the three above: a zone in small letters
-  ("est"), "+05 applies" and "COT applies" away from a phone's setting, and some
-  wordings of what a phone was set to; a true claim from such a document can still be Contradicted.
-  Measured on 120 sentences by two writers who had not seen the code, 60 at a time on the code of
-  then: 2 passed over ("When the TARGET TELEPHONE was powered on, its clock showed the time in
-  Denver, Colorado.", "The chat times displayed on the TARGET PHONE are local to Kansas City,
-  Missouri."). Both are fixed since; no new fresh set was run, so 2 of 120 stays the rate. Measured on generated
-  sentences: the duet's 133,298 on a70f03c2, 10.7%; this change's own 7,896, weighted to the forms
-  that review names, 28.4% on a70f03c2 and 15.9% now. What passes there: a city in small letters
-  ("The phone was on chicago time", "was changed to chicago"), a phone that "followed" or "used" a
-  place, "DIAZ kept the phone on Chicago", "The phone had Chicago as its home city", "Chicago was the
-  city set on the phone", and a city in capitals after "on" ("was on CHICAGO"). Of the zones on the
-  list, their IANA names and offsets none passes. A count or an absence "after 9 p.m. on June
+  ("The phone was on est time"), "+05 applies" and "COT applies" away from a phone's setting, and
+  these wordings of what a phone was set to. Beside such a sentence a true claim with a time and no
+  zone can read Contradicted, as on main:
+  - a city in small letters: "The phone was on chicago time.", "The phone told time in chicago.",
+    "The device was switched to chicago.", "It was set to chicago."
+  - a city in capitals before "time": "The phone kept CHICAGO time.", "DIAZ kept the phone on CHICAGO
+    time."
+  - "the Chicago zone": "The phone kept the Chicago zone time."
+  - "It" as the subject, but for "It was set to Chicago": "It was switched to Chicago.", "It was set
+    for Denver."
+  - other verbs: "The phone was running COT time.", "The phone was localized to Chicago.", "The phone
+    followed Chicago.", "The phone followed the Chicago clock.", "The phone used Chicago as its
+    city.", "DIAZ kept the phone on Chicago.", "Chicago was the city set on the phone."
+  - a bare two-digit offset after such a verb: "The phone followed -05.", "DIAZ kept the phone on
+    -05." With minutes ("-05:00") or "UTC" ("UTC-5") none of the generated ones passes, nor does a
+    listed abbreviation in capitals or an IANA name.
+
+  `tests/zone_sentences.py` holds these as STILL_PASSED_OVER, and a test fails when one of them no
+  longer passes. How often: of 120 sentences by two writers who had not seen the code, 60 at a time on
+  the code of then, 2 passed over ("When the TARGET TELEPHONE was powered on, its clock showed the
+  time in Denver, Colorado.", "The chat times displayed on the TARGET PHONE are local to Kansas City,
+  Missouri."); both are fixed since, no new set was run. Of the Claude duet's generated phone-setting
+  sentences, which lean to hard forms: 13.6% of 154,440 on 27bce441 (2026-12-31), the last code of
+  this PR; the same set gives 20.1% on a70f03c2 and 15.4% on 8c80a774. Its earlier set of 133,298 gave
+  10.7% on a70f03c2.
+  A count or an absence "after 9 p.m. on June
   2" ends at that day's midnight, as on main.
   "In September and October 2026" is not read as one range (another fix's find).
 - Affects: capabilities (more ways to write a time are read; fewer wrong Contradicted), customer-facing

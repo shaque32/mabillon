@@ -32,6 +32,7 @@ from tests.zone_sentences import (
     PHONE_SET_IN_NEW_YORK,
     REFUSED_ALL_THE_SAME,
     SET_TO_NO_ZONE,
+    STILL_PASSED_OVER,
 )
 from tests.zone_sentences import ZONES as ZONE_NAMES
 from ui.app import App, Request
@@ -100,6 +101,7 @@ def test_the_two_readers_agree_on_what_a_phone_was_set_to(whose):
         PHONE_SET_ANOTHER_LISTED,
         PHONE_SET_IN_NEW_YORK,
         SET_TO_NO_ZONE,
+        STILL_PASSED_OVER,
         FRESH_ZONE,
         FRESH_NONE,
         FRESH_ZONE_2,
@@ -109,6 +111,20 @@ def test_the_two_readers_agree_on_what_a_phone_was_set_to(whose):
 def test_the_two_readers_agree_on_every_shape_of_a_phones_setting(texts):
     for text in texts:
         _both_set(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The phone had Chicago as its home city.",
+        "The phone was on CHICAGO.",
+        # harmless, and refused by both: a name in capitals may be a place's
+        "The phone was on DIAZ when he was arrested.",
+    ],
+)
+def test_the_tracer_refuses_what_the_tool_refuses(text):
+    _both_set(text)
+    assert document_zone.statements(text)[0].zone is None
 
 
 def _both_set(text: str) -> None:

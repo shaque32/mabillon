@@ -723,7 +723,9 @@ class _Set:
     def clock(self, k: int) -> tuple[int, bool]:
         """Where the words for a clock, its zone or its region end, 0 when none start here; and
         whether they can also be other words: "the phone time"."""
-        k = self.past(self.past(k, *_KIND_OF), *_KIND_OF)
+        for _ in range(2):
+            if self.w[k : k + 2] != ["home", "city"]:
+                k = self.past(k, *_KIND_OF)
         x, y = self.at(k), self.at(k + 1)
         joined = y in {"and", "&", "/"}
         if x in {"date", "dates"} and joined and self.at(k + 2) in {"time", "times"}:
@@ -908,7 +910,7 @@ class _Set:
             return False
         i = self.past(i + 1, "still")
         e = self.capital(i + 1) if self.at(i) == "on" else 0
-        if not e or not re.search(r"[a-z\d]$", self.raw[e - 1]) or self.own(e) > e:
+        if not e or not re.search(r"[A-Za-z\d]$", self.raw[e - 1]) or self.own(e) > e:
             return False
         road = self.at(e) in _ROADS
         after = "".join(self.raw[e : e + 1])

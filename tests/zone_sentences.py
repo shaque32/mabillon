@@ -1265,3 +1265,33 @@ FRESH_NONE_2 = (
     "from REYES.",
     "The defendant's phone was set to forward all calls to a number used by his brother.",
 )
+# Known limits: each gives a phone's zone and is still passed over, so beside it a true claim with a
+# time and no zone can read Contradicted, as on main. The change note's Open line names
+# every kind; a sentence that is read or refused one day leaves both lists.
+STILL_PASSED_OVER = (
+    "The phone was on est time.",
+    "+05 applies.",
+    "COT applies.",
+    "The phone was on chicago time.",
+    "The phone told time in chicago.",
+    "The device was switched to chicago.",
+    "The phone was changed to chicago.",
+    "It was set to chicago.",
+    "The phone kept CHICAGO time.",
+    "The phone showed CHICAGO time.",
+    "DIAZ kept the phone on CHICAGO time.",
+    "The phone kept the Chicago zone time.",
+    "The phone showed the Chicago zone time.",
+    "It was switched to Chicago.",
+    "It was set for Denver.",
+    "The phone was running COT time.",
+    "The phone was localized to Chicago.",
+    "The phone followed Chicago.",
+    "The phone followed the Chicago clock.",
+    "The phone used Chicago as its city.",
+    "DIAZ kept the phone on Chicago.",
+    "Chicago was the city set on the phone.",
+    "The phone followed -05.",
+    "The phone used -05.",
+    "DIAZ kept the phone on -05.",
+)
