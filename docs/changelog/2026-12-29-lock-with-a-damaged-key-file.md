@@ -10,7 +10,7 @@
   audit saving a claim) is waited for up to 10 seconds, not 5, and then called busy, not locked
   with a wrong key. An audit stopped because its case closed says so in the audit log, and names no
   examiner.
-- Where: PR #402
+- Where: main (#402, merged 2026-12-30)
 - Verified: new tests with a damaged and an unreadable `case.key` check that the key, the Selection
   index and the audit's records are gone, and that a running audit keeps no new copy. The same for
   each way the app closes a case.
@@ -20,10 +20,4 @@
   open), until it is locked or Mabillon closes. The local model library may keep its last prompt's
   tokens until the next prompt or until Mabillon closes; read in its source, not measured.
 - Affects: privacy
-- Status doc: pending: §8 item 5: in the sentence #397 adds there, replace "not everything: some of
-  what was read or typed last, and a recovery key not yet written down when the folder went away,
-  can stay there until Mabillon closes, and Python cannot promise to wipe memory (#397)." with "not
-  everything: a recovery key not yet written down when the folder went away, and the last prompt
-  the local model library read, can stay there until Mabillon closes, and Python cannot promise to
-  wipe memory (#397, #402). A case left by opening another one stays unlocked until it is locked
-  or Mabillon closes (#402)."
+- Status doc: applied 2026-12-31
