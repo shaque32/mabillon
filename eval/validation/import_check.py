@@ -28,7 +28,9 @@ one public package: does Mabillon's importer store what the package holds?
   and none was wrong, so a field the rules could not work out never passes quietly.
   Beside the sample, `i2.every_row` compares every stored record on the same fields, and every
   embedded message, thread (its records, app and title) and account (its name, and whether it is
-  the phone's own) (eval/validation/import_whole.py); I2 passes only when both do. An account
+  the phone's own) (eval/validation/import_whole.py), the file's own row and its phone's, and
+  that the log holds an import's entries alone (eval/validation/import_file.py); I2 passes only
+  when all do. An account
   marked the owner's only where the rules restate no outcome is counted
   (`may_be_the_phones_own`), not judged.
 - I6, size: the import runs first, in a process of its own, timed, with its peak memory read
@@ -88,9 +90,9 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from eval.validation import import_file, leapp_rules
 from eval.validation import import_rules as rules
 from eval.validation import import_whole as whole
-from eval.validation import leapp_rules
 
 VERSION = "1.4.6"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
 # 1.3.1: import_rules restated from the sides table (docs/ingest/sides.md)
@@ -433,6 +435,7 @@ class Plain:
         self.small = {k: list(_Stream(folder / f"{k}.jsonl")) for k in ("chats", "accounts")}
         self.tagged = {r["id"]: r["path"] for r in _Stream(folder / "files.jsonl")}
         self.types: dict[str, int] = json.loads((folder / "types.json").read_text("utf-8"))
+        self.about: dict[str, Any] = json.loads((folder / "about.json").read_text("utf-8"))
         self.full = _Full(self)
 
     def __getitem__(self, kind: str) -> list[dict[str, Any]]:
@@ -1343,9 +1346,11 @@ def ufdr_whole(
     own: rules.Owners,
     sha: str,
     files: whole.Files,
+    file_name: str,
 ) -> dict[str, Any]:
     """Every record the import should store, compared on every field, the messages embedded in
-    them, and every thread and account (import_whole.py)."""
+    them, every thread and account (import_whole.py), and the file and its phone
+    (import_file.py)."""
     shas = _shas(conn, sha)
     chats = {r["locator"]: r for r in rows["chats"]}
 
@@ -1433,6 +1438,8 @@ def ufdr_whole(
     out["threads"] = whole.thread_problems(conn, SOURCE_ID, thread, skip)
     out["accounts"] = whole.account_problems(conn, SOURCE_ID, place, names, owned)
     out["rows of no record"] = whole.orphans(conn, SOURCE_ID)
+    facts = import_file.ufdr_facts(rows.about, file_name)
+    out["the file and its phone"] = import_file.compare(conn, SOURCE_ID, sha, facts)
     out["pass"] = all(v["pass"] for v in out.values())
     return out
 
@@ -1509,7 +1516,7 @@ def check_ufdr(
         i1 = ufdr_counts(conn, rows, rep, others, own)
         with closing(whole.Files(package, rows.tagged)) as files:
             i2 = ufdr_sample(conn, rows, order, rep, own, sha, files, n)
-            i2["every_row"] = ufdr_whole(conn, rows, rep | set(held), own, sha, files)
+            i2["every_row"] = ufdr_whole(conn, rows, rep | set(held), own, sha, files, package.name)
         # shapes no mapping can make right, over every stored row: part of I2, so a sampled
         # field check can never pass with one of them in the case
         i2["sweep"] = sweep(conn, ufdr_written_so(rows, own))
@@ -1622,9 +1629,11 @@ def leapp_whole(
     phone: dict[str, Any],
     copies: dict[str, str],
     sha: str,
+    facts: import_file.Facts,
 ) -> dict[str, dict[str, Any]]:
     """The same over a LEAPP package's covered tables, one result per group ("phone", "app");
-    threads and accounts by the record they point to. A record of a table the rules do not cover
+    threads and accounts by the record they point to; the file and its phone (import_file.py) with
+    the phone's own tables. A record of a table the rules do not cover
     is `not_covered`'s to list."""
     shas = _shas(conn, sha)
     out: dict[str, dict[str, Any]] = {}
@@ -1693,6 +1702,7 @@ def leapp_whole(
         lambda loc: leapp_rules.covered_table(loc) in covered,
     )  # fmt: skip
     out["phone"]["rows of no record"] = whole.orphans(conn, SOURCE_ID)
+    out["phone"]["the file and its phone"] = import_file.compare(conn, SOURCE_ID, sha, facts)
     out["phone"]["pass"] = all(v["pass"] for k, v in out["phone"].items() if k != "pass")
     return out
 
@@ -1789,6 +1799,7 @@ def check_leapp(
             kinds_sha,
         )  # fmt: skip
         phone = leapp_rules.package_records(folder)
+        facts = import_file.leapp_facts(import_file.leapp_about(folder, package), package.name)
     except PLAIN_FAILURES as e:
         why = {"pass": None, "not_run": f"the plain reader failed: {type(e).__name__}: {e}"}
         return {"format": "leapp", "package_sha256": sha, "importer_version": None, "i6": i6,
@@ -1815,7 +1826,7 @@ def check_leapp(
         digest = logged_rows(conn)
         i2 = leapp_sample(conn, phone, sample_order, copies, sha, n)
         apps_i2 = leapp_sample(conn, phone, app_order, {}, sha, n)
-        every = leapp_whole(conn, phone, copies, sha)
+        every = leapp_whole(conn, phone, copies, sha, facts)
         uncovered = not_covered(conn, phone)
         wants = leapp_wants(phone)
         written_so = leapp_written_so(phone)

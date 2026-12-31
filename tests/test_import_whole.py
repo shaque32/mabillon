@@ -17,7 +17,13 @@ import pytest
 
 from core.ingest import rows_digest
 from eval.synthetic.ufdr import field, many, model, one, party, report_xml, ts_field, write_package
-from eval.validation import import_check, import_rules, import_whole, leapp_rules
+from eval.validation import (
+    import_check,
+    import_file,
+    import_rules,
+    import_whole,
+    leapp_rules,
+)
 from tests import test_ufdr_same_id as same_id
 from tests.test_import_check import A_ALICE, A_OWNER, _android_apps, _android_edges, _ios_edges
 
@@ -365,6 +371,7 @@ def test_a_fault_in_one_stored_row_is_caught_and_named(tmp_path, monkeypatch, cl
 # every table an import stores records in, and its columns' types that take no free text
 RECORD_TABLES = ("messages", "message_recipients", "message_services", "threads", "accounts",
                  "attachments", "calls", "call_kinds", "contacts")  # fmt: skip
+FILE_TABLES = ("sources", "source_coverage", "devices")  # what the file says of itself
 WAYS = ("incoming", "outgoing", "unknown")
 
 
@@ -376,21 +383,31 @@ def _other_value(column: str, kind: str, now: object) -> object:
         return next(w for w in ("sms", "rcs") if w != now)
     if column == "kind":
         return next(w for w in ("voice", "video") if w != now)
+    if column == "fidelity":  # one that lets an absence or a count be shown, and one that does not
+        return next(w for w in ("full_extraction", "unknown") if w != now)
+    if column == "extraction_type":
+        return next(w for w in ("physical", "logical") if w != now)
+    if column == "timezone":
+        return next(w for w in ("Asia/Tokyo", "UTC") if w != now)
+    if column == "payload_json":
+        return json.dumps({**json.loads(str(now)), "apps_read_in_full": ["Planted"]})
     if kind == "INTEGER":
         return 1 if now != 1 else 0
     return f"{now}x" if now is not None else "x"
 
 
 def _columns(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
-    return [(table, name, kind) for table in RECORD_TABLES
-            for _n, name, kind, *_ in conn.execute(f"PRAGMA table_info({table})")]  # fmt: skip
+    return [(table, name, kind) for table in (*RECORD_TABLES, *FILE_TABLES)
+            for _n, name, kind, *_ in conn.execute(f"PRAGMA table_info({table})")
+            if f"{table}.{name}" not in ("sources.id", "source_coverage.source_id")]  # fmt: skip
 
 
 def _missed(monkeypatch, out: Path, check: Check, package: Path, tmp: Path, i2) -> list[str]:
     """The columns of which one row's value can change with the check still passing."""
     with closing(sqlite3.connect(out / "case.db")) as conn:
         columns = _columns(conn)
-        held = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in RECORD_TABLES}
+        held = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                for t in (*RECORD_TABLES, *FILE_TABLES)}  # fmt: skip
     missed = []
     for n, (table, column, kind) in enumerate(columns):
         if not held[table]:
@@ -398,6 +415,7 @@ def _missed(monkeypatch, out: Path, check: Check, package: Path, tmp: Path, i2) 
 
         def plant(conn: sqlite3.Connection, table=table, column=column, kind=kind) -> None:
             conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute("PRAGMA ignore_check_constraints = ON")
             row, now = conn.execute(
                 f"SELECT rowid, {column} FROM {table} ORDER BY rowid DESC LIMIT 1"
             ).fetchone()
@@ -467,6 +485,15 @@ def _unseen_strays(monkeypatch, out: Path, check: Check, package: Path, tmp: Pat
         # a table an import never writes, in the smallest row it takes
         strays["a person"] = ("persons", dict.fromkeys(
             (c[1] for c in conn.execute("PRAGMA table_info(persons)")), "x"))  # fmt: skip
+        # the audit reads the log too: an answer on the phone's zone, an accepted proposal; and
+        # an import's own entries written twice or for another file
+        entry = conn.execute("SELECT * FROM audit_log WHERE action = 'import'")
+        logged = dict(zip((c[0] for c in entry.description), entry.fetchone(), strict=True))
+        logged["seq"] = 99
+        for action in ("device.zone_answer", "testability.accept", "near_miss.confirm"):
+            strays[f"log: {action}"] = ("audit_log", {**logged, "action": action})
+        strays["log: a second import"] = ("audit_log", logged)
+        strays["log: an expert's import"] = ("audit_log", {**logged, "actor": "expert:x"})
     assert len(of_others) == 7
     listed = [(k, *v, False) for k, v in strays.items()]
     listed += [(f"{k}, the source stored", *v, True) for k, v in of_others.items()]
@@ -495,6 +522,117 @@ def test_no_row_can_be_added_to_a_ufdr_case_unseen(tmp_path, monkeypatch, clean)
 def test_no_column_of_a_stored_ufdr_record_can_change_unseen(tmp_path, monkeypatch, clean):
     package, out, _r = clean
     assert _missed(monkeypatch, out, _ufdr, package, tmp_path, lambda r: r["i2"]["pass"]) == []
+
+
+ZONE = "DeviceInfoTimeZone"
+
+
+@pytest.fixture(scope="module")
+def zoned(tmp_path_factory) -> tuple[Path, Path]:
+    """A report that says all it can of itself and its phone, the phone's zone too."""
+    d = tmp_path_factory.mktemp("zoned")
+    about = [(ZONE, "America/New_York"), ("DeviceInfoSelectedManufacturer", "Google"),
+             ("DeviceInfoSelectedDeviceName", "Pixel 3"), ("DeviceInfoOSVersion", "12"),
+             ("Physical Analyzer Version", "7.50"),
+             ("DeviceInfoExtractionStartDateTime", "2026-03-05 17:19:08(UTC-4)")]  # fmt: skip
+    text = _msg("m1", "WhatsApp", AL, [ME], "one", 1)
+    xml = report_xml({"InstantMessage": [text]}, about, [{"type": "File System"}])
+    package = write_package(d / "phone.ufdr", xml)
+    r = _ufdr(package, d / "out")
+    assert r["i2"]["pass"], r["i2"]["every_row"]["the file and its phone"]
+    return package, d / "out"
+
+
+def test_no_column_of_the_file_or_its_phone_can_change_unseen(tmp_path, monkeypatch, zoned):
+    package, out = zoned
+    with closing(sqlite3.connect(out / "case.db")) as conn:
+        assert conn.execute(
+            "SELECT extraction_type, tool_version, extracted_at_utc FROM sources").fetchone() == (
+            "file_system", "7.50", "2026-03-05T21:19:08Z")  # fmt: skip
+        assert conn.execute(
+            "SELECT locator, label, model, os_version, timezone FROM devices").fetchone() == (
+            "metadata[3]", "Google Pixel 3", "Google Pixel 3", "12", "America/New_York",
+        )  # fmt: skip
+    assert _missed(monkeypatch, out, _ufdr, package, tmp_path, lambda r: r["i2"]["pass"]) == []
+
+
+def test_an_answer_on_the_phones_zone_added_to_the_log_is_listed(tmp_path, monkeypatch, zoned):
+    package, out = zoned
+    with closing(sqlite3.connect(out / "case.db")) as conn:
+        dev = conn.execute("SELECT id FROM devices").fetchone()[0]
+
+    def plant(conn: sqlite3.Connection) -> None:
+        said = json.dumps({"device_id": dev, "answer": "yes", "timezone": "America/New_York"})
+        conn.execute("INSERT INTO audit_log VALUES (4, 'x', 'expert:x', 'device.zone_answer', ?,"
+                     " '', '')", (said,))  # fmt: skip
+
+    r = _held(monkeypatch, out, _ufdr, package, plant, tmp_path / "out")
+    facts = r["i2"]["every_row"]["the file and its phone"]
+    assert facts["log_entries_not_the_imports"] == ["audit_log 4 device.zone_answer"]
+    assert not r["i2"]["pass"]
+
+
+def test_what_a_report_says_of_itself_is_read_as_documented():
+    def facts(items=(), extractions=({"type": "Logical"},)) -> dict:
+        about = {"items": [list(i) for i in items], "extractions": list(extractions)}
+        return import_file.ufdr_facts(about, "p.ufdr")[0]
+
+    assert facts()["devices"] == {
+        "locator": {"extractionInfo[1]"}, "label": {"Device in p.ufdr"}, "model": {None},
+        "os_version": {None}, "timezone": {None}}  # fmt: skip
+    two = facts(extractions=({"type": "Physical"}, {"type": "FileSystem"}))
+    assert two["sources"]["extraction_type"] == {"unknown"}
+    assert two["sources"]["fidelity"] == {"unknown"}
+    zones = facts([(ZONE, "America/New_York"), (ZONE, "Asia/Tokyo")])["devices"]["timezone"]
+    assert zones == {"America/New_York", None}
+    for said, may in (
+        ("12/16/2021 1:50:14 PM(UTC-5)", {"2021-12-16T18:50:14Z"}),
+        ("12/16/2021 1:50:14 PM", {None}),  # no offset: no time is known
+        ("03/04/2026 01:00:00(UTC+0)", {"2026-03-04T01:00:00Z", "2026-04-03T01:00:00Z", None}),
+        ("soon", {None}),
+        ("2026-03-04", {None}),
+    ):
+        got = facts([("ExtractionStartDateTime", said)])["sources"]["extracted_at_utc"]
+        assert got == may, said
+
+
+@pytest.mark.parametrize(
+    ("run", "want"),
+    [
+        ({}, ("full_extraction", "file_system")),
+        ({"profile_used": True}, ("curated_report", "file_system")),
+        ({"processing_status": "In Progress"}, ("unknown", "file_system")),
+        ({"param_type": "itunes"}, ("unknown", "logical")),
+        ({"param_type": "other"}, ("curated_report", "unknown")),
+    ],
+)
+def test_how_leapp_was_run_sets_what_its_output_can_show(run, want):
+    manifest = {"param_type": "zip", "profile_used": False, "processing_status": "Complete"}
+    assert import_file.leapp_kind(manifest | run) == want
+
+
+def test_a_leapp_phone_has_a_zone_only_when_its_tables_name_one():
+    battery, log = ("ALEAPP", "turbo_battery"), import_file.CHANGE_LOG
+    ny, tokyo = {"Timezone": "America/New_York"}, {"Timezone": "Asia/Tokyo"}
+    may = {"America/New_York", None}
+    read = import_file.leapp_zone
+    assert read({battery: [ny]}) == may
+    assert read({battery: [ny, tokyo]}) == {None} == read({})
+    assert read({battery: [ny, {"Timezone": "US/Eastern"}]}) == {*may, "US/Eastern"}
+    assert read({battery: [ny, {"Timezone": "Nowhere/X"}]}) == {None}
+    assert read({log: [{"Previous Timezone": "America/New_York"}]}) == may
+    assert read({battery: [ny], log: [{"New Timezone": "US/Eastern"}]}) == {
+        *may,
+        "US/Eastern",
+    }  # one clock
+    assert read({battery: [ny], log: [{"New Timezone": "Asia/Tokyo"}]}) == {None}
+    fact = {"Fact": "Time zone used for UTC values", "Origin": "derived", "Value": "Asia/Tokyo"}
+    assert read({import_file.REPORT: [fact]}) == {None}  # never on its own
+    assert read({battery: [ny], import_file.REPORT: [fact]}) == {None}
+    power, changed = ("iLEAPP", "powerlogtimezone"), ("iLEAPP", "diagnosticlogdevents")
+    zone = {"Time Zone Name": "America/New_York"}
+    assert read({power: [zone]}) == may
+    assert read({power: [zone], changed: [{"Event": "Time zone changed"}]}) == {None}
 
 
 def _renamed(xml: str, old: str, new: str) -> str:
@@ -925,6 +1063,10 @@ def leapp(request, tmp_path_factory) -> tuple[str, Path, Path, dict]:
             "Phone Account Address": A_OWNER, "Partner": A_ALICE, "Deleted": "0",
             "Call Date": "2024-03-01T17:00:00Z", "Phone Account Package": "com.android.phone",
             "Raw Call Type (as stored)": "4", "Duration in Secs": "12"})  # fmt: skip
+    if request.param == "android":  # what LEAPP's tables say of the phone itself
+        lv.add("Turbo_Battery", **{
+            "Timestamp": "2024-03-01T17:00:00Z", "Timezone": "America/New_York"})  # fmt: skip
+        lv.add("usagestatsVersion", **{"Property": "Android Version", "Property Value": "14"})
     package = lv.write_zip(d / "p.zip")
     return request.param, package, d / "out", _leapp(package, d / "out")
 

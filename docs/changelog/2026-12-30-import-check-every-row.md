@@ -3,7 +3,10 @@
   import check missed those in threads, record states, attachments, embedded messages and the
   phone's own accounts, and any fault outside its sample of 300. It now compares every stored
   record on every field, those included (`eval/validation/import_whole.py`, new), beside the
-  seeded sample. Of two records under one model id that say different things it now expects both,
+  seeded sample. It also compares what the case says of the file and its phone (what kind of file it
+  is, whether an absence can be shown from it, the phone's name, system and time zone) with the
+  package, and lists any log entry the import did not write (`eval/validation/import_file.py`, new).
+  Of two records under one model id that say different things it now expects both,
   the second flagged and listed with the first, as the importer has done since UFDR 0.5.5
   (docs/ingest/ufdr.md); bar I1 fails when either is missing. Its rules
   now also read a plain `Label` and `ForwardedMessageData`, and the names LEAPP's app chats write.
@@ -20,14 +23,22 @@
   all 37 planted faults are caught and the clean cases pass. tests/test_import_whole.py plants 35
   on a UFDR and more on ALEAPP and iLEAPP output, and changes one row in every stored column of
   the record tables in turn: each change fails the check. So does a new row added to any of them, at
-  a record's place, at none, or under another source, and any row in a table no import writes. The check then ran on the five
+  a record's place, at none, or under another source, any row in a table no import writes, and any
+  added log entry, such as an answer about the phone's time zone. The same holds for the columns of
+  the file's and the phone's own rows. The check then ran on the five
   public phones it may read (Android 12, 13 and 14, iOS 15 and 17): all pass, 5,030 messages, 3,178
   calls and 1,168 contacts compared on every field, 0 wrong. These are development phones, not a
   measure of a new one. On 3,690 small made-up phones with random records, all but one passed; the
   one is a person written twice as sender in a chat that names its members by name alone, where
   the import keeps that person as a receiver too (docs/ingest/sides.md says it should not).
-- Open: the phone's own row (model, system version, time zone) and what the coverage record says
-  are not compared field by field.
+  On 2,000 small made-up files with random details of the file and the phone, the final rules for
+  these agree with the importer on every one (three were corrected on the way: a time that cannot
+  be read, two names of one time zone, and a zone a change log also names).
+- Open: not compared: what the coverage record says beyond the file's name, hash, fidelity and
+  importer (which apps it calls read in full, the tables and rows it lists as not read, the
+  phone's other zones). A LEAPP phone stored with no time zone though its tables name one is noted,
+  not failed. LEAPP's `param_type` `file` (one file, not a whole extraction) is stored by the
+  importer as a full extraction, which docs/ingest/leapp.md does not say; the check fails it.
   import_rules.py and leapp_rules.py restate the importer's documented mapping, so one misreading
   can still sit on both sides; the hand read stays the check on that. An account the
   file marks the owner's only inside a forward's original is counted, not judged. No public phone

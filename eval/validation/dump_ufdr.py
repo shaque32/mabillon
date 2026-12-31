@@ -29,9 +29,10 @@ models), and each row also carries:
   mark that it was carved or decoded with less than high confidence ("attrs") when it has any;
 - "labels": every value of its Labels fields, when it has any;
 - "embedded": the model id of each message embedded in it, in the order written.
-Two more files are written: files.jsonl, each tagged file's id with its Local Path (None when the
-package gives it two), and types.json, how many top-level models of each type the file holds,
-read here or not.
+Three more files are written: files.jsonl, each tagged file's id with its Local Path (None when the
+package gives it two); types.json, how many top-level models of each type the file holds, read
+here or not; and about.json, what the report says of itself: each extractionInfo's attributes, and
+every metadata item (its name and text, in the order written, those of a tagged file left out).
 These are read here from the XML alone, never from Mabillon's importer.
 """
 
@@ -245,6 +246,7 @@ def main(argv=None):
     top = 0  # top-level models read so far
     path = []  # (tag, type attribute) of each open element
     tagged = {}  # a tagged file's id -> its Local Path, None when it is given two
+    about = {"extractions": [], "items": []}  # what the report says of itself
     # Public test packages only; Python's expat resolves no external entities.
     for ev, el in ET.iterparse(src, events=("start", "end")):  # noqa: S314
         if ev == "start":
@@ -259,6 +261,12 @@ def main(argv=None):
                     tagged[el.get("id")] = None
             el.clear()
             continue
+        if full and t(el) in ("extractionInfo", "item"):
+            if not {"decodedData", "taggedFiles"} & {tag for tag, _type in path}:
+                if t(el) == "item":
+                    about["items"].append([el.get("name") or "", "".join(el.itertext())])
+                else:
+                    about["extractions"].append(dict(el.attrib))
         if t(el) != "model":
             continue
         depth -= 1
@@ -374,6 +382,7 @@ def main(argv=None):
             for fid, at in tagged.items():
                 f.write(json.dumps({"id": fid, "path": at}, ensure_ascii=False) + "\n")
         (out / "types.json").write_text(json.dumps(seen, ensure_ascii=False), encoding="utf-8")
+        (out / "about.json").write_text(json.dumps(about, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":
