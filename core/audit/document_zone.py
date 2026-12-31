@@ -493,25 +493,37 @@ _KEEPER = (
     r"|tablet|laptop|machine|database|cloud|backup|(?:cell\s+)?site|service|operator|messenger|website"
     r"|recorder|examiner)"
 )
-_THE_KEEPER = rf"the\s+(?:(?!the\b)[\w-]+\s+){{0,2}}?{_KEEPER}(?!\s+bills?\b)"
+_THE_KEEPER = rf"the\s+(?:(?!the\b)[\w-]+\s+){{0,2}}?{_KEEPER}"
+# A keeper counts only as the head of its phrase: "per the server", "the server's own clock", never
+# "per the service agreement", "the examiner's report" or "the company's time sheets".
+_ITS_CLOCK = (
+    r"(?:(?:own|internal|system|local)\s+){0,2}(?:clock|time|zone|setting|ones?)\b"
+    r"(?!\s+(?:sheets?|cards?|tables?|logs?|lines?|off|records?|reports?|entries))"
+)
+_ENDS = (
+    r"(?=\s*(?:[.,;:)]|$)|\s+(?:and|or|not|unless|rather|itself|in|on|at|for|when|while|which)\b)"
+)
+_HEAD = rf"(?:['\u2019]s)?(?:\s+{_ITS_CLOCK}|(?:\s+own)?{_ENDS})"
+_WROTE = (
+    rf"(?:{_SAID}|{_SEEN}|wrote|written|gave|showed|has|had|received|sent|keeps|shows|gives|writes"
+    r"|(?:records|displays|reports|lists|logs|stores|prints|stamps|states)\s+(?:it|them|each))\b"
+)
 _LED_BY = rf"(?:{_SAID}|{_SEEN}|written|taken|in|on|to|as|from|using|those|that|of)"
 _OF_A_CLOCK = (
     r"(?:(?:all|each|both|also|only|just|merely|rough|\w+ly)\s+){0,2}"
     r"(?:(?:an?\s+)?(?:approximat(?:e|ed|ions?)|estimat(?:es?|ed|ions?))\b|rough\b"
     r"|local(?=\s+(?:to|and)\b|\s*(?:[.,;)]|$))|(?:converted|adjusted|shifted|translated)\b"
     rf"|(?:{_LED_BY}\s+){{0,3}}(?:the|its|their|each)\s+(?:(?!the\b)[\w-]+\s+){{0,2}}?"
-    rf"{_KEEPER}['\u2019]s(?=\s*(?:[.,;)]|$)|\s+(?:own|local|clock|time|zone|setting)\b)"
+    rf"{_KEEPER}(?=['\u2019]s){_HEAD}"
     rf"|(?:(?:{_SAID}|{_SEEN}|written|to|from|in)\s+){{0,2}}(?:(?:those|that)\s+of|per|according\s+to"
-    rf"|as(?:\s+(?:{_SAID}|{_SEEN}))?(?:\s+(?:by|on|in))?)\s+{_THE_KEEPER}\b"
+    rf"|as(?:\s+(?:{_SAID}|{_SEEN}))?(?:\s+(?:by|on|in))?)\s+{_THE_KEEPER}{_HEAD}"
+    # "as the server recorded them", "what the server recorded"
+    rf"|(?:(?:{_SAID}|{_SEEN}|written|to|from|in)\s+){{0,2}}(?:as|what(?:ever)?|how|when|those"
+    rf"|the\s+ones)\s+(?:that\s+)?{_THE_KEEPER}\s+{_WROTE}"
     # "based on the server's clock", "track the phone clock"
-    rf"|(?:(?!the\b)[\w-]+\s+){{0,3}}?{_THE_KEEPER}(?:['\u2019]s)?\s+"
-    r"(?:(?:own|internal|system|local)\s+)?(?:clock|time|zone)\b"
+    rf"|(?:(?!the\b)[\w-]+\s+){{0,3}}?{_THE_KEEPER}(?:['\u2019]s)?\s+{_ITS_CLOCK}"
     # "in server time", "reflect carrier time"
-    rf"|(?:(?!the\b)[\w-]+\s+){{0,3}}?(?:the\s+)?{_KEEPER}\s+time"
-    r"(?=\s*(?:[.,;)]|$)|\s+(?:and|not|unless|rather)\b)"
-    # "what the server recorded"
-    rf"|(?:what(?:ever)?|how|when|those|the\s+ones)\s+(?:that\s+)?{_THE_KEEPER}\s+"
-    rf"(?:{_SAID}|{_SEEN}|wrote|gave|showed|shows|records|keeps|has|had|received|sent)\b)"
+    rf"|(?:(?!the\b)[\w-]+\s+){{0,3}}?(?:the\s+)?{_KEEPER}\s+time{_ENDS})"
 )
 _CHANGES = r"(?:convert|adjust|translat|shift|normali[sz]|standardi[sz])\w*"
 _DATES_ALONE = re.compile(

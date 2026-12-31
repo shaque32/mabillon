@@ -101,15 +101,18 @@
      dates in this affidavit are the server's"), so a true claim could be Contradicted. What is said
      of all its dates, or of "the dates in this affidavit", now counts as said of its times. Of other
      dates ("the dates of the calls") only words that speak of a clock count: approximate, local to,
-     the server's and, from the review of d1c8b0e2, "according to the server", the server's clock
+     converted or adjusted, the server's and, from the review of d1c8b0e2, "according to the server", the server's clock
      ("based on", "track", "follow"), "in server time" and "what the server recorded", for a closed
-     list of who keeps a clock (server, phone, carrier and 33 more). "All dates are in 2026", "written
+     list of who keeps a clock (server, phone, carrier and 33 more). Such a word counts only as the
+     head of its phrase, never where it describes another noun ("per the service agreement", "as shown
+     in the examiner's report"; the review of d7863e57). "All dates are in 2026", "written
      month/day/year", "listed below", "The dates of the calls were provided by the carrier" and "match
-     the phone bill" stop nothing.
+     the phone bill" stop nothing. Of 155 harmless endings with a keeper in them ("The dates of the
+     calls are per the phone records"), 89 written with this rule and 66 after it, none stops a claim.
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
 - Where: PR #419, not merged
-- Verified: 1,798 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
+- Verified: 1,822 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
   them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
   verdict moves, with the phone-zone question answered or not; two claims not tested before give
@@ -144,7 +147,9 @@
   clock"). Passed over besides the three above: what is said of the
   dates in other words ("The dates are a day ahead of Miami", "The dates are based on the server", "The
   dates of the calls were recorded by the server", "The dates came from the server", "The dates are the
-  server dates", "The dates are, according to the server, correct") or of a keeper that is not on the
+  server dates", "The dates are, according to the server, correct", "The dates are in
+  server-time", "The dates follow the server", "The dates were logged by the server", "The dates reflect
+  the server's records", "The date stamps are according to the server") or of a keeper that is not on the
   list ("The dates are according to the camera", "what the bank recorded"); a zone in small letters
   ("The phone was on est time"), "+05 applies" and "COT applies" away from a phone's setting, and these wordings of what a phone was set to. Beside such a sentence a true claim with a time and no
   zone can read Contradicted, as on main:
@@ -172,7 +177,9 @@
   change for dates alone came after these runs; on 7,896 such sentences of our own it moves none.
   Of generated sentences about dates (nine subjects such as "the dates of the calls", 48 endings, 2026-12-31,
   written with this fix in view): with the 20 keepers tried from the list 900 of 8,640 pass over, 10.4%,
-  all in the five wordings above; with ten that are not on it 3,546 of 4,320, 82.1%.
+  all in the five wordings above; with ten that are not on it 3,546 of 4,320, 82.1%. The Claude duet's own set on
+  d7863e57 (16 subjects, "the date stamps" among them, 57 endings, 15 keepers on the list): 2,425 of
+  13,680, 17.7%.
   A count or an absence "after 9 p.m. on June
   2" ends at that day's midnight, as on main.
   "In September and October 2026" is not read as one range (another fix's find).
