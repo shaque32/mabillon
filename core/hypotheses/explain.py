@@ -71,7 +71,9 @@ from core.identity.links import cite
 # 1.2.3: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's services
 # apart (`checks/_common.py`)
 # 1.2.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`)
-VERSION = "1.2.4"
+# 1.2.5: a date outside 1990 to the import day plus two days is no usable time
+# (`core/usable_time.py`)
+VERSION = "1.2.5"
 MAX_FITS = 6  # records shown per alternative; the total is always given
 HANDOFF_DAYS = 2  # how far either side of a message the hand-off search looks, on its phone
 
@@ -1224,10 +1226,12 @@ def _days(spans: Iterable[tuple[datetime, datetime]]) -> set[str]:
     return out
 
 
-def _phone_row(r: tuple) -> Row:
+def _phone_row(case: Case, r: tuple) -> Row:
     # A call's callee is read here; a message's recipients only for the edges shown.
     to = (r[9],) if r[9] else ()
-    return Row(r[0], r[1], r[2], r[3], r[4], to, _parse(r[5]), r[6], r[7], r[8])
+    return Row(
+        r[0], r[1], r[2], r[3], r[4], to, case.data.usable(r[2], _parse(r[5])), r[6], r[7], r[8]
+    )
 
 
 def _phone_rows(case: Case, sid: str, spans: Iterable[tuple[datetime, datetime]]) -> list[Row]:
@@ -1242,12 +1246,12 @@ def _phone_rows(case: Case, sid: str, spans: Iterable[tuple[datetime, datetime]]
         + _ON_DAYS.format("c.ts_utc"),
         (sid, days, sid, days),
     )
-    return [_phone_row(r) for r in found]
+    return [_phone_row(case, r) for r in found]
 
 
 def _phone_record(case: Case, sid: str, kind: str, record_id: str) -> Row:
     sql = _PHONE_MESSAGES + " AND m.id = ?" if kind == "message" else _PHONE_CALLS + " AND c.id = ?"
-    return _phone_row(case.conn.execute(sql, (sid, record_id)).fetchone())
+    return _phone_row(case, case.conn.execute(sql, (sid, record_id)).fetchone())
 
 
 def _app_times(case: Case, sid: str, app: str) -> list[tuple[datetime | None, str, str]]:
@@ -1263,7 +1267,7 @@ def _app_times(case: Case, sid: str, app: str) -> list[tuple[datetime | None, st
             if a.strip().casefold() == key[1]
         ]
         case.app_times[key] = [
-            (_parse(ts), rid, kind)
+            (case.data.usable(sid, _parse(ts)), rid, kind)
             for ts, rid, kind in case.conn.execute(
                 "SELECT m.ts_utc, m.id, 'message' FROM messages m JOIN threads t"
                 " ON t.id = m.thread_id"
@@ -1455,7 +1459,8 @@ def _same_words(
                 m = pattern.search(body or "")
                 if m is None:
                     continue
-                row = Row(mid, "message", sid, app, sender, to.get(mid, ()), _parse(ts), raw, body)
+                at = case.data.usable(sid, _parse(ts))
+                row = Row(mid, "message", sid, app, sender, to.get(mid, ()), at, raw, body)
                 if row.id in claimed_ids or _copy_key(case.data, row) in copies:
                     continue  # the claimed message, or its copy on the other phone
                 found.append((row, f"Uses “{cite(m.group(0))}” in the same conversation."))

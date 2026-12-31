@@ -63,7 +63,8 @@ def _phones(rng: random.Random, conn: sqlite3.Connection | None = None) -> sqlit
     for s in sources:
         conn.execute(
             "INSERT INTO sources (id, kind, fidelity, extraction_type, file_name, sha256,"
-            " imported_at_utc) VALUES (?, 'synthetic', 'unknown', 'unknown', ?, 'x', 'now')",
+            " imported_at_utc) VALUES (?, 'synthetic', 'unknown', 'unknown', ?, 'x',"
+            " '2026-07-01T00:00:00Z')",
             (s, s),
         )
         conn.execute(

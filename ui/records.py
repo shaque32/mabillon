@@ -29,6 +29,7 @@ from core.report.html import TWO_TEXTS
 from core.report.selection import sender_words
 from core.restore.match import texts_of
 from core.restore.view import Line, message_lines
+from core.usable_time import UsableTimes
 from core.zones import device_zones, resolve_zone
 
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -198,6 +199,7 @@ class Sources:
         self._zones: dict[str, ZoneInfo | None] | None = None
         self._labels: dict[str, tuple[str, str]] | None = None
         self._twice: set[str] | None = None
+        self.usable = UsableTimes(conn)  # which stored times say when a record was made
 
     @property
     def two_lengths(self) -> set[str]:
@@ -418,7 +420,7 @@ def _own_line(conn: sqlite3.Connection, record_id: str, sources: Sources) -> Lin
     src, loc, app, ident, own_dev, shown, direction, ts_utc, ts_raw, body, dev = r
     sender = f"{app} {ident}" + (" (this phone)" if own_dev else "") if ident else "unknown"
     try:
-        dt = parse_utc(ts_utc)
+        dt = sources.usable(src, parse_utc(ts_utc))
         local = format_local(dt, sources.zones.get(dev or ""), ts_raw)
         utc = f"{dt:%Y-%m-%d %H:%M:%S} UTC" if dt else "time unknown"
     except UNREAD:
@@ -458,10 +460,10 @@ def _timed(conn: sqlite3.Connection, record_id: str, sources: Sources) -> tuple[
     attachment has no time of its own: it shows its message's, and names that message so the
     row and the fold can say so. ("", "", "") for a record with no time (a contact)."""
     if record_id.startswith("call:"):
-        sql = "SELECT ts_utc, ts_raw, device_id, '' FROM calls WHERE id = ?"
+        sql = "SELECT ts_utc, ts_raw, device_id, '', source_id FROM calls WHERE id = ?"
     elif record_id.startswith("att:"):
         sql = (
-            "SELECT m.ts_utc, m.ts_raw, t.device_id, m.id FROM attachments a"
+            "SELECT m.ts_utc, m.ts_raw, t.device_id, m.id, m.source_id FROM attachments a"
             " JOIN messages m ON m.id = a.message_id JOIN threads t ON t.id = m.thread_id"
             " WHERE a.id = ?"
         )
@@ -471,7 +473,7 @@ def _timed(conn: sqlite3.Connection, record_id: str, sources: Sources) -> tuple[
     if r is None:
         return "", "", ""
     try:
-        local = format_local(parse_utc(r[0]), sources.zones.get(r[2]), r[1])
+        local = format_local(sources.usable(r[4], parse_utc(r[0])), sources.zones.get(r[2]), r[1])
     except UNREAD:  # say so with the source's own value, as a NULL time does
         local = format_local(None, None, r[1])
     return local, r[2] or "", r[3]

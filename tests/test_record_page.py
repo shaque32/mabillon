@@ -942,12 +942,12 @@ def test_a_record_with_no_time_says_so_and_claims_no_time_for_it(app, conn) -> N
         conn.execute("UPDATE messages SET ts_utc = NULL, ts_raw = '' WHERE id = ?", (M948,))
     page = _page(app, eid)
     words = _text(page)
-    assert "The file gives it no time that can be read." in words
+    assert "The file gives it no usable time." in words
     assert "No time given" in _text(_fact(page, "In the file"))
     fold = _between(page, "<details class='cv-more'><summary>", "</summary>")
     assert fold == "16 messages with a time, Feb 20 to Mar 16, 2026"
     assert "earlier message" not in words and "later message" not in words
-    assert "<h3 class='cv-day'>No time in the file</h3>" in page
+    assert "<h3 class='cv-day'>No usable time</h3>" in page
 
 
 def test_the_only_message_of_a_conversation_does_not_read_as_all_there_was(app, conn) -> None:

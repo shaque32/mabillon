@@ -1,8 +1,9 @@
 """Messages and calls with their times, read once from the case database for the timeline
 check and the gaps view. Read-only.
 
-Times are the stored UTC value. A record's local time is in its phone's own zone
-(devices.timezone), never the offset a report printed, which can be a display setting.
+Times are the stored UTC value, None where that is no usable time (core/usable_time.py). A
+record's local time is in its phone's own zone (devices.timezone), never the offset a report
+printed, which can be a display setting.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.audit.checks._common import calls_with_two_lengths
+from core.usable_time import UsableTimes
 from core.zones import device_zones, recorded_spans, resolve_zone
 
 
@@ -69,6 +71,7 @@ class Record:
     offset_min: int | None
     tz: str | None  # the phone's zone
     parties: tuple[str, ...] = ()  # calls: both numbers as the source gave them
+    stored_utc: datetime | None = None  # its time as stored, usable or not
 
     def local(self) -> datetime | None:
         z = zone(self.tz)
@@ -109,6 +112,7 @@ class CaseRecords:
             self.phones[sid] = Phone(
                 sid, file_name, label or file_name, tz, fidelity, tz is None and sid in moved
             )
+        usable = UsableTimes(conn)
         self.records: list[Record] = []
         for r in conn.execute(
             "SELECT m.id, m.source_id, m.locator, t.app, m.thread_id, t.title, m.body, m.ts_utc,"
@@ -126,10 +130,11 @@ class CaseRecords:
                     tid,
                     title,
                     body,
-                    parse_utc(ts),
+                    usable(sid, at := parse_utc(ts)),
                     raw,
                     off,
                     self._tz(sid),
+                    stored_utc=at,
                 )  # fmt: skip
             )
         twice = set().union(*calls_with_two_lengths(conn).values())
@@ -158,11 +163,12 @@ class CaseRecords:
                     None,
                     None,
                     what,
-                    parse_utc(ts),
+                    usable(sid, at := parse_utc(ts)),
                     raw,
                     off,
                     self._tz(sid),
                     tuple(x for x in (fi, ti) if x),
+                    stored_utc=at,
                 )  # fmt: skip
             )
         self.by_id = {r.id: r for r in self.records}

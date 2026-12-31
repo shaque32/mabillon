@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 
 from eval.fidelity.import_lines import lengths_written, no_side, several_on_a_side, two_lengths
 from eval.fidelity.page_tree import fold
+from eval.fidelity.usable import Usable
 
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 LONG_MONTHS = (
@@ -37,8 +38,8 @@ class Fact:
     kind: str  # message, call, contact, attachment
     source: str
     locator: str
-    utc: datetime | None
-    ts_utc: str | None
+    utc: datetime | None  # None too for a date that cannot be the record's own (usable.py)
+    ts_utc: str | None  # the same, in the stored form
     raw: str | None
     words: str  # a message's text, or the record line of a call, a contact or an attachment
     app: str = ""
@@ -57,16 +58,17 @@ class Fact:
     title: str = ""
     side: tuple[str, str, str | None] | None = None  # ("service", stored, as the source wrote it)
     carrier: str | None = None  # an attachment's message
+    stored: datetime | None = None  # its stored time, whether or not it can be its own
     phone: str | None = None  # the device whose clock its time is read on
 
     @property
     def seconds_note(self) -> str:
         """What stands beside a printed time that is a bare count of seconds giving this time."""
-        if self.raw is None or self.utc is None:
+        if self.raw is None or self.stored is None:
             return ""
         if not re.fullmatch(r"\s*-?\d{1,12}(\.\d+)?\s*", self.raw):
             return ""
-        near = abs(float(self.raw) - self.utc.timestamp()) < 1
+        near = abs(float(self.raw) - self.stored.timestamp()) < 1
         return " (UTC epoch seconds)" if near else ""
 
 
@@ -180,12 +182,14 @@ class Facts:
             r[0]: (r[1], fold(r[2] or ""), r[3], r[4])
             for r in c.execute("SELECT id, app, title, device_id, source_id FROM threads")
         }
+        usable = Usable(c)
         for i, src, loc, th, snd, way, ts, raw, body, shown in c.execute(
             "SELECT id, source_id, locator, thread_id, sender_account_id, direction, ts_utc,"
             " ts_raw, body, sender_raw FROM messages"
         ):
             app, title, dev, _ = self.threads.get(th, ("", "", None, src))
-            f = Fact(i, "message", src, loc, utc(ts), ts, raw, body, app, way)
+            f = Fact(i, "message", src, loc, utc(own := usable(src, ts)), own, raw, body, app, way)
+            f.stored = utc(ts)
             f.thread, f.title, f.phone, f.sender = th, title or UNTITLED, dev, snd
             f.to, f.shown_as = to[i], fold(shown or "")
             if snd in self.accounts:
@@ -198,7 +202,8 @@ class Facts:
             "SELECT id, source_id, locator, device_id, app, from_account_id, to_account_id,"
             " direction, ts_utc, ts_raw, duration_s FROM calls"
         ):
-            f = Fact(i, "call", src, loc, utc(ts), ts, raw, "", app, way)
+            f = Fact(i, "call", src, loc, utc(own := usable(src, ts)), own, raw, "", app, way)
+            f.stored = utc(ts)
             f.sender, f.phone, f.seconds = a, dev, dur
             f.two_lengths = i in twice
             f.sender_app, f.ident, f.name, f.own = self.accounts.get(a, ("", "", "", False))
@@ -223,6 +228,7 @@ class Facts:
                 f = Fact(i, "attachment", src, loc, None, None, None, name or "(no file name)")
                 if m is not None:
                     f.utc, f.ts_utc, f.raw, f.phone = m.utc, m.ts_utc, m.raw, m.phone
+                    f.stored = m.stored
                     f.carrier, f.app, f.thread, f.title = mid, m.app, m.thread, m.title
                     f.direction = m.direction
                 self.recs[i] = f
@@ -378,10 +384,8 @@ class Facts:
             head = f"«{f.words}»"
         else:
             return f"«{fold(f.words)}»"
-        return fold(
-            f"{head}; UTC {f.ts_utc or 'not given'}, as printed «{f.raw or 'not given'}»"
-            f"{f.seconds_note}{side}"
-        )
+        when = f"UTC {f.ts_utc or 'not given'}" if f.utc or not f.stored else "no usable time"
+        return fold(f"{head}; {when}, as printed «{f.raw or 'not given'}»{f.seconds_note}{side}")
 
     def place(self, f: Fact) -> str:
         return f"«{self.file(f.source)}», at {f.locator}"

@@ -171,7 +171,7 @@ def compared_line(c: Compared, sources: screen_records.Sources, noted: bool = Fa
     fold, except where the line needs it: on a record with no usable time, and on one the
     row's note about a printed clock speaks of (noted)."""
     r = c.record
-    printed = f"printed {q(r.ts_raw)}{e(epoch_note(r.ts_raw, r.ts_utc))}" if r.ts_raw else ""
+    printed = f"printed {q(r.ts_raw)}{e(epoch_note(r.ts_raw, r.stored_utc))}" if r.ts_raw else ""
     if r.ts_utc is None:
         # no time was read: the value the source printed is all there is to show for it
         lead = f"P{printed[1:]}: " if printed else ""
@@ -252,7 +252,7 @@ def exported(
     items = "".join(
         f"<li>{e(r.when())}"
         + (f" ({e(stored(r))})" if stored(r) else "")
-        + (f", printed {q(r.ts_raw)}{e(epoch_note(r.ts_raw, r.ts_utc))}" if r.ts_raw else "")
+        + (f", printed {q(r.ts_raw)}{e(epoch_note(r.ts_raw, r.stored_utc))}" if r.ts_raw else "")
         + f" <span class='mono'>{q(data.phone(r.source_id).file_name)} {e(r.locator)} · "
         f"{e(r.id)}</span></li>"
         for r in recs

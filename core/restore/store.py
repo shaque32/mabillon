@@ -44,6 +44,7 @@ from core.restore.match import (
     without_times,
 )
 from core.review import audit_log
+from core.usable_time import usable_or_null
 
 Clock = Callable[[], datetime]
 MAX_EXHIBIT_CHARS = 100_000  # the review screen's form limit allows this much Cyrillic
@@ -99,11 +100,12 @@ def split_excerpts(text: str, split: ExcerptSplit) -> list[tuple[int, int]]:
 
 def searched_sources(conn: sqlite3.Connection) -> list[tuple]:
     """(id, file_name, fidelity, extraction_type, messages, first ts_utc, last ts_utc) for each
-    source with messages, in id order."""
+    source with messages, in id order. A date that is no usable time is neither first nor last."""
+    timed = usable_or_null("m.ts_utc", "s.imported_at_utc")
     return list(
         conn.execute(
-            "SELECT s.id, s.file_name, s.fidelity, s.extraction_type, COUNT(m.id),"
-            " MIN(m.ts_utc), MAX(m.ts_utc) FROM sources s JOIN messages m ON m.source_id = s.id"
+            "SELECT s.id, s.file_name, s.fidelity, s.extraction_type, COUNT(m.id),"  # noqa: S608
+            f" MIN({timed}), MAX({timed}) FROM sources s JOIN messages m ON m.source_id = s.id"
             " GROUP BY s.id ORDER BY s.id"
         )
     )

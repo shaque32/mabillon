@@ -52,6 +52,7 @@ from core.contracts import (
     Fidelity,
     TimeWindow,
 )
+from core.usable_time import usable_sql
 
 
 class AbsenceCheck(TemplateCheck):
@@ -85,7 +86,9 @@ class AbsenceCheck(TemplateCheck):
     # 1.4.3: a call written with two different lengths, both above 0, was answered, though no
     # length of it is stored (`CaseData.two_lengths`). A record stored with no side for what it
     # writes twice holds it open where it names both (`naming_both`).
-    version = "1.4.3"
+    # 1.4.4: a date outside 1990 to the import day plus two days is no usable time, and never
+    # widens the span of a phone's records (core/usable_time.py).
+    version = "1.4.4"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -483,9 +486,10 @@ def _coverage_gaps(
             kind = info.fidelity.value.replace("_", " ")
             gaps.append(f"{sid} is a {kind}, which cannot show that something is absent")
         lo, hi = data.conn.execute(
-            "SELECT min(t), max(t) FROM (SELECT ts_utc AS t FROM messages m WHERE source_id = ?"  # noqa: S608  (constant SQL; values are bound)
-            f" AND {NOT_COPY}"
-            " UNION ALL SELECT ts_utc FROM calls WHERE source_id = ?) WHERE t IS NOT NULL",
+            "SELECT min(t), max(t) FROM (SELECT source_id, ts_utc AS t FROM messages m"  # noqa: S608  (constant SQL; values are bound)
+            f" WHERE source_id = ? AND {NOT_COPY}"
+            " UNION ALL SELECT source_id, ts_utc FROM calls WHERE source_id = ?) JOIN sources s"
+            f" ON s.id = source_id WHERE {usable_sql('t', 's.imported_at_utc')}",
             (sid, sid),
         ).fetchone()
         if lo is None or lo > start or hi < end:

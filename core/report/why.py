@@ -41,6 +41,7 @@ from core.report.fmt import e, q
 from core.report.names import Names
 from core.review import device_names
 from core.review.owner_rule import owner_rule_alone
+from core.usable_time import UsableTimes
 
 _RULE = re.compile(r"^Rule (\w+'{0,2}): ")
 _RECORD = re.compile(r"^Rule \w+'{0,2}: (\S+) (contradicts|complicates) ")
@@ -187,6 +188,7 @@ class _Case:
         self.names = names
         self._records: dict[str, _Record] = {}
         self._phones: dict[str, str] | None = None
+        self._usable = UsableTimes(conn)
 
     def record(self, rid: str) -> _Record:
         if rid in self._records:
@@ -200,7 +202,7 @@ class _Case:
         ).fetchone()
         if m is not None:
             out.source_id, ts, out.offset_min, out.ts_raw = m[0], m[1], m[2], m[3]
-            out.ts_utc = datetime.fromisoformat(ts) if ts else None
+            out.ts_utc = self._usable(m[0], datetime.fromisoformat(ts) if ts else None)
             if m[5]:
                 out.sender = " ".join(x for x in (m[4], m[5]) if x)
                 out.saved_as = m[6] or None
@@ -210,7 +212,7 @@ class _Case:
             ).fetchone()
             if c is not None:
                 out.source_id, out.offset_min, out.ts_raw = c[0], c[2], c[3]
-                out.ts_utc = datetime.fromisoformat(c[1]) if c[1] else None
+                out.ts_utc = self._usable(c[0], datetime.fromisoformat(c[1]) if c[1] else None)
             else:
                 k = self.conn.execute(
                     "SELECT source_id, name FROM contacts WHERE id = ?", (rid,)

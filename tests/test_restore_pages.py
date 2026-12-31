@@ -594,7 +594,7 @@ def test_a_message_with_a_date_at_the_edge_of_the_calendar_keeps_the_page_open(
     conn,  # noqa: F811
     date,
 ) -> None:
-    """Some tools write such a date for none. core/selection/audit.py cannot count around it."""
+    """Some tools write such a date for none, so nothing is counted around that message."""
     ex = add(conn, "need 2 more by friday\nfine")
     with conn:
         conn.execute(
@@ -602,24 +602,19 @@ def test_a_message_with_a_date_at_the_edge_of_the_calendar_keeps_the_page_open(
         )
     page = draw(db, "/exhibit", id=ex.id)
     assert finding(page) == (
-        "Both lines match the phone records word for word. A date among these messages cannot be "
-        "read, so what was sent around them is not counted."
+        "Both lines match the phone records word for word. 2 messages sent around them are left "
+        "out. One message found has no usable time, so what was sent around it cannot be told."
     )
-    # both messages are still there, each with the page of its line and its stored values
+    # both messages are still there, each with the page of its line and what the file prints
     fine = _match(conn, ex.id, 2)
-    assert (
-        f"<a href='{html.escape(link('/exhibit/match', id=fine))}'>March 12, 2026, 8:10 PM" in page
-    )
-    assert date[:10] in page.split("<summary>For the record</summary>", 1)[1]
+    assert f"<a href='{html.escape(link('/exhibit/match', id=fine))}'>Line 2</a>" in page
+    assert "as printed" in page.split("<summary>For the record</summary>", 1)[1]
     line = draw(db, "/exhibit/match", id=_match(conn, ex.id, 1))
     assert finding(line).startswith("Line 1 of 2. This phone sent the same words")
     assert finding(draw(db, "/exhibit/match", id=fine)) == (
         "Line 2 of 2. This phone sent the same words on March 12, 2026, at 8:10 PM."
     )
-    if date.startswith("0001"):  # no such date on the phone's clock, five hours earlier
-        assert "The file prints “as printed”, which is not a time Mabillon can read." in finding(
-            line
-        )
+    assert "The file prints “as printed”, which is not a time Mabillon can use." in finding(line)
 
 
 # ---------------------------------------------------------------- names a source can hold
