@@ -509,15 +509,24 @@ def chat_ident(v: object) -> str | None:
 
 
 def not_gone(chat: Chat, r: dict[str, Any], ts: dict[str, Any]) -> bool:
-    """A sent row whose own columns say it had not gone out: a line of flags with Unsent, Failed
-    or Sending, a scheduled namespace, or a time it was due that is not reached (or not read)."""
-    for line in (text(r.get(chat.details)) or "").lower().splitlines() if chat.details else ():
-        _, flags, said = line.partition("message flags:")
-        if flags and any(w in said for w in ("unsent", "failed", "sending")):
+    """A sent row whose own columns say it did not go out: message flags with Unsent, Failed or
+    Sending, a namespace but Cloud, Local or SecretIncoming (0 to 2), or a time it was due that is
+    not reached (or not read)."""
+    in_flags = False
+    for part in (
+        re.split(r"[;\n]", (text(r.get(chat.details)) or "").lower()) if chat.details else ()
+    ):
+        name, colon, said = part.partition(":")
+        if colon:
+            in_flags = name.strip() == "message flags"
+        else:
+            said = name  # more of the part before
+        if in_flags and any(w in said for w in ("unsent", "failed", "sending")):
             return True
-        _, space, said = line.partition("message namespace:")
-        if space and "scheduled" in said:
-            return True
+        if colon and name.strip() == "message namespace":
+            space = "".join(said.split())
+            if space not in ("0", "1", "2", "0(cloud)", "1(local)", "2(secretincoming)"):
+                return True
     if chat.due is None or (due := text(r.get(chat.due))) is None:
         return False
     at = time(due)["ts_utc"]

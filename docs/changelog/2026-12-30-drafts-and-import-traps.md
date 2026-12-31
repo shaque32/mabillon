@@ -9,8 +9,8 @@
     Messages rows with no SMS or MMS copy, and Snapchat.
   - The same holds where the record's own columns or owner marks disagree (Status Draft beside
     Direction Incoming), where they say both sent and received, where a LEAPP direction cell is empty
-    (ALEAPP SMS `Type`, MMS `Direction`), and for an iLEAPP Telegram row marked unsent, failed, being
-    sent or scheduled and an iLEAPP WhatsApp row scheduled for a later time.
+    (ALEAPP SMS `Type`, MMS `Direction`), and for an iLEAPP Telegram row marked unsent, failed or
+    being sent, scheduled or saved as a quick reply, and an iLEAPP WhatsApp row scheduled for a later time.
   - A row with no words and no attachment was counted as a message and taken as contact. It is still
     imported and listed; no check counts it, and it holds an absence, an "exactly" and an "at most"
     open where its app, people, direction and time could fit the claim.
@@ -40,8 +40,8 @@
   tests/test_leapp_records.py, tests/test_ufdr_unread_words.py, tests/test_ufdr_same_id.py,
   tests/test_held_message_words.py, tests/checks/test_held_messages.py. On the copy joined with #401's
   last head (b60a6f5e) every check line of the 663 claims is the same as before the join. For the
-  drafts whose columns disagree, the empty cells and the iLEAPP rows: 29 made-up messages, one per
-  shape, none dates a claim now (28 did before; an SMS `Type` Draft did not); 6,000 random iLEAPP
+  drafts whose columns disagree, the empty cells and the iLEAPP rows: 38 made-up messages, one per
+  shape, none dates a claim now (37 did before; an SMS `Type` Draft did not); 6,000 random iLEAPP
   Telegram and WhatsApp rows are read alike by the importer and the check's plain reader; the 663
   claims, 181 synthetic verdicts and three public UFDRs did not move.
 - Open: the status words of Cellebrite Excel, PDF and AXIOM files are assumed; no real export of
