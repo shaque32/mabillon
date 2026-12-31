@@ -101,11 +101,15 @@
      dates in this affidavit are the server's"), so a true claim could be Contradicted. What is said
      of all its dates, or of "the dates in this affidavit", now counts as said of its times. Of other
      dates ("the dates of the calls") only words that speak of a clock count: approximate, local to,
-     the server's. "All dates are in 2026", "written month/day/year" and "listed below" stop nothing.
+     the server's and, from the review of d1c8b0e2, "according to the server", the server's clock
+     ("based on", "track", "follow"), "in server time" and "what the server recorded", for a closed
+     list of who keeps a clock (server, phone, carrier and 33 more). "All dates are in 2026", "written
+     month/day/year", "listed below", "The dates of the calls were provided by the carrier" and "match
+     the phone bill" stop nothing.
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
 - Where: PR #419, not merged
-- Verified: 1,750 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
+- Verified: 1,798 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
   them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
   verdict moves, with the phone-zone question answered or not; two claims not tested before give
@@ -131,14 +135,18 @@
   UTC when it was seized"); letters that are also a zone ("plate CST 4411"); the times of calls
   compared with something ("The times of the calls match the toll records"); "All times relevant
   herein", "All times DIAZ called"; something harmless said of all the document's dates ("All
-  dates were confirmed by the hotel", "Every date was a Friday", "The dates given were false"); a capital word before "time" that is no place ("Response times",
+  dates were confirmed by the hotel", "Every date was a Friday", "Each date listed was a payday", "The dates given were
+  false"); a capital word before "time" that is no place ("Response times",
   "a standard time trial"). With two phones, a sentence about what one was set to also stops the
   claims about the other. So does a phone set to something harmless that is not on the list ("The
   phone was set to Big Mike's plan"), or on somebody whose name is in capitals ("The phone was on DIAZ
   when he was arrested"), or its clock in a harmless sentence ("I looked at the phone's
-  clock"). Passed over besides the three above: "The dates are a day ahead of
-  Miami"; a zone in small letters ("The phone was on est time"), "+05 applies" and "COT applies" away from a phone's setting, and
-  these wordings of what a phone was set to. Beside such a sentence a true claim with a time and no
+  clock"). Passed over besides the three above: what is said of the
+  dates in other words ("The dates are a day ahead of Miami", "The dates are based on the server", "The
+  dates of the calls were recorded by the server", "The dates came from the server", "The dates are the
+  server dates", "The dates are, according to the server, correct") or of a keeper that is not on the
+  list ("The dates are according to the camera", "what the bank recorded"); a zone in small letters
+  ("The phone was on est time"), "+05 applies" and "COT applies" away from a phone's setting, and these wordings of what a phone was set to. Beside such a sentence a true claim with a time and no
   zone can read Contradicted, as on main:
   - a city in small letters: "The phone was on chicago time.", "The phone told time in chicago.",
     "The device was switched to chicago.", "It was set to chicago."
@@ -162,6 +170,9 @@
   sentences, which lean to hard forms: 13.6% of 154,440 on 27bce441 (2026-12-31); the same set gives
   20.1% on a70f03c2 and 15.4% on 8c80a774. Its earlier set of 133,298 gave 10.7% on a70f03c2. The
   change for dates alone came after these runs; on 7,896 such sentences of our own it moves none.
+  Of generated sentences about dates (nine subjects such as "the dates of the calls", 48 endings, 2026-12-31,
+  written with this fix in view): with the 20 keepers tried from the list 900 of 8,640 pass over, 10.4%,
+  all in the five wordings above; with ten that are not on it 3,546 of 4,320, 82.1%.
   A count or an absence "after 9 p.m. on June
   2" ends at that day's midnight, as on main.
   "In September and October 2026" is not read as one range (another fix's find).

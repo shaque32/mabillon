@@ -694,7 +694,10 @@ _HELD_IN = set(
 )
 _KEEPERS = set(
     """server phone telephone cellphone device handset carrier provider company network software
-    tool system computer tower extraction sender recipient app platform""".split()
+    tool system computer tower extraction sender recipient app platform smartphone iphone
+    ipad tablet laptop machine database cloud backup site service operator messenger website
+    recorder
+    examiner""".split()
 )
 _NOT_ABOUT = _ONLY_WHEN | {"on", "for"}
 _ROUGHLY = re.compile(r"approximat(?:e|ed|ions?)|estimat(?:es?|ed|ions?)|rough")
@@ -763,6 +766,33 @@ def _kept_by(led: list[str]) -> bool:
     return led[-1:] == ["as"] or led[-1:] == ["per"] and not seen
 
 
+_A_KEEPER = rf"(?:{'|'.join(sorted(_KEEPERS))})"
+_ITS_KEEPER = rf"the (?:(?!the )[\w-]+ ){{0,2}}?{_A_KEEPER}(?!['\u2019]| bills?\b)"
+_DID = (
+    "|".join(sorted(_GIVEN | _SEEN))
+    + "|wrote|gave|showed|shows|records|keeps|has|had|received|sent"
+)
+_CLOCK_WORDS = (
+    rf"according to {_ITS_KEEPER}\b",
+    rf"according to the (?:(?!the )[\w-]+ ){{0,2}}?{_A_KEEPER}['\u2019]s\b",
+    rf"(?:(?!the )[\w-]+ ){{0,3}}?the (?:(?!the )[\w-]+ ){{0,2}}?{_A_KEEPER}(?:['\u2019]s)?"
+    r" (?:(?:own|internal|system|local) )?(?:clock|time|zone)\b",
+    rf"(?:(?!the )[\w-]+ ){{0,3}}?(?:the )?{_A_KEEPER} time"
+    r"(?= (?:[.,;)]|and|not|unless|rather)|$)",
+    rf"(?:what(?:ever)?|how|when|those|the ones) (?:that )?{_ITS_KEEPER} (?:{_DID})\b",
+)
+
+
+def _by_a_clock(said: str) -> bool:
+    """ "according to the server", "based on the phone's clock", "in carrier time", "what the server
+    recorded"; one or two words such as "given" may stand before."""
+    words = said.split(" ")
+    lead = 0
+    while lead < 2 and words[lead : lead + 1] and words[lead] in _GIVEN | _SEEN | {"written"}:
+        lead += 1
+    return any(re.match(c, " ".join(words[k:])) for c in _CLOCK_WORDS for k in range(lead + 1))
+
+
 def _speaks_of_a_clock(w: list[str], k: int) -> bool:
     """ "approximate", "local to Chicago", "the server's", "those of the carrier" from here on."""
     for _ in range(2):
@@ -778,6 +808,8 @@ def _speaks_of_a_clock(w: list[str], k: int) -> bool:
     if here[0] == "local":
         return not here[1:] or here[1] in {"to", "and", ".", ",", ";", ")"}
     if here[0] in {"converted", "adjusted", "shifted", "translated"}:
+        return True
+    if _by_a_clock(" ".join(here[:12])):
         return True
     led = _GIVEN | _SEEN | set("written taken in on to as from using those that of per by".split())
     for i, x in enumerate(here[:9]):
