@@ -192,7 +192,7 @@ class TemplateCheck:
             return r
         wide = self.name in ("count", "absence")
         if wide and said.is_open:
-            return r  # code reads the open end of these itself
+            return r  # the filler gives these their open end: a record's, or the day's edge
         turned = {CheckOutcome.FAIL: CheckOutcome.PASS}
         if wide:
             turned[CheckOutcome.PASS] = CheckOutcome.FAIL

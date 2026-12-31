@@ -18,6 +18,8 @@ from eval.fidelity import trace_citations as tc
 from eval.fidelity.doc_times import times_in
 from eval.fidelity.doc_zone import of_sentences
 from tests.test_fidelity_reader import fake_components
+from tests.zone_sentences import GIVES_A_ZONE, GIVES_NONE, IN_ONE_NUMBER
+from tests.zone_sentences import ZONES as ZONE_NAMES
 from ui.app import App, Request
 
 ZONES = {"item1": "America/New_York", "item2": "America/New_York"}
@@ -61,13 +63,24 @@ def test_a_zone_beside_a_time_is_read_by_both_sides(words):
      "All times are in Europe/London.", "The messages were recorded in Mountain View."],
 )  # fmt: skip
 def test_a_zone_for_all_times_is_read_by_both_sides(text):
+    _both_sides(text)
+
+
+@pytest.mark.parametrize("texts", [GIVES_A_ZONE, GIVES_NONE, IN_ONE_NUMBER])
+def test_the_two_readers_agree_on_every_sentence_of_the_class(texts):
+    for text in texts:
+        for z in ZONE_NAMES if "{}" in text else [""]:
+            _both_sides(text.format(z))
+
+
+def _both_sides(text: str) -> None:
     try:
         one = document_zone.settle(document_zone.statements(text))
         tool = (_ZONES[one.zone.removesuffix(" time")] if one and one.zone else None, False)
     except document_zone.Unread:
         tool = (None, True)
     plain = document_zone.unquoted(text)
-    assert of_sentences(plain[a:b] for a, b in sentences(text)) == tool
+    assert of_sentences(plain[a:b] for a, b in sentences(text)) == tool, text
 
 
 _PLACE = re.compile(

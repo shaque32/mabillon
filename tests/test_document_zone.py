@@ -23,6 +23,7 @@ from core.timeline.stated import read_document
 from tests.fake_model import FakeModel
 from tests.test_about_a_day import MESSAGE, QUOTE, _checks, _message, build
 from tests.test_affidavit_wording import claim, proposal
+from tests.zone_sentences import GIVES_A_ZONE, GIVES_NONE, IN_ONE_NUMBER, ZONES
 from ui.gaps_rows import _dated_claims
 
 PASS, FAIL = CheckOutcome.PASS, CheckOutcome.FAIL
@@ -134,6 +135,32 @@ def test_a_document_that_states_the_zone_of_its_times(sentence, zone):
 def test_a_zone_code_does_not_read_is_never_passed_over(sentence):
     with pytest.raises(document_zone.Unread):
         _zone(sentence)
+
+
+@pytest.mark.parametrize("sentence", GIVES_A_ZONE)
+def test_no_sentence_that_gives_the_times_a_zone_is_passed_over(sentence):
+    """The class, not a list of phrases (review of PR #419): the claim is not tested and the
+    Timeline does not read its time in the phone's zone."""
+    with pytest.raises(document_zone.Unread):
+        _zone(sentence)
+    (st,) = [
+        s
+        for s in read_document(_case("On June 2, 2026, at 9:07 p.m., DIAZ called.", sentence))
+        if s.paragraph_id == "p0"
+    ]
+    assert st.kind == "unread" and "in words Mabillon does not read" in st.note
+
+
+@pytest.mark.parametrize("sentence", IN_ONE_NUMBER)
+def test_every_zone_in_the_singular_is_refused(sentence):
+    for z in ZONES:
+        with pytest.raises(document_zone.Unread):
+            print(_zone(sentence.format(z)), z)
+
+
+@pytest.mark.parametrize("sentence", GIVES_NONE)
+def test_a_zone_or_a_time_word_alone_gives_the_document_no_zone(sentence):
+    assert document_zone.statements(sentence) == []
 
 
 def test_two_zones_in_one_document_are_not_read():
