@@ -305,7 +305,12 @@ STATE_OPEN: dict[str, tuple[Any, ...]] = {
     **{f"telegram {said}": state("telegramMessages", FLAGS, said) for said in (
         "Message flags: Unsent", "Message flags: Failed", "Message flags: Sending",
         "Media: photo\nMessage flags: Muted, Sending",
-        "Message namespace: 4 (ScheduledLocal)", "Message namespace: 3 (ScheduledCloud)")},
+        "Message namespace: 4 (ScheduledLocal)", "Message namespace: 3 (ScheduledCloud)",
+        "Message namespace: 5 (QuickReplyCloud)", "Message namespace: 6 (QuickReplyLocal)",
+        "Media: photo; Message namespace: 5 (QuickReplyCloud); Message flags: Muted",
+        "Media: photo; Message flags: Muted, Unsent; File: a.jpg", "Message namespace: 7",
+        "Message namespace: 6", "Message namespace: 12", "Message namespace: 1 (QuickReplyLocal)",
+        "Message namespace: Drafts")},
     "whatsapp later": state("whatsAppMessages", DUE, "2026-03-05T09:00:00Z"),
     "whatsapp later, a number": state("whatsAppMessages", DUE, "1772701200"),
     "whatsapp not read": state("whatsAppMessages", DUE, "tomorrow"),
@@ -318,6 +323,9 @@ STATE_SENT: dict[str, tuple[Any, ...]] = {
     "app incoming": ("iLEAPP", "telegramMessages",
                      {**APP, "Direction": "Incoming", FLAGS: "Message flags: Incoming"}),
     "telegram": state("telegramMessages", FLAGS, "Message namespace: 0 (Cloud)"),
+    **{f"telegram {said}": state("telegramMessages", FLAGS, said) for said in (
+        "Message namespace: 1 (Local)", "Message namespace: 2 (SecretIncoming)",
+        "Media: photo; Message namespace: 1 (Local); Message flags: Muted; File: failed.jpg")},
     "telegram file": state("telegramMessages", FLAGS, "File: Unsent draft.pdf"),
     "telegram, empty": state("telegramMessages", FLAGS, ""),
     "whatsapp": ("iLEAPP", "whatsAppMessages", OUT),

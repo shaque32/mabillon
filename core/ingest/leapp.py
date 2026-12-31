@@ -1811,16 +1811,29 @@ class ChatSpec:
     waiting: tuple[str, Callable[[object, Timestamp], str | None]] | None = None
 
 
-_TELEGRAM_WAITING = re.compile(
-    r"(?im)message flags:.*?(?:unsent|failed|sending).*?$|message namespace:.*?scheduled.*?$"
+# iLEAPP Telegram's "Media and Action Details" is a list of "name: value" parts. The flags of a
+# message that had not gone out, and the namespaces of one a person sent or got: Telegram also keeps
+# scheduled messages, the texts saved as quick replies and more in namespaces of their own
+_TELEGRAM_FLAGS = re.compile(r"(?i)message flags:([^;:\n]*(?:[;\n][^;:\n]*(?=[;\n]|$))*)")
+_TELEGRAM_UNSENT = re.compile(r"(?i)unsent|failed|sending")
+_TELEGRAM_SPACE = re.compile(r"(?i)message namespace:[^;\n]*")
+_TELEGRAM_SENT_SPACE = re.compile(
+    r"(?i)message namespace:\s*"
+    r"(?:0(?:\s*\(cloud\))?|1(?:\s*\(local\))?|2(?:\s*\(secretincoming\))?)\s*"
 )
 
 
 def _telegram_waiting(cell: object, _at: Timestamp) -> str | None:
-    """The line of iLEAPP Telegram's "Media and Action Details" that says a message was unsent,
-    failed, being sent or scheduled."""
-    line = _TELEGRAM_WAITING.search(_text(cell) or "")
-    return line.group().strip() if line else None
+    """What iLEAPP Telegram's "Media and Action Details" says of a message that did not go out: a
+    flag of unsent, failed or being sent, or a namespace other than the three it may have."""
+    said = _text(cell) or ""
+    for flags in _TELEGRAM_FLAGS.findall(said):
+        if words := _TELEGRAM_UNSENT.findall(flags):
+            return f"Message flags: {', '.join(words)}"
+    for space in _TELEGRAM_SPACE.findall(said):
+        if not _TELEGRAM_SENT_SPACE.fullmatch(space):
+            return space.strip()
+    return None
 
 
 def _whatsapp_waiting(cell: object, at: Timestamp) -> str | None:
