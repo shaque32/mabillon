@@ -143,7 +143,7 @@ _HOURS = (
     r"(?:\s+and\s+a\s+half)?[\s-]+(?:hours?|hrs?\.?)"
 )
 _OFFSET = (
-    r"[+\-\u2212\u00b1]\d{2}:?\d{2}(?![\d/-]|\s?-?\d)"
+    r"[+\-\u2212\u00b1]\d{2}:?\d{2}(?![\d/-]|\s?-?\d)|[+\-\u2212\u00b1]\d{1,2}\s+time"
     r"|offsets?(?!\s+(?:the|his|her|their|its|any|some)\b)"
     rf"|(?:add(?:ed|ing)?|subtract(?:ed|ing)?|plus|minus|less)\s+{_HOURS}"
     rf"|(?:take|took|taken|taking)\s+{_HOURS}(?=\s+(?:off|from|away)\b)"
@@ -187,7 +187,9 @@ _NAMES_ZONE = re.compile(
     rf"|(?<=on\s)(?-i:{_NO_PLACE}[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?:'|\u2019)s\s+(?:time|clock)"
     rf"|(?P<named>(?-i:{_NO_PLACE}[A-Z][a-z]+(?:\s+{_NO_PLACE}[A-Z][a-z]+)?\s+(?:time|(?P<cap>Time))))"
     rf"|(?P<capitals>(?-i:(?!(?i:{_NOT_PLACES}))[A-Z]{{4,}}(?:\s+[A-Z]{{4,}})?\s+TIME))"
-    rf"|{_SURE_ABBR}|(?P<unsure>{_UNSURE_ABBR}|{_REGION}|greenwich|summer\s+time)"
+    rf"|{_SURE_ABBR}|(?P<unsure>{_UNSURE_ABBR}|{_REGION}|greenwich|summer\s+time"
+    # "The phone was on COT time.": letters no longer in use, or a caller's initials
+    r"|(?-i:(?!(?:AM|PM)\b)[A-Z]{2,5}\s+time))"
     rf")(?!\w)|(?<![\w+\-\u2212:./])(?P<offset>{_OFFSET})(?!\w)",
     re.IGNORECASE,
 )
@@ -203,7 +205,7 @@ _AFTER_CLOCK = re.compile(
 # where a zone can stand: "in ET", "Times: Mountain", "(CT)", "ahead of Eastern"
 _BEFORE_ZONE = re.compile(
     r"(?:\b(?:in|into|as|are|is|was|were|be|on|using|used?|uses|means?|meant|follows?|assumes?"
-    r"|always|only|all|times?|stamps?|zones?|clocks?|shows?|keeps?|kept|by|than|not|ahead\s+of|behind"
+    r"|always|only|all|times?|stamps?|zones?|clocks?|shows?|showed|displays?|displayed|ran|keeps?|kept|by|than|not|ahead\s+of|behind"
     r"|local|U\.?S\.?|label|suffix|labell?ed|stamped|marked|tagged|denotes?|says?|reads?)|[:=(\[]"
     r"|\btimes?\s*[/\u2013\u2014-])\s*[:(\[]*\s*$",
     re.IGNORECASE,
@@ -273,14 +275,15 @@ _PHONE_SET_CITY = re.compile(
 # No zone word has to be known. Let through is a closed list: what is plainly no zone.
 _DEVICE = (
     r"(?:(?:cell(?:ular)?|mobile|smart|tele|i)?[\s-]?phones?|cells?|mobiles?|devices?|handsets?|tablets?|ipads?"
-    r"|galaxy|samsung|pixel|motorola|android|laptops?|computers?|(?:item|exhibit)\s+(?-i:[\dA-Z])[\w-]*)"
+    r"|burners?|units?|galaxy|samsung|pixel|motorola|moto|lg|oneplus|nokia|android|laptops?|computers?|(?:item|exhibit)\s+(?-i:[\dA-Z])[\w-]*)"
+    r"(?:\s+(?-i:[A-Z][\w-]*|\d[\w-]*)){0,4}?"  # its model: "iPhone 12 Pro", "Galaxy S21"
     r"(?![\w-]|\s+(?:calls?|conversations?|numbers?|records?|bills?|compan(?:y|ies)|carriers?|logs?"
     r"|messages?|contacts?|extractions?|reports?|plans?|accounts?|homes?|interviews?|seizures?"
     r"|search(?:es)?|examinations?|sales?|purchases?)\b)"
 )
 _KIND_OF = r"(?:(?:own|internal|system|local|displayed|default|home|current|actual)\s+){0,2}"
 _CLOCK_NOUN = (
-    rf"(?:{_KIND_OF}(?:clocks?|(?:dates?\s*(?:and|&|/)\s*)?times?[\s-]zones?|timezones?|regions?|locale"
+    rf"(?:{_KIND_OF}(?:clocks?|(?:dates?\s*(?:and|&|/)\s*)?times?[\s-]zones?|timezones?|tz|regions?|locale"
     r"|dates?\s*(?:and|&|/)\s*times?|times?\s*(?:and|&|/)\s*dates?|(?:home|selected|chosen)\s+city"
     r"|(?:times?|location|country|city)(?=\s+settings?\b))(?:\s+(?:settings?|display))?)"
 )
@@ -295,25 +298,35 @@ _DOES = (
     r"|matches|reflected|reflects|corresponded|corresponds|followed|follows|used|uses|stayed"
     r"|remained|said|says|gave|gives|indicated|indicates|displayed|displays|appeared|became)"
 )
-_SET = r"(?:set|setting|configured?|programmed|synchroni[sz]ed|synced)"
+_SET = (
+    r"(?:(?:set|setting)(?:\s+up)?|configured?|programmed|synchroni[sz]ed|synced"
+    r"|default(?:s|ed|ing)?)"
+)
 _CHANGED = r"(?:changed?|changing|switch(?:ed)?|adjust(?:ed)?|reset)"
 _BY = r"(?:\s*,?\s+by\s+[\w'\u2019-]+,?)?"  # "set by DIAZ to"
-_NO_ZONE = (
+_MODE = (
     r"(?:(?:silent|silence|vibrate|vibration|mute|muted|ring|loud|sleep|airplane|flight|focus|private"
     r"|do\s+not\s+disturb|(?:its\s+|the\s+)?(?:factory|default)\s+(?:settings?|state|condition)"
-    r"|(?:not\s+)?(?:automatically\s+|auto[\s-]?)?(?:delete|erase|wipe|lock|unlock|record|forward"
-    r"|back\s+up|save|send|receive|accept|block|hide|expire|disappear|upload|download|answer|reject"
-    r"|meet|travel|arrive|leave|depart|fly|go|pick|deliver|testify|begin|start|end|take|make|pay"
-    r"|buy|sell|appear|call|text|connect|allow|require|prevent|store)"
     r"|English|Spanish|French|Portuguese|Italian|German|Russian|Arabic|Chinese|Mandarin|Korean"
     r"|Japanese|Vietnamese|Hindi|Urdu|Polish|Turkish|Creole)\b)"
 )
+_TO_DO = (
+    r"(?:(?:not\s+)?(?:automatically\s+|auto[\s-]?)?(?:delete|erase|wipe|lock|unlock|record|forward"
+    r"|back\s+up|save|send|receive|accept|block|hide|expire|disappear|upload|download|answer|reject"
+    r"|meet|travel|arrive|leave|depart|fly|go|pick|deliver|testify|begin|start|end|take|make|pay"
+    r"|buy|sell|appear|call|text|connect|allow|require|prevent|store)\b)"
+)
 # a capital word or a signed number: a place, a zone's letters, "-05"
 _CAPITAL = (
-    rf"(?:(?:the|a|an)\s+)?(?!{_NO_ZONE})(?-i:(?!(?:January|February|March|April|May|June|July|August"
+    rf"(?:(?:the|a|an)\s+)?(?!{_MODE}|{_TO_DO})(?-i:(?!(?:January|February|March|April|May|June|July|August"
     r"|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday"
     r"|Faraday|Verizon|AT|T-Mobile|Sprint|Cricket|Boost|Metro|Signal|WhatsApp|Telegram|Wi-?Fi"
-    r"|Bluetooth)\b)[A-Z][\w-]*|[+\-\u2212\u00b1]\s?\d+)"
+    r"|Bluetooth|Android|iOS|Windows)\b)[A-Z][\w-]*|[+\-\u2212\u00b1]\s?\d+)"
+)
+# "silent", but not "Spanish and to Chicago"
+_NO_ZONE = (
+    rf"(?:{_TO_DO}|{_MODE}(?!(?:\s+mode)?\s*(?:[,/&]|\b(?:and|or|then)\b)[\s,]*(?:(?:and|then|also|later)\s+)*"
+    rf"(?:(?:to|on|for|in)\s+)?{_CAPITAL}))"
 )
 # what is set beside a phone's clock: "The contact name was set to Big Mike."
 _OTHER_THING = re.compile(
@@ -322,6 +335,10 @@ _OTHER_THING = re.compile(
     r"|prices?|bail|bond|privacy|alarms?|timers?)(?:\s+(?:for|of|on)(?:\s+the)?\s+[\w'\u2019-]+)?"
     r"\s+(?:is|was|were|(?:had|has|have)\s+been)(?:\s+\w+ly)?\s+$",
     re.IGNORECASE,
+)
+_ROAD = (
+    r"streets?|st|avenues?|ave|roads?|rd|drive|dr|lane|ln|court|ct|boulevard|blvd|way|highway|hwy"
+    r"|route|parkway|place|square|network|plan|service|account|and|or"
 )
 _SO_FAR = (  # "The phone, a Samsung, was", "The phone that DIAZ carried was still"
     r"(?:\s*,[^,]{1,40},)?(?:\s+(?!(?:and|but|or|he|she|they|when|while|because|so|who|if)\b)"
@@ -336,11 +353,14 @@ _SETS_A_CLOCK = re.compile(
     rf"|\b(?:{_SET}|{_CHANGED}|kept|left|put)\s+(?:[\w'\u2019-]+\s+){{0,3}}?{_TIME_WORD}{_ON_PHONE}\s+(?:back\s+)?"
     r"(?:to|on|in|at|for|from|as)\b"
     rf"|\b{_DEVICE}{_SO_FAR}\s+(?P<a>{_SET}){_BY}\s+(?:back\s+)?(?:to|as)\b(?!\s+{_NO_ZONE})"
-    rf"|\b{_DEVICE}{_SO_FAR}\s+(?P<b>(?:{_SET}|ran|kept)\s+(?:on|for|at|with)|{_CHANGED}{_BY}\s+to)\s+{_CAPITAL}"
+    rf"|\b{_DEVICE}{_SO_FAR}\s+(?P<b>(?:{_SET}|ran|kept)\s+(?:on|for|at|with)|{_SET}\s+in|{_CHANGED}{_BY}\s+to)\s+{_CAPITAL}"
     rf"|\b{_DEVICE}{_SO_FAR}\s+{_SET}\s+{_HOURS}"
-    rf"|\b{_DEVICE}{_SO_FAR}\s+(?:display|record|show|stor|report|list|gave|give|kept|keep)\w*\s+"
+    # "The phone was left on Chicago.", never "on Oak Street" or "on Reyes's person"
+    rf"|\b{_DEVICE}{_SO_FAR}\s+(?:is|was|were|been|left|running|operating|ran|runs)\s+(?:still\s+)?on\s+{_CAPITAL}"
+    rf"(?<=[a-z\d])(?!\w|{_ITS}|\s+(?-i:[A-Z][\w-]*\s+)?(?:{_ROAD})\b)"
+    rf"|\b{_DEVICE}{_SO_FAR}\s+(?:display|record|show|stor|report|list|gave|give|kept|keep|tell|told)\w*\s+"
     rf"(?:(?:its|the|all|every)\s+){{0,2}}times?\s+(?:in|on|for|as|from)\s+{_CAPITAL}"
-    rf"|\b{_DEVICE}(?:'s|\u2019s)?\s+settings?\s+{_DOES}(?:\s+set)?(?:\s+(?:to|on|as|for))?\s+{_CAPITAL}"
+    rf"|\b(?:{_DEVICE}{_ITS}?\s+settings?|settings?{_ON_PHONE})(?:\s+[\w'\u2019-]+){{0,6}}?\s+{_CAPITAL}"
     rf"|\b{_DEVICE}{_SO_FAR}\s+(?:kept|keeps|showed|shows|displayed|displays|used|uses|followed|on|in)\s+"
     rf"(?:the\s+(?:time|clock)\s+(?:of|in)\s+{_CAPITAL}(?!'|\u2019)|{_CAPITAL}(?:'s|\u2019s)\s+(?:time|clock|zone)\b)"
     rf"|\b{_SET}\s+(?:[\w'\u2019-]+\s+){{0,4}}?{_DEVICE}\s+(?:back\s+)?(?:to|as)\b(?!\s+{_NO_ZONE})"
@@ -348,7 +368,7 @@ _SETS_A_CLOCK = re.compile(
     rf"|\b(?:{_SET}|{_CHANGED})\s+(?:(?:the|its|his|her|their)\s+(?:clock|time|region)|it|them)\s+"
     rf"(?:back\s+)?(?:to|on)\s+{_CAPITAL}"
     rf"|\b(?P<c>{_SET}{_BY}\s+(?:back\s+)?to|configured\s+for)\s+{_CAPITAL}"
-    rf"|\bclocks?\s*[:=]\s*{_CAPITAL}|\bclocks?\s+(?!towers?\b)(?:[\w'\u2019-]+\s+){{0,2}}?{_DOES}(?:\s+set)?(?:\s+(?:to|on|in|at|as))?\s+{_CAPITAL}",
+    rf"|\b(?:clocks?|regions?|tz|locale)\s*[:=]\s*{_CAPITAL}|\b(?:clocks?|regions?|tz|locale)\s+(?!towers?\b)(?:[\w'\u2019-]+\s+){{0,2}}?{_DOES}(?:\s+set)?(?:\s+(?:to|on|in|at|as))?\s+{_CAPITAL}",
     re.IGNORECASE,
 )
 # "The phone's clock was correct when it was seized."

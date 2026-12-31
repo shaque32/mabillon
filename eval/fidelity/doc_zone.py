@@ -120,7 +120,8 @@ _STOPS = set(
 _LEADS = set(
     """in into as are is was were be on using use used uses mean means meant follow follows assume
     assumes always only all time times stamp stamps zone zones clock clocks show shows keep keeps
-    kept by than not behind local us u.s. label suffix labeled labelled stamped marked tagged denote
+    showed display displays displayed ran kept by than not behind local us u.s.
+    label suffix labeled labelled stamped marked tagged denote
     denotes say says read reads : = ( [""".split()
 )
 _ABOUT_TIME = re.compile(
@@ -200,7 +201,8 @@ _CITY_SET = re.compile(
 _THINGS = set(
     """phone phones cellphone cellphones smartphone smartphones telephone telephones iphone iphones
     cell cells mobile mobiles device devices handset handsets tablet tablets ipad ipads galaxy
-    samsung pixel motorola android laptop laptops computer computers""".split()
+    samsung pixel motorola moto lg oneplus nokia android laptop laptops computer computers burner
+    burners unit units""".split()
 )
 _ON_IT = set(
     """call calls conversation conversations number numbers record records bill bills company
@@ -214,12 +216,15 @@ _SHOWS = set(
     matches reflected reflects corresponded corresponds followed follows used uses stayed remained
     said says gave gives indicated indicates displayed displays appeared became""".split()
 )
-_PUT = set("set setting configure configured programmed synchronized synchronised synced".split())
+_PUT = set(
+    """set setting configure configured programmed synchronized synchronised synced default defaults
+    defaulted defaulting""".split()
+)
 _MOVED = set("""change changed changing switch switched adjust adjusted reset""".split())
 _DETERMINES = set(
     """the a this that his her their my our its both each every all seized target subject""".split()
 )
-_TELLS = re.compile(r"(?:display|record|show|stor|report|list|gave|give|kept|keep)\w*")
+_TELLS = re.compile(r"(?:display|record|show|stor|report|list|gave|give|kept|keep|tell|told)\w*")
 _WHO_ELSE = set("and but or he she they when while because so who if".split())
 _NOT_CLOCK = set(
     """silent silence vibrate vibration mute muted ring loud sleep airplane flight focus private
@@ -230,10 +235,20 @@ _NOT_CLOCK = set(
     portuguese italian german russian arabic chinese mandarin korean japanese vietnamese hindi urdu
     polish turkish creole""".split()
 )
+_MODES = set(
+    """silent silence vibrate vibration mute muted ring loud sleep airplane flight focus private
+    english spanish french portuguese italian german russian arabic chinese mandarin korean japanese
+    vietnamese hindi urdu polish turkish creole""".split()
+)
+_ROADS = set(
+    """street streets st avenue avenues ave road roads rd drive dr lane ln court ct boulevard blvd
+    way highway hwy route parkway place square network plan service account and or""".split()
+)
 _NO_TOWN = set(
     """January February March April May June July August September October November December Monday
     Tuesday Wednesday Thursday Friday Saturday Sunday Faraday Verizon AT T-Mobile Sprint Cricket
-    Boost Metro Signal WhatsApp Telegram WiFi Wifi Wi-Fi Wi-fi Bluetooth""".split()
+    Boost Metro Signal WhatsApp Telegram WiFi Wifi Wi-Fi Wi-fi Bluetooth Android iOS
+    Windows""".split()
 )
 _NAMED = re.compile(
     r"\b(?:names?|nicknames?|passwords?|passcodes?|pins?|ringtones?|wallpapers?|backgrounds?"
@@ -368,6 +383,8 @@ def _candidates(s: str) -> list[tuple[int, int, str]]:
                 n, kind = 1, "maybe"
             elif x == "summer" and at(i + 1) == "time":
                 n, kind = 2, "maybe"
+            elif re.fullmatch(r"(?!AM$|PM$)[A-Z]{2,5}", w) and raw(i + 1) == "time":
+                n, kind = 2, "maybe"  # "The phone was on COT time."
         # "Dallas time", "Mexico City time", "DALLAS TIME", "on Dallas's clock"
         if (not n or kind == "maybe") and whole and x not in _NO_PLACE:
             k = 2 if at(i + 2) == "time" and at(i + 1) not in _NO_PLACE else 1
@@ -413,7 +430,7 @@ def _offset(s: str, a: int) -> int:
     behind"; 0 when none does."""
     some = rf"(?:\d{{1,2}}|{'|'.join(_NUM)})(?:\s+and\s+a\s+half)?[\s-]+(?:hours?|hrs?\.?)"
     m = re.compile(
-        r"[+\-\u2212\u00b1]\d\d:?\d\d(?![\w/-]|\s?-?\d)"
+        r"[+\-\u2212\u00b1]\d\d:?\d\d(?![\w/-]|\s?-?\d)|[+\-\u2212\u00b1]\d{1,2}\s+time\b"
         r"|offsets?(?!\s+(?:the|his|her|their|its|any|some)\b)\b"
         rf"|(?:add|added|adding|subtract|subtracted|subtracting|plus|minus|less)\s+{some}\b"
         rf"|(?:take|took|taken|taking)\s+{some}(?=\s+(?:off|from|away)\b)"
@@ -675,16 +692,21 @@ class _Set:
         """Past an 's."""
         return self.past(k, "'s", "\u2019s", "'", "\u2019")
 
-    def device(self, k: int) -> int:
-        """Where a phone's words that start here end, 0 when none do."""
+    def device(self, k: int) -> list[int]:
+        """Where a phone's words that start here can end: after the word, or after its model
+        ("iPhone 12 Pro")."""
         e = k + 1
         if self.at(k) in {"item", "exhibit"} and re.match(r"[\dA-Z]", "".join(self.raw[e : e + 1])):
             e += 1
         elif self.at(k) not in _THINGS and not re.fullmatch(
             r"(?:cell(?:ular)?|mobile|smart|tele|i)-phones?", self.at(k)
         ):
-            return 0
-        return 0 if self.at(e) in _ON_IT else e
+            return []
+        ends = [e]
+        while len(ends) < 5 and e < len(self.raw) and re.match(r"[A-Z\d]", self.raw[e]):
+            e += 1
+            ends.append(e)
+        return [x for x in ends if self.at(x) not in _ON_IT]
 
     def clock(self, k: int) -> tuple[int, bool]:
         """Where the words for a clock, its zone or its region end, 0 when none start here; and
@@ -707,35 +729,57 @@ class _Set:
                 return (e, True) if x in {"time", "times", "city"} else (0, False)
         elif x in {"zone", "zones"}:
             maybe = True
-        elif not re.fullmatch(r"clocks?|times?-zones?|timezones?|regions?|locale", x):
+        elif not re.fullmatch(r"clocks?|times?-zones?|timezones?|tz|regions?|locale", x):
             return 0, False
         return (e, True) if maybe else (self.past(e, "setting", "settings", "display"), False)
 
-    def on_a_phone(self, k: int) -> int:
-        """Past "on DIAZ's phone", 0 when that does not stand here."""
+    def on_a_phone(self, k: int) -> list[int]:
+        """Past "on DIAZ's phone", nothing when that does not stand here."""
         if self.at(k) not in {"on", "of", "in", "for"}:
-            return 0
+            return []
         k += 1
         for _ in range(4):
-            if d := self.device(k):
-                return d if self.own(d) == d else 0
+            if ends := [d for d in self.device(k) if self.own(d) == d]:
+                return ends
             if self.own(k + 1) > k + 1 and self.word(k):
                 k = self.own(k + 1)
             elif self.at(k) in _DETERMINES:
                 k += 1
             else:
                 break
-        return 0
+        return []
 
-    def phones_clock(self, k: int) -> tuple[int, bool]:
+    def phones_clock(self, k: int) -> list[tuple[int, bool]]:
         """Where "the phone's clock" or "the clock on DIAZ's phone" ends, and whether the words can
         also mean something else."""
-        if e := self.device(k):
+        out = []
+        for e in self.device(k):
             c, maybe = self.clock(self.own(e))
             if c:
-                return c, maybe and self.own(e) == e
+                out.append((c, maybe and self.own(e) == e))
         e, maybe = self.clock(k)
-        return (self.on_a_phone(e) if e else 0), maybe
+        return out + [(d, maybe) for d in (self.on_a_phone(e) if e else [])]
+
+    def harmless(self, k: int) -> bool:
+        """What a phone is set to is plainly no zone, nor does a place follow it: "silent", but not
+        "Spanish and to Chicago"."""
+        if not self.no_zone(k):
+            return False
+        j = self.past(k, "its", "the")
+        if self.at(j) in {"factory", "default"}:
+            e = j + 2
+        elif self.at(k) == "do":
+            e = k + 3
+        elif self.at(k) in _MODES:
+            e = k + 1
+        else:
+            return True
+        e = self.past(e, "mode")
+        if self.at(e) not in {",", "/", "&", "and", "or", "then"}:
+            return True
+        while self.at(e) in {",", "/", "&", "and", "or", "then", "also", "later"}:
+            e += 1
+        return not self.capital(self.past(e, "to", "on", "for", "in"))
 
     def no_zone(self, k: int) -> bool:
         """ "silent", "delete messages", "English", "factory settings"."""
@@ -805,14 +849,20 @@ class _Set:
         for first in here:
             for i in self.within(first, 8, _WHO_ELSE):
                 x, to = self.at(i), i + 1
+                if x in {"set", "setting"}:
+                    to = self.past(to, "up")
                 if x in _PUT and not self.named(i):
                     for t in {to, self.by(to)}:
                         t = self.past(t, "back")
-                        if self.at(t) in {"to", "as"} and not self.no_zone(t + 1):
+                        if self.at(t) in {"to", "as"} and not self.harmless(t + 1):
                             return True
                 if x in _PUT | {"ran", "kept"} and not self.named(i):
                     if self.at(to) in {"on", "for", "at", "with"} and self.capital(to + 1):
                         return True
+                if x in _PUT and self.at(to) == "in" and self.capital(to + 1) and not self.named(i):
+                    return True
+                if self.rests(i):
+                    return True
                 if x in _MOVED and not self.named(i):
                     if any(self.at(t) == "to" and self.capital(t + 1) for t in {to, self.by(to)}):
                         return True
@@ -832,7 +882,22 @@ class _Set:
                 } and self.places_clock(to):  # fmt: skip
                     return True
         k = self.own(k)
-        return self.at(k) in {"setting", "settings"} and self.says_a_place(k + 1, "to on as for")
+        return self.at(k) in {"setting", "settings"} and self.place_soon(k + 1)
+
+    def place_soon(self, k: int) -> bool:
+        return any(self.capital(i) for i in self.within(k, 6))
+
+    def rests(self, i: int) -> bool:
+        """ "was on Bogota", never "on Oak Street" or "on Reyes's person"."""
+        if self.at(i) not in set("is was were been left running operating ran runs".split()):
+            return False
+        i = self.past(i + 1, "still")
+        e = self.capital(i + 1) if self.at(i) == "on" else 0
+        if not e or not re.search(r"[a-z\d]$", self.raw[e - 1]) or self.own(e) > e:
+            return False
+        road = self.at(e) in _ROADS
+        after = "".join(self.raw[e : e + 1])
+        return not road and not (re.match(r"[A-Z]", after) and self.at(e + 1) in _ROADS)
 
     def says_a_place(self, k: int, to: str) -> bool:
         """ "was set to Bogota", "showed Bogota"."""
@@ -847,17 +912,21 @@ class _Set:
         sets = self.at(k) in _PUT
         if self.at(k) in _PUT | _MOVED | {"kept", "left", "put"}:
             for i in self.within(k + 1, 3):
-                if e := self.phones_clock(i)[0]:
+                for e, _ in self.phones_clock(i):
                     if self.at(self.past(e, "back")) in set("to on in at for from as".split()):
                         return True
         if not (sets or self.at(k) in _MOVED):
             return False
         for i in self.within(k + 1, 4):
-            t = self.past(e, "back") if (e := self.device(i)) else 0
-            if sets and t and self.at(t) in {"to", "as"} and not self.no_zone(t + 1):
-                return True
-            if not sets and t and self.at(t) in {"to", "from"} and self.capital(t + 1):
-                return True
+            for e in self.device(i):
+                t = self.past(e, "back")
+                if sets and self.at(t) in {"to", "as"} and not self.harmless(t + 1):
+                    return True
+                if not sets and self.at(t) in {"to", "from"} and self.capital(t + 1):
+                    return True
+        named = self.named(k)
+        if self.at(k) in {"set", "setting"}:
+            k = self.past(k + 1, "up") - 1
         e = k + 1
         if self.at(e) in {"the", "its", "his", "her", "their"}:
             e = e + 2 if self.at(e + 1) in {"clock", "time", "region"} else 0
@@ -866,7 +935,7 @@ class _Set:
         e = self.past(e, "back") if e else 0
         if e and self.at(e) in {"to", "on"} and self.capital(e + 1):
             return True
-        if not sets or self.named(k):
+        if not sets or named:
             return False
         if self.w[k : k + 2] == ["configured", "for"] and self.capital(k + 2):
             return True
@@ -875,17 +944,22 @@ class _Set:
 
     def a_clock(self) -> bool:
         for k, x in enumerate(self.w):
-            e, maybe = self.phones_clock(k)
-            if e and not maybe and not self.right(e):
-                return True
-            if e and maybe and self.at(e) in _SHOWS | {":", "="}:
-                return True
+            for e, maybe in self.phones_clock(k):
+                if not maybe and not self.right(e):
+                    return True
+                if maybe and self.at(e) in _SHOWS | {":", "="}:
+                    return True
+            if x in {"setting", "settings"}:
+                if any(self.place_soon(e) for e in self.on_a_phone(k + 1)):
+                    return True
             if x in {"region", "regions", "time", "times", "clock", "clocks"}:
                 if self.at(k + 1) in {"setting", "settings"}:
                     return True
-            if (e := self.device(k)) and self.after_a_phone(e) or self.put(k):
+            if any(self.after_a_phone(e) for e in self.device(k)) or self.put(k):
                 return True
-            if x in {"clock", "clocks"} and self.at(k + 1) not in {"tower", "towers"}:
+            if x in {"clock", "clocks", "region", "regions", "tz", "locale"} and self.at(
+                k + 1
+            ) not in {"tower", "towers"}:
                 if self.at(k + 1) in {":", "="} and self.capital(k + 2):
                     return True
                 if any(self.says_a_place(i, "to on in at as") for i in self.within(k + 1, 2)):

@@ -20,6 +20,8 @@ from eval.fidelity.doc_zone import of_sentences, phones_in
 from eval.fidelity.doc_zone import plain as unquoted
 from tests.test_fidelity_reader import fake_components
 from tests.zone_sentences import (
+    FRESH_NONE,
+    FRESH_ZONE,
     GIVES_A_ZONE,
     GIVES_NONE,
     IN_ONE_NUMBER,
@@ -91,7 +93,14 @@ def test_the_two_readers_agree_on_what_a_phone_was_set_to(whose):
 
 @pytest.mark.parametrize(
     "texts",
-    [PHONE_SET_ELSEWHERE, PHONE_SET_ANOTHER_LISTED, PHONE_SET_IN_NEW_YORK, SET_TO_NO_ZONE],
+    [
+        PHONE_SET_ELSEWHERE,
+        PHONE_SET_ANOTHER_LISTED,
+        PHONE_SET_IN_NEW_YORK,
+        SET_TO_NO_ZONE,
+        FRESH_ZONE,
+        FRESH_NONE,
+    ],
 )
 def test_the_two_readers_agree_on_every_shape_of_a_phones_setting(texts):
     for text in texts:

@@ -63,7 +63,8 @@
      claim could be Contradicted. The overseer had the rule turned round: item 1 now stops
      everything that is not on the closed list. Of 50 sentences written before the new code, it
      missed 3 at first and 1 now. Of 183 written afterwards to break it, it missed 43 at first and
-     2 now. Every abbreviation of the zone database is read or refused. The tracer's own reader
+     2 now. Every abbreviation of the zone database is read or refused in "All
+     times in this affidavit are in ..." and "The phone was set to ...". The tracer's own reader
      agrees on all of these but one, which it refuses and the tool reads. No sentence of the 13
      practice cases is read another way.
      The reason quotes the sentence and says whether it is unread, names a second zone or calls the
@@ -76,12 +77,20 @@
      list, or to one of the eight cities (here with no "time" after it), it is compared. Set to
      anything else, or any other mention of a phone's clock, time zone or region, its document's
      times with no zone beside them are not tested. What is plainly no zone passes ("silent",
-     "English", "delete messages after 30 days"), and so does "The phone's clock was correct". Of
-     190 wordings written after the first form of this rule, it missed 55 then and 13 now.
+     "English", "delete messages after 30 days"), and so does "The phone's clock was correct". The
+     duet's review of 9d1c448a found more wordings that passed ("DIAZ set the iPhone 12 to
+     Chicago", "The phone was on COT time", "The phone defaulted to Chicago", "set to Spanish and to
+     Chicago"); the rule now covers a phone's model, "burner" and "unit", "tz", letters or an offset
+     before "time", more verbs, and a place after a harmless setting. No list of verbs can be
+     whole, so the overseer set an end: a writer who had seen neither the code nor these sentences
+     wrote 60 that tell what a phone's clock was set to and 60 harmless ones about phones, locked by
+     a hash before the code ran on them (sha256 5cae652a3e37f0f93ee76bfe9788de66b620cf440bc2bc40120acbc7cc3ae0fb).
+     On the first run none of the 60 is passed over, and 1 of the 60 harmless ones stops its
+     document ("The auto-lock on the iPhone was set to thirty seconds"); at most 3 were allowed.
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
 - Where: PR #419, not merged
-- Verified: 1,156 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
+- Verified: 1,375 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
   them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
   verdict moves, with the phone-zone question answered or not; two claims not tested before give
@@ -111,8 +120,10 @@
   claims about the other. So does a phone set to something harmless that is not on the list ("The
   phone was set to Big Mike's plan"), or its clock in a harmless sentence ("I looked at the phone's
   clock"). Passed over besides the three above: a zone in small letters
-  ("est"), "+05 applies" and "COT applies" away from a phone's setting, and a place a phone is
-  on, runs on, uses, follows or was set up in ("The phone was running on Raleigh"). A count or an absence "after 9 p.m. on June
+  ("est"), "+05 applies" and "COT applies" away from a phone's setting, and a place that a
+  phone only uses, keeps or follows ("The phone used Raleigh as its city", "Raleigh was the city set
+  on the phone"), or a city in small letters with no phone in the sentence ("It was set to
+  chicago"). A count or an absence "after 9 p.m. on June
   2" ends at that day's midnight, as on main.
   "In September and October 2026" is not read as one range (another fix's find).
 - Affects: capabilities (more ways to write a time are read; fewer wrong Contradicted), customer-facing
