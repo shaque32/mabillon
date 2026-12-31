@@ -657,6 +657,11 @@ def test_a_number_in_what_somebody_wrote_is_the_messages_own(says: str):
     assert [w for w in wrong if not _wrote(says, w)] == []
 
 
+def test_a_thing_between_two_numbers_is_the_first_ones():
+    assert _wrote("sold 5 bags, 60 a piece", "saying that he sold five bags for $60 each") == ""
+    assert _wrote("sold 5 bags, 60 a piece", "saying that he sold 60 bags")
+
+
 @pytest.mark.parametrize("n", [13, 14, 15, 20])
 def test_about_so_many_things_is_no_hour(n: int):
     assert _wrote("50 rounds", f"about {n} rounds")

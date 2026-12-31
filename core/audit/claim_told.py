@@ -539,6 +539,8 @@ def _of_another(said: str, whole: str) -> str:
             for j in step:
                 if mine[j][0] is not None or mine[j][1] == ",":
                     break
+                if j == i - 2 and j and mine[j - 1][0] is not None:
+                    break  # "five bags for $60": the bags are the five
                 beside.append(mine[j][1])
         for w in beside:
             if len(w) < 3 or w in _PLAIN or words.count(w) != 1:
