@@ -47,6 +47,19 @@ def _menu(r: PageReader, n: Node) -> object:
     return GO
 
 
+@rule(SCREEN, "a.pill, span.pill")
+def _where_the_ai_ran(r: PageReader, n: Node) -> None:
+    """The bar: the pages are drawn with no cloud key, so it says that every step runs on this
+    computer, and only when the log holds no question sent to the cloud."""
+    sent = any(action == "cloud.sent" for _, _, _, action, *_ in r.words.log)
+    r.same(
+        n,
+        "⟦Questions from this case were sent to Anthropic.⟧Cloud AI used"
+        if sent
+        else "⟦Every model step runs on this computer⟧On this computer",
+    )
+
+
 def zone_question(r: PageReader, n: Node) -> None:
     """The question about each phone's time zone, once for a phone whose file states one: the form
     with its three answers, or the answer given with the form folded under it."""

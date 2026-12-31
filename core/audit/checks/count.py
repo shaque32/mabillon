@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
+    NO_WORDS,
     SIDELESS_SHOWN,
     CaseData,
     Party,
@@ -22,6 +23,7 @@ from core.audit.checks._common import (
     kind_maybe,
     kind_ok,
     may_be_between,
+    may_name_more,
     messages_for_accounts,
     names_line_twice,
     naming_both,
@@ -29,6 +31,7 @@ from core.audit.checks._common import (
     other_form_rows,
     owners_calls,
     parties,
+    phone_side,
     placed_by,
     read_apps_for,
     sentences,
@@ -39,6 +42,7 @@ from core.audit.checks._common import (
     writes_two_lengths,
     zone_notes,
 )
+from core.audit.checks._elsewhere import names_no_app, untied_line, untied_rows
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity
 from core.enrich.records import TEXTS_APART
@@ -253,7 +257,26 @@ class CountCheck(TemplateCheck):
     # written with two lengths above 0 is read as connected, as one with a plain length is. A
     # record stored with no side for what it writes twice holds "exactly" and "at most" open where
     # it names both (`naming_both`).
-    version = "1.6.6"
+    # 1.6.7: a date outside 1990 to the import day plus two days is no usable time
+    # (core/usable_time.py).
+    # 1.6.8: a message stored with no words and no attachment is never counted; it holds "exactly"
+    # and "at most" open and is named. So does a sent MMS that names another receiver, where its
+    # source may leave out others (`may_name_more`). Calls the import lists as possible copies hold
+    # a count of calls open, as messages do.
+    # 1.6.9: a vague time ("at midnight on March 12") holds the result open where another reading
+    # of it gives the other one (`base._loose_time`).
+    # 1.6.10: an account the export shows by name only is that one account, never every account
+    # shown so (`account_key`), and one with two confirmed users never settles which of them it
+    # was (`_shared_accounts`).
+    # 1.6.11: a time the claim calls approximate holds a fail open where half an hour either way
+    # changes the result (`base._about_a_time`).
+    # 1.6.12: where a name the claim writes may be on another account too, by a saved contact or in
+    # other letters, the answer stands only if that account gives the same (`Party.also`).
+    # 1.6.14: a message or call between a party and an account no confirmed link ties to anyone may
+    # be the other party's, so it holds "exactly" open, and "at most" where it would be one too
+    # many (`untied_rows`; Claude duet on #411). A party given as a number or an id is that account
+    # alone.
+    version = "1.6.14"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -289,10 +312,11 @@ class CountCheck(TemplateCheck):
         source = data.sources[source_id]
         both = naming_both(data, (a.keys, b.keys), (a_ids, b_ids))
 
-        def read() -> tuple[list[Row], list[Row], list[Row], list[Row], list[Row], list[Row]]:
+        def read() -> tuple[list[Row], ...]:
             """The rows read, none of them by the window, so while reads are kept (`keep`) they
             are read once for every window and zone: the pool on the channels, the rows between
-            the two, the rows beside them, the rows of both that name no side but may be
+            the two, those between them with no words and no attachment, the rows beside them, the
+            rows of both that name no side but may be
             between them, the rows that may be on the service named (`maybe_service` below),
             and the rows read for look-alikes outside the window (`outside` below)."""
             pool = [
@@ -300,7 +324,9 @@ class CountCheck(TemplateCheck):
                 for r in messages_for_accounts(data, a_ids | b_ids)
                 if r.source_id == source_id and channel_ok(r, p.channels)
             ]
-            rows = [r for r in pool if involves_all(r, [a_ids, b_ids])]
+            tied = [r for r in pool if involves_all(r, [a_ids, b_ids])]
+            rows = [r for r in tied if not r.no_words]
+            wordless = [r for r in tied if r.no_words]
             seen = {r.id for r in pool}
             beside = [
                 r
@@ -308,7 +334,10 @@ class CountCheck(TemplateCheck):
                 if r.id not in seen and r.source_id == source_id and channel_ok(r, p.channels)
             ]
             open_rows = [
-                r for r in pool + beside if incomplete(r) and may_be_between(r, a_ids, b_ids)
+                r
+                for r in pool + beside
+                if (incomplete(r) and may_be_between(r, a_ids, b_ids))
+                or may_name_more(r, [a_ids, b_ids])
             ]
             maybe_service = list(
                 {
@@ -320,11 +349,12 @@ class CountCheck(TemplateCheck):
                     and (
                         involves_all(r, [a_ids, b_ids])
                         or (incomplete(r) and may_be_between(r, a_ids, b_ids))
+                        or may_name_more(r, [a_ids, b_ids])
                     )
                 }.values()
             )
             look = list({r.id: r for r in rows + open_rows}.values())
-            return pool, rows, beside, open_rows, maybe_service, look
+            return pool, rows, wordless, beside, open_rows, maybe_service, look
 
         k = (
             "count",
@@ -334,10 +364,11 @@ class CountCheck(TemplateCheck):
             tuple(p.channels),
             frozenset(both),
         )
-        pool, rows, beside, open_rows, maybe_service, look = keep(data, k, read)
+        pool, rows, wordless, beside, open_rows, maybe_service, look = keep(data, k, read)
         # Rows that may be messages between the two sides but name no sender or no receiver
         # (a LEAPP chat names a sender only, and a phone's own message often neither side).
         unplaced = [r for r in open_rows if r.ts_utc is None or in_window(r.ts_utc, p.window)]
+        empty = [r for r in wordless if r.ts_utc is None or in_window(r.ts_utc, p.window)]
         # A party's number written in another spelling or form: its rows may be among
         # them, so "at most" and "exactly" do not pass over them.
         forms, forms_line = other_form_rows(
@@ -424,6 +455,21 @@ class CountCheck(TemplateCheck):
                 )
             mine, theirs = (a_ids, b_ids) if side is a else (b_ids, a_ids)
             side_ids = mine
+            # the phone sent an MMS that names no sender, so it is never the other party's
+            devices = [
+                d for (d,) in data.conn.execute(
+                    "SELECT id FROM devices WHERE source_id = ?", (source_id,)
+                )
+            ]  # fmt: skip
+            pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+            owner_at = phone_side(data, devices[0] if len(devices) == 1 else None, pids)
+            other_side = owner_at is not None and (a, b)[owner_at] is not side
+
+            def phones_own(r: Row) -> bool:
+                """An MMS written on the phone, where the phone is the side not counted."""
+                here = r.direction == "outgoing" or r.id in data.written_not_sent
+                return other_side and r.more_receivers and here
+
             unknown_sender = [
                 r
                 for r in pool
@@ -436,13 +482,22 @@ class CountCheck(TemplateCheck):
             unplaced = [
                 r
                 for r in unplaced
-                if (r.sender is None and (not r.recipients or set(r.recipients) & theirs))
+                if (
+                    r.sender is None
+                    and (not r.recipients or r.more_receivers or set(r.recipients) & theirs)
+                    and not phones_own(r)
+                )
                 or r.sender in mine
                 # a number in another spelling may be either side's (`other_form_rows`)
                 or r.id in form_ids
             ]
             no_time = [r for r in no_time if r.sender in mine]
-            other_service = [r for r in other_service if r.sender is None or r.sender in mine]
+            empty = [r for r in empty if r.sender in mine]
+            other_service = [
+                r
+                for r in other_service
+                if (r.sender is None and not phones_own(r)) or r.sender in mine
+            ]
             searched += f" Only messages {side.describe()} sent."
             if unknown_sender:
                 lines.append(
@@ -489,6 +544,11 @@ class CountCheck(TemplateCheck):
             lines.append(
                 f"{len(no_time)} matching messages have no usable time: "
                 + ", ".join(r.id for r in no_time)
+            )
+        if empty:  # named here, never among the ids a count gives as counted
+            lines.append(
+                f"{len(empty)} messages between them have {NO_WORDS}, so they are not counted: "
+                + ", ".join(r.id for r in empty)
             )
         named_already = {r.id for r in unknown_sender}
         # `forms_line` names the rows on another spelling of a number; only a row that stores no
@@ -585,6 +645,24 @@ class CountCheck(TemplateCheck):
                 )
             )
 
+        # A number nobody is tied to may be the other party's too.
+        untied = (
+            untied_rows(
+                data,
+                p,
+                (a_ids, b_ids),
+                [source_id],
+                p.channels,
+                p.window,
+                calls=False,
+                first=None if side_ids is None else int(side_ids is b_ids),
+                skip=[r.id for r in [*rows, *unplaced, *unknown_sender, *other_service, *empty]],
+            )
+            if op != "ge"
+            else []
+        )
+        if op == "le" and n + len(untied) <= want:
+            untied = []  # as many as that still fit the claim
         if copies or twins_open:
             outcome = CheckOutcome.INCONCLUSIVE
         elif op in ("eq", "le") and lo > want:
@@ -593,7 +671,8 @@ class CountCheck(TemplateCheck):
             no_time
             or one_side_silent
             or each_way_open
-            or ((unknown_sender or unplaced or unread or other_service) and op != "ge")
+            or untied
+            or ((unknown_sender or unplaced or unread or other_service or empty) and op != "ge")
         ):
             outcome = CheckOutcome.INCONCLUSIVE
         elif op == "eq":
@@ -606,6 +685,10 @@ class CountCheck(TemplateCheck):
             # a fail on too many counted rows needs no expert to read the direction (CodeRabbit
             # on #265)
             lines.remove(_EACH_WAY_OPEN)
+        if outcome is not CheckOutcome.INCONCLUSIVE:
+            untied = []  # the fail rests on the counted rows alone
+        if untied:
+            lines.append(untied_line(data, untied, (a_ids, b_ids), "messages", b))
         if outcome is CheckOutcome.INCONCLUSIVE and n < want:
             lines.append("Finding fewer than claimed does not mean the others never existed")
         # The outcome rests on the rows that may be among them too (CodeRabbit on #264).
@@ -619,6 +702,7 @@ class CountCheck(TemplateCheck):
             for r in counted
             + no_time
             + ((unknown_sender + unplaced + other_service) if held_open else [])
+            + _cited(untied, op)
         ]
         if twins_open:
             ids += [r.id for r in peers]
@@ -723,12 +807,16 @@ class CountCheck(TemplateCheck):
             and not excluded(r)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
+        # A claim that names no app is counted on the phone's call log. A call on any other app that
+        # may be between them holds "exactly" and "at most" open (Claude duet on #411).
+        no_app = not apps or names_no_app(apps)
+        read_on = [CALL_CHANNEL] if no_app else sorted(apps)
         forms, forms_line = other_form_rows(
             data,
             (a.keys, b.keys),
             (a_ids, b_ids),
             [source_id],
-            sorted(apps) or [CALL_CHANNEL],  # the apps named, or every app's calls
+            read_on,  # the apps named, or every app's calls
             p.window,
             messages=False,
             # a row already read as between the two is counted, or is a call the claim does not
@@ -749,7 +837,7 @@ class CountCheck(TemplateCheck):
         sideless = [
             r
             for r in calls_with_no_side(data, [source_id], p.device_ids, pids, also=both)
-            if (not apps or r.app.strip().lower() in apps)
+            if (no_app or r.app.strip().lower() in apps)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
         unplaced += sideless[:SIDELESS_SHOWN]
@@ -759,7 +847,7 @@ class CountCheck(TemplateCheck):
             (a.keys, b.keys),
             (a_ids, b_ids),
             [source_id],
-            sorted(apps) or [CALL_CHANNEL],
+            read_on,
             p.window,
             pids=pids,
             caller=None if caller_ids is None else int(caller_ids is b_ids),
@@ -784,6 +872,13 @@ class CountCheck(TemplateCheck):
                 f"{len(twins)} pairs of counted calls are within {DUPLICATE_S} seconds of each "
                 f"other ({pairs}), so the count may hold one call twice; an expert must decide "
                 "which rows are the same call"
+            )
+        copies = [r.id for r in counted + no_time if r.id in data.numbered_copies]
+        if copies:
+            lines.append(
+                f"{len(copies)} of the matching calls {'is' if len(copies) == 1 else 'are'} listed "
+                "by the import as a possible copy of another row, so the count may hold one call "
+                f"twice; an expert must decide which rows are the same call: {', '.join(copies)}"
             )
         if no_time:
             lines.append(
@@ -857,10 +952,32 @@ class CountCheck(TemplateCheck):
                 f"{len(elsewhere)} calls on other apps are with an account of the same number, "
                 f"which this count does not read: {', '.join(r.id for r in elsewhere)}"
             )
+        # A number nobody is tied to may be the other party's too.
+        untied = (
+            untied_rows(
+                data,
+                p,
+                (a_ids, b_ids),
+                [source_id],
+                read_on,
+                p.window,
+                calls=True,
+                first=None if caller_ids is None else int(caller_ids is b_ids),
+                skip=[*(r.id for r in [*unplaced, *sideless, *elsewhere, *several]), *owner_rows],
+            )
+            if op != "ge"
+            else []
+        )
+        if op == "le" and n + len(untied) <= want:
+            untied = []  # as many as that still fit the claim
+        if untied:
+            lines.append(untied_line(data, untied, (a_ids, b_ids), "calls", b))
         if (
             twins
+            or copies
             or no_time
             or silent
+            or untied
             or ((unplaced or unread or elsewhere or open_kind or several) and op != "ge")
         ):
             outcome = CheckOutcome.INCONCLUSIVE
@@ -883,6 +1000,7 @@ class CountCheck(TemplateCheck):
             for r in counted
             + no_time
             + ((unplaced + elsewhere + open_kind + several[:SIDELESS_SHOWN]) if held_open else [])
+            + _cited(untied, op)
         ]
         return self.done(
             assumption_id,
@@ -892,6 +1010,14 @@ class CountCheck(TemplateCheck):
             list(dict.fromkeys(ids)),
             [source_id],
         )
+
+
+def _cited(untied: list[Row], op: str) -> list[Row]:
+    """The rows with a number nobody is tied to that a count held open by them cites: for
+    "exactly" every one, since an expert who accepts the count must dismiss each other row it names
+    (rule 2d). No row accepted or dismissed settles an "at most", so it cites those its line
+    lists."""
+    return untied if op == "eq" else untied[:SIDELESS_SHOWN]
 
 
 DUPLICATE_S = 60  # two rows of one call from two databases fall seconds apart

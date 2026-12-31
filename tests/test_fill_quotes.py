@@ -182,6 +182,7 @@ def test_without_claims_comma(words, text, want):
     assert _without_claims_comma(words, text) == want
 
 
+@pytest.mark.usefixtures("rows_alone")
 @pytest.mark.usefixtures("any_date_or_length")
 def test_a_model_quote_with_the_claims_comma_finds_the_message(conn):
     # The record reads "its done"; the claim writes "its done," and the model copied the

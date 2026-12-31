@@ -30,7 +30,7 @@ from core.casework.cloud import CloudChoice
 from core.contracts import Stance
 from core.enrich.local_time import parse_utc
 from core.report.fmt import e, q, typed, value
-from core.review.status import ClaimState, claim_name, claim_sort_key
+from core.review.status import NO_ANSWER_SHOWN, ClaimState, claim_name, claim_sort_key
 from ui import parts as k
 from ui import standing as S
 from ui import zone_question
@@ -46,6 +46,7 @@ from ui.pages import (
     goes_against,
     grounds,
     link,
+    needs_you,
 )
 from ui.records import UNREAD
 
@@ -106,9 +107,16 @@ class Audit:
     entries: tuple[dict, ...]  # the audit log's entry for each claim it finished
 
     @cached_property
+    def split(self) -> bool:
+        """Whether the log counts the irrelevant answers apart from those Mabillon could not use:
+        audits before pipeline 0.2.4 logged one number for both."""
+        return all("irrelevant_labels" in x for x in self.entries)
+
+    @cached_property
     def unusable(self) -> dict[str, int]:
-        """How many answers of the AI failed Mabillon's checks, for each claim that has some. The
-        log keeps a running total, so a claim's own number is what its entry adds."""
+        """How many answers of the AI Mabillon could not use, for each claim that has some; before
+        `split`, the irrelevant ones too. The log keeps a running total, so a claim's own number is
+        what its entry adds."""
         out: dict[str, int] = {}
         before = 0
         for x in self.entries:
@@ -117,6 +125,15 @@ class Audit:
                 out[str(x["claim_id"])] = now - before
             before = now
         return out
+
+    @property
+    def errored(self) -> list[str]:
+        """The claims Mabillon's own code failed on, each left not tested (pipeline.ERRORED)."""
+        return [
+            str(x["claim_id"])
+            for x in self.entries
+            if str(x.get("not_tested") or "").startswith(pipeline.ERRORED)
+        ]
 
     @property
     def paused(self) -> bool:
@@ -971,7 +988,7 @@ def _go_on(v: View, audit: Audit) -> tuple[str, str]:
         moved = (
             f"<p><b>This case has moved {where} since.</b> The audit reads all "
             f"{k.count(len(v.order), 'claim')} again, {takes}: one case never mixes two AIs. Your "
-            "decisions are kept, and they count where the two AIs agree.</p>"
+            f"{S.KEPT}. They count where the two AIs agree.</p>"
         )
     if first:
         return "", k.note(f"{moved}{first}{form}", "you")
@@ -1212,7 +1229,8 @@ def _finished(v: View, audit: Audit, searching: tuple[int, int] | None = None) -
         _head(words, action, you=searching is None and v.st.next_step != S.SAVE)
         + (_searching(v, searching) if searching is not None else _searched(v))
         + "<div class='k-aside'><section class='rn-main' aria-labelledby='stand'>"
-        f"<h2 id='stand'>{title}</h2>{rerun}{_stand(v)}{_unusable(v, audit)}</section>"
+        f"<h2 id='stand'>{title}</h2>{rerun}{_stand(v)}{_errored(v, audit)}"
+        f"{_unusable(v, audit)}</section>"
         "<section class='rn-side' aria-labelledby='next'><h2 id='next'>What happens next</h2>"
         f"{_steps(v)}</section></div>" + _folds(v)
     )
@@ -1238,8 +1256,9 @@ def _what_now(v: View) -> tuple[str, str]:
         )
     if st.next_step == S.CONFIRM and st.next_claim is not None:
         n = len(st.to_confirm)
+        settled = "no claim waits for a decision" if st.open_records else "every record is decided"
         return (
-            f"{done} and every record is decided. {k.count(n, 'verdict')} "
+            f"{done} and {settled}. {k.count(n, 'verdict')} "
             f"{'waits' if n == 1 else 'wait'} for you to confirm {'it' if n == 1 else 'them'}.",
             k.button(f"{S.claim_href(st.next_claim)}#verdict", "Confirm the next verdict", True)
             + see,
@@ -1355,7 +1374,7 @@ def _against(each: list[ClaimState]) -> str:
 
 def _still(each: list[ClaimState]) -> str:
     """The claims of a finding that need the examiner all the same, and for what."""
-    waits = [st for st in each if S.to_review(st)]
+    waits = [st for st in each if needs_you(st)]
     if not waits:
         return ""
     if len(waits) > 3:
@@ -1367,24 +1386,66 @@ def _still(each: list[ClaimState]) -> str:
     return " " + " ".join(said)
 
 
-def _unusable(v: View, audit: Audit) -> str:
-    """How many of the AI's answers were left out, and for which claims."""
-    left = sorted(audit.unusable.items(), key=lambda x: claim_sort_key(x[0]))
+def _errored(v: View, audit: Audit) -> str:
+    """The claims Mabillon could not finish because its own code failed on them."""
+    left = sorted(audit.errored, key=claim_sort_key)
     if not left:
         return ""
-    n = sum(m for _, m in left)
-    asked = f"{max(n, sum(x.total or 0 for x in audit.lines)):,}"
-    whose = f"the demo's {asked} scripted" if v.ai.scripted else f"the AI's {asked}"
+    each = [v.name(c) for c in left[:5]]
+    if len(left) > 5:
+        each.append(k.count(len(left) - 5, "other claim"))
+    was, they = ("It was", "It stays") if len(left) == 1 else ("They were", "They stay")
+    return k.limit(
+        f"<b>Mabillon hit an error of its own on {k.count(len(left), 'claim')}: {k.listed(each)}."
+        f"</b> {was} not tested. {they} Unproven. The other claims were checked as usual."
+    )
+
+
+def _unusable(v: View, audit: Audit) -> str:
+    """How many of the AI's answers called a record irrelevant, how many could not be used, and
+    for which claims."""
+    left = sorted(audit.unusable.items(), key=lambda x: claim_sort_key(x[0]))
     each = [f"{m} for {v.name(c)}" for c, m in left[:5]]
     more = sum(m for _, m in left[5:])
     if more:
         each.append(f"{more} for {k.count(len(left) - 5, 'other claim')}")
-    why = (
-        "It failed Mabillon's checks and was left out, so that record has no label"
-        if n == 1
-        else "They failed Mabillon's checks and were left out, so those records have no label"
+    n = sum(m for _, m in left)
+    if not audit.split:
+        if not left:
+            return ""
+        asked = f"{max(n, sum(x.total or 0 for x in audit.lines)):,}"
+        whose = f"the demo's {asked} scripted" if v.ai.scripted else f"the AI's {asked}"
+        why = "Each called the record irrelevant or failed Mabillon's checks"
+        return k.limit(f"<b>{n:,} of {whose} answers were not kept.</b> {why}: {k.listed(each)}.")
+    last = audit.entries[-1] if audit.entries else {}
+    aside = int(last.get("irrelevant_labels") or 0)
+    # a question asks about one record and one part of a claim, so a record can have an answer on
+    # one part and none on another: these lines count questions, never records
+    put = f"{k.count(int(last.get('questions_asked') or 0), 'question')} put to " + (
+        "the demo's script" if v.ai.scripted else "the AI"
     )
-    return k.limit(f"<b>{n} of {whose} answers could not be used.</b> {why}: {k.listed(each)}.")
+    said = (
+        f"<p class='muted'>For {aside:,} of the {put}, it called the record irrelevant to the part "
+        "of the claim asked about.</p>"
+        if aside
+        else ""
+    )
+    if not left:
+        return said
+    why = "It was missing or" if n == 1 else "Each answer was missing or"
+    page = "The claim's page names" if len(left) == 1 else "Each claim's page names"
+    most = max(len(x.get("no_answer") or ()) for x in audit.entries)
+    if most > NO_ANSWER_SHOWN:
+        where = (
+            f"A claim's page names the first {NO_ANSWER_SHOWN} of its records; the audit "
+            "log names all of them."
+        )
+    else:
+        where = f"{page} the record{'' if n == 1 else 's'}."
+    return said + k.limit(
+        f"<b>{n:,} of the {put} got no usable answer.</b> {why} failed Mabillon's checks: "
+        f"{k.listed(each)}. {where}"
+    )
 
 
 def _review_line(st: S.Standing) -> str:
@@ -1474,10 +1535,11 @@ def _table(v: View) -> str:
         else " They read 0 here because a stand-in answered in this test run."
     )
     bad = v.audit.unusable if v.audit is not None else {}
+    what = "not usable" if v.audit is None or v.audit.split else "not kept"
     rows = []
     for n, x in enumerate(v.lines, 1):
         begun = x.state != "queued"
-        small = f"<small>{bad[x.claim_id]} not usable</small>" if x.claim_id in bad else ""
+        small = f"<small>{bad[x.claim_id]} {what}</small>" if x.claim_id in bad else ""
         # a claim still to come has nothing on its page yet, so its name is no link
         name = (
             f"<a href='{e(link('/claim', id=x.claim_id))}'>{v.name(x.claim_id)}</a>"

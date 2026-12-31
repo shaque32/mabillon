@@ -15,6 +15,7 @@ from eval.fidelity.case_words import Assumption, CaseWords, Check, Claim, Item, 
 from eval.fidelity.near_misses import CLAIM_DATE, DATE, near, steps
 
 R0, R1 = "\ufdd4", "\ufdd5"  # around a record's id that a link stands for
+LINKED = re.compile(f"{R0}(.*?)@?{R1}")  # "@" after the id: the link carries the record's time
 FORBIDDEN = re.compile(r"\b(guilty|innocent|leader|deleted)\b", re.I)
 CONFIRM = "Contradiction found, confirm to finalize"
 SUPPORT = "Support found: do you agree?"
@@ -61,8 +62,8 @@ CHECK_NAME = {"absence": "no-contact", "same_account": "same-account"}
 UNREADABLE = "(a reason this tracer cannot put in plain words)"
 NOTHING = "No check settles any part of this claim."
 NO_SUPPORT_YET = (
-    "No expert or counsel has accepted supporting evidence on an observed phone record yet. AI"
-    " review sorts evidence but cannot make a claim supported."
+    "No expert or counsel has accepted supporting evidence on an observed phone record that"
+    " counts for this claim yet. AI review sorts evidence but cannot make a claim supported."
 )
 WHOLE = {
     "3": "Every part of the claim that has to be true is backed, and an expert accepted the"
@@ -83,14 +84,22 @@ class ClaimStates:
 
     def __init__(self, facts: Facts, words: CaseWords) -> None:
         self.facts, self.words = facts, words
+        # of the claim `why` read last: the records its lines name or count, and those with a number
+        self.cited: list[str] = []
+        self.numbered: dict[str, str] = {}
         self.waiting = [
             c.id
             for c in sorted(
                 (words.claims[i] for i in words.order),
                 key=lambda c: (self.priority(c), by_name(c.id)),
             )
-            if self.priority(c) <= 4
+            if self.priority(c) <= 4 and not self.signed(c)
         ]
+
+    @staticmethod
+    def signed(c: Claim) -> bool:
+        """The expert confirmed the verdict or set one: the claim waits for nothing more."""
+        return c.verdict is not None and c.verdict.confirmed_by is not None
 
     # ---- one item
 
@@ -207,7 +216,7 @@ class ClaimStates:
         if v is None:
             return [(8, "Not audited yet. Run the audit to check this claim.")]
         out: list[tuple[int, str]] = []
-        if self.untested(c):
+        if self.untested(c) and not self.signed(c):
             out.append(
                 (
                     1,
@@ -225,31 +234,36 @@ class ClaimStates:
                 )
             )
         confirm = self.to_confirm(c)
+        # one record can be read against several parts of the claim, an item for each
+        against_it = len({x.record for x in c.items if self.confirms(x)})
         if confirm:
             out.append(
                 (
                     1,
-                    f"{CONFIRM}. Mabillon found {confirm} record(s) it reads as contradicting a"
+                    f"{CONFIRM}. Mabillon found {against_it} record(s) it reads as contradicting a"
                     " core assumption. Confirm each one you agree with, giving your reason, to"
                     " finalize the verdict as contradicted; dismiss the rest.",
                 )
             )
         out += [(1, step) for step in steps(self.near_waiting(c))]
         if yes := self.support(c):
+            found = len({x.record for x in c.items if x.stance == "supports"})
             out.append(
                 (
                     5 if v.verdict == "supported" else 2,
-                    f"Mabillon found {plural(yes, 'record')} it reads as support. Check each one:"
+                    f"Mabillon found {plural(found, 'record')} it reads as support. Check each one:"
                     " accept the ones you agree with and dismiss the rest.",
                 )
             )
         against = sum(x.stance in ("contradicts", "complicates") for x in c.items) - confirm
         waits = v.verdict == "unproven" and yes > 0
-        if self.owner_only(c) and not (self.gaps(c) or waits or confirm or against):
+        if self.owner_only(c) and not (
+            self.signed(c) or self.gaps(c) or waits or confirm or against
+        ):
             out.append((2, OWNER_ONLY[1]))
         if against:
             out.append((3, f"{plural(against, 'contradicting or complicating item')} to review."))
-        if v.confirmed_by is None:
+        if not self.signed(c):
             out.append((6, "Verdict not yet confirmed or overridden by you."))
         return sorted(out)
 
@@ -264,6 +278,7 @@ class ClaimStates:
         v = c.verdict
         if v is None:
             return []
+        self.cited, self.numbered = [], {}
         out: list[str] = []
         groups: dict[tuple[str, ...], list[str]] = {}
         texts = sorted(c.assumptions, key=lambda a: -len(a.text))
@@ -334,10 +349,43 @@ class ClaimStates:
             elif no in WHOLE and (no != "3" or "expert-confirmed" in reason):
                 line = WHOLE[no]
             out.append(line)
-        return [
+        said = [
             self.group(tuple(x.split("\0")), groups[tuple(x.split("\0"))]) if "\0" in x else x
             for x in out
         ]
+        return self.with_numbers(said)
+
+    def with_numbers(self, lines: list[str]) -> list[str]:
+        """The lines, with a number on each record that reads as another of the claim does even
+        with its time: one number is one record through the whole claim, in the order the lines
+        show them. `numbered` keeps each one's link by its id."""
+        recs = {i: self.facts.recs[i] for i in self.cited if i in self.facts.recs}
+        named = {i: self.facts.link(f, True) for i, f in recs.items()}
+        many = Counter(named.values())
+        out = self.numbered
+        next_: Counter[str] = Counter()
+        for i in LINKED.findall(" ".join(lines)):
+            if i in out or many[named.get(i, "")] < 2:
+                continue
+            next_[named[i]] += 1
+            no = f"({next_[named[i]]})"
+            timed = "@" if named[i] != self.facts.link(recs[i], False) else ""
+            out[i] = f"{R0}{i}{timed}{no}{R1}"
+        return [LINKED.sub(lambda m: out.get(m[1], m[0]), x) for x in lines]
+
+    def links(self, ids: list[str], most: int) -> str:
+        """The records a line links: the first few, then how many more. One that reads as another
+        in the line does carries its time; `with_numbers` numbers those still alike."""
+        self.cited += ids
+        plain = [i in self.facts.recs and self.facts.link(self.facts.recs[i], False) for i in ids]
+        many = Counter(plain)
+        out = []
+        for i, name in list(zip(ids, plain, strict=True))[:most]:
+            timed = many[name] > 1 and name and self.facts.link(self.facts.recs[i], True) != name
+            out.append(f"{R0}{i}{'@' if timed else ''}{R1}")
+        if len(ids) > most:
+            out.append(f"{len(ids) - most} more")
+        return " and ".join(out) if len(out) <= 2 else "; ".join(out[:-1]) + "; and " + out[-1]
 
     def near_line(self, c: Claim, reason: str) -> str | None:
         """A near miss that no expert has answered: what the check found, and what it is worth."""
@@ -351,8 +399,7 @@ class ClaimStates:
             )
         return (
             "Nearest record, which decides nothing until an expert says the claim is about it:"
-            f" {shown(k.detail)}"
-            + (f" Record: {links(self.facts, k.records, 3)}." if k.records else "")
+            f" {shown(k.detail)}" + (f" Record: {self.links(k.records, 3)}." if k.records else "")
         )
 
     def group(self, key: tuple[str, ...], ids: list[str]) -> str:
@@ -360,7 +407,7 @@ class ClaimStates:
         no, verb, aid, how, once, side = key
         many = len(ids) > 1
         text = shown(self.words.assumptions[aid].text)
-        rest = f"Record{'s' if many else ''}: {links(self.facts, ids, 5)}."
+        rest = f"Record{'s' if many else ''}: {self.links(ids, 5)}."
         if no == "3d'":
             return (
                 f"A model labelled {plural(len(ids), 'record')} as leaving this open: {text}."
@@ -385,7 +432,7 @@ class ClaimStates:
         """A failed check: what the records hold against what the claim says."""
         said = shown(a.text)
         recs = [self.facts.recs[i] for i in k.records if i in self.facts.recs]
-        held = f"Records: {links(self.facts, k.records, 3)}."
+        held = f"Records: {self.links(k.records, 3)}."
         line = (
             self.time_line(a, recs)
             if k.name == "time"
@@ -405,7 +452,7 @@ class ClaimStates:
         m = re.search(r"Counted (\d+) (\w+); the claim says ([^.]+)", k.detail)
         if k.name == "count" and m:
             return f"The phone records hold {m[1]} {m[2]} where the claim needs {m[3]}: {said}."
-        rec = f" ({links(self.facts, k.records, 3)})" if k.records else ""
+        rec = f" ({self.links(k.records, 3)})" if k.records else ""
         name = CHECK_NAME.get(k.name, k.name)
         return f"The {name} check on the phone records{rec} does not match: {said}."
 
@@ -461,22 +508,6 @@ class ClaimStates:
 
 def plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
-
-
-def links(facts: Facts, ids: list[str], most: int) -> str:
-    """The records a line links: the first few, then how many more. One that reads as another
-    does carries its time, and one still alike its number."""
-    recs = [facts.recs.get(i) for i in ids]
-    plain = [f and facts.link(f, False) for f in recs]
-    named = [f and facts.link(f, plain.count(x) > 1) for f, x in zip(recs, plain, strict=True)]
-    out = []
-    for k, i in enumerate(ids[:most]):
-        timed = "@" if named[k] != plain[k] else ""
-        no = f"({named[: k + 1].count(named[k])})" if named.count(named[k]) > 1 else ""
-        out.append(f"{R0}{i}{timed}{no}{R1}")
-    if len(ids) > most:
-        out.append(f"{len(ids) - most} more")
-    return " and ".join(out) if len(out) <= 2 else "; ".join(out[:-1]) + "; and " + out[-1]
 
 
 def zone_said(name: str) -> str:

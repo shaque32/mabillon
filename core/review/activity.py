@@ -35,7 +35,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from core.contracts import AuditLogEntry
-from core.review import audit_log
+from core.review import audit_log, reworded
 from core.review.actions import _expert
 
 VIEW = "view"
@@ -272,7 +272,9 @@ def steps(conn: sqlite3.Connection) -> list[Step]:
     """Every view and every action an expert logged, oldest first, each view with its time on
     page. A view's time ends at the next step; it has none when it was the last step, or when
     the next step is a view from another screen session (the screen was closed meanwhile, at a
-    time Mabillon did not record). Read from the audit log only."""
+    time Mabillon did not record). An audit that asks again about a record names the expert who
+    reworded the claim (core/review/reworded.py): that is no act of theirs, so it is left out.
+    Read from the audit log only."""
     ev_claim, vd_claim = _claims_of(conn)
     rows = conn.execute(
         "SELECT seq, at_utc, actor, action, payload_json, hash FROM audit_log"
@@ -288,6 +290,8 @@ def steps(conn: sqlite3.Connection) -> list[Step]:
             p = {}
         if not isinstance(p, dict):
             p = {}
+        if action == reworded.DECIDE and reworded.CHANGED in p:
+            continue
         evidence = p.get("evidence_id")
         if action == VIEW and p.get("page") == "/evidence":
             evidence = p.get("id")

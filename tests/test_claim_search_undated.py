@@ -1,6 +1,6 @@
 """Two faults of the third blind run (core/audit/claim_counts.py, core/audit/claim_sentences.py).
 
-A record with no stored time may belong to any period, so a count, a first or a longest over a
+A record with no usable time may belong to any period, so a count, a first or a longest over a
 period is open while one of that phone, kind and app is held. A sentence that states nothing a
 record holds is not carried by the date and the quote of the sentence beside it. On the made-up
 phone of tests/test_claim_search_checks.py.
@@ -40,11 +40,11 @@ def _two_calls(p: Phone, app: str = "Phone") -> list[str]:
 def test_a_search_over_a_period_says_how_many_records_have_no_time():
     p = _phone()
     _two_calls(p)
-    assert "no stored time" not in RecordSearch(p.conn).run("calls", DAY).text
+    assert "no usable time" not in RecordSearch(p.conn).run("calls", DAY).text
     gone = _undated(p, p.call("03-20 10:00", 66))
     said = RecordSearch(p.conn).run("calls", DAY).text
-    assert "1 of the calls" in said and "no stored time" in said and gone in said
-    assert "no stored time" not in RecordSearch(p.conn).run("messages", DAY).text
+    assert "1 of the calls" in said and "no usable time" in said and gone in said
+    assert "no usable time" not in RecordSearch(p.conn).run("messages", DAY).text
     assert "may belong to this period" not in RecordSearch(p.conn).run("calls", {}).text
 
 
@@ -63,7 +63,7 @@ def test_a_count_of_a_day_is_open_while_a_call_has_no_time(claim: str, is_open: 
         if with_undated:
             _undated(p, p.call("03-20 10:00", 66))
         got = p.refused(claim, part(claim, "shown", *ids, searches=[used(p, "calls", **DAY)]))
-        assert ("no stored time" in got) is (with_undated and is_open), got
+        assert ("no usable time" in got) is (with_undated and is_open), got
         if not with_undated:
             assert got == ""
 
@@ -75,9 +75,9 @@ def test_a_record_of_another_kind_or_app_leaves_the_count_alone():
     _undated(p, p.call("03-20 11:00", 66, app="Skype"))
     look = [used(p, "calls", **DAY)]
     claim = "Two FaceTime calls were made to NOOR on March 4, 2026."
-    assert "no stored time" not in p.refused(claim, part(claim, "shown", *ids, searches=look))
+    assert "no usable time" not in p.refused(claim, part(claim, "shown", *ids, searches=look))
     claim = "Two calls were made to NOOR on March 4, 2026."
-    assert "no stored time" in p.refused(claim, part(claim, "shown", *ids, searches=look))
+    assert "no usable time" in p.refused(claim, part(claim, "shown", *ids, searches=look))
 
 
 @pytest.mark.parametrize("claim", ["The longest call on QUILL's phone{} was with NOOR.",
@@ -91,7 +91,7 @@ def test_an_end_of_a_period_is_open_while_a_call_has_no_time(claim: str):
     assert p.refused(claim, part(claim, "shown", ids[1], searches=look)) == ""
     _undated(p, p.call("03-20 10:00", 66))
     look = [used(p, "calls", **week)]
-    assert "with no time" in p.refused(claim, part(claim, "shown", ids[1], searches=look))
+    assert "with no usable time" in p.refused(claim, part(claim, "shown", ids[1], searches=look))
 
 
 @pytest.mark.parametrize(
@@ -107,7 +107,7 @@ def test_the_longest_of_the_calls_just_counted_is_open_too(longest: str):
     _undated(p, p.call("03-20 10:00", 66))
     look = [used(p, "calls", **DAY)]
     parts = part(counted, "open", searches=look), part(longest, "shown", ids[1], searches=look)
-    assert "no stored time" in p.refused(counted + longest, *parts)
+    assert "no usable time" in p.refused(counted + longest, *parts)
 
 
 @pytest.mark.parametrize(
@@ -156,3 +156,56 @@ def test_the_end_of_a_sentence_is_not_a_title_a_clock_or_a_quote():
     ):
         got = p.refused(claim, part(claim, "shown", (m, "Stop. Go home. Now")))
         assert "it holds the sentence" not in got, got
+
+
+@pytest.mark.parametrize("when", ["1970-01-01T00:00:00Z", "2087-03-04T15:00:00Z"])
+def test_a_date_no_phone_can_have_written_is_no_time(when: str):
+    """V-e's rule (core/usable_time.py): 1970, or a day after the import, places a record in no
+    period. The record may be of any day, so a count of a searched period is open beside it."""
+    claim = "QUILL called NOOR twice on March 4, 2026."
+    p = _phone()
+    ids = _two_calls(p)
+    odd = p.call("03-20 10:00", 66)
+    sent = p.message("03-20 10:00", "see you there")
+    for table, rid in (("calls", odd), ("messages", sent)):
+        p.conn.execute(f"UPDATE {table} SET ts_utc = ?, ts_raw = ? WHERE id = ?", (when, when, rid))
+    search = RecordSearch(p.conn)
+    around = {"after": when[:10], "before": when[:10]}
+    for what, rid in (("calls", odd), ("messages", sent)):
+        got = search.run(what, around)
+        assert rid not in got.ids and "no usable time" in got.text
+        assert rid in search.run(what, {}).ids  # still found, with the date as its file wrote it
+        assert when[:4] in search.run(what, {}).text
+    got = p.refused(claim, part(claim, "shown", *ids, searches=[used(p, "calls", **DAY)]))
+    assert "no usable time" in got and odd in got
+
+
+@pytest.mark.parametrize("stored", [None, "1970-01-01T00:00:00Z"])
+@pytest.mark.parametrize("when", [
+    "on March 4, 2026", "at 10:00 a.m.", "on Christmas Eve", "in the morning", "over the weekend",
+    "in the fall of 2026", "before March 20, 2026", "the day before",
+    "between March 2 and March 6, 2026",
+])  # fmt: skip
+def test_a_record_with_no_usable_time_says_nothing_of_when(when: str, stored: str | None):
+    """Found at the join with main, 2026-12-31: no day or hour of the claim was compared with a
+    record that holds none, so the date passed as shown."""
+    claim = f"NOOR texted QUILL {when}, asking for $300."
+    p = _phone()
+    quote = "need 300 asap"
+    a = p.message("03-04 10:00", quote)
+    p.conn.execute("UPDATE messages SET ts_utc = ? WHERE id = ?", (stored, a))
+    assert "no usable time" in p.refused(claim, part(claim, "shown", (a, quote)))
+    who, what = "NOOR texted QUILL", "asking for $300."
+    sides = part(who, "shown", (a, quote)), part(what, "shown", (a, quote))
+    for finding, right in (("differs", False), ("shown", False), ("open", True)):
+        cite = () if right else ((a, quote),)
+        why = p.refused(claim, sides[0], part(f" {when},", finding, *cite), sides[1])
+        assert (why == "") is right, (finding, why)
+
+
+def test_the_length_of_a_call_with_no_usable_time_is_still_shown():
+    p = _phone()
+    c = p.call("03-05 10:00", 300)
+    p.conn.execute("UPDATE calls SET ts_utc = '1970-01-01T00:00:00Z' WHERE id = ?", (c,))
+    claim = "QUILL's call with NOOR lasted 5 minutes."
+    assert p.refused(claim, part(claim, "shown", c)) == ""

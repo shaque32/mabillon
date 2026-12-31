@@ -333,7 +333,7 @@ def test_a_cloud_label_whose_quote_fails_is_dropped_not_relabeled(
         pipeline.invariants, "record_text", lambda conn, rid: "meet me at the garage"
     )
     run = pipeline._Run.__new__(pipeline._Run)
-    run.conn, run.result = case_db, types.SimpleNamespace(dropped_labels=0)
+    run.conn, run.result = case_db, pipeline.RunResult("run:test", False)
     run.c = types.SimpleNamespace(labeler=lab, verify_quote=lambda q, text: q in text)
     run.flush_calls = lambda quote_failed=frozenset(): None
     assert run._label(make_assumption("They met at the garage."), _cand()) is None
@@ -833,8 +833,8 @@ def test_the_setup_box_keeps_any_sexual_case_involving_a_minor_on_this_computer(
     post("/cloud/case", mode="local")
     post("/cloud/case", mode="local", csam="1")
     assert app.flash == (
-        "Saved: this case concerns sexual material or conduct involving a minor, so every model "
-        "step runs on this computer.",
+        "Saved: this case concerns sexual material or conduct involving a minor, so from "
+        "now on every model step runs on this computer.",
         False,
     )
 

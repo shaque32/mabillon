@@ -12,6 +12,7 @@ SYNTHETIC. Fake models only; no weights, no network.
 
 from __future__ import annotations
 
+import html
 import itertools
 import random
 import shutil
@@ -202,7 +203,15 @@ def test_a_claim_a_failed_check_decides_is_not_sent_to_the_model(conn):
     assert run["manifest"]["C04"]["evidence"] == [] and run["manifest"]["C04"]["checks"]
     st = review_status.claim_state(conn, "C04")
     assert st is not None and st.unlabeled == run["unlabeled"]["C04"]
-    assert "Evidence was not sent to the stance model" in render_report(conn)
+    # the report says it in plain words: no command to type, no rule named beside the claim
+    report = html.unescape(render_report(conn))
+    assert (
+        "A check on the phone records failed on a core part of this claim, so the verdict rules "
+        "contradict it whatever the evidence says. What that check cites is the evidence; "
+        "the model was not asked to label any."
+    ) in report
+    assert "Evidence was not sent" not in report and "--label-all" not in report
+    assert "so rule 1a decides" not in report
 
 
 def test_label_all_still_labels_a_settled_claim(conn):

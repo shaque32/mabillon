@@ -85,6 +85,7 @@ def test_the_same_words_pass_on_a_record_of_that_time(day: str, when: str):
     claim = f"ADEYEMI texted QUILL {when}, asking for $300."
     for at, right in ((day, True), ("06-10 10:00", False)):
         p = _phone()
+        p.conn.execute("UPDATE sources SET imported_at_utc = '2027-01-04T12:00:00Z'")
         a = p.message(at, "need 300 asap")
         why = p.refused(claim, part(claim, "shown", (a, "need 300 asap")))
         assert (why == "") is right, why

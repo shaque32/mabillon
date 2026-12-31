@@ -27,6 +27,7 @@ from core.review import audit_log
 from core.review.status import claim_state
 from eval import demo
 from tests import test_start_case as start
+from tests.deciding import drawn_now
 from tests.test_start_case import inputs  # noqa: F401 (fixture)
 from ui import claim_new_page
 from ui import standing as S
@@ -275,7 +276,7 @@ def test_the_time_a_full_audit_takes_is_the_time_set_up_prints(app):
     words = _words(_get(app))
     assert f"A full audit checks every claim again: {setup[1]} for 23 claims, a rough" in words
     assert "Re-running the verdicts is not enough." in words
-    assert "Your decisions on the records are kept." in words
+    assert "Your decisions on records are kept where the claim is unchanged and the audit" in words
 
 
 def test_a_case_with_no_document_leads_to_the_import_and_draws_no_list(tmp_path):
@@ -488,6 +489,7 @@ def test_a_claim_beside_the_form_shows_where_it_stands_now(app):
         found = claim_state(conn, "C05").evidence  # type: ignore[union-attr]
     one = next(x.id for x in found if x.stance == Stance.SUPPORTS)
     form = {"token": app.token, "id": one, "status": "accepted", "reason": "He wrote it."}
+    form = drawn_now(app, "/evidence/decide", form)
     app.handle(Request("POST", "/evidence/decide", {}, dict(HOST), form))
     words = _words(_get(app, paragraph=six))
     assert "C05 Support found: do you agree? not current On March 12" in words

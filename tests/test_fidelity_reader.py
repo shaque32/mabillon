@@ -28,6 +28,7 @@ from core.db import connect
 from core.ingest import coverage
 from core.ingest.cellebrite_excel import CellebriteExcelImporter
 from core.report.html import TWO_TEXTS
+from core.review.audit_log import append
 from eval import run_pipeline
 from eval.fidelity import plant_faults
 from eval.fidelity import plant_words as pw
@@ -37,7 +38,7 @@ from eval.fidelity.case_quotes import CaseQuotes
 from eval.fidelity.case_timeline import CaseTimeline
 from eval.fidelity.check_counts import Counts
 from eval.fidelity.check_totals import _IMPORT_NOTES
-from eval.fidelity.claim_state import R0, R1, links
+from eval.fidelity.claim_state import R0, R1, ClaimStates
 from eval.fidelity.import_lines import SECOND, fill, lines
 from eval.fidelity.listed_names import ListedNames
 from eval.fidelity.page_floor import _place
@@ -422,8 +423,13 @@ def test_a_record_that_reads_as_another_does_carries_its_time():
     }
     facts.called = lambda source: "Item 1"
     facts.zone = lambda f: None
-    said = links(facts, list(facts.recs), 5).replace(R0, "").replace(R1, "")
-    assert said == ("msg:item1:1@; msg:item1:2@; msg:item1:3(1); msg:item1:4(2); and call:item1:1")
+    states = ClaimStates.__new__(ClaimStates)
+    states.facts, states.cited, states.numbered = facts, [], {}
+    lines = [states.links(["msg:item1:4"], 3), states.links(list(facts.recs), 5)]
+    first, second = (x.replace(R0, "").replace(R1, "") for x in states.with_numbers(lines))
+    # one number for a record through the whole claim, in the order its lines show them
+    assert first == "msg:item1:4(1)"
+    assert second == "msg:item1:1@; msg:item1:2@; msg:item1:3(2); msg:item1:4(1); and call:item1:1"
 
 
 Q = '<span class="q">{}</span>'.format
@@ -691,7 +697,9 @@ def test_the_timeline_names_the_phones_it_cannot_place(case, tmp_path):
 )
 def test_a_bare_count_of_seconds_is_named_only_when_it_gives_the_time(raw, note):
     utc = datetime(2024, 1, 15, 19, 13, 2, tzinfo=UTC)
-    f = Fact("msg:p:t/1", "message", "p", "t/1", utc, "2024-01-15T19:13:02Z", raw, "hello")
+    f = Fact(
+        "msg:p:t/1", "message", "p", "t/1", utc, "2024-01-15T19:13:02Z", raw, "hello", stored=utc
+    )
     assert f.seconds_note == note
 
 
@@ -1199,3 +1207,46 @@ def test_the_tracer_reads_the_count_of_messages_of_two_texts(said, n):
 
     m = READ.search(said)
     assert m is not None and m[0] == said and n in m[0]
+
+
+def _bad_counts(db: Path, page: str) -> list[str]:
+    rep = tc.Report()
+    tc.page_counts(db, ZONES, {"report.html": page}, rep)
+    return [str(f) for f in rep.findings if "a date before 1990" in str(f)]
+
+
+def test_a_file_not_cleared_and_a_date_not_used_are_read_where_they_are_said(tmp_path):
+    db = tmp_path / "case01.db"
+    conn = run_pipeline.build_case("case01", db)
+    for table, stamp in (("messages", "1970-01-01T00:00:00Z"), ("calls", "2150-01-01T00:00:00Z")):
+        conn.execute(
+            f"UPDATE {table} SET ts_utc = ? WHERE rowid = (SELECT MAX(rowid) FROM {table}"  # noqa: S608
+            " WHERE source_id = 'item1')",
+            (stamp,),
+        )
+    pipeline.run_audit(conn, fake_components(accept=False), claim_ids=["C05"])
+    app = App(str(db), expert="Test Expert", port=8765)
+    with conn:  # with the case open: opening it wipes
+        gone = {"source_id": "gone", "sha256": "0" * 64, "reason": "Wrong file."}
+        append(conn, datetime(2026, 12, 30, tzinfo=UTC), "expert:D", "case.remove_file", gone)
+    conn.close()
+    r = tc.page_reader(db, ZONES)
+    for name, path, line, false in (
+        ("home.html", "/", "could not finish clearing", "has finished clearing"),
+        (
+            "report.html",
+            "/report/read",
+            "1 message and 1 call have a date",
+            "2 messages have a date",
+        ),
+    ):
+        page = app.handle(Request("GET", path, {}, dict(HOST))).text
+        assert line in page
+        faults = _faults(r, name, page)
+        assert not [f for f in faults if line in f[1] + f[2]]
+        assert _faults(r, name, page.replace(line, false)) - faults
+        if name == "report.html":  # and its numbers are counted a second time, from the rows
+            assert not _bad_counts(db, page)
+            assert _bad_counts(db, page.replace(line, false))
+        whole = re.search(rf"<(li|div)\b(?:(?!<li|<div).)*{line}.*?</\1>", page, re.S)
+        assert [f for f in _faults(r, name, page.replace(whole[0], "")) if line in f[2]]

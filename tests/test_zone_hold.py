@@ -22,7 +22,7 @@ from core.contracts import Assumption, CheckOutcome, CheckResult, GoldClaim, Tim
 from core.db import apply_schema
 from core.ingest.leapp import LeappImporter
 from core.review import actions
-from core.review.status import STALE, claim_state
+from core.review.status import STALE_AUDIT, claim_state
 from eval.run_eval import load_jsonl
 from eval.synthetic.leapp import Lava
 
@@ -198,9 +198,11 @@ def test_the_audit_holds_a_time_another_zone_would_read_otherwise(case01, tmp_pa
 
 
 def _leapp(tmp_path: Path) -> sqlite3.Connection:
-    """An Android phone that recorded New York, and only New York, from March 1 to 10, 2024."""
+    """An Android phone that recorded New York, and only New York, each day from March 1 to 10,
+    2024."""
     lv = Lava(leapp="ALEAPP")
-    for at in ("2024-03-01T12:00:00Z", "2024-03-10T12:00:00Z"):
+    for day in range(1, 11):
+        at = f"2024-03-{day:02d}T12:00:00Z"
         lv.add("get_battery_usage_v4", **{"Timestamp": at, "Timezone": NY})
     conn = sqlite3.connect(":memory:")
     conn.execute("PRAGMA foreign_keys = ON")
@@ -301,7 +303,7 @@ def test_kept_stops_the_wait_on_the_next_audit_and_other_answers_keep_it(case01)
 
     _answer(case01, zone_hold.KEPT)
     st = claim_state(case01, "C10")
-    assert st is not None and st.stale and STALE in st.explain_lines()  # "Not current"
+    assert st is not None and st.stale and STALE_AUDIT in st.explain_lines()  # "Not current"
     assert _waits(case01, "C10")  # the stored result still waits until the next audit
     _audit(case01)
     st = claim_state(case01, "C10")
@@ -311,7 +313,7 @@ def test_kept_stops_the_wait_on_the_next_audit_and_other_answers_keep_it(case01)
     for answer in (zone_hold.OTHER, zone_hold.UNKNOWN):
         _answer(case01, answer)
         st = claim_state(case01, "C10")
-        assert st is not None and st.stale and STALE in st.explain_lines()
+        assert st is not None and st.stale and STALE_AUDIT in st.explain_lines()
         _audit(case01)
         assert _waits(case01, "C10") and _verdict(case01, "C10") is Verdict.UNPROVEN
         st = claim_state(case01, "C10")

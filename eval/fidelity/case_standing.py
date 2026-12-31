@@ -125,6 +125,13 @@ class Standing:
         return near or ("Check who used the phone" if self.s.owner_only(c) else "")
 
     @property
+    def settled(self) -> str:
+        """With no claim waiting: the records nobody decided, each once."""
+        n = len({x.record for c in self.claims for x in self.open(c)})
+        are = "is" if n == 1 else "are"
+        return f"{counted(n, 'record')} on settled claims {are} not decided" if n else ""
+
+    @property
     def decisions(self) -> int:
         return sum(len(self.open(c)) for c in self.waiting)
 

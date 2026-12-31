@@ -21,10 +21,12 @@ from core.report.restore import NO_RELATED
 from core.report.selection import anchor
 from core.restore.view import Related, identifier_key, related_threads, thread_info
 from core.selection.audit import Mark, Passage, Unit, gap_text
+from core.selection.parties import chats, two_conversations
 from core.selection.picks import COPY_WINDOW
 from core.timeline.gaps import MIN_EXPECTED
 from core.timeline.records import parse_utc
 from core.timeline.settings import Settings
+from core.usable_time import usable_sql
 from ui import parts as k
 from ui.pages import link
 from ui.talk import Files, Talk, clock, day, days, month_day, number, stored, upper
@@ -109,7 +111,9 @@ _APP = (
     "SELECT ts_utc AS t FROM messages WHERE thread_id IN"
     " (SELECT id FROM threads WHERE source_id = :source AND app = :app)"
 )
-_READ = "t GLOB '[0-9][0-9][0-9][0-9]-*Z'"  # the form every importer stores a time in
+# the form every importer stores a time in, and a usable one
+_IMPORTED = "(SELECT imported_at_utc FROM sources WHERE id = :source)"
+_READ = f"t GLOB '[0-9][0-9][0-9][0-9]-*Z' AND {usable_sql('t', _IMPORTED)}"
 
 
 def _series(
@@ -331,8 +335,11 @@ def kin(talk: Talk, first: datetime | None, last: datetime | None) -> list[Kin]:
 
 def _mirrors(a: Talk, b: Talk) -> bool:
     """Two phones hold the same conversation: the same app, as many messages, and for each one
-    its copy on the other (the same words, at most two minutes apart: core/selection/picks.py)."""
+    its copy on the other (the same words, at most two minutes apart: core/selection/picks.py),
+    and the files do not tell that they are two people's (core/selection/parties.py)."""
     if a.info.app != b.info.app or len(a.ids) != len(b.ids) or None in (*a.times, *b.times):
+        return False
+    if two_conversations(*chats(a.files.conn, (a.info.id, b.info.id)).values()):
         return False
     kept = []
     for t in (a, b):

@@ -44,6 +44,7 @@ from eval.synthetic.case06_generate import (
     write_affidavit_pdf,
 )
 from tests.checks.helpers import stipulate
+from tests.untied import WAITS, once_the_numbers_are_tied
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMITTED = ROOT / DEFAULT_OUT
@@ -483,6 +484,7 @@ def test_every_check_finds_what_the_sheet_expects(imported, sheet):
         a = instantiate(row["claim_id"], row["template_id"], row["params"], row["is_core"])
         (name,) = TEMPLATES[row["template_id"]].checks
         result = CHECKS[name].run(a, imported)
+        result = once_the_numbers_are_tied(row["claim_id"], WAITS["case06"], result, a, imported)
         assert result.outcome.value == row["expected_check"], (row["claim_id"], result.detail)
         checked += 1
     assert checked >= 60
@@ -883,4 +885,5 @@ def test_a_model_free_run_on_the_draft_sheet_gives_the_drafted_verdicts(tmp_path
     preds = run_pipeline.run_once("case06", "model-free", "accept", tmp_path, spec, "simulated")
     got = {p.claim_id: p.verdict.value for p in preds}
     want = {c.claim_id: c.verdict for c in key.CLAIMS}
+    want |= dict.fromkeys(WAITS["case06"], "unproven")
     assert got == want

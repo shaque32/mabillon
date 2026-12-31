@@ -117,6 +117,18 @@ _IN_THE_FILES = re.compile(  # or the other side is named: a word for it, or wha
     r"|exchanged|exchange|each other)\b",
     re.I,
 )
+# any word that says when: a record with no usable time shows none of them
+_SAYS_WHEN = re.compile(
+    rf"\b(?:{_MONTH}|(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b\.?|(?:19|20)\d\d"
+    r"|(?:(?i:mon|tues?|wednes|thurs?|fri|satur|sun|to|yester|mid|birth|holi)day)s?"
+    r"|(?i:(?:week|month|year|day|night|evening|morning|afternoon|weekend|weekday"
+    r"|weeknight|moment|spring|summer|autumn|winter|fortnight|decade)s?|second|(?:the|that) hour"
+    r"|noon|midnight|dawn|dusk|sunrise|sunset|tonight|tomorrow|before|after(?:wards?)?|until|till|since|during|later|earlier"
+    r"|then|next|when|while|ago|recently|previously|subsequently|prior|following|first|last"
+    r"|early|late|daily|nightly|overnight|again|same time|at once|o['’]clock|lunch\w*|dinner\w*"
+    r"|breakfast))(?!\w)|\b\d{1,2}(?::\d\d|(?: ?[ap]\.?m\b)|[/-]\d{1,2}(?:[/-]\d{2,4})?\b)"
+    r"|\b(?:in|the|this|last|early|late) fall\b"
+)
 
 
 def problems(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> list[str]:
@@ -124,9 +136,13 @@ def problems(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> list[str]
     plain = _blanked(claim)
     out = []
     for p in parts:
-        if p.finding != "shown":
+        if p.finding == "open":
             continue
         a, b = check._span(claim, p)
+        if why := _no_time(check, plain, p, a, b):
+            out.append(f"part {p.words[:60]!r}: {why}")
+        if p.finding != "shown":
+            continue
         if why := next(_problems(check, plain, p, a, b), ""):
             out.append(f"part {p.words[:60]!r}: {why}")
     return out
@@ -138,6 +154,26 @@ def _blanked(claim: str) -> str:
     for a, b in claim_told.regions(plain):
         plain = plain[:a] + re.sub(r"[^\s.;]", "~", plain[a:b]) + plain[b:]
     return plain
+
+
+def _no_time(check: AnswerCheck, plain: str, p: Part, a: int, b: int) -> str:
+    """A part that says when rests on no record that cannot say it: one with no stored time, or
+    one whose date no phone can have written (core/usable_time.py). It shows no such part, and it
+    does not show that the time was another."""
+    cited = [r for c in p.records if (r := check.search.row(c.id))]
+    rows = cited or check._rows(p)
+    undated = [r.id for r in rows if r.ts is None]
+    one_does = cited and p.finding != "differs"
+    if not undated or not one_does and len(undated) < len(rows):
+        return ""
+    when = [m[0] for m in _SAYS_WHEN.finditer(plain, a, b)]
+    when += [plain[lo:hi] for lo, hi, _ in _named(check, plain, a, b)]
+    if not when:
+        return ""
+    return (
+        f"{undated[0]} holds no usable time, so it says nothing of {when[0]!r}: what the part says"
+        " of the day, the hour or the order is open, a part of its own"
+    )
 
 
 def _problems(check: AnswerCheck, plain: str, p: Part, a: int, b: int) -> Iterator[str]:

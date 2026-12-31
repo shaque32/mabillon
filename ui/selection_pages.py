@@ -101,17 +101,21 @@ def _found(audit: SelectionAudit, units: list[Unit], alone: bool = True) -> str:
             return f"{whose} one quote {what}."
         what = "was found in the phone records" if missing else "is tied to one message"
         return f"None of {whose[:1].lower()}{whose[1:]} {n} quotes {what}."
+    passages = [p for u in units for p in u.passages]
+    unknown = quotes.no_time(passages)
+    if unknown and all(p.untimed for p in passages):
+        return unknown
+    after = f" {unknown}" if unknown else ""
     left = quotes.count_left(audit, units)
     if left:
         return (
             f"{k.count(left, 'message')} sent around {its} {'is' if left == 1 else 'are'} not "
-            f"quoted {inside}."
+            f"quoted {inside}.{after}"
         )
-    passages = [p for u in units for p in u.passages]
     if all(p.exchange == len(p.picked_ids) for p in passages):
-        return f"No other message was found within an hour of {its}."
+        return f"No other message was found within an hour of {its}.{after}"
     also = " or may be" if any(p.maybe for p in passages) else ""
-    return f"Every message found around {its} is{also} quoted {inside}."
+    return f"Every message found around {its} is{also} quoted {inside}.{after}"
 
 
 def _document(files: Files, audit: SelectionAudit, doc: str, title: str, several: bool) -> str:

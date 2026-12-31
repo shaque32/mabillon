@@ -204,7 +204,6 @@ SHAPE = {
     "ON_THE_APP": f"ORLOV and DIAZ had a call on the app {_AT}.",
     "MESSENGER_SERVICE": f"ORLOV and DIAZ had a messenger service call {_AT}.",
     "A_FRIDAY": f"ORLOV and DIAZ spoke by phone {_AT}, a Friday.",
-    "IN_THE_ZONE": f"ORLOV and DIAZ spoke by phone {_AT} in the Pacific zone.",
 }
 
 # Claude duet on dc4c5a6: quoted words are blanked before either list reads the claim, so

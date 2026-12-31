@@ -25,7 +25,6 @@ SCREEN = (
     "⟦Case⟧ClaimsReportSet up and run",
     "More(",
     "CaseClaimsReportRequest",
-    "⟦Every model step runs on this computer⟧On this computer⟦",
 )
 ALWAYS: dict[str, tuple[str, ...]] = {
     "claim": (
@@ -148,6 +147,7 @@ def _claim(r: PageReader) -> Iterator[Want]:
             yield x, n
     elif not untested and not r.states.near(c):
         yield "No evidence item to decide.", 1
+    yield "The AI gave no usable answer", int(bool(r.unanswered(c)))
     files = _formats(r, c)
     yield "{notice}", len(files)
     odd = any(said.startswith("Untested") for said in files.values())
@@ -159,7 +159,10 @@ def _claim(r: PageReader) -> Iterator[Want]:
     if fails:
         yield "Records the failed check cites", 1
         yield "Exported values for", 1
-        yield "A check on the phone records failed", int(unlabeled)
+        kept = c.verdict is not None and c.verdict.verdict == "contradicted"
+        begins = "A check on the phone records failed on a core part of this claim, so the "
+        yield begins + "verdict rules", int(unlabeled and kept)
+        yield begins + "audit", int(unlabeled and not kept)
         yield "The count of the phone's records does not match", int(not unlabeled)
 
 
@@ -214,6 +217,7 @@ def _blocks(r: PageReader) -> Iterator[Want]:
     """The blocks the page's own rules read, by the rule that reads each: a rule that found
     nothing to read checked nothing."""
     c, v = r.claim, r.claim.verdict if r.claim is not None else None
+    yield "_where_the_ai_ran", int(r.kind != "report")
     if r.kind == "home":
         yield "_overview", 1
         yield "_formats", int(bool(r.words.notices))
@@ -238,6 +242,7 @@ def _blocks(r: PageReader) -> Iterator[Want]:
         yield "_cited_values", fails
         yield "_files", int(r.states.untested(c))
         yield "_near", int(bool(r.states.near(c)))
+        yield "_no_answer", int(bool(r.unanswered(c)))
     elif r.kind == "evidence":
         yield "_page", 1
     elif r.kind == "timeline":

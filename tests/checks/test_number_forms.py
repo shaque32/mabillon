@@ -14,7 +14,7 @@ import pytest
 from core.audit.checks._common import Account, number_of
 from core.contracts import CheckOutcome
 from core.db import apply_schema, connect
-from tests.checks.helpers import check, stipulate, window
+from tests.checks.helpers import check, someone_elses, stipulate, window
 
 OWNER, Y = "person:owner", "person:y"
 APRIL = window(D(2026, 4, 1), D(2026, 4, 10), "April 1 to 9")
@@ -157,7 +157,7 @@ def test_absence_and_at_most_hold_open_on_a_form_not_folded(app: str, ident: str
 
 def test_a_short_code_does_not_hold_anything_open() -> None:
     # Five digits are no form of a ten-digit number: the absence passes as before.
-    r = absence(build("Native Messages", "55501"))
+    r = absence(someone_elses(build("Native Messages", "55501"), FORM))
     assert r.outcome is CheckOutcome.PASS, r.detail
 
 
@@ -225,7 +225,7 @@ def test_direction_marks_read_as_the_number() -> None:
     ],
 )
 def test_other_digits_hold_nothing_open(app: str, ident: str) -> None:
-    conn = build(app, ident)
+    conn = someone_elses(build(app, ident), FORM)
     assert absence(conn).outcome is CheckOutcome.PASS
     assert at_most_zero(conn).outcome is CheckOutcome.PASS
 
@@ -333,7 +333,7 @@ def test_a_full_width_number_reads_as_the_same_number() -> None:
 
 def test_a_full_width_different_number_holds_nothing_open() -> None:
     other = FULL_WIDTH[:-2] + "９９"  # +19195550199: NFKC-equal form, another number
-    conn = build("Native Messages", other)
+    conn = someone_elses(build("Native Messages", other), FORM)
     assert absence(conn).outcome is CheckOutcome.PASS
     assert at_most_zero(conn).outcome is CheckOutcome.PASS
 

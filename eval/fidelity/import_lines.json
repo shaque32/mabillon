@@ -31,6 +31,8 @@
   "direction_only_in_status": "{n} {have} a direction only the Status column states, with no owner mark saying the same, so {they} {have} no direction; open each in {tool} before reading which way {they} went.",
   "app_given_only_as_service_id": "{n} name{s0} no app but give{s0} a service id (such as net.whatsapp.WhatsApp), so {they} {be} under app unknown and no check reads {them} as that app; open each in {tool} to see the app.",
   "numbered_as_copy": "{n} {be} numbered by the tool that made the report as a further copy of another row (such as '3(1)' after '3'), often the same database read at a second path. Each was imported as a record of its own, so a count of these messages may include one message twice; compare each with the row it copies before counting.",
+  "call_id_of_another_row": "{n} {have} the call id of an earlier row with the same other party, so the two may be one call held twice. Both were imported, so a count over {them} stays open.",
+  "same_id_says_something_else": "{n} {have} the record id of an earlier message or call but say{s0} something else (words, people, time, direction, app, record state, attachments, or a call's length or answer). Both were imported, so a count over {them} stays open; compare each with the earlier one in {tool}.",
   "may_be_held_twice": "{n} {have} the same message id as another message, or {be} Google Messages' copy of a row in the phone's message store, but say{s0} something else (text, time, sender, recipients, attachments or record state). Both were imported, so a count over {them} stays open; compare each with the other in {tool} before counting.",
   "held_twice_kept_in_another_chat": "{n} {be} not imported in this chat because the same message was imported from another chat; a search of this chat does not find {them}. Each is listed as held twice with the message imported in its place.",
   "thread_holds_only_messages_held_twice": "{n} {be} {each}the first message of a chat whose every message repeats one imported from another chat, so that chat shows no messages in Mabillon. Each is listed as held twice with the message imported in its place; open the chat in {tool} to see it there.",
@@ -74,7 +76,18 @@
   "side_named_unsurely": "{n} {have} a sender, receiver, caller or callee that only another column names, by a name alone or as one of several people, so that side was left empty; open each in {tool} to see who was on {them}.",
   "text_names_several": "{n} name{s0}, or may name, several people as the other side, of whom only the first was read there; open each in {tool} to see who sent {them} and who received {them}.",
   "duration_written_twice": "{n} {have} two different lengths in one record, so no length was set; open each in {tool}.",
-  "field_written_twice": "{n} {have} another field written twice with two different values (such as the app, the status, the receiver, or a time whose second value has no offset or cannot be read). Two receivers of a message were both kept; of any other field, at most one was used. Open each in {tool} to see both."
+  "field_written_twice": "{n} {have} another field written twice with two different values (such as the app, the status, the receiver, or a time whose second value has no offset or cannot be read). Two receivers of a message were both kept; of any other field, at most one was used. Open each in {tool} to see both.",
+  "not_shown_as_sent": "{n} {have} a status, folder, type or state that does not show {them} as sent (such as Draft, Unsent, Failed or Pending, or a word Mabillon does not know), so {they} {have} no direction and no sender, and none counts as sent; open each in {tool} before reading whether {they} {were} sent.",
+  "status_not_read": "{n} {be} shown as received and also {have} a status, folder or type Mabillon does not read (such as Failed or Pending), so {they} {were} imported as received; open each in {tool} to see what it says.",
+  "message_sent_is_empty": "{n} {be} from the phone's owner, but the Message Sent column does not say {they} {were} sent, so {they} {have} no direction and no sender, and none counts as sent; open each in {tool}.",
+  "sent_not_stated": "{n} {be} written as outgoing in a table that does not say whether a message was sent, failed or is a draft, so {they} {have} no direction and no sender, and none counts as sent.",
+  "mms_may_have_more_receivers": "{n} {be} {an}MMS written on the phone. LEAPP may leave out some of the people such a message went to, so no check reads one as sent to the people it names alone.",
+  "system_row": "{n} {be} {a}notice{s} the app wrote in the chat itself, so {they} {have} no direction and no sender; open each in {tool} before reading what {they} tell{s0} of.",
+  "rows_of_one_group_call": "{n} {be} {a}group call{s} the table writes on several rows, one for each other person. Each was imported once, with no direction, no caller and no callee, and everyone it names is listed beside it; open each in {tool} to see who called.",
+  "message_id_of_another_row": "{n} {have} an MSG ID that another row of the table has too, so each is named by its place in the table; find it in {tool} by its time and text.",
+  "same_text_under_one_id": "{n} repeat{s0} another row's MSG ID, time, number and text. Every row was kept, and a count that rests on such a row is left open, because one message may be held twice.",
+  "subject_not_stored": "{n} {have} a subject, which Mabillon does not store, so no search or quotation finds its words; open each in {tool} to read it.",
+  "attachment_transcript_not_stored": "{n} {have} an attachment with a transcript, which Mabillon does not store, so no search or quotation finds its words; open each in {tool} to read it."
  },
  "counted": {
   "tagged_file_ids_repeated": "File ids listed more than once in taggedFiles with different paths; attachments naming them were not linked to any file, so those files were not hashed",
@@ -92,6 +105,7 @@
   "messages_direction_disagrees_with_owner_marks": "Messages whose stated direction disagrees with the phone owner's marks (for example Status Sent on a message whose sender is not the owner), imported with no direction and no sender or receiver",
   "calls_owner_marks_disagree": "Calls that mark the phone's owner on both sides, imported with no direction and no caller or callee",
   "calls_direction_disagrees_with_owner_marks": "Calls whose stated direction disagrees with the phone owner's marks (for example an Incoming call whose caller is marked as the owner), imported with no direction and no caller or callee",
+  "messages_not_shown_as_sent": "Messages the file does not show as sent (a draft, one that failed or is pending, a state Mabillon does not know, an empty one, columns that disagree, or a table that does not say), imported with no direction and no sender",
   "messages_sender_also_receiver": "Messages whose sender is also listed among their receivers, imported with no direction and no sender or receiver (the package contradicts itself on who sent them)",
   "messages_direction_only_in_status": "Messages whose direction only the Status column states, with no owner mark saying the same, imported with no direction (on the public test phones Status Sent was written on messages the phone received)",
   "calls_one_party_both_sides": "Calls naming one party as both caller and callee, imported with no direction and no caller or callee",
@@ -102,7 +116,16 @@
  },
  "second_column": {
   "said": "column {column} was not read: another column, {used}, holds the same field.",
-  "fields": ["body", "duration", "from", "parties", "to", "ts", "ts_date", "ts_time"]
+  "fields": [
+   "body",
+   "duration",
+   "from",
+   "parties",
+   "to",
+   "ts",
+   "ts_date",
+   "ts_time"
+  ]
  },
  "info_only": [
   "call_notice_read_as_call",

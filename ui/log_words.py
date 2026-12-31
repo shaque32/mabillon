@@ -27,7 +27,7 @@ from core.casework import jobs
 from core.casework.cloud import MINOR_CONTENT
 from core.identity.links import CITE_CLOSE, CITE_OPEN
 from core.report.fmt import e, q, said, typed
-from core.review import activity
+from core.review import activity, reworded
 from ui import parts as k
 from ui import records
 
@@ -37,6 +37,7 @@ DECIDED = {
     "dismissed": "Dismissed",
     "open": "Reopened",
 }
+ASKED = "Asked again about"  # an audit, once the claim was reworded (core/review/reworded.py)
 COUNTED = (("messages", "message"), ("calls", "call"), ("contacts", "contact"))
 # a flag's kind (core/review/flags.py KINDS), as the object of "Flagged ..."
 FLAGGED = {
@@ -384,9 +385,9 @@ def _timeline_settings(p: dict, n: Ids) -> Said:
 def _set_cloud(p: dict, n: Ids) -> Said:
     if p.get("csam") is True:
         why = f"The case was marked as concerning {MINOR_CONTENT}."
-        return Said("Kept this case's AI on this computer.", (why,))
+        return Said("Set this case's AI to run on this computer.", (why,))
     if p.get("allowed") is not True:
-        return Said("Kept this case's AI on this computer.")
+        return Said("Set this case's AI to run on this computer.")
     stated = _s(p, "attestation")
     more = (f"The statement made then: “{e(stated)}”",) if stated else ()
     return Said("Allowed cloud AI for this case: Claude, through Anthropic.", more=more)
@@ -504,8 +505,8 @@ def _pipeline_halted(p: dict, n: Ids) -> Said:
     return Said(head, (_carries_start(n),))
 
 
-# the two sentences that open the reason a claim was not tested (core/pipeline.py)
-_UNTESTED = (pipeline.NOT_TESTED, pipeline.MAYBE_SPOKEN)
+# the sentences that open the reason a claim was not tested (core/pipeline.py)
+_UNTESTED = (pipeline.NOT_TESTED, pipeline.MAYBE_SPOKEN, pipeline.UNSETTLED, pipeline.ERRORED)
 
 
 def contradicted_first(p: dict) -> bool:
@@ -665,13 +666,18 @@ def _cloud_received(p: dict, n: Ids) -> Said:
 
 
 def _evidence_decide(p: dict, n: Ids) -> Said:
+    if reworded.CHANGED in p:  # an audit's own step, with Mabillon's reason
+        more = (e(_s(p, "reason")),)
+        return Said(f"{ASKED} an evidence item{_claim(p, n, ' on ')}.", more=more)
     status = _s(p, "status")
     verb = DECIDED.get(status) or f"Set to {q(status or 'no status')}"
     return Said(f"{verb} an evidence item{_claim(p, n, ' on ')}.", reason=_s(p, "reason"))
 
 
 def _verdict_confirm(p: dict, n: Ids) -> Said:
-    more = (f"The verdict was {q(v)}.",) if (v := _s(p, "verdict")) else ()
+    verdict, whose = _s(p, "verdict"), _s(p, "override_by")
+    stays = f", set by {by_name(whose)}, and stays an expert override" if whose else ""
+    more = (f"The verdict was {q(verdict)}{stays}.",) if verdict else ()
     return Said(f"Confirmed the verdict{_claim(p, n, ' on ')}.", more=more, reason=_s(p, "note"))
 
 
@@ -722,8 +728,25 @@ def _flag_withdraw(p: dict, n: Ids) -> Said:
 
 
 def without_id(statement: str) -> str:
-    """A stipulation's words without the phone's id in brackets, which the stored entry keeps."""
-    return re.sub(r" \(dev:[^()\s]+\)", "", statement)
+    """A stipulation's words without the ids in brackets, which the stored entry keeps."""
+    return re.sub(r" \((?:dev|person):[^()\s]+\)", "", statement)
+
+
+def who_that_is(p: dict) -> tuple[str, ...]:
+    """What the expert said of who a phone's user is, beyond the name (core/review/actions.py
+    stipulate_device_owner): the user of another phone, somebody else, or the same person."""
+    also, was = strings(p, "also_used"), _s(p, "name_was")
+    others = dict.fromkeys(without_id(x) for x in strings(p, "another_than"))
+    return (
+        *((f"The same person used {k.listed(q(without_id(x)) for x in also)}.",) if also else ()),
+        *(f"Another person than {q(x)}." for x in others),
+        *((f"Until then their name was {q(was)}.",) if was else ()),
+    )
+
+
+def _stipulation_confirm(p: dict, n: Ids) -> Said:
+    words = q(without_id(_s(p, "statement")))
+    return Said(f"Confirmed a stipulation: {words}", more=who_that_is(p))
 
 
 def _stipulation_withdraw(p: dict, n: Ids) -> Said:
@@ -758,8 +781,10 @@ def _identity_propose(p: dict, n: Ids) -> Said:
 
 
 def _person_remove(p: dict, n: Ids) -> Said:
-    gone = _gone(p, "links_removed", "aliases_removed")
-    return Said(f"Removed the person {q(_s(p, 'name'))}.", more=gone)
+    gone, phone = _gone(p, "links_removed", "aliases_removed"), without_id(_s(p, "user_of"))
+    # a phone's user whom another one replaced (core/review/actions.py _let_go)
+    why = f", whom the case had only as the user of {q(phone)}" if phone else ""
+    return Said(f"Removed the person {q(_s(p, 'name'))}{why}.", more=gone)
 
 
 def _document_names(what: str) -> Callable[[dict, Ids], Said]:
@@ -778,6 +803,11 @@ def _device_timezone(p: dict, n: Ids) -> Said:
     phone, zone = q(_s(p, "label")), _s(p, "zone")
     if not zone:
         return Said(f"Took back the time zone given for {phone}.")
+    if said := _s(p, "file_says"):
+        return Said(
+            f"Gave {phone} the time zone {q(zone)}; its file says {q(said)}, which Mabillon does "
+            "not read."
+        )
     return Said(f"Gave {phone} the time zone {q(zone)}, which its extraction does not record.")
 
 
@@ -844,6 +874,7 @@ SENTENCES: dict[str, Callable[[dict, Ids], Said]] = {
     "case.create": lambda p, n: Said(f"Created the case {q(_s(p, 'name'))}."),
     "case.import": _case_import,
     "case.remove_file": _remove_file,
+    "case.wipe_removed": lambda p, n: Said("Wiped the removed file's rows from the case."),
     "case.backup": _case_backup,
     "case.encrypt": _case_encrypt,
     "case.passphrase": lambda p, n: Said("Changed the case's passphrase."),
@@ -860,9 +891,7 @@ SENTENCES: dict[str, Callable[[dict, Ids], Said]] = {
     "claim.type": _claim_type,
     "claim.move": _claim_move,
     "claims.proposed": _claims_proposed,
-    "stipulation.confirm": lambda p, n: Said(
-        f"Confirmed a stipulation: {q(without_id(_s(p, 'statement')))}"
-    ),
+    "stipulation.confirm": _stipulation_confirm,
     "stipulation.withdraw": _stipulation_withdraw,
     "exhibit_add": lambda p, n: Said(f"Added the exhibit {q(_s(p, 'label'))}."),
     "exhibit_remove": lambda p, n: Said(f"Removed the exhibit {q(_s(p, 'label'))}."),

@@ -68,7 +68,9 @@ from core.review import audit_log
 # 0.5.4: a message or call that writes one field twice (or in a second column) with two values is
 # never settled by the first: every Direction, Folder, Status, time, text, length and sender is
 # read (docs/ingest/sides.md, "Written twice").
-IMPORTER_VERSION = "0.5.4"
+# 0.5.5: a message whose Direction, Folder, Status or Type holds a word outside the closed list
+# (`_KNOWN_STATES`: a draft, one that failed) is not stored as sent (docs/ingest/sides.md, row MU).
+IMPORTER_VERSION = "0.5.5"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
 FORWARDED_LABEL_RE = re.compile(r"\b(?:auto-?)?forward(?:ed)?\b", re.IGNORECASE)
@@ -707,7 +709,7 @@ def parse_deleted(cell: Cell) -> bool | None:
 
 
 _MSG_IN = {"incoming", "received", "inbox", "in"}
-_MSG_OUT = {"outgoing", "sent", "outbox", "out"}
+_MSG_OUT = {"outgoing", "sent", "out"}
 _STATUS_IN = {"received", "incoming"}
 _STATUS_OUT = {"sent", "outgoing"}
 _CALL_DIR = {
@@ -786,7 +788,7 @@ def service_unread(row: Row, app: str) -> bool:
     service."""
     own = norm(app) in PHONE_TEXT_APPS
     return any(
-        _services_named(v) or (own and _first_word(v) not in _MSG_IN | _MSG_OUT)
+        _services_named(v) or (own and _first_word(v) not in _MSG_IN | _MSG_OUT | {"outbox"})
         for v in _service_values(row, app)
     )
 
@@ -796,7 +798,10 @@ def _first_word(value: str) -> str:
 
 
 def _message_word(f: str, value: str) -> MessageDirection | None:
-    """The direction one value of a message's Direction, Type, Folder or Status is a word for."""
+    """The direction one value of a message's Direction, Type, Folder or Status is a word for. An
+    "Out Box" is an outbox, which states none."""
+    if _state_words(value)[:1] == ["outbox"]:
+        return None
     w = _first_word(value)
     words_in, words_out = (_STATUS_IN, _STATUS_OUT) if f == "status" else (_MSG_IN, _MSG_OUT)
     if w in words_in:
@@ -875,6 +880,121 @@ def app_notice(senders: list[Party]) -> bool:
     if s.identifier is not None:
         return " ".join(s.identifier.split()).casefold() in _NOTICE_SENDERS
     return s.name is not None and " ".join(s.name.split()).casefold() in _NOTICE_CELLS
+
+
+# Every word a Direction, Folder or Status may be made of beside a message shown as sent or
+# received (docs/ingest/sides.md, row MU). A closed list: a value with any other word in it
+# ("Unsent", "Sent (failed)", "Pending", a word of another language) does not show that the
+# message was sent. A read state ("Read", "Unread") says nothing of the sending, and "Unknown" and
+# "Default" are the tool's words for a state it does not state.
+_KNOWN_STATES = frozenset(
+    {
+        "sent", "outgoing", "out", "delivered", "received", "incoming", "inbox", "in", "read",
+        "unread", "seen", "unseen", "viewed", "opened", "played", "unknown", "default", "none",
+        # what may stand beside them ("Sent Items", "Delivered to recipient", "Read by all")
+        "message", "messages", "item", "items", "sms", "mms", "rcs", "i", "imessage", "text",
+        "texts", "mail", "folder", "and", "by", "to", "from", "all", "recipient",
+        "recipients", "device", "phone",
+    }
+)  # fmt: skip
+# A message that is one of these never left the phone, whatever else its record says
+_DRAFT_WORDS = frozenset({"draft", "drafts", "unsent", "outbox"})
+# Words that say so in a Type, which may also name a kind of message ("SMS", "AppMessage"), so no
+# other word there is read as a state
+_UNSENT_TYPES = _DRAFT_WORDS | {
+    "failed", "failure", "pending", "queued", "sending", "unsendable", "undelivered", "scheduled",
+}  # fmt: skip
+# Two words that are one, however a tool parts them ("OutBox", "Out Box", "un-sent"). "Box" is no
+# word of the list alone: beside "out" it is a folder of what has not been sent
+_ONE_WORD = {
+    ("out", "box"): "outbox", ("in", "box"): "inbox", ("sent", "box"): "sent",
+    ("un", "sent"): "unsent",
+}  # fmt: skip
+_CAMEL_RE = re.compile(r"(?<=[a-z])(?=[A-Z])")
+_LETTERS_RE = re.compile(r"[^\W\d_]+")
+
+
+def _state_words(value: str) -> list[str]:
+    words: list[str] = []
+    for w in (w.casefold() for w in _LETTERS_RE.findall(_CAMEL_RE.sub(" ", value))):
+        if words and (one := _ONE_WORD.get((words[-1], w))):
+            words[-1] = one
+        else:
+            words.append(w)
+    return words
+
+
+def says_unsent(value: str) -> bool:
+    """Whether a value says, by a word of a closed list, that a message was not sent. All that is
+    read of a Type, which may also name a kind of message."""
+    words = {*_state_words(value)}
+    return bool(
+        _UNSENT_TYPES & words or ({"not", "never"} & words and {"sent", "delivered"} & words)
+    )
+
+
+def _says_draft(value: str) -> bool:
+    words = _state_words(value)
+    return bool(_DRAFT_WORDS & {*words}) or (
+        "sent" in words and any(w in ("not", "never") for w in words)
+    )
+
+
+def _state_known(value: str) -> bool:
+    """Whether a Direction, Folder or Status is made only of `_KNOWN_STATES`; one with no letter
+    or digit ("-") states nothing."""
+    if not any(ch.isalnum() for ch in value) or _squeezed(value) in ("na", "n/a"):
+        return True
+    words = _state_words(value)
+    return bool(words) and all(w in _KNOWN_STATES for w in words)
+
+
+def unread_states(row: Row) -> tuple[list[list[str]], bool]:
+    """(each [column, value] of a message that does not fit one sent or received, whether one says
+    it never left the phone)."""
+    odd = [
+        [f.capitalize(), v]
+        for f in ("direction", "folder", "status")
+        for v in row.texts(f)
+        if not _state_known(v)
+    ]
+    # a UFDR's Type comes as `service`: it states no direction (docs/ingest/ufdr.md)
+    odd += [["Type", v] for f in ("type", "service") for v in row.texts(f) if says_unsent(v)]
+    return odd, any(_says_draft(v) for _f, v in odd)
+
+
+def plain_state(value: str) -> str | None:
+    """A state as the coverage record may hold it, which every bundle carries whole: None for one
+    that may name a person (an address, a number of four digits or more) or is no short state."""
+    named = "@" in value or sum(ch.isdigit() for ch in value) > 3 or len(value) > 60
+    return None if named else value
+
+
+_WAYS_DISAGREE = "direction_columns_disagree"
+
+
+def _both_ways(row: Row) -> list[list[str]]:
+    """Each [column, value] that states a direction, of a message whose columns say both sent and
+    received (row M1): which of them holds is not known, so nor is whether it went out."""
+    return [
+        [f.capitalize(), v]
+        for f in ("direction", "type", "folder", "status")
+        for v in row.texts(f)
+        if _message_word(f, v)
+    ]
+
+
+def not_shown_as_sent(
+    row: Row, direction: MessageDirection | None, owner_said: str | None, to_owner: bool
+) -> list[list[str]]:
+    """Row MU of docs/ingest/sides.md: what a message's own columns say that does not show it was
+    sent, else []. A message the record shows as received (its columns say so, or its sender is
+    marked not the owner's or its receiver the owner's) is held only when it is a draft."""
+    states, draft = unread_states(row)
+    received = direction is MessageDirection.INCOMING or (
+        direction is None and owner_said != "yes" and (owner_said in ("no", "other") or to_owner)
+    )
+    return states if draft or not received else []
 
 
 def status_only(row: Row) -> bool:
@@ -1086,7 +1206,7 @@ def message_sides_disagree(
     in M12: a tool may mark every party it has not identified false (Claude review, #325)."""
     stated, _ = stated_message_direction(row)
     if stated is MessageDirection.UNKNOWN:
-        return "direction_columns_disagree"
+        return _WAYS_DISAGREE
     of = app or row.text("app") or "unknown"
     if sides_written_twice(row, row.parties("from"), of):
         return _SIDES_TWICE
@@ -2049,6 +2169,9 @@ class Coverage:
     # SEVERAL_ON_A_SIDE_KEY
     several_on_a_side: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     lengths_written: dict[str, list[str]] = field(default_factory=dict)  # LENGTHS_WRITTEN_KEY
+    not_sent: dict[str, list[list[str | None]]] = field(default_factory=dict)  # NOT_SENT_KEY
+    more_receivers: list[str] = field(default_factory=list)  # MORE_RECEIVERS_KEY
+    names_a_sender: list[str] = field(default_factory=list)  # NAMES_A_SENDER_KEY
     no_side: dict[str, list[str]] = field(default_factory=dict)  # NO_SIDE_KEY
     # forwarded message id -> its original author as the source wrote it, when it says
     forwarded_from: dict[str, str] = field(default_factory=dict)
@@ -3251,6 +3374,19 @@ def _messages(
         notice = app_notice(senders)
         status_out = alone and direction is MessageDirection.OUTGOING
         pending: tuple[MessageDirection, str] | None = None
+        # what a record says of a draft holds whatever its sides say; where they do not agree, no
+        # side shows it was received either
+        unsent = (
+            unread_states(r)[0] or (_both_ways(r) if why == _WAYS_DISAGREE else [])
+            if disagree
+            else not_shown_as_sent(r, direction, owner_said, to_owner)
+        )
+        if unsent:
+            cov.counters["messages_not_shown_as_sent"] += 1
+            if why != _WAYS_DISAGREE or unread_states(r)[0]:  # else its own flag says it
+                w.flag(tc, "not_shown_as_sent", r.locator)
+        if not disagree and not unsent and unread_states(r)[0]:
+            w.flag(tc, "status_not_read", r.locator)
         if disagree:
             # the package contradicts itself on who sent it or which way it went: direction
             # unknown, and neither side stored (overseer's ruling, 2026-12-16)
@@ -3259,6 +3395,9 @@ def _messages(
             if not w.lists_message_sides:  # a UFDR lists it as it reads it (_flag_sides)
                 w.flag(tc, why, r.locator)
             sender_id, recip_ids = None, []
+        elif unsent:
+            # row MU: nobody is stored as having sent it, whoever wrote it; its receivers stay
+            direction, sender_id = MessageDirection.UNKNOWN, None
         elif direction is None or alone:
             # rows M7, M8, M11-M14: the phone's own accounts settle it, decided again once
             # every record is read (settle_owner_directions); a Status alone saying received
@@ -3326,6 +3465,8 @@ def _messages(
         tid = w.thread(app, chat_key, r.locator, title)
         ts = _row_time(r, tctx, cov)
         mid = f"msg:{w.src}:{r.locator}"
+        if unsent:
+            cov.not_sent[mid] = [[f, plain_state(v)] for f, v in unsent]
         others = frozenset(  # the owner's own party is no counterpart (Claude review, #325)
             party_key(p.identifier, app) or f"name:{p.name}" for p in named_beside if not p.owner
         )
@@ -3343,13 +3484,13 @@ def _messages(
             )
         if w.keeps_copy_sig and others:
             w.copy_others[mid] = others
-        if w.keeps_copy_sig and (disagree or pending is not None):
+        if w.keeps_copy_sig and (disagree or unsent or pending is not None):
             # a copy is matched on what the record states, not on a side or direction stored
             # before every record is read, or left out because the record contradicts itself
             # (with its role-less parties: two SMS to different numbers are two messages)
             w.copy_sig[mid] = (written_sender, written_recips, stated_message_direction(r)[0],
                                status_only(r), owner_said, to_owner, disagree, others,
-                               owner_named, _slug(app))  # fmt: skip
+                               owner_named, _slug(app), repr(unsent))  # fmt: skip
         if deferred:
             dkey = (_slug(app), base_sender, owner_named)
             w.owner_deferred.setdefault(dkey, Counter()).update(deferred)
@@ -3737,6 +3878,15 @@ NO_SIDE_KEY = "records_with_sides_written_twice"
 UNREAD = "someone who could not be read from it"
 # call id -> each length it writes, of which none is stored
 LENGTHS_WRITTEN_KEY = "call_lengths_written"
+# message id -> each [column, value] by which its record does not show it was sent (row MU); []
+# where the source has no column that says whether a message was sent
+NOT_SENT_KEY = "messages_not_shown_as_sent"
+# what Android writes as an MMS's From where the phone's own line belongs
+PHONES_LINE = "insert-address-token"
+# messages stored with no direction and no sender whose record does name a sender (an MMS)
+NAMES_A_SENDER_KEY = "messages_with_no_direction_that_name_a_sender"
+# messages whose source writes one receiver and may have left others out (ALEAPP's sent MMS)
+MORE_RECEIVERS_KEY = "messages_that_may_have_more_receivers"
 # A source that imported only some apps' records (LEAPP output, core/ingest/leapp.py) lists the
 # apps whose records it read in full under this key, and the absence check treats every other app,
 # and a search on every channel, as not covered by that source.
@@ -4070,6 +4220,12 @@ def coverage_payload(
         payload[NO_SIDE_KEY] = dict(sorted(cov.no_side.items()))
     if cov.lengths_written:
         payload[LENGTHS_WRITTEN_KEY] = dict(sorted(cov.lengths_written.items()))
+    if cov.not_sent:
+        payload[NOT_SENT_KEY] = dict(sorted(cov.not_sent.items()))
+    if cov.names_a_sender:
+        payload[NAMES_A_SENDER_KEY] = sorted(set(cov.names_a_sender))
+    if cov.more_receivers:
+        payload[MORE_RECEIVERS_KEY] = sorted(set(cov.more_receivers))
     if cov.numbered_copy_records:
         payload[NUMBERED_COPIES_KEY] = list(dict.fromkeys(cov.numbered_copy_records))
     return payload

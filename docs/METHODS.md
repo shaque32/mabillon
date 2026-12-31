@@ -104,7 +104,7 @@ examiner or counsel
 accepted a supporting item on an observed record of a core assumption. The label
 is listed for the examiner. Any other open "complicates" or "contradicts" still blocks. Otherwise the screen
 asks "Support found: do you agree?". An optional
-local AI reviewer may sort evidence for the examiner, but in this version its acceptance covers
+AI reviewer may sort evidence for the examiner, but in this version its acceptance covers
 nothing and never makes a claim Supported. Identity links between accounts and people stay
 proposed until the examiner confirms them. Every examiner action (accept, dismiss, reopen, confirm,
 override) is written to the hash-chained audit log under the examiner's name, an override with its
@@ -152,7 +152,7 @@ Check results and claims carry none; a check result names the records it searche
 | observed | Present in the source file as imported |
 | derived | Computed deterministically from observed data (for example, local time from UTC and offset) |
 | inferred | Produced by a model; shown with its uncertainty and never treated as observed |
-| ai_reviewed | Accepted by the local AI reviewer; never shown or exported as confirmed |
+| ai_reviewed | Accepted by the AI reviewer; never shown or exported as confirmed |
 | confirmed | Accepted by the examiner, with their name in the audit log |
 
 An inference never becomes observed because another step used it.

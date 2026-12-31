@@ -84,7 +84,7 @@ from core.ingest.cellebrite_common import NO_SIDE_KEY, SEVERAL_ON_A_SIDE_KEY
 from core.llm import cloud
 from core.report import html as report_html
 from core.report.record_names import RecordNames
-from core.review import activity, audit_log, withheld
+from core.review import activity, audit_log, status, withheld
 from core.review.actions import ReviewError, _expert
 from core.timeline.settings import Settings
 
@@ -97,7 +97,12 @@ FORMAT = "baker-reproducibility-bundle"  # a format id: keeps the development na
 # withheld.jsonl may list a name or quoted words of a left-out record (kind "name"). A
 # verify-bundle from before 1.4.0 fails on that line; from 1.4.0 on, one that meets a line it
 # does not know in a bundle of another format names the commit to verify with (verify._withheld).
-BUNDLE_VERSION = "1.4.0"
+# 1.7.0: a verdict.confirm entry may name whose override it confirmed (override_by); the override
+# then stands as it was logged. A stipulation.confirm entry names the person it is about
+# (person_id), who is no longer always the phone's first user. A verify-bundle from before 1.7.0
+# reads the first as one that replaced the override, and looks for the person of the second under
+# the phone's own id, so it fails a bundle that holds either.
+BUNDLE_VERSION = "1.7.0"
 EXPORT_ACTION = "bundle.export"
 MANIFEST = "bundle.json"
 METHOD = "METHOD.md"
@@ -384,6 +389,9 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
                 cited += [str(x) for x in json.loads(ids_json or "[]")]
         # the calls and messages a claim left open names as its reason: no check or item cites them
         cited += [str(x) for ids in (run.get("not_tested_records") or {}).values() for x in ids]
+        # and those the report lists because the model gave no usable answer about them
+        unanswered = (run.get("no_answer") or {}).values()
+        cited += [str(x) for ids in unanswered for x in ids[: status.NO_ANSWER_SHOWN]]
         for rid in cited:
             table = _table_of(rid)
             if table:

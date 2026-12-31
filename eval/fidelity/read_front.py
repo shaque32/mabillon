@@ -172,7 +172,9 @@ def _steps(s: Standing) -> list[str]:
         first = first if k else "6 Review the records No claim waits for you now"
         return [again, first, "7 Re-run verdicts The audit sets each verdict", third]
     if s.step != REVIEW:
-        first = "Done Review the records Every record is decided."
+        kept = f"No claim waits for you. {s.settled}, and the report shows"
+        kept += f" {'it' if s.settled.startswith('1 ') else 'them'} so."
+        first = f"Done Review the records {kept if s.settled else 'Every record is decided.'}"
         third += f" {_claims(s, s.judged)}"
     at = f"Up to date. Last updated {clock(s.w.run[1])}"
     return [first, f"Done Re-run verdicts {at}", third]
@@ -267,13 +269,15 @@ def _each_limit(s: Standing) -> list[str]:
             f"{files_said(s.untested, of)} {come} from an untested export format. Check results"
             " against the source tool."
         )
-    held = [(r.facts.file(sid), p) for sid, p in sorted(r.words.coverage.items())]
-    if new := [name for name, p in held if p.get("format_support") == "unverified"]:
+    held = [
+        (r.facts.file(sid), p, r.zones.to_set(sid)) for sid, p in sorted(r.words.coverage.items())
+    ]
+    if new := [name for name, p, _ in held if p.get("format_support") == "unverified"]:
         out.append(
             f"The part of Mabillon that read {_names(new)} is not yet verified. Compare each record"
             " the report cites from there with the source tool."
         )
-    if short := [name for name, p in held if lines(p)]:
+    if short := [name for name, p, zone in held if lines(p, zone=zone)]:
         out.append(
             f"Mabillon did not read all of {_names(short)}. The report lists what it did not read."
         )

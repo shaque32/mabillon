@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from core.audit.rules import RULE_VERSION
+from core.casework.cloud import SENT
 from core.contracts import (
     Claim,
     ClaimStatus,
@@ -163,12 +164,11 @@ VERDICTS = Group(
     open=True,
 )
 
-# The report's own legend, but for two sentences it leaves short: code proposes links as well as a
-# model labels, and the AI reviewer can also run in the cloud.
+# The report's own legend, but for one sentence it leaves short: code proposes links as well as a
+# model labels.
 _TIERS_HERE = {
     "inferred": "A reading, not a fact in the file: an AI model's label, or a link that code "
     "proposes from a name.",
-    "ai_reviewed": "Accepted by the AI reviewer. It never counts as confirmed.",
 }
 TIERS = Group(
     "tiers",
@@ -242,7 +242,8 @@ ON_A_CLAIM = Group(
         Word("irrelevant", "The record does not bear on the part."),
         Word(
             "Accept",
-            "You agree with the label on this record. It counts once the verdicts are re-run.",
+            "You agree with the label on this record. It counts from the next re-run of the "
+            "verdicts or full audit.",
         ),
         Word(
             "Dismiss",
@@ -267,12 +268,13 @@ ON_A_CLAIM = Group(
         ),
         Word(
             "Re-run verdicts",
-            "Applies the fixed rules again to the stored records and your decisions. No AI runs.",
+            "Applies the fixed rules again to the stored records and your decisions. No AI runs. "
+            "It is not enough after a change that needs a full audit.",
         ),
         Word(
             "full audit",
-            "Runs the searches, checks, AI labels and rules again. Needed after a new or "
-            "changed file, claim, name, account, time zone or event.",
+            "Runs the searches, checks, AI labels and rules again. Needed after a change to who "
+            "used a phone, or a new or changed file, claim, name, account, time zone or event.",
         ),
         Word(
             "AI reviewer",
@@ -422,11 +424,20 @@ AI = Group(
             "the model",
             "The AI that proposes claims and labels records. It never sets a verdict.",
         ),
-        Word("On this computer", "Every AI step of this case runs on this computer."),
+        Word(
+            "On this computer",
+            "The AI steps of this case run on this computer. No question from it was sent to the "
+            "cloud.",
+        ),
         Word(
             "Fast: Opus",
-            "Every AI step of this case runs in the cloud, on Claude Opus by Anthropic, one "
+            "The AI steps of this case now run in the cloud, on Claude Opus by Anthropic, one "
             "question at a time.",
+        ),
+        Word(
+            "Cloud AI used",
+            f"{SENT} Its next AI step would not go there: the case was moved to this computer, or "
+            "the cloud cannot run now. Set up and run says which.",
         ),
         Word(
             "AI key",

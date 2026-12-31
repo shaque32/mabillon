@@ -31,9 +31,11 @@ from core.enrich.local_time import device_zone, format_local, parse_utc
 from core.enrich.records import get_record
 from core.identity.aliases import person_names
 from core.review import account_names, device_names
+from core.usable_time import UsableTimes
 from core.zones import device_zones, given_zones
 
-VERSION = "0.10.0"
+# 0.11.0: a date outside 1990 to the import day plus two days is no usable time (V-e, #407)
+VERSION = "0.11.0"
 FILTERS: dict[str, tuple[str, ...]] = {
     "messages": (
         "text",
@@ -223,6 +225,12 @@ class RecordSearch:
         return [x for _, label, model, *_ in self._devices for x in (label, model) if x]
 
     @cached_property
+    def _usable_time(self) -> UsableTimes:
+        """A stored time, or None for one no phone can have written ("1970-01-01", or a day after
+        the import): such a record prints what its file wrote and belongs to no period."""
+        return UsableTimes(self.conn)
+
+    @cached_property
     def _removed(self) -> set[str]:
         """Records the source itself marks as removed (its own deleted or trash mark)."""
         out: set[str] = set()
@@ -245,25 +253,52 @@ class RecordSearch:
             files.setdefault(m, []).append((f or "(no file name)") + kind)
         self._files = files
         self._titles = dict(self.conn.execute("SELECT id, title FROM threads"))
+        usable = self._usable_time
         rows = self.conn.execute(
             "SELECT m.id, t.device_id, m.source_id, t.app, m.ts_utc, m.ts_raw, m.locator,"
             " m.sender_account_id, m.direction, m.body, m.thread_id FROM messages m"
             " JOIN threads t ON t.id = m.thread_id"
         )
         out = [
-            _Row(i, d, s, app, _time(ts), raw, loc, (a, tuple(to.get(i, ()))), way, body, th)
+            _Row(
+                i,
+                d,
+                s,
+                app,
+                usable(s, _time(ts)),
+                raw,
+                loc,
+                (a, tuple(to.get(i, ()))),
+                way,
+                body,
+                th,
+            )
             for i, d, s, app, ts, raw, loc, a, way, body, th in rows
         ]
         return _in_order(out)
 
     @cached_property
     def _calls(self) -> list[_Row]:
+        usable = self._usable_time
         rows = self.conn.execute(
             "SELECT id, device_id, source_id, app, ts_utc, ts_raw, locator, from_account_id,"
             " to_account_id, direction, duration_s FROM calls"
         )
         out = [
-            _Row(i, d, s, app, _time(ts), raw, loc, (a, (b,) if b else ()), way, "", "", length)
+            _Row(
+                i,
+                d,
+                s,
+                app,
+                usable(s, _time(ts)),
+                raw,
+                loc,
+                (a, (b,) if b else ()),
+                way,
+                "",
+                "",
+                length,
+            )
             for i, d, s, app, ts, raw, loc, a, b, way, length in rows
         ]
         return _in_order(out)
@@ -1645,7 +1680,7 @@ class RecordSearch:
                 continue
             zone = self._zones.get(d)
             if here.no_time:
-                gaps.append(f"{name} holds {what} of that kind with no time")
+                gaps.append(f"{name} holds {what} of that kind with no usable time")
             ts = here.times
             if a.get("after") and not (ts and ts[0] < self._when(a["after"], zone, False)):
                 gaps.append(f"{name} holds no {what} of that kind from before the period")
@@ -1775,11 +1810,11 @@ class RecordSearch:
 
     @cached_property
     def undated(self) -> list[Any]:
-        """The messages and the calls with no stored time."""
+        """The messages and the calls with no usable time."""
         return [r for r in (*self._messages, *self._calls) if r.ts is None]
 
     def _no_time(self, what: str, a: Mapping[str, Any]) -> list[str]:
-        """What a search over a period leaves out because no time is stored for it."""
+        """What a search over a period leaves out because it has no usable time."""
         if not (a.get("after") or a.get("before")) or not self.undated:
             return []
         asides = self._asides
@@ -1797,7 +1832,7 @@ class RecordSearch:
             return []
         n = f"1 of the {what} has" if len(rows) == 1 else f"{len(rows)} of the {what} have"
         return [
-            f"{n} no stored time (such as {rows[0].id}) and may belong to this period, so a count,"
+            f"{n} no usable time (such as {rows[0].id}) and may belong to this period, so a count,"
             f" a first, a last, a longest or an only one of these {what} is open"
         ]
 

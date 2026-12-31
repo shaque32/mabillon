@@ -251,7 +251,9 @@ def test_a_confirm_binds_to_the_claim_and_proposal_the_expert_saw(tmp_path, fail
         (c,) = claim_state(conn, "C01").agent_fails  # type: ignore[union-attr]
         failed = testability.check_sha256(c)
         (text,) = conn.execute("SELECT text FROM claims WHERE id = 'C01'").fetchone()
-        set_claim_status(conn, "C01", ClaimStatus.EDITED, EXAMINER, text=text + " (as edited)")
+        # words code reads: any others leave the claim not tested, with no failure to confirm
+        edited = f"Records show that {text}"
+        set_claim_status(conn, "C01", ClaimStatus.EDITED, EXAMINER, text=edited)
         pipeline.run_audit(conn, _components(conn, signed=False), claim_ids=["C01"])
         (c,) = claim_state(conn, "C01").agent_fails  # type: ignore[union-attr]
         assert c.id == check and testability.check_sha256(c) == failed  # the same failure

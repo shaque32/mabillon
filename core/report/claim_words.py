@@ -190,7 +190,7 @@ def _times(claim: Claim) -> Iterator[tuple[int, int]]:
     found: set[tuple[int, int]] = set()
     for some in [years] if years else [{y} for y in _ANY_YEAR]:
         for st in stated.read_paragraph(claim.paragraph_id, 0, 0, None, text, some):
-            if st.compared:
+            if st.compared or st.days:  # one day, or several that do not follow each other
                 found.add((st.start_i, st.end_i))
     found |= {(s, e) for s, e, *_ in stated.clock_times(text)}
     for rx in (_MONTH_YEAR, _MONTH_DAY, _NUMERIC_DATE, _DAY_FIRST, _HOURS, _SPOKEN):

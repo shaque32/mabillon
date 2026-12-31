@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
   part by part, what they show (`core/audit/claim_search.py` 0.7.0, on
-  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.13.4). It runs after the
+  `core/audit/record_search.py` 0.11.0 and `core/audit/claim_answer.py` 0.13.5). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -41,7 +41,9 @@
     wording, so a wrong part can still pass (see Still open). A count takes its days from
     the claim's own sentence alone, and an answer that calls every part shown has to hold together:
     a sentence of one message or call rests on one record (`claim_together.py`).
-  - A search over a period says how many records of that kind have no stored time. A count, "only",
+  - A search over a period says how many records of that kind have no usable time: none stored, or a
+    date outside 1990 to the day of the import plus two days (`core/usable_time.py`, #407), such as
+    1970. Such a record is in no period, and the date its file holds is still printed. A count, "only",
     "longest", "first" or "last" over a period is open while such a record of the same phone and
     kind, in an app the claim does not exclude, could belong to it. A sentence that states no day,
     time, number, quote or act of somebody on a side of the cited records cannot be called shown
@@ -77,7 +79,7 @@
     verdict, and the line on the page says so.
   - On an untested claim's page, "No record settles this claim" (the other change in this
     PR) gives way to a link to the card once the search looked for it.
-    Citation tracer 0.12.2 reads that line in its new wording.
+    Citation tracer 0.21.2 reads that line in its new wording.
   - Off: `Components.claim_search` is None, and nothing in the app or `mabillon audit` sets it. Its
     prompt is signed (`core/audit/prompts/claim_search.md` v1.0, 2026-12-29, the draft in
     `docs/prompts/claim_search_v1.md` word for word), and `docs/SECURITY_PRIVACY.md` has the signed
@@ -256,6 +258,15 @@
   Tenth review, 2026-12-31: three lines of this note said less passes than does. They are corrected
   here and under "Still open", and the code is unchanged. Shayan chose on 2026-12-31 to merge the
   step, switched off, with these known limits.
+  Joined main on 2026-12-31 (with #408 and #423). A record with an unusable date now stands with
+  those that have none, so the last, first or longest record of a period is open beside one. Both
+  sets of 200 as before (0 wrong, 60 and 68 right, 5 and 21 with the key). Of the 2,327 stored
+  answers one ends another way: "last outgoing iMessage", right, is open now, because a GroupMe
+  message on that phone has no usable date and code does not read "iMessage" as shutting GroupMe
+  out. The join showed a gap that was there before it for a record with no stored time: no day or
+  hour of the claim was compared with it, so "on March 4" passed as shown, or as another day. A
+  part that says when is open now beside such a record (`core/audit/claim_ordinary.py`), with
+  tests (`tests/test_claim_search_undated.py`). Checker 0.13.5; no stored answer changed by it. Refusals say "no usable time". Two lines under "Still open" that no longer pass are gone.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -283,11 +294,10 @@
   Still open, wrong ones that can pass: words told of a message that hold no name, figure, day or
   code are not all checked (a yard for a quarry when the quote stops before the word); the first and
   the later of two messages can be turned round; a missed call can be counted as connected; "all
-  four were 150s" can pass on "two are 150s", and "before six in the morning on November 3" on a
-  message of November 2; "$300" can pass on "300 fr", "AA batteries" on "AAA", and a mark such as
+  four were 150s" can pass on "two are 150s"; "$300" can pass on "300 fr", "AA batteries" on "AAA", and a mark such as
   "A-" on "B+"; "a zip" on "two zips", "a few dollars" on "a few hundred", "five five two one" on
   "five five one two", "miles away" on "5 mins away", "all week" on "mon and wed", "3:15 a.m." on
-  "3:15", "within three days of March 15" read as the three days after it.
+  "3:15".
   "Mrs. Diaz" passes on a record tied to Marco Diaz, since no record holds a title. The kinds the
   ninth review found, with examples: a number in another role than the message gives it ("asking for
   7" on "need 10 have 7", "had sent $300" on "paid 200 owe 300", "missing 7 of the 10" on "got 7 of
@@ -297,14 +307,15 @@
   2026", "springtime", "10:00 WAT"); one text on two records, in many wordings
   ("sent QUILL a text and asked for $300", "texted QUILL asking for $300 and where QUILL was", "in a
   single text asked QUILL where QUILL was and asked for $300"), and what a call is said to have asked
-  ("phoned QUILL and asked for $300"); a wrong name that is also a plain word, a month, a season or a
-  title, before any verb, "texted" and "called" included, and wherever it stands ("Holly texted
-  QUILL", "Spring texted QUILL", "June reached out", "June's text", "Eve called QUILL", "QUILL got a
-  text from Eve"), also as a wrong first name before the right last one ("Will Diaz", "May Diaz",
+  ("phoned QUILL and asked for $300"); a wrong name that is also a plain word, a season or a title,
+  before any verb, "texted" and "called" included, and wherever it stands ("Holly texted QUILL",
+  "Spring texted QUILL", "Eve called QUILL", "QUILL got a text from Eve"), one that is also a month
+  before some other verbs and with an 's ("June reached out", "June's text"), also as a wrong first name before the right last one ("Will Diaz", "May Diaz",
   "Eve Diaz" and "Guy Diaz" for Marco Diaz), and other titles ("Ms. Diaz", "Dr. Diaz"); and a count of all somebody did in other wordings ("Two calls were made by ADEYEMI", "a couple of
   calls", "dialed out twice", "was on five calls"). The examples are not the whole of any kind: other
   wordings of each pass too, and each review that wrote wordings against the code found others.
-  Still open, right ones that are held back: a count split in two ("six by A and five by B"); an
+  Still open, right ones that are held back: "last" over a period on a phone that holds a message of
+  another app with no usable date; a count split in two ("six by A and five by B"); an
   hour or weekday the message itself speaks of ("a ride on Monday"); "not", "last" and "came first"
   beside a record; a count with no days in its sentence in some wordings; "18 calls in total", "the
   first half of March" and most counts over "early March"; "a VIN ending in 4352", "a card ending in

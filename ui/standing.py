@@ -23,9 +23,11 @@ from core.ingest import tested
 from core.review.status import (
     AGAINST,
     ClaimState,
+    audit_start,
+    came_after,
+    case_changed_after,
     claim_sort_key,
     claim_states,
-    needs_full_audit,
 )
 from ui import zone_question
 from ui.pages import (
@@ -37,7 +39,7 @@ from ui.pages import (
     link,
     needs_you,
 )
-from ui.parts import count, listed
+from ui.parts import count, listed, were_made
 
 # the nine steps of a case, named the same wherever they are listed
 FILES, AI, CLAIMS, PHONES, AUDIT, REVIEW, RERUN, CONFIRM, SAVE = range(1, 10)
@@ -66,6 +68,15 @@ HREF = {
 }
 # the question about each phone's time zone, on Case overview (ui/zone_question.py)
 ZONES = f"/#{ZONE_QUESTION}"
+# after "Your": what a full audit does with them. An item keeps its decision where the claim's words
+# and type are what they were (core/review/reworded.py), and its part of the claim, its record, the
+# AI's answer and the words quoted are the same (core/contracts.py evidence_id). The part is another
+# one where it is about another person or another span of time: a phone's user or its time zone was
+# put right
+KEPT = (
+    "decisions on records are kept where the claim is unchanged and the audit asks the same "
+    "question about the same record and gets the same answer"
+)
 # the setup step each readiness line belongs to (core/casework/cases.py Ready.step)
 _READY = {"files": FILES, "model": AI, "claims": CLAIMS, "owners": PHONES}
 
@@ -87,14 +98,11 @@ def open_items(st: ClaimState) -> list[EvidenceItem]:
 def to_review(st: ClaimState) -> bool:
     """The claim waits on the examiner for more than a new run of the rules or of the audit: a
     record to decide, a near miss to answer, a proposed check, a withheld rationale, or a claim
-    nothing could test. That last one is done once its verdict is confirmed, although Claims keeps
-    it under "Needs you"."""
-    if not needs_you(st):
+    nothing could test whose verdict nobody has confirmed or set yet."""
+    if not needs_you(st) or st.verdict_reviewed:  # a signed verdict waits at most for a new run
         return False
-    asks = sum(1 for p, _ in st.needs() if 0 < p < NEEDS_YOU)
-    if st.untested and st.verdict_reviewed:
-        asks -= 1
-    return asks > 0 or st.css == "v-supai" or st.ai_dismissed > 0
+    asks = any(0 < p < NEEDS_YOU for p, _ in st.needs())
+    return asks or st.css == "v-supai" or st.ai_dismissed > 0
 
 
 _CHANGED = {
@@ -149,7 +157,7 @@ def ask(st: ClaimState) -> str:
     if st.edited_after_run:
         return f"Its {changed(st)[1]} changed: run the audit again"
     if st.stale:
-        return "Re-run the verdicts"
+        return "Run the audit again" if st.needs_audit else "Re-run the verdicts"
     return "Check who used the phone" if st.owner_only and needs_you(st) else ""
 
 
@@ -170,8 +178,8 @@ class Standing:
     decided: tuple[str, ...]  # what was decided after the run, in words (pages.decided_since)
     ready: tuple[Ready, ...] = ()
     busy: bool = False  # an audit is running now
-    rebuild: bool = False  # a change only a new full audit takes in (status.needs_full_audit)
-    late: frozenset[str] = frozenset()  # phone reports that came in after it (came_after)
+    rebuild: bool = False  # a change only a new full audit takes in (status.case_changed_after)
+    late: frozenset[str] = frozenset()  # phone reports that came in after it (status.came_after)
     # the phones whose time zone a result waits to be told of (ui/zone_question.py waits)
     zones: frozenset[str] = frozenset()
     cleared: bool = False  # the case had claims, and every one was removed
@@ -184,6 +192,21 @@ class Standing:
     @cached_property
     def to_review(self) -> tuple[ClaimState, ...]:
         return tuple(st for st in self.waiting if to_review(st))
+
+    @property
+    def need(self) -> str:
+        """ "3 claims need you", and how many of them wait only because the verdict is out of date.
+        The same number on every page, `waiting`; "" when none does. Plain text."""
+        n, old = len(self.waiting), len(self.waiting) - len(self.to_review)
+        if not n:
+            return ""
+        said = f"{count(n, 'claim')} {'needs' if n == 1 else 'need'} you"
+        if not old:
+            return said
+        late = f"only because {'its verdict is' if old == 1 else 'their verdicts are'} out of date"
+        if not self.to_review:
+            return f"{said}, {late}"
+        return f"{said}: {len(self.to_review):,} with something to decide, {old:,} {late}"
 
     @cached_property
     def judged(self) -> tuple[ClaimState, ...]:
@@ -245,6 +268,24 @@ class Standing:
         can start while one waits (core/casework/cases.py readiness)."""
         return sum(1 for st in self.states if st.claim.status == ClaimStatus.PROPOSED)
 
+    @cached_property
+    def open_records(self) -> int:
+        """The records nobody has decided, on any claim: support for a claim that is settled
+        already may stay so. One read for two parts of a claim, or for two claims, once."""
+        return len({x.record_id for st in self.states for x in open_items(st)})
+
+    @property
+    def settled_open(self) -> str:
+        """ "2 records on settled claims are not decided"; "" when every record is. Plain text."""
+        n = self.open_records
+        are = "is" if n == 1 else "are"
+        return f"{count(n, 'record')} on settled claims {are} not decided" if n else ""
+
+    @property
+    def made(self) -> str:
+        """ "2 evidence decisions were made", by whichever expert; "" when none was. Plain text."""
+        return were_made(self.decided)
+
     @property
     def undecided_wait(self) -> str:
         """ "2 proposed claims wait for you to check". Plain text."""
@@ -253,8 +294,8 @@ class Standing:
 
     @property
     def why_changed(self) -> str:
-        """What came in or changed after the last audit, in a sentence; "" when nothing did.
-        Plain text."""
+        """What came in or changed after the last audit, in a sentence; "" when nothing did. A
+        claim with no verdict may be new, or reworded, or put back. Plain text."""
         new = len(self.states) - len(self.judged)
         if new or self.late:
             added = [count(new, "claim")] if new else []
@@ -262,7 +303,8 @@ class Standing:
                 added.append(late_reports(self.late))
             said = listed(added)
             was = "was" if new + len(self.late) == 1 else "were"
-            return f"{said[:1].upper()}{said[1:]} {was} added after the last audit."
+            what = "added or changed" if new else "added"
+            return f"{said[:1].upper()}{said[1:]} {was} {what} after the last audit."
         if self.changed_since:
             return (
                 "A claim, a name, an account or what you said about a phone changed after the "
@@ -352,7 +394,7 @@ def standing(
         decided=tuple(decided_since(conn, run)) if run is not None else (),
         ready=tuple(ready),
         busy=busy,
-        rebuild=run is not None and needs_full_audit(conn, run),
+        rebuild=run is not None and case_changed_after(conn, run),
         late=came_after(conn, run),
         zones=frozenset() if busy else zone_question.waits(conn, run, states),
         cleared=not states and conn.execute("SELECT 1 FROM claims LIMIT 1").fetchone() is not None,
@@ -367,25 +409,8 @@ def audited_at(conn: sqlite3.Connection, run: Mapping[str, object] | None) -> tu
     again ("" when they did not). Both as stored, in UTC."""
     if run is None:
         return "", ""
-    started = str(run.get("started_at_utc") or "")
-    row = conn.execute(
-        "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (run.get("evidence_from_run"),)
-    ).fetchone()
-    return (str(row[0]), started) if row is not None else (started, "")
-
-
-def came_after(conn: sqlite3.Connection, run: Mapping[str, object] | None) -> frozenset[str]:
-    """The phone reports that came in after that audit started, by id. No verdict rests on them,
-    and running the rules again does not change that: only an audit searches the records."""
-    if run is None:
-        return frozenset()
-    return frozenset(
-        id
-        for (id,) in conn.execute(
-            "SELECT id FROM sources WHERE kind != 'govdoc' AND imported_at_utc > ?",
-            (audited_at(conn, run)[0],),
-        )
-    )
+    again = str(run.get("started_at_utc") or "") if run.get("evidence_from_run") else ""
+    return audit_start(conn, run), again
 
 
 def late_reports(late: frozenset[str]) -> str:

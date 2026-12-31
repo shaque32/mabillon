@@ -18,10 +18,10 @@ Placing a quote fails closed. Its words are looked for with every method of the 
 the first that finds something, and also as the same words with any punctuation between them
 (Lookup.loose), or with other symbols or numbers ("$500" and "€500", Lookup.near), which is never
 called other punctuation. It is placed only when every message they are found in is one message: a
-single message, or copies of it on different sources (the same text, within COPY_WINDOW of each
-other), at most MAX_PLACES of them. Otherwise Mabillon does not decide which message the document
-means and says how often the words were found. Every message the words were found in is kept
-(Lookup.hits), so a message that may be the one quoted is never counted as left out.
+single message, or copies of it on different sources (same_message), at most MAX_PLACES of them.
+Otherwise Mabillon does not decide which message the document means and says how often the words
+were found. Every message the words were found in is kept (Lookup.hits), so a message that may be
+the one quoted is never counted as left out.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
-from collections.abc import Collection, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import combinations
@@ -45,18 +45,24 @@ from core.identity.aliases import key as alias_key
 from core.identity.aliases import stored as stored_aliases
 from core.restore.fold import fold
 from core.restore.match import (
+    LONG_NUMBER,
     NUMBER,
     WORD_RE,
     Found,
     Index,
     Outcome,
+    between_groups,
     core_groups,
+    digits_at,
     find_every,
+    numbers_in,
     segments,
     spaced_thousands,
-    whole_numbers,
+    word_endings,
 )
 from core.restore.store import load_excerpts, load_exhibits, tally
+from core.selection.parties import Chats, Who, told_apart
+from core.usable_time import UsableTimes
 
 MIN_WORDS = 2  # a single quoted word is a term or a name, not a quoted message
 SHORT_WORDS = 6  # a quote not looked up is still matched to messages of at most this many words
@@ -113,6 +119,7 @@ class Facts:
     source_id: str
     texts: frozenset[str]  # whitespace folded; two for a record that writes two
     utc: datetime | None
+    who: Who | None = None  # who it is between; None where that was not read
 
 
 def paragraph_quotes(text: str) -> list[tuple[int, int, str]]:
@@ -189,9 +196,10 @@ class _Words:
     # (quoted words, whole quote or not) -> where the matcher and same_words found them, so a
     # page that shows the same quotes again does not read every message for them again
     looked: dict[tuple[str, bool], tuple[Outcome, tuple[_Net, ...]]] = field(default_factory=dict)
+    chats: Chats = field(default_factory=Chats)  # who is in each conversation, once read
     # per message, by its place in the index: its tokens, and where no quote may begin or end
     parts: dict[int, str] = field(default_factory=dict)
-    whole: dict[int, tuple[str, frozenset[int]]] = field(default_factory=dict)
+    whole: dict[int, tuple[str, dict[int, bool]]] = field(default_factory=dict)
 
 
 _WORDS: WeakKeyDictionary[Index, _Words] = WeakKeyDictionary()
@@ -211,6 +219,11 @@ def _words_of(index: Index) -> _Words:
                 w.short[tuple(words)].append(b.record_id)
         _WORDS[index] = w
     return w
+
+
+def chats_of(index: Index) -> Chats:
+    """The conversations read for the quotes of an index, kept with it."""
+    return _words_of(index).chats
 
 
 def whole_messages(words: str, index: Index) -> tuple[str, ...]:
@@ -252,26 +265,56 @@ def _parts(folded: str) -> str:
     return " " + " ".join(part for part, _a, _b in _tokens(folded)) + " "
 
 
-def _whole_parts(text: str) -> tuple[str, frozenset[int]]:
-    """The tokens of a message's text as _parts gives them, and where in them no quote may begin or
-    end: inside a number ("have, 2" is not in "have 2 1/2")."""
+def _cuts_a_word(pieces: list[str], text: str) -> bool:
+    """The words are in a message's text in order only where a piece begins or ends before the last
+    letters of a word of it ("so I can" in "so I can't"): not the same words at all."""
+    endings = dict(word_endings(text))
+    if not endings:
+        return False
     f = fold(text)
-    numbers = (*whole_numbers(text), *spaced_thousands(text))
-    seq, inside, end = " ", set(), 0
+    seq, inside = " ", dict[int, bool]()
+    for m in WORD_RE.finditer(f.text):
+        if f.span(m.start(), m.end())[0] in endings:
+            inside[len(seq) - 1] = False
+        seq += m.group() + " "
+    return not _in_order(pieces, seq, inside)
+
+
+def _whole_parts(text: str) -> tuple[str, dict[int, bool]]:
+    """The tokens of a message's text as _parts gives them, and where in them no quote may begin or
+    end: inside a number ("have, 2" is not in "have 2 1/2", nor "have, two" in "have two
+    hundred"). True where one may that has seven
+    digits or more of the number, as in the matcher (cuts_short)."""
+    f = fold(text)
+    numbers = (*numbers_in(text), *spaced_thousands(text))
+    seq, end = " ", 0
+    inside: dict[int, bool] = {}
     for part, a, b in _tokens(f.text):
         start, stop = f.span(a, b)
-        if any(x < end and start < y for x, y in numbers):
-            inside.add(len(seq) - 1)  # the space before this part is within one number
+        if held := [n for n in numbers if n[0] < end and start < n[1]]:
+            # the space before this part is within one number
+            inside[len(seq) - 1] = all(between_groups(text, start, n) for n in held)
         seq += part + " "
         end = stop
-    return seq, frozenset(inside)
+    return seq, inside
 
 
-def _in_order(pieces: list[str], seq: str, inside: Collection[int] = ()) -> bool:
+_NONE: Mapping[int, bool] = {}
+
+
+def _may_part(piece: str, long: bool | None, last: bool = False) -> bool:
+    """Whether a piece may begin, or with last end, at a place: None where no number is cut."""
+    return long is None or (long and digits_at(piece.strip(), last) >= LONG_NUMBER)
+
+
+def _in_order(pieces: list[str], seq: str, inside: Mapping[int, bool] = _NONE) -> bool:
     pos = 0
     for piece in pieces:
         i = seq.find(piece, pos)
-        while i >= 0 and (i in inside or i + len(piece) - 1 in inside):
+        while i >= 0:
+            end = i + len(piece) - 1
+            if _may_part(piece, inside.get(i)) and _may_part(piece, inside.get(end), last=True):
+                break
             i = seq.find(piece, i + 1)
         if i < 0:
             return False
@@ -297,7 +340,7 @@ def _net(text: str, start: int, end: int, index: Index) -> _Net:
     w = _words_of(index)
     bodies = zip(index.bodies, w.seq, index.folded("tolerant"), strict=True)
     for i, (body, seq, folded) in enumerate(bodies):
-        if pieces[0] in seq and _in_order(pieces, seq):
+        if pieces[0] in seq and _in_order(pieces, seq) and not _cuts_a_word(pieces, body.text):
             every.append(body.record_id)
             if i not in w.parts:
                 w.parts[i] = _parts(folded)
@@ -315,36 +358,55 @@ def folded_texts(body: str) -> frozenset[str]:
     return frozenset(" ".join(t.split()) for t in body.split(TEXTS_APART))
 
 
-def facts(conn: sqlite3.Connection, record_ids: list[str]) -> dict[str, Facts]:
+def facts(
+    conn: sqlite3.Connection, record_ids: list[str], chats: Chats | None = None
+) -> dict[str, Facts]:
+    """What decides whether these messages are copies of one another. chats: the conversations
+    read so far, to which this adds."""
     if not record_ids:
         return {}
     marks = ",".join("?" * len(record_ids))
     rows = conn.execute(
-        f"SELECT id, thread_id, source_id, body, ts_utc FROM messages WHERE id IN ({marks})",  # noqa: S608
+        "SELECT id, thread_id, source_id, body, ts_utc, sender_account_id, direction"  # noqa: S608
+        f" FROM messages WHERE id IN ({marks})",
         record_ids,
-    )
-    return {r[0]: Facts(r[0], r[1], r[2], folded_texts(r[3]), parse_utc(r[4])) for r in rows}
+    ).fetchall()
+    read = (chats or Chats()).of(conn, {r[1] for r in rows})
+    usable = UsableTimes(conn)
+    return {
+        r[0]: Facts(
+            r[0],
+            r[1],
+            r[2],
+            folded_texts(r[3]),
+            usable(r[2], parse_utc(r[4])),
+            read[r[1]].who(r[5], r[6]),
+        )
+        for r in rows
+    }
 
 
 def same_message(a: Facts, b: Facts) -> bool:
     """Two records are copies of one message: on different sources, the same text (either one of
-    a record that writes two), and times within COPY_WINDOW. A record with no usable time is
-    never called a copy."""
+    a record that writes two), times within COPY_WINDOW, and nothing the files say that makes them
+    two messages: another app, another sender or other people in the conversation
+    (core/selection/parties.py). A record with no usable time is never called a copy."""
     return (
         a.source_id != b.source_id
         and not a.texts.isdisjoint(b.texts)
         and a.utc is not None
         and b.utc is not None
         and abs(a.utc - b.utc) <= COPY_WINDOW
+        and not told_apart(a.who, b.who)
     )
 
 
-def place(conn: sqlite3.Connection, found: list[Found]) -> tuple[Place, ...]:
+def place(conn: sqlite3.Connection, found: list[Found], chats: Chats) -> tuple[Place, ...]:
     """Where one quote lands, from every verified match: on all of them when they are one
     message (a single record, or copies on different sources), otherwise nowhere."""
     if not found or len(found) > MAX_PLACES:
         return ()
-    info = facts(conn, [f.record_id for f in found])
+    info = facts(conn, [f.record_id for f in found], chats)
     if not all(
         same_message(info[x.record_id], info[y.record_id]) for x, y in combinations(found, 2)
     ):
@@ -383,6 +445,12 @@ def look_up(
     # a label alone say nothing (as in find_every)
     refused = min(outcome.cut.values(), default=len(words))
     nets_found = tuple(n for n in nets_found if n.start <= refused)
+    # the same words behind another number are not the same with other punctuation
+    behind = outcome.behind
+    nets_found = tuple(
+        n._replace(same=n.same - {rid for rid, at in behind.items() if at <= n.start})
+        for n in nets_found
+    )
     loose = frozenset().union(*(n.same for n in nets_found)) - matched
     held = [(n.start, n.every) for n in nets_found]
     # held only by cutting a number short; in Cyrillic and Latin letters, the words alone miss it
@@ -397,14 +465,16 @@ def look_up(
     if loose:
         held = [(n.start, n.same) for n in nets_found]
     first = nets_found[0].start if nets_found else 0
-    # held only from after a label
-    rest = (loose or near).difference(*(ids for start, ids in held if start <= first))
+    # held only from after a label; behind another number, what is in front was compared
+    compared = {rid for rid, at in behind.items() if at == outcome.cut.get(rid)}
+    rest = (loose or near).difference(compared, *(ids for start, ids in held if start <= first))
     before = next((words[:start].strip() for start, ids in held if ids & rest), "")
     text = " ".join(words.split())
     part = (
         whole and outcome.core is not None and any(ch.isalnum() for ch in words[: outcome.core[0]])
     )
-    places = () if part or loose or near or late else place(conn, outcome.found)
+    placed = not (part or loose or near or late)
+    places = place(conn, outcome.found, chats_of(index)) if placed else ()
     return Lookup(
         text,
         seq,
@@ -421,6 +491,21 @@ def look_up(
 
 
 # ---------------------------------------------------------------- the three kinds of pick
+
+
+def one_message(found: Iterable[tuple[int, Iterable[Place]]]) -> list[tuple[int, ...]]:
+    """Of an exhibit's quoted messages, each with where it is placed (place), those placed on one
+    and the same message, by number: the exhibit prints its text twice, or over two lines."""
+    groups: list[tuple[set[str], list[int]]] = []
+    for seq, places in found:
+        ids = {p.record_id for p in places}
+        held = next((g for g in groups if g[0] & ids), None)
+        if held:
+            held[0].update(ids)
+            held[1].append(seq)
+        elif ids:
+            groups.append((ids, [seq]))
+    return [tuple(seqs) for _ids, seqs in groups if len(seqs) > 1]
 
 
 def document_lookups(

@@ -11,7 +11,7 @@
     python -m cli claims    --db case.db set --id C01 --status accepted|edited|removed
                             [--text "..."] --by expert:<name>
     python -m cli stipulate --db case.db --device dev:item1 --person "Daniel Petrov"
-                            --by expert:<name>
+                            [--same-as <person id> | --another-person] --by expert:<name>
     python -m cli name-device --db case.db --device dev:item1 --name "TARGET PHONE"
                             [--name ...] --by expert:<name>
     python -m cli name-account --db case.db --identifier "+1 (720) 555-0186" --name "the BURNER"
@@ -51,7 +51,7 @@ file (SHA-256) and fits in this computer's memory.
 
 `audit` uses the product components. Until they are all built it names what is missing;
 `--fake` runs the eval stand-ins instead, and the report then says it is a test run.
-`--ai-review` adds the local AI reviewer pass, which only sorts evidence for the expert (rules
+`--ai-review` adds the AI reviewer pass, which only sorts evidence for the expert (rules
 0.2.0) and costs one model call per supporting item, so it is off by default.
 `audit` saves each claim as it finishes and prints its progress. If it stops part way, run it
 again: the finished claims' model outputs are reused, not recomputed. Claims a failed core
@@ -94,14 +94,20 @@ writes ufdr-check.md and .json, which hold no case content and can be sent back,
 ufdr-check-private.md, a sample of records to compare in Cellebrite Reader, which stays here.
 `claims propose` asks the local model for claims on every paragraph that has none yet; they
 are stored as 'proposed' until the expert accepts, edits or removes them.
+`stipulate` records who used a phone. Where the name does not tell who that is (the phone has a
+user already, or it could mean somebody already named in the case), it records nothing and lists
+them, with the option that names each: one person may have used two phones, and two people may
+share a name.
 """
 
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -111,6 +117,7 @@ from core.audit._local_model import ModelConfigError
 from core.audit.invariants import InvariantViolation
 from core.contracts import ClaimStatus, ClaimType, EvidenceStatus, Verdict, VerdictDecision
 from core.db import CaseLocked, OperationalError, apply_schema, connect
+from core.identity import phone_users
 from core.report.html import left_out_line, write_report
 from core.review import actions, audit_log
 
@@ -351,9 +358,57 @@ def _propose(conn, paragraph_ids: list[str] | None, case_db: Path | None = None)
 
 def cmd_stipulate(a: argparse.Namespace) -> int:
     conn = _open(a.db)
-    sid = actions.stipulate_device_owner(conn, a.device, a.person, a.by)
+    actions.check_user(conn, a.device, a.person)
+    q = phone_users.question(conn, a.device, a.person)
+    chosen = phone_users.ANOTHER if a.another_person else a.same_as or ""
+    said = q.answer(chosen, [x.person_id for x in q.people])
+    if said is None:
+        raise actions.ReviewError(_who_that_is(conn, a, q))
+    sid = actions.stipulate_device_owner(
+        conn, a.device, said.name, a.by, person_id=said.person_id, apart_from=said.apart_from
+    )
     print(f"recorded {sid}; every report lists it as a limitation")
     return 0
+
+
+def _who_that_is(conn: sqlite3.Connection, a: argparse.Namespace, q: phone_users.Question) -> str:
+    """What to say to record the name, where it does not tell who it is
+    (core/identity/phone_users.py)."""
+    if a.same_as:
+        return f"{a.person} is not a name of {a.same_as}, so nothing was recorded"
+    phones = {id: f"{label} ({id})" for id, label in conn.execute("SELECT id, label FROM devices")}
+    own = next((x for x in q.people if x.here == "confirmed"), None)
+    another = "somebody this case does not have yet"
+    why = "this name could mean somebody already named in this case"
+    if own is not None and len(q.people) == 1:
+        why = f"{phones[a.device]} already has a user, {own.name}"
+        another = "somebody else used it"
+        if phone_users.holds(conn, own.person_id):
+            another += f", and what you confirmed for {own.name} stays with them"
+    each = [f"  --same-as {x.person_id}  {_known(x, len(q.people), phones)}" for x in q.people]
+    return "\n".join(
+        [
+            f"{why}, so nothing was recorded. Run it again with one of these:",
+            *each,
+            f"  --another-person  {another}",
+        ]
+    )
+
+
+def _known(x: phone_users.Known, of: int, phones: Mapping[str, str]) -> str:
+    if x.here == "confirmed":
+        name = "" if of == 1 else f"still {x.name}: "
+        return f"{name}only the name changes: the same person used this phone"
+    if x.here:
+        return f"{x.name}, whom you withdrew: only the name changes"
+    if used := " and ".join(phones[d] for d in x.devices):
+        return f"{x.name}, who used {used}"
+    before = " and ".join(phones[d] for d in x.before)
+    return f"{x.name}, " + (
+        f"named before as the user of {before}{phone_users.which(x)}"
+        if before
+        else "already in this case"
+    )
 
 
 def cmd_name_device(a: argparse.Namespace) -> int:
@@ -510,7 +565,7 @@ def cmd_export_bundle(a: argparse.Namespace) -> int:
     from core import encryption
     from core.bundle.export import NOTICE, export_bundle, parts, preview
     from core.casework.cases import Case
-    from core.review.status import claim_states
+    from core.review.status import changes_said, claim_states
     from core.timeline.settings import from_case
 
     by = a.by.strip()
@@ -522,7 +577,16 @@ def cmd_export_bundle(a: argparse.Namespace) -> int:
     conn = _open(a.db)
     case = Case(Path(a.db))
     stale = [st for st in claim_states(conn) if st.decision is not None and st.stale]
-    if stale:
+    if any(st.needs_audit for st in stale):
+        changed = changes_said(conn, pipeline.view_run(conn) or {})
+        print(
+            f"Warning: the verdicts of {len(stale)} claim(s) are out of date, because "
+            f"{changed or 'a claim changed'} after the audit. Run the full audit again first (Set "
+            "up and run on the screen, or `mabillon audit`); the bundle carries the verdicts as "
+            "they stand.",
+            file=sys.stderr,
+        )
+    elif stale:
         print(
             f"Warning: {len(stale)} claim(s) have decisions made after the last audit that are "
             "not in their verdicts yet. Re-run the verdicts first (Re-run verdicts on the "
@@ -1126,6 +1190,13 @@ def parser() -> argparse.ArgumentParser:
     sp = add("stipulate", cmd_stipulate, "stipulate who used a device")
     sp.add_argument("--device", required=True)
     sp.add_argument("--person", required=True)
+    who = sp.add_mutually_exclusive_group()
+    who.add_argument(
+        "--same-as", metavar="PERSON_ID", help="the person is this one, already named in the case"
+    )
+    who.add_argument(
+        "--another-person", action="store_true", help="the person is somebody new to the case"
+    )
     sp.add_argument("--by", required=True)
 
     sp = add(
@@ -1158,7 +1229,7 @@ def parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--ai-review",
         action="store_true",
-        help="also run the local AI reviewer, a sorting aid that decides nothing",
+        help="also run the AI reviewer, a sorting aid that decides nothing",
     )
     sp.add_argument(
         "--label-all",

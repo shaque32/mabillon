@@ -1,0 +1,53 @@
+## 2026-12-31: "At most N" and "exactly N" wait for a number nobody is tied to (count 1.6.14)
+- Changed: "at most one message between Diaz and Reyes" was SUPPORTED (checked) although a number
+  no confirmed fact ties to anyone also exchanged a message with one of them in the window. That
+  number may be the other's second one. Found by the duet while reviewing #411; it was on main.
+  1. `untied_rows` (`core/audit/checks/_elsewhere.py`) lists the messages or calls on the claim's
+     sources and apps, in its window or with no usable time, that such a number may put between the
+     two sides. It follows rule (d) of the time check's `_untied_calls`: a side given as a number, a
+     user id or an "@name" is that account only and is never held; a person may have another. A row
+     between two such numbers counts too, as it does there.
+  2. "At most N" stays open when what is counted plus these rows is more than N. "Exactly N" stays
+     open when there is any. "At least" does not change, and a count that already fails still
+     fails.
+  3. "No contact" no longer says "Found none" past such a row. Its verdict was Unproven before too.
+  4. The line names the numbers and up to ten records (an "exactly" cites every such record, an
+     "at most" those ten), and says that an expert settles it under
+     People and accounts. A number tied to a third person, or a link to that party the expert
+     rejected, holds nothing. A number tied to the other party is counted.
+  5. A count of calls that names no app is still made on the phone's own call log. A call on any
+     other app that may be between the two (with such a number, with no side stored, with one line
+     named twice, or naming several people) now holds "at most" and "exactly" open. Before, only a
+     call with a party's own number did.
+  Versions: count 1.6.14, absence 1.4.11, report 0.65.1, citation tracer 0.21.1 (it reads the new
+  line without the tool's code).
+- Where: PR #423
+- Verified: 2026-12-31, cloud container, no model run. Replay of 663 stored claims and 181 signed
+  ones, and two public practice phones imported afresh (150 and 106 claims): no verdict moves.
+  2,000 made-up logs, each count compared with every reading of who used the untied numbers: 162
+  passed that could be false before, 0 now; 14 more than before stay open though true in every
+  reading. 1,400 more made-up call logs across two apps, with a claim that names none: 0; without
+  part 5, 7 of the first 700 passed wrongly. New tests: `tests/test_untied_counts.py`.
+  Time on the large made-up phone (200,000 messages, `eval.large_phone`, a cloud container of 4
+  cores), a claim over one year of WhatsApp between two people tied by links, where 24,594 messages
+  are with numbers nobody is tied to: the count check takes half a second more. The claim's whole
+  audit goes from 7.3 to 7.8 seconds for "at most", and from 7.4 to about 9.6 for "exactly", most of
+  it for sealing the 24,594 records it cites in the audit log. The claim page and the report take
+  as long as before.
+- Lost, by the rule: seven right "exactly N" answers in the made-up cases, now Unproven until an
+  expert says whose the numbers are: case03 C02; case04 C25, C26, C28; case05 C28; case06 C26, C28.
+  The keys keep the true answer; `tests/untied.py` names the seven, and their tests check that each
+  passes again once the numbers are tied. Older tests in which an untied number meant nothing now
+  tie it to a third person first (`test_count_and_its_limits` checks both).
+- Open: on a phone with many numbers nobody is tied to, most "exactly N" claims about two people
+  wait. Under rule 2d accepted messages never carry "at most N", so only a link, a rejected link or
+  an override settles that one; "exactly N" is also settled by accepting the N and dismissing the
+  rest. A short code (22000) counts as such a number. The v5 phones were not imported afresh for
+  this change; the overseer runs that replay on the last joined commit.
+- Affects: capabilities (fewer wrong "supported", more "unproven"), customer-facing claims (none
+  changed)
+- Status doc: pending: in the row on deterministic checks, after "a call that may fit with a number
+  tied to no one keeps it open (time check 1.5.0, #304)", add "; a message or call that such a
+  number may put between the two sides holds an "exactly" count open, and an "at most" count it
+  could take past its number (count 1.6.14)"; set count 1.6.14, absence 1.4.11, report 0.65.1,
+  citation tracer 0.21.1.

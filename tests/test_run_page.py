@@ -915,10 +915,14 @@ def test_a_finished_audit_counts_every_claim_by_the_status_it_carries(screen):
             bad[x["claim_id"]] = x["dropped_labels"] - before
         before = x["dropped_labels"]
     assert bad["C02"] >= 2 and bad["C05"] >= 1  # the two the stand-in misquoted for
-    asked = one(app, "SELECT SUM(candidates_total) FROM run_claims")[0]
+    asked = entries[-1]["questions_asked"]  # the challenge step's own questions too
+    assert asked >= one(app, "SELECT SUM(candidates_total) FROM run_claims")[0]
     said = words(page)
-    assert f"{sum(bad.values())} of the AI's {asked:,} answers could not be used." in said
-    listed = said.split("have no label: ", 1)[1].split(".", 1)[0]
+    assert (
+        f"{sum(bad.values())} of the {asked:,} questions put to the AI got no usable answer."
+        in said
+    )
+    listed = said.split("failed Mabillon's checks: ", 1)[1].split(".", 1)[0]
     assert re.findall(r"(\d+) for (C\d+)", listed) == [(str(n), c) for c, n in bad.items()]
     for c, row in table(page).items():
         assert (f"{bad[c]} not usable" in row[3]) if c in bad else ("usable" not in row[3])
@@ -1116,7 +1120,7 @@ def test_the_demos_scripted_labels_are_never_called_the_ais(decided):
     page = words(run(app))
     assert "The demo's scripted labels read" in page and "The AI read" not in page
     assert "No AI ran in this demo: its labels are scripted" in page
-    assert "of the demo's 514 scripted answers could not be used." in page
+    assert "of the 516 questions put to the demo's script got no usable answer." in page
 
 
 # ---------------------------------------------------------------- names, long lists, no writes

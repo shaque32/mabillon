@@ -39,6 +39,18 @@ def stipulate(conn: sqlite3.Connection, person_id: str, name: str, device_id: st
     )
 
 
+def someone_elses(conn: sqlite3.Connection, *account_ids: str) -> sqlite3.Connection:
+    """The expert's confirmed link that these accounts are a third person's, so a count or "no
+    contact" is not held open by them (`untied_rows`)."""
+    conn.execute("INSERT OR IGNORE INTO persons VALUES ('person:third', 'Third', 'expert:test')")
+    conn.executemany(
+        "INSERT INTO identity_links VALUES (?, ?, 'person:third', 'confirmed', 'confirmed', 't',"
+        " 'expert:test', '2026-10-07T00:00:00Z')",
+        [(f"link:third:{a}", a) for a in account_ids],
+    )
+    return conn
+
+
 def window(start: datetime, end_exclusive: datetime, raw: str = "test window", tz: str = NY):
     return local_window(start, end_exclusive, tz, raw)
 

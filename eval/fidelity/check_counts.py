@@ -22,10 +22,12 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from eval.fidelity.levelled import number_in_front
 from eval.fidelity.near_misses import BAR, texts_in
 from eval.fidelity.other_numbers import with_another
 from eval.fidelity.printed_beside import cores, several, words
 from eval.fidelity.signs import holds, holds_cut, same_signs
+from eval.fidelity.usable import Usable
 
 HOUR = timedelta(hours=1)
 COPY = timedelta(minutes=2)  # "at most 2 minutes apart, so read as copies of one message"
@@ -146,19 +148,22 @@ class Counts:
     def __init__(self, case_db: Path, zones: dict[str, str] | None = None) -> None:
         self.c = c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
         self.recs: dict[str, Rec] = {}
+        usable = Usable(c)
         for r in c.execute(
             "SELECT m.id, m.source_id, t.app, m.thread_id, m.locator, m.ts_utc, m.body,"
             " COALESCE(m.sender_account_id, m.sender_raw, '')"
             " FROM messages m JOIN threads t ON t.id = m.thread_id"
         ):
-            self.recs[r[0]] = Rec(*r[:5], when(r[5]), r[6] or "", r[7], ())
+            self.recs[r[0]] = Rec(*r[:5], when(usable(r[1], r[5])), r[6] or "", r[7], ())
         for r in c.execute(
             "SELECT c.id, c.source_id, c.app, c.locator, c.ts_utc, a.identifier, b.identifier"
             " FROM calls c LEFT JOIN accounts a ON a.id = c.from_account_id"
             " LEFT JOIN accounts b ON b.id = c.to_account_id"
         ):
             sides = tuple(re.sub(r"\D", "", x) for x in r[5:7] if x)
-            self.recs[r[0]] = Rec(r[0], r[1], r[2], None, r[3], when(r[4]), "", "", sides, True)
+            self.recs[r[0]] = Rec(
+                r[0], r[1], r[2], None, r[3], when(usable(r[1], r[4])), "", "", sides, True
+            )
         # the accounts on each record's two sides: who sent or called, and who received
         self.sides: dict[str, tuple[set[str], set[str]]] = defaultdict(lambda: (set(), set()))
         for i, x in c.execute("SELECT id, sender_account_id FROM messages"):
@@ -255,8 +260,9 @@ class Counts:
             said = x
             looked.append(x)
             there = self.holding(said)
-            found = {i for i in there if holds(self.recs[i].text, said)}
-            short = {i for i in there - found if holds_cut(self.recs[i].text, said)}
+            front = number_in_front(quote, len(quote) - len(said))
+            found = {i for i in there if holds(self.recs[i].text, said, front)}
+            short = {i for i in there - found if holds_cut(self.recs[i].text, said, front)}
             cut = dict.fromkeys(short, len(said)) | cut
             if found:
                 break
@@ -264,8 +270,8 @@ class Counts:
         near = {i for i in other if not same_signs(self.recs[i].text, quote)}
         near |= {i for i, n in cut.items() if n == len(whole)} - found - other
         late = {*cut} - found - other - near
-        front = words(quote[: len(quote) - len(said)])
-        return Quoted(found, other - near, near, late, bool(front if found else late))
+        above = words(quote[: len(quote) - len(said)])
+        return Quoted(found, other - near, near, late, bool(above if found else late))
 
     def just(self, quote: str) -> set[str]:
         """Messages whose whole text is a quote's words, or, for a mark, just that mark."""
@@ -804,7 +810,9 @@ class Counts:
             None if v == "open" else datetime.fromisoformat(v).replace(tzinfo=UTC)
             for v in (m.groups() if m else ("open", "open"))
         )
-        n = re.search(r"The phones hold ([\d,]+) records? within (\d+) min of it", line)
+        n = re.search(
+            r"The phones (?:compared )?hold ([\d,]+) records? within (\d+) min of it", line
+        )
         if n and m:
             pad = timedelta(minutes=int(n[2]))
             held = self.between(t0 and t0 - pad, t1 and t1 + pad)

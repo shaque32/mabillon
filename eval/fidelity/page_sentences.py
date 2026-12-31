@@ -136,10 +136,8 @@ say(
     "More(Claims|Case|Report|Timeline|Gaps|Selection|Identities)?",
     "CaseClaimsReportRequest letterIdentitiesExhibitsSelectionTimelineGapsSet up and runAudit"
     " logActivityAll cases",
-    "⟦Every model step runs on this computer⟧On this computer",
     "⟦Your name goes with every decision⟧",
-    "⟦Every model step runs on this computer⟧On this computer⟦Your name goes with every"
-    " decision⟧{expert}Help",
+    "⟦Your name goes with every decision⟧{expert}Help",
     "{expert}",
     "Help",
 )
@@ -299,11 +297,17 @@ say(
     "A check on the phone records failed on a core part of this claim, so the verdict rules"
     " contradict it whatever the evidence says. The records that check cites, below, are the"
     " evidence; the model was not asked to label any.",
+    "A check on the phone records failed on a core part of this claim, so the audit contradicted"
+    " it.( An expert set the verdict instead.|) The records that check cites, below, are the"
+    " evidence; the model was not asked to label any.",
     "The count of the phone's records does not match the number the claim states, so the verdict"
     " rules contradict it. These are the records that were counted. The items to review do not show"
     " them all.",
     "Add the name on Identities; the next audit can then test the claim.",
     "{n#} retrieved records were labeled irrelevant",
+    "The AI gave no usable answer to a question about {n#} record(s|) for this claim, so the audit"
+    " may have missed what (it says|they say). Read (it|them) yourself:",
+    "And {n#} more, listed in the audit log's entry for this claim.",
     "Mabillon found {n#} record(s|) it reads as support. Check each one: accept the ones you"
     " agree with and dismiss the rest.",
     "Selection audit: {quoting} This does not change the verdict.",
@@ -513,5 +517,6 @@ say(
     " in the same sentence. Times without a zone are read in the phone's own zone, never in the"
     " offset a report printed.",
     "The document statesPhone recordsResult",
-    "Dates that read more than one way. Mabillon never picks a month and day order.",
+    "Dates and times with no one reading. Each says why. Mabillon never picks a month and day"
+    " order.",
 )

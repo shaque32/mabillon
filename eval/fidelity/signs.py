@@ -14,7 +14,7 @@ from itertools import pairwise
 
 from eval.fidelity.levelled import in_order, level, placed
 from eval.fidelity.near_misses import BAR, texts_in
-from eval.fidelity.numbers import in_threes, money, numbers, written
+from eval.fidelity.numbers import enough, in_threes, money, numbers, parts_long, written
 from eval.fidelity.printed_beside import CUT, shapes
 
 _JOINED = re.compile(r"[^\W_]+(?:(?<=\d)[.,:/⁄]\d[^\W_]*)*")  # "word", "b2.5"
@@ -33,25 +33,26 @@ def text_of(body: str, spans: Sequence[tuple[int, int]]) -> tuple[int, int]:
     return 0, 0
 
 
-def holds(body: str, quote: str) -> bool:
-    """Whether a message, in one of the texts its record writes, holds a quote as written."""
-    return any(_holds(text, x) for text in texts_in(body) for x in shapes(quote))
+def holds(body: str, quote: str, front: str = "") -> bool:
+    """Whether a message, in one of the texts its record writes, holds a quote as written, and not
+    only right behind another number than front, if one is given."""
+    return any(_holds(text, x, front=front) for text in texts_in(body) for x in shapes(quote))
 
 
-def holds_cut(body: str, quote: str) -> bool:
-    """Whether a message holds a quote as written only where it cuts a number short: "need 2" in
-    "need 2.5"."""
-    return not holds(body, quote) and any(
+def holds_cut(body: str, quote: str, front: str = "") -> bool:
+    """Whether a message holds a quote as written only where it cuts a number short, "need 2" in
+    "need 2.5", or behind another number than front."""
+    return not holds(body, quote, front) and any(
         _holds(text, x, True) for text in texts_in(body) for x in shapes(quote)
     )
 
 
-def _holds(body: str, quote: str, any_number: bool = False) -> bool:
+def _holds(body: str, quote: str, any_number: bool = False, front: str = "") -> bool:
     """Whether a text holds a quote as written, its parts around an ellipsis in order: letter case,
     spaces and the shape of a mark aside. A part that cuts a number of the text short is not held,
     unless any_number."""
     pieces = [x.strip() for x in CUT.split(quote) if re.search(r"[^\W_]", x)]
-    return in_order(body, pieces, any_number=any_number)
+    return in_order(body, pieces, any_number=any_number, front=front)
 
 
 def signs(text: str) -> list[str]:
@@ -114,19 +115,22 @@ def _same_signs(body: str, quote: str) -> bool:
     every = _signs(text)
     held, at = [sign for sign, _, _ in every], 0
     spots_in = [(first[a], last[b - 1]) for _, a, b in every]
-    inside = {  # the signs that stand in one number with the sign before them
-        k
-        for k in range(1, len(every))
-        if any(
-            x < spots_in[k - 1][1] and spots_in[k][0] < y
-            for x, y in (*numbers(body), *in_threes(body))
-        )
-    }
+    inside: dict[int, bool] = {}  # the signs in one number with the sign before them, and whether
+    for k in range(1, len(every)):  # a quote with enough of its digits may begin or end there
+        a, b = spots_in[k - 1][1], spots_in[k][0]
+        if both := [(x, y) for x, y in (*numbers(body), *in_threes(body)) if x < a and b < y]:
+            inside[k] = all(parts_long(body, b, x, y) for x, y in both)
     for part in (signs(x) for x in CUT.split(quote) if re.search(r"[^\W_]", x)):
         if not part:
             continue
         n = len(part)
-        spots = [i for i in range(at, len(held) - n + 1) if not {i, i + n} & inside]
+        begins, ends = enough(part), enough(part, behind=True)
+        spots = [
+            i
+            for i in range(at, len(held) - n + 1)
+            if (i not in inside or begins and inside[i])
+            and (i + n not in inside or ends and inside[i + n])
+        ]
         found = next((i for i in spots if held[i : i + n] == part), None)
         if found is None:
             return False

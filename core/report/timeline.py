@@ -30,6 +30,7 @@ from core.timeline.check import (
     joined,
     timeline,
     window_utc,
+    zone_note,
     zoneless_note,
 )
 from core.timeline.gaps import MIN_EXPECTED, Gap, Strip, find_gaps, strips
@@ -125,7 +126,8 @@ def read_as(st: StatedTime, data: CaseRecords) -> str:
     start, end = window_utc(st, tz)
     wall = " to ".join(f"{t:%Y-%m-%d %H:%M}" if t else "open" for t in (st.start, st.end))
     utc = " to ".join(f"{t:%Y-%m-%d %H:%M}" if t else "open" for t in (start, end))
-    return f"Read as {wall} {tz} ({utc} UTC); the end is exclusive."
+    whose = ", the zone the document states for all its times" if st.zone_of_document else ""
+    return f"Read as {wall} {tz}{whose} ({utc} UTC); the end is exclusive."
 
 
 def status_chip(row: TimelineRow) -> str:
@@ -155,7 +157,7 @@ def _compared_line(c: Compared, data: CaseRecords) -> str:
     phone = data.phone(r.source_id)
     how = compared_how(c)
     what = f"&ldquo;{q(r.what)}&rdquo;" if r.kind == "message" else q(r.what)
-    printed = f", printed {q(r.ts_raw)}{e(epoch_note(r.ts_raw, r.ts_utc))}" if r.ts_raw else ""
+    printed = f", printed {q(r.ts_raw)}{e(epoch_note(r.ts_raw, r.stored_utc))}" if r.ts_raw else ""
     label = forwarded.copy_label(r.locator)
     if label:
         what += f" <strong class='warn'>{e(label)}</strong>"
@@ -244,6 +246,8 @@ def timeline_rows(rows: list[TimelineRow], data: CaseRecords) -> str:
             notes += f"<li>{zoneless_note(row.zoneless, q)}</li>"
         if row.zone_changed:  # cited, as above
             notes += f"<li>{changed_zone_note(row.zone_changed, q)}</li>"
+        for state, labels in row.zone_states:
+            notes += f"<li>{zone_note(state, labels, q)}</li>"
         flag = " class='flag'" if row.status in FLAGGED else ""
         out.append(
             f"<li{flag} id='{e(st.id)}'><div><div class='meta'>{e(st.location)} · document"
@@ -271,7 +275,8 @@ DATES_AS_WRITTEN = (
 
 
 def timeline_summary(rows: list[TimelineRow], s: Settings) -> str:
-    compared = [r for r in rows if r.status not in ("not_compared", "absent", "denial", "times")]
+    aside = ("not_compared", "absent", "denial", "times")
+    compared = [r for r in rows if r.stated.compared and r.status not in aside]
     n = {k: sum(1 for r in rows if r.status == k) for k in STATUS_TEXT}
     parts = [
         f"The document states {len(rows)} date{'s' if len(rows) != 1 else ''} or time"
@@ -470,8 +475,12 @@ def report_section(conn: sqlite3.Connection, s: Settings) -> str:
         )
         out.append(timeline_rows(views.rows, views.data))
     else:
-        out.append("<p class='muted'>The government document states no date Mabillon could read."
-                   "</p>")  # fmt: skip
+        said = (
+            "The government document states no date Mabillon could read."
+            if conn.execute("SELECT 1 FROM govdocs LIMIT 1").fetchone()
+            else "No government document is imported, so there are no dates to compare."
+        )
+        out.append(f"<p class='muted'>{said}</p>")
     out.append("<h2>Quiet stretches</h2>")
     wide = sorted((g for g in views.gaps if g.series.scope != "thread"), key=lambda g: -g.expected)
     n_thread = sum(1 for g in views.gaps if g.series.scope == "thread")
@@ -486,6 +495,14 @@ def report_section(conn: sqlite3.Connection, s: Settings) -> str:
         )  # fmt: skip
         + "</p>"
     )
+    denied = [p for p in views.data.phones.values() if p.zone_state == "denied"]
+    if denied and views.rows:
+        one = len(denied) == 1
+        out.append(
+            f"<p>{', '.join(q(p.label) for p in denied)} {'was' if one else 'were'} in another "
+            f"time zone than stated, by the examiner's answer, so {'its' if one else 'their'} "
+            "quiet stretches are not matched to dates in the document.</p>"
+        )
     if wide:
         out += [gap_card(g, views.data, "") for g in wide]
     else:

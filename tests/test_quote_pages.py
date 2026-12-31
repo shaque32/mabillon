@@ -266,16 +266,14 @@ def test_a_message_with_no_time_says_what_the_file_gives(db, conn) -> None:  # n
             "UPDATE messages SET ts_utc = NULL, ts_raw = '0/0/0000 0:00' WHERE id = ?", (M(670),)
         )
     page = draw(db, "/selection/context", id=M(670))
-    assert "The file prints “0/0/0000 0:00”, which is not a time Mabillon can read." in finding(
-        page
-    )
+    assert "The file prints “0/0/0000 0:00”, which is not a time Mabillon can use." in finding(page)
     assert ["No time", "This phone"] in [row[:2] for row in rows(page)]
-    assert "<b>No time in the file</b>" in page
+    assert "<b>No usable time</b>" in page
     # around it nothing is called earlier or later, and the finding does not count
     card = page.split("<section class='pl-card'", 1)[1].split("</section>", 1)[0]
     assert "earlier" not in card and re.search(r"<summary>\d+ other messages, ", card)
     assert finding(paragraph(db, conn, "15", 670)).startswith(
-        "The file gives this message no time, so what was sent around it cannot be told."
+        "The file gives this message no usable time, so what was sent around it cannot be told."
     )
 
 
@@ -595,7 +593,7 @@ def test_messages_found_in_two_files_are_drawn_once(db, conn) -> None:  # noqa: 
     said = record(page)
     assert "The same message is also in item2.xlsx:" in said and "903" in said
     assert "sent at most 2 minutes apart" not in said  # that is said on Quoted messages
-    assert "times are at most 2 minutes apart." in said
+    assert "times are at most 2 minutes apart, unless the app or the people differ." in said
 
 
 # ---------------------------------------------------------------- Quoted messages, in every case

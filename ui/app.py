@@ -59,6 +59,7 @@ from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_rep
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
+from core.casework.remove import wipe_removed
 from core.claims.left_out import Proposals, why_alone
 from core.contracts import (
     ClaimStatus,
@@ -87,7 +88,7 @@ from core.restore.store import (
 from core.review import actions, activity, audit_log, flags, withheld
 from core.review.actions import ReviewError
 from core.review.redecide import redecide
-from core.review.status import claim_names, claim_state
+from core.review.status import ClaimState, claim_names, claim_state
 from core.review.status import claim_states as claim_states_now
 from core.support import bug_report
 from core.support import errors as support_errors
@@ -362,6 +363,8 @@ class App:
         self.path = ""  # the request being answered, so a page can mark its tab
         self._stand_in = ""  # the open case's demo or test-run banner, set per request
         self._open_conn: sqlite3.Connection | None = None  # the case, while a request reads it
+        # what the open case's audit log said of questions sent to the cloud, for the bar
+        self._sent: tuple[Path | None, cloud_policy.Sent] = (None, cloud_policy.Sent())
         self._busy = False  # this request found the open case busy: its page waits only once
         self._added: str | None = None
         self._correction: dict[str, str] | None = None  # a refused correction of an exhibit
@@ -378,6 +381,8 @@ class App:
         self._claim_draft: dict[str, str] | None = None  # a refused Add a claim, to refill
         self._exhibit_draft: exhibits_page.Draft | None = None  # the same for Add an exhibit
         self._record_form: record_page.Draft | None = None  # the same for a form of One record
+        # what a refused form of a claim's page held: (its case, the claim), box by box
+        self._claim_typed: tuple[tuple[str, str], error_pages.Typed] | None = None
         self._onward: str | None = None  # where a decision recorded on One record leads
         self._refused: account_page.Refused | None = None  # what Settings just refused
         # a refused form of the Cases page, said again at its field the next time only
@@ -447,6 +452,10 @@ class App:
             # gone and is back (_look_again)
             if not runs and pipeline.mark_stale_runs_stopped(conn):
                 audit_log.anchor(conn, anchors)
+            if not runs and cases.take_back_refused(case, conn, self.clock):
+                audit_log.anchor(conn, anchors)
+            if wipe_removed(conn, self.clock):  # a file removed before the case could be rewritten
+                audit_log.anchor(conn, anchors)
         except audit_log.ChainBroken:
             if self.case is not None and self.case.db == case.db:  # re-opened after tampering
                 self._close_broken(case)
@@ -494,6 +503,7 @@ class App:
         if self._forget(case):
             self._claim_draft = self._exhibit_draft = self._correction = self._people_draft = None
             self._setup_draft = self._record_form = self._gap_draft = self._not_added = None
+            self._claim_typed = None
             self._typed, self._last_view = [], None  # and with it the words searched for
 
     def _close_missing(self) -> bool:
@@ -967,6 +977,7 @@ class App:
             }
             # Audit progress is about the audit: it says all of this itself
             notice = "" if busy and self.path == "/run" else what[job.kind]
+        on_cloud, used = self._where_the_ai_ran()
         return pages.Page(
             self.token,
             self.expert,
@@ -976,7 +987,8 @@ class App:
             busy=busy,
             many_cases=self.home is not None,
             path=self.path,
-            cloud=self._case_uses_cloud(),
+            cloud=on_cloud,
+            cloud_used=used,
             case_key="" if self.case is None else _case_key(self.case),
             stand_in=self._stand_in if self.case is not None else "",
             account=self._signin_on(),
@@ -1016,6 +1028,9 @@ class App:
                 pages.claims_queue(conn, page, self._next_step(conn), req.query.get("q", ""))
             )
         if p == "/claim":
+            held = self._claim_typed
+            if held is not None and held[0] == (str(self.case.db), req.query.get("id", "")):
+                page.kept, self._claim_typed = error_pages.kept(held[1]), None  # given back once
             body = pages.claim_page(conn, page, req.query.get("id", ""), req.query.get("item", ""))
             return self._html(body) if body else self._not_found(page, "no such claim")
         if p == "/claim/new":
@@ -1265,7 +1280,7 @@ class App:
                 self._exhibit_draft = exhibits_page.draft(f, str(self.case.db))
             # a form of One record, kept the same way, but only until the next form is sent; a
             # link left from a message nobody saw goes too, so no other message carries it
-            self._record_form = self._onward = self.flash_link = None
+            self._record_form = self._onward = self.flash_link = self._claim_typed = None
             if "asks" in f and self.case is not None:
                 self._record_form = record_page.Draft(str(self.case.db), f)
             if req.path in identity_pages.KEPT and self.case is not None:
@@ -1323,12 +1338,21 @@ class App:
                 back = "/cases"
             if isinstance(err, setup_forms.FieldError):
                 self.flash_link = err.link
+            self._give_back(req.path, f, back)
             draft = setup_forms.kept(req.path, f, err) if back.startswith("/setup") else None
             if draft is not None and self.case is not None:
                 self._setup_draft = {**draft, "case": str(self.case.db)}
         except db.OperationalError as err:  # the audit held the database too long
             self.flash = (f"{verb}, the case database was busy ({err}). Try again.", True)
         return self._redirect(back)
+
+    def _give_back(self, path: str, f: dict[str, str], back: str) -> None:
+        """What a refused form of a claim's page held, for that page to give back."""
+        at = urlsplit(back)
+        claim = "".join(parse_qs(at.query).get("id", [])[:1])
+        held = error_pages.typed_in(path, f)
+        if at.path == "/claim" and claim and held and self.case is not None:
+            self._claim_typed = (str(self.case.db), claim), held
 
     def _takes_answers(self) -> bool:
         """Whether an answer about a person or an account can be recorded now."""
@@ -1430,11 +1454,14 @@ class App:
         status = EvidenceStatus(f.get("status", ""))
         if status == EvidenceStatus.AI_ACCEPTED:
             raise ReviewError("an expert accepts, dismisses or reopens")
-        actions.decide_evidence(conn, f.get("id", ""), status, self.actor, f.get("reason", ""))
-        return (
-            f"Recorded: {status.value}. Re-run the verdicts when you are ready; the verdict does "
-            "not change until then."
-        )
+        eid, seen = f.get("id", ""), f.get("seen", "")
+        actions.decide_evidence(conn, eid, status, self.actor, f.get("reason", ""), seen=seen)
+        st = _claim_of(conn, eid)
+        if st is not None and st.needs_audit:
+            then = "The verdict waits for the next full audit"
+        else:
+            then = "Re-run the verdicts when you are ready"
+        return f"Recorded: {status.value}. {then}; the verdict does not change until then."
 
     def _decide_record(self, conn: sqlite3.Connection, f: dict[str, str]) -> record_page.Recorded:
         """A form of One record: every part of the claim it asks about, or none."""
@@ -1559,27 +1586,24 @@ class App:
         eid = f.get("id", "")
         # A page left open across a later audit may post an item that is no longer the one
         # waiting on this claim (Codex on #98): only an item the latest run shows as waiting.
-        row = conn.execute(
-            "SELECT a.claim_id FROM evidence_items e JOIN assumptions a ON a.id = e.assumption_id"
-            " WHERE e.id = ?",
-            (eid,),
-        ).fetchone()
-        st = claim_state(conn, row[0]) if row else None
+        st = _claim_of(conn, eid)
         item = next((x for x in st.evidence if x.id == eid), None) if st else None
         if st is None or item is None or not (st.contradiction_found and st.to_confirm(item)):
             raise ReviewError(
                 "this contradiction is not waiting for you in the latest audit; reload the claim"
             )
-        actions.decide_evidence(conn, eid, status, self.actor, f.get("reason", ""))
+        seen = f.get("seen", "")
+        actions.decide_evidence(conn, eid, status, self.actor, f.get("reason", ""), seen=seen)
         return "Contradiction confirmed" if status == EvidenceStatus.ACCEPTED else "Dismissed"
 
     def _verdict(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        claim = f.get("claim", "")
+        claim, note, seen = f.get("claim", ""), f.get("note", ""), f.get("seen", "")
         if f.get("action") == "confirm":
-            actions.confirm_verdict(conn, claim, self.actor, f.get("note", ""))
-            return f"Verdict on {_named(conn, claim)} confirmed."
+            override = actions.confirm_verdict(conn, claim, self.actor, note, seen=seen)
+            stays = " It stays an expert override, with its note." if override else ""
+            return f"Verdict on {_named(conn, claim)} confirmed.{stays}"
         verdict = Verdict(f.get("verdict", ""))
-        actions.override_verdict(conn, claim, verdict, self.actor, f.get("note", ""))
+        actions.override_verdict(conn, claim, verdict, self.actor, note, seen=seen)
         return f"Verdict on {_named(conn, claim)} overridden: {verdict.value}."
 
     def _acknowledge(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
@@ -1884,7 +1908,7 @@ class App:
         return "Flag withdrawn. It stays in the audit log and no longer counts."
 
     def _withdraw(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        actions.withdraw_stipulation(conn, f.get("id", ""), self.actor)
+        actions.withdraw_stipulation(conn, f.get("id", ""), self.actor, seen=f.get("user"))
         return "Stipulation withdrawn." + _applies(conn, setup_forms.to_apply(conn))
 
     # -- cases
@@ -2212,6 +2236,7 @@ class App:
                 records=cases.source_counts(conn),
                 inputs=str(case.inputs),
                 cloud=cloud,
+                cloud_used=bool(page.cloud_used),
                 choice=cloud_policy.case_cloud(conn),
                 key_problem=self._cloud_key_state(),
                 key_from=self._cloud_key_source(),
@@ -2286,21 +2311,29 @@ class App:
     def _cloud_choice(self, conn: sqlite3.Connection) -> cloud_policy.CloudChoice:
         return cloud_policy.choose(conn, self._cloud_load)
 
-    def _case_uses_cloud(self) -> bool:
-        """For the header pill: does the open case run its model steps on the cloud?"""
+    def _where_the_ai_ran(self) -> tuple[bool, bool | None]:
+        """For the bar on every page: whether the open case's next model step runs on the cloud,
+        and whether a question of it was ever sent there. None: no case is open, or its log could
+        not be read, and then the bar says nothing of it."""
         if self.case is None:
-            return False
+            return False, None
+        if self._sent[0] != self.case.db:
+            self._sent = (self.case.db, cloud_policy.Sent())
         job = self._job("audit")
         if job is not None and job.running and job.cloud:
-            return True  # the running audit keeps the choice it started with
+            return True, True  # the running audit keeps the choice it started with
         if self._busy:
-            return False
+            return False, None
         try:
             conn = connect_existing(self.case.db)
         except (*db.Error, OSError, CaseLocked, EncryptionError):
-            return False
+            return False, None
         try:
-            return self._cloud_choice(conn).use
+            on_cloud = self._cloud_choice(conn).use
+            try:
+                return on_cloud, self._sent[1].any(conn)
+            except db.Error:  # busy
+                return on_cloud, None
         finally:
             conn.close()
 
@@ -2350,15 +2383,15 @@ class App:
             return said
         if minor:
             return (
-                f"Saved: this case concerns {cloud_policy.MINOR_CONTENT}, so every model step "
-                "runs on this computer."
+                f"Saved: this case concerns {cloud_policy.MINOR_CONTENT}, so from now on "
+                "every model step runs on this computer."
             )
         if cloud:
             return (
                 "Saved: this case uses Claude, in the cloud. If it stops answering, the audit "
                 "pauses."
             )
-        return "Saved: this case uses the AI on this computer."
+        return "Saved: from now on this case uses the AI on this computer."
 
     def _cloud_key_remove(self) -> str:
         _ = self.actor
@@ -2503,7 +2536,10 @@ class App:
             raise ReviewError(str(err)) from err
         except OSError as err:
             raise self._refuse("key", _not_written(err), "Then save the key again.") from err
-        return "AI key saved on this computer. Cases whose AI runs in the cloud use it from now on."
+        return (
+            "AI key saved on this computer. Cases whose AI runs in the cloud use it from now on, "
+            "except a case with a key of its own."
+        )
 
     def _remove_key(self) -> str:
         """Remove the key saved on this computer. One kept inside the open case stays there."""
@@ -2702,6 +2738,8 @@ class App:
                 date_order=up.fields.get("date_order") or None,
             )
             self.flash = (setup_forms.imported(conn, got, kind), False)
+        except cases.StillHeld as err:  # refused, and in the case: not "Not added"
+            self.flash = (str(err), True)
         except Exception as err:  # noqa: BLE001 - any parser failure: nothing stored, say why
             bad, why = setup_forms.refused(kind, up.file_name or "", err)
             self._not_added = (case.db, bad)
@@ -2814,12 +2852,15 @@ class App:
             msg += f" Your verdict decision{'s' if n > 1 else ''} on {n} unchanged claim" + (
                 "s carry over." if n > 1 else " carries over."
             )
-        if result.lapsed:
+        ends = "your earlier confirmation or override no longer applies: confirm again."
+        same = [cid for cid in result.lapsed if before is not None and cid not in changed]
+        moved = [cid for cid in result.lapsed if cid not in same]
+        if moved:
+            msg += f" The verdict changed on {', '.join(claim_names(conn, moved))}, so {ends}"
+        if same:
             msg += (
-                " The verdict changed on "
-                + ", ".join(claim_names(conn, result.lapsed))
-                + ", so your earlier confirmation or override no longer applies: confirm "
-                "again."
+                f" The verdict on {', '.join(claim_names(conn, same))} is the same but rests on "
+                f"something else, so {ends}"
             )
         if result.skipped:
             msg += " Needs a full audit: " + ", ".join(claim_names(conn, result.skipped)) + "."
@@ -3120,6 +3161,16 @@ def _shown_verdicts(conn: sqlite3.Connection) -> dict[str, str] | None:
         return {st.claim.id: st.label for st in claim_states_now(conn)}
     except Exception:  # noqa: BLE001 - only the mark is lost
         return None
+
+
+def _claim_of(conn: sqlite3.Connection, evidence_id: str) -> ClaimState | None:
+    """The claim an evidence item stands on, as the audit on screen has it."""
+    row = conn.execute(
+        "SELECT a.claim_id FROM evidence_items e JOIN assumptions a ON a.id = e.assumption_id"
+        " WHERE e.id = ?",
+        (evidence_id,),
+    ).fetchone()
+    return claim_state(conn, row[0]) if row else None
 
 
 def _named(conn: sqlite3.Connection, claim_id: str) -> str:

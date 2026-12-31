@@ -11,8 +11,8 @@ import re
 import unicodedata
 from collections.abc import Sequence
 
-from eval.fidelity.numbers import cuts
-from eval.fidelity.printed_beside import words
+from eval.fidelity.numbers import count_digits, cuts, in_threes, numbers
+from eval.fidelity.printed_beside import only_label, times, words
 
 _SAME = {
     **dict.fromkeys("‘’‚‛′`´ʼ", "'"),
@@ -20,6 +20,11 @@ _SAME = {
     **dict.fromkeys("‐‑‒–—―−", "-"),
 }
 _UNSEEN = frozenset([0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0xAD, *range(0xFE00, 0xFE10)])
+_BESIDE_A_SIGN = re.compile(r"(?<![^\W_]) | (?![^\W_])")
+_APART = re.compile(r"[^\W_]|[\n\r\v\f\x85\u2028\u2029]")  # a word, or the end of a line
+_OFFSET = re.compile(
+    r"(?<![\w:])\d{1,2}(?::\d{2}){1,2}\s?\(?([+−-]\d{2}:?\d{2})\b"
+)  # "20:14 +0000"
 _LETTER = re.compile(r".[\u0300-\u036f]*", re.DOTALL)  # with the accents that follow it
 
 
@@ -31,6 +36,42 @@ def level(text: str) -> str:
     """A text as it is compared: spacing, letter case and the shape of its marks aside."""
     text = unicodedata.normalize("NFKC", plain_marks(text)).casefold().replace("ё", "е")
     return " ".join(plain_marks(text).split())
+
+
+def as_compared(number: str) -> str:
+    """A number as it is compared: a space stays only between two digits or letters."""
+    return _BESIDE_A_SIGN.sub("", level(number).replace("\u2044", "/"))
+
+
+def _in_front(text: str, at: int) -> tuple[int, int] | None:
+    """Where the number right in front of a place stands: on its line, with no word between. In
+    front of a long number it may be that one's own first digits ("+34 612 345 678"), so none."""
+    if count_digits(text[at : at + 60]) >= 7:
+        return None
+    both = (*numbers(text), *in_threes(text))
+    before = (n for n in both if n[1] <= at)
+    return min((n for n in before if not _APART.search(text, n[1], at)), default=None)
+
+
+def _from_utc(shown: str) -> bool:
+    """Whether some clock is this far from UTC: whole quarters of an hour, -12:00 to +14:00."""
+    digits = re.sub(r"\D", "", shown)
+    minutes = int(digits[:2]) * 60 + int(digits[2:])
+    return int(digits[2:]) in (0, 15, 30, 45) and minutes <= (840 if "+" in shown else 720)
+
+
+def number_in_front(quote: str, at: int) -> str:
+    """The number a quote has right in front of its words from this place on, as compared; none
+    for the time and date of a printed label and for a sender's phone number."""
+    spot = _in_front(quote, at)
+    if spot is None or count_digits(quote[: spot[1]], True) >= 7:
+        return ""
+    label = quote[:at].rstrip(": \t\r\n")
+    stamps = (m.span() for m in _OFFSET.finditer(label) if _from_utc(m[1]))
+    printed = [*times(label), *stamps]
+    if only_label(label) and any(a <= spot[0] < b for a, b in printed):
+        return ""
+    return as_compared(quote[slice(*spot)])
 
 
 def placed(text: str) -> tuple[str, list[int], list[int]]:
@@ -62,10 +103,16 @@ def _edges(piece: str) -> str:
 
 
 def in_order(
-    text: str, pieces: list[str], exact: bool = False, last: bool = False, any_number: bool = False
+    text: str,
+    pieces: list[str],
+    exact: bool = False,
+    last: bool = False,
+    any_number: bool = False,
+    front: str = "",
 ) -> bool:
     """Whether a text holds these pieces in order, each from one word's edge to another's and,
-    unless any_number, cutting no number short; last: with no word after them."""
+    unless any_number, cutting no number short nor right behind another number than front, the one
+    the quote has there; last: with no word after them."""
     held, first, end = (text, range(len(text)), range(1, len(text) + 1)) if exact else placed(text)
     at = 0
     for k, piece in enumerate(pieces, 1):
@@ -73,6 +120,9 @@ def in_order(
         while m := rx.search(held, at):
             a, b = m.span()
             stands = _stands(text, first, end, a, b, any_number)
+            if stands and k == 1 and front and not any_number:
+                spot = _in_front(text, first[a])
+                stands = spot is None or as_compared(text[slice(*spot)]) == front
             if stands and not (last and k == len(pieces) and words(held[b:])):
                 break
             at = a + 1

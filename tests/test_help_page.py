@@ -247,7 +247,7 @@ def test_a_decision_then_a_change_then_the_last_confirmation_move_the_next_step(
         "Re-run verdicts, on Claims",
         "/claims",
     )
-    assert "You made 1 evidence decision after the last update." in _words(page)
+    assert "1 evidence decision was made after the last update." in _words(page)
     # the box with that button is on Claims now, and the answer about it says so
     assert ">Re-run verdicts, on Claims</a>" in _fold(page, "q-update")
     assert ">Re-run verdicts</button>" in get(app, "/claims").text
@@ -538,7 +538,7 @@ def test_nothing_found_says_where_help_looked_and_where_claims_are_found(app, no
     page = get(app, "/help", q="banana").text
     words = _words(page)
     assert "No question and no word for “banana”" in words
-    assert "Help looked in its 18 questions, their answers and its 103 words." in words
+    assert "Help looked in its 18 questions, their answers and its 104 words." in words
     assert "To find a claim by its name or wording, use" in words
     assert "use Claims" not in _words(get(no_case, "/help", q="banana").text)
 
@@ -586,13 +586,13 @@ def test_the_words_page_shows_every_word_once_with_nothing_shut(app):
     assert re.findall(r"<h2>([^<]+)</h2>", main) == [g.title for g in help_words.GROUPS]
     keys = re.findall(r"<div id='(w-[^']+)'><dt", main)
     assert keys == [w.key for g in help_words.GROUPS for w in g.words]
-    assert len(set(keys)) == len(keys) == help_words.COUNT == 103
+    assert len(set(keys)) == len(keys) == help_words.COUNT == 104
     whole = html.unescape(main)
     assert all(w.means in whole for g in help_words.GROUPS for w in g.words)
     # Help itself holds the same words, in folds; a shut one names the words in it
     text = html.unescape(get(app, "/help").text)
     assert all(w.means in text for g in help_words.GROUPS for w in g.words)
-    assert re.search(r"<h2[^>]*>What the words mean</h2>\s*<span[^>]*>103</span>", text)
+    assert re.search(r"<h2[^>]*>What the words mean</h2>\s*<span[^>]*>104</span>", text)
 
 
 class _Marks(HTMLParser):
@@ -655,11 +655,25 @@ def test_the_glossary_follows_the_code_it_explains():
     assert "Timeline, Gaps, Selection and Exhibits" in named
 
 
-def test_two_tier_sentences_are_helps_own_and_the_rest_are_the_reports():
-    """The report's legend keeps its own words for inferred and ai_reviewed."""
+def test_help_never_says_that_a_re_run_is_always_enough(app):
+    """It is refused after a change to something the audit reads (core/review/redecide.py)."""
+    page = get(app, "/help").text
+    assert (
+        "The verdicts are re-run at once, unless something changed that needs a full audit."
+    ) in _plain(_fold(page, "q-confirm"))
+    assert "once the verdicts are re-run or a full audit has run" in _plain(_fold(page, "q-change"))
+    words = {w.name: w.means for g in help_words.GROUPS for w in g.words}
+    assert words["Accept"].endswith("from the next re-run of the verdicts or full audit.")
+    assert words["Re-run verdicts"].endswith(
+        "It is not enough after a change that needs a full audit."
+    )
+
+
+def test_one_tier_sentence_is_helps_own_and_the_rest_are_the_reports():
+    """The report's legend keeps its own words for inferred."""
     here = {w.name: w.means for w in help_words.TIERS.words}
     printed = dict(TIER_WORDS)
-    assert {tier for tier in printed if here[tier] != printed[tier]} == {"inferred", "ai_reviewed"}
+    assert {tier for tier in printed if here[tier] != printed[tier]} == {"inferred"}
     assert here["inferred"] == (
         "A reading, not a fact in the file: an AI model's label, or a link that code proposes "
         "from a name."

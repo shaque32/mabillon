@@ -82,7 +82,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -101,8 +101,9 @@ from eval.fidelity.import_lines import two_lengths  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.phone_zones import PhoneZones  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
+from eval.fidelity.usable import Usable  # noqa: E402
 
-VERSION = "0.12.2"
+VERSION = "0.21.2"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -520,7 +521,7 @@ class Rec:
     locator: str
     kind: str
     body: str | None
-    ts_utc: str | None
+    ts_utc: str | None  # None too for a date that cannot be the record's own (usable.py)
     ts_raw: str | None
     duration_s: int | None
     parties: list[str]
@@ -538,6 +539,7 @@ class Rec:
     names: dict[str, str] = field(default_factory=dict)
     # a call whose record the import lists as writing two different lengths
     two_lengths: bool = False
+    stored_utc: str | None = None  # the time as stored, usable or not
 
 
 def _utc_said(r: Rec) -> str:
@@ -550,6 +552,7 @@ def case_records(case_db: Path) -> dict[str, Rec]:
     c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
     acct = dict(c.execute("SELECT id, identifier FROM accounts"))
     recs: dict[str, Rec] = {}
+    usable = Usable(c)
     rcpt = defaultdict(list)
     for mid, aid in c.execute("SELECT message_id, account_id FROM message_recipients"):
         rcpt[mid].append(acct.get(aid) or "")
@@ -564,16 +567,17 @@ def case_records(case_db: Path) -> dict[str, Rec]:
         "SELECT id, source_id, locator, body, ts_utc, ts_raw, sender_account_id FROM messages"
     ):
         recs[rid] = Rec(
-            rid, sid, loc, "message", body, ts, raw, None, [acct.get(snd) or ""] + rcpt[rid],
-            thread_app.get(rid), None, thread_of.get(rid),
+            rid, sid, loc, "message", body, usable(sid, ts), raw, None,
+            [acct.get(snd) or ""] + rcpt[rid], thread_app.get(rid), None, thread_of.get(rid),
+            stored_utc=ts,
         )  # fmt: skip
     for rid, sid, loc, ts, raw, dur, a, b, app in c.execute(
         "SELECT id, source_id, locator, ts_utc, ts_raw, duration_s, from_account_id,"
         " to_account_id, app FROM calls"
     ):
         recs[rid] = Rec(
-            rid, sid, loc, "call", None, ts, raw, dur, [acct.get(a) or "", acct.get(b) or ""],
-            app,
+            rid, sid, loc, "call", None, usable(sid, ts), raw, dur,
+            [acct.get(a) or "", acct.get(b) or ""], app, stored_utc=ts,
         )  # fmt: skip
     for rid, sid, loc, name, ident in c.execute(
         "SELECT id, source_id, locator, name, identifier FROM contacts"
@@ -590,7 +594,7 @@ def case_records(case_db: Path) -> dict[str, Rec]:
             msg = recs.get(mid)
             recs[rid] = Rec(
                 rid, sid, loc, "attachment", name, msg and msg.ts_utc, msg and msg.ts_raw, None,
-                msg.parties if msg else [], msg and msg.app, mid,
+                msg.parties if msg else [], msg and msg.app, mid, stored_utc=msg and msg.stored_utc,
             )  # fmt: skip
     named = {
         aid: (ident, name)
@@ -1330,6 +1334,7 @@ class Tracer:
             self.stored_time,
             self.alternatives,
             self.irrelevant,
+            self.unanswered,
             self.claim_page,
             self.unread_times,
         ):
@@ -2796,22 +2801,44 @@ class Tracer:
 
     def irrelevant(self, page: str, text: str, rep: Report) -> None:
         """A claim page's list of the records labeled irrelevant: a line a record."""
-        fold = re.search(r"<details class='fold' id='irrelevant'>.*?</ul>", text, re.S)
-        if fold is None:
-            return
-        for li in re.finditer(r"<li>(.*?)</li>", fold.group(0), re.S):
-            line = li.group(1)
+
+        def of(line: str) -> Rec | None:
             ev = _EV_ID.search(line)
             rid = urllib.parse.unquote(html.unescape(ev.group(2) or "")).split("|") if ev else []
-            rec = self.recs.get(rid[1]) if len(rid) == 3 else None
+            return self.recs.get(rid[1]) if len(rid) == 3 else None
+
+        fold = re.search(r"<details class='fold' id='irrelevant'>.*?</ul>", text, re.S)
+        if fold is not None:
+            self._record_lines(page, fold, of, "an irrelevant record", rep)
+
+    def unanswered(self, page: str, text: str, rep: Report) -> None:
+        """A claim page's list of the records the AI gave no usable answer about: a line a record,
+        under the same rules as the irrelevant ones."""
+        box = re.search(r"<div class='no-answer'>.*?</ul>", text, re.S)
+        if box is not None:
+            self._record_lines(page, box, lambda x: self._placed(x)[0], "a record to read", rep)
+
+    def _record_lines(
+        self,
+        page: str,
+        block: re.Match[str],
+        of: Callable[[str], Rec | None],
+        what: str,
+        rep: Report,
+    ) -> None:
+        for li in re.finditer(r"<li>(.*?)</li>", block.group(0), re.S):
+            line = li.group(1)
+            if line.startswith("And "):
+                continue  # how many more there are: read with the page's words
+            rec = of(line)
             rows = self.rows_of(rec.id) if rec is not None else []
             if rec is None or not rows:
-                rep.add(UNTRACED, page, _text(line)[:120], "an irrelevant record no check reads")
+                rep.add(UNTRACED, page, _text(line)[:120], f"{what} no check reads")
                 continue
-            rep.counts["irrelevant records shown"] += 1
+            rep.counts[f"{what.split(' ', 1)[1]} shown in a list"] += 1
             lt = _LT_RE.search(line)
             if lt is not None:
-                at = fold.start() + li.start(1)
+                at = block.start() + li.start(1)
                 self._read.append((at + lt.start(), at + lt.end()))
                 if not self.reading_agrees(lt.group(1), lt.group(2)):
                     rep.add(WRONG_TIME, page, lt.group(0), "the two forms differ")
@@ -2819,6 +2846,8 @@ class Tracer:
             if loc is None or html.unescape(loc.group(1)) != rec.locator:
                 rep.add(WRONG_VALUE, page, _text(line)[-80:], f"its place is {rec.locator}")
             body, _, rest = line.partition("</span> · ")
+            if body.endswith("(no text)") and not (rec.body or "").strip():
+                body = rec.body or ""
             way = re.search(r"\((incoming|outgoing)\)", rest)
             if rec.kind == "contact":
                 continue  # its words are read as a cited span
@@ -2829,7 +2858,12 @@ class Tracer:
                 {
                     "local": html.unescape(lt.group(1)) if lt else None,
                     # the line gives the label's quote, which may be part of the message
-                    "body": rec.body if _text(body).strip() in (rec.body or "") else _text(body),
+                    # and a call's line is Mabillon's own, read as one
+                    "body": rec.body
+                    if _text(body).strip() in (rec.body or "")
+                    else f"[call] {_text(body).strip().removeprefix('[call] ')}"
+                    if rec.kind == "call"
+                    else _text(body),
                     "who": _text(rest.split(" in <span", 1)[0]),
                     "way": way.group(1) if way else None,
                 },
@@ -2958,18 +2992,18 @@ class Tracer:
             elif rec.body and rec.body not in texts:
                 kind = WHITESPACE if any(rec.body == v.strip() for v in texts) else WRONG_VALUE
                 rep.add(kind, "records", f"{rid} body {rec.body[:60]!r}", "not a cell of its row")
-            if rec.ts_utc:
-                t = parse_ts(rec.ts_utc)
+            if rec.stored_utc:
+                t = parse_ts(rec.stored_utc)
                 if t is None or t.replace(microsecond=0) not in times:
                     rep.add(
                         WRONG_TIME,
                         "records",
-                        f"{rid} UTC {rec.ts_utc}",
+                        f"{rid} UTC {rec.stored_utc}",
                         "not a timestamp of its row",
                     )
             if rec.ts_raw:
                 value = rec.ts_raw.split(" (")[0].strip()
-                if not rec.ts_utc and any(
+                if not rec.stored_utc and any(
                     row.twice(rec.ts_raw, _WHEN_FIELDS, " | ") for row in rows
                 ):
                     rep.counts["times a record writes twice"] += 1

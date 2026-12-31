@@ -6,10 +6,12 @@ grouped with its copies on other phones by app and identifier (the checks' key()
 
 Proposing. A link (account -> person) is proposed only where a record in the extraction puts a
 form of the person's name on the account:
-- a saved contact with the account's phone number (a contact entry that is not a phone number
-  counts only when it is exactly the account's identifier, and says the app is not stated);
+- a saved contact with the account's phone number, both read as account_names.holds reads one (a
+  contact entry that is not a phone number counts only when it is exactly the account's
+  identifier, and says the app is not stated);
 - the account name the report printed, a one-to-one thread titled with it, or the sender text
-  printed on its messages;
+  printed on its messages. A chat with no name of its own is titled with its list of
+  participants, or with an id its app gave it, which is nobody's name;
 - the letters of a user name or handle ("@alex92" holds "alex").
 The form is one of: the full name, the one-word name, the surname, the first name alone, or a
 short form of the first name (one is the start of the other, three letters or more: "Alex",
@@ -37,18 +39,22 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import IntEnum
 from functools import cached_property
 
-from core.audit.checks._common import CaseData, Key, key
+from core.audit.checks._common import BY_NAME_ONLY, CaseData, Key, account_key, key, name_only
 from core.contracts import short_hash
 from core.identity import aliases, set_aside
+from core.ingest.cellebrite_common import parse_parties
 from core.review import account_names, audit_log, device_names
 
-PROPOSER_VERSION = "1.1.0"  # 1.1.0: name words keep a designation's number (SUBJECT-2)
+# 1.1.0: name words keep a designation's number (SUBJECT-2). 1.1.1: a chat's list of participants
+# and the id an app gives it name nobody; a saved contact's number and an account's are read alike
+# (account_names.holds).
+PROPOSER_VERSION = "1.1.1"
 PROPOSER = f"system:identity-names@{PROPOSER_VERSION}"
 PROPOSE_ACTION = "identity.propose"
 SHORT_MIN = 3  # letters in a short form ("Al" is too short to mean Alexander)
@@ -239,7 +245,7 @@ class AccountGroup:
 
     @property
     def label(self) -> str:
-        return f"{self.app} {self.identifier}"
+        return f"{self.app} {self.identifier}{BY_NAME_ONLY if name_only(self.key) else ''}"
 
 
 @dataclass
@@ -340,6 +346,30 @@ def load_persons(
     ]
 
 
+def _own_name(title: str, app: str, owned: Collection[Key]) -> bool:
+    """Whether a chat's title is a name of its own. An import titles a chat that has none with its
+    list of participants (cellebrite_common, ufdr), the phone's user among them: that list is
+    nobody's name. owned: the phones' own accounts."""
+    listed = parse_parties(title)
+    ids = [p.identifier or (p.name or "").partition(" ")[0] for p in listed]
+    if any(p.owner or key(app, i) in owned for p, i in zip(listed, ids, strict=True)):
+        return False
+    return len(listed) < 2 or not ("\n" in title or any(p.identifier for p in listed))
+
+
+_NUMBERS = re.compile(r"[\d\s:;,._|+/()\-]+")
+_LONG_ID = re.compile(r"\d{16}")  # no phone number is this long
+
+
+def _an_id(title: str, identifiers: Iterable[str]) -> bool:
+    """Whether a chat's title is an id its app gave it: only numbers, with an account's own id
+    among them (TikTok: "0:1:6787436503258760198:6874298119962887173") or one of its own
+    (Instagram: "340282366841710301244258692348146751210")."""
+    return _NUMBERS.fullmatch(title) is not None and (
+        _LONG_ID.search(title) is not None or any(i in title for i in identifiers)
+    )
+
+
 def load(conn: sqlite3.Connection) -> Case:
     data = CaseData(conn)
     device_labels = {
@@ -361,7 +391,7 @@ def load(conn: sqlite3.Connection) -> Case:
         )
     )
     for aid, sid, loc, dev, app, ident, display in acc_rows:
-        k = key(app, ident)
+        k = account_key(aid, app, ident, display)
         g = groups.setdefault(k, AccountGroup(k, [], app, ident, []))
         g.account_ids.append(aid)
         if dev:
@@ -370,35 +400,31 @@ def load(conn: sqlite3.Connection) -> Case:
             g.names.append(Seen(display, "account name", aid, sid, loc))
         if k[0] != "tel" and tokens(ident) and not ident.strip().isdigit():
             g.names.append(Seen(ident, "user name", aid, sid, loc))
-    by_account = {aid: key(app, ident) for aid, _s, _l, _d, app, ident, _n in acc_rows}
+    by_account = {aid: k for k, g in groups.items() for aid in g.account_ids}
 
+    holders = account_names.Holders[Key]()
+    for aid, _sid, _loc, _dev, app, ident, _name in acc_rows:
+        holders.add(by_account[aid], ident, app)
     for cid, sid, loc, name, ident in conn.execute(
         "SELECT id, source_id, locator, name, identifier FROM contacts ORDER BY id"
     ):
         if not name or not name.strip():
             continue
-        if ident.strip().startswith("+"):
-            k = key("Phone", ident)
-            if k in groups:
-                groups[k].names.append(Seen(name, "saved contact", cid, sid, loc))
-            continue
-        for k, g in groups.items():  # same identifier on another app: the list does not say
-            if k[0] != "tel" and k[1] == ident.strip():
-                g.names.append(
-                    Seen(
-                        name,
-                        "saved contact",
-                        cid,
-                        sid,
-                        loc,
-                        f"the entry {cite(ident.strip())} matches this {cite(g.app)} id; the "
-                        "contact list does not say which app it is for",
-                    )
+        for k, as_id in holders.of(ident).items():
+            g, note = groups[k], ""
+            if as_id and k[0] != "tel":  # not written as a number: which app's id is it?
+                note = (
+                    f"the entry {cite(ident.strip())} matches this {cite(g.app)} id; the "
+                    "contact list does not say which app it is for"
                 )
+            g.names.append(Seen(name, "saved contact", cid, sid, loc, note))
 
-    for tid, sid, loc, title in conn.execute(
-        "SELECT id, source_id, locator, title FROM threads WHERE title IS NOT NULL ORDER BY id"
+    owned = {k for k, g in groups.items() if g.owner_devices}
+    for tid, sid, loc, app, title in conn.execute(
+        "SELECT id, source_id, locator, app, title FROM threads WHERE title IS NOT NULL ORDER BY id"
     ):
+        if not _own_name(title, app, owned):
+            continue
         parts = {
             by_account[a]
             for (a,) in conn.execute(
@@ -411,7 +437,8 @@ def load(conn: sqlite3.Connection) -> Case:
             if a in by_account
         }
         others = [k for k in parts if not groups[k].owner_devices]
-        if len(others) == 1:  # a one-to-one thread names the other side
+        # a one-to-one thread names the other side, unless its title is an id
+        if len(others) == 1 and not _an_id(title, [groups[k].identifier for k in parts]):
             groups[others[0]].names.append(Seen(title, "thread title", tid, sid, loc))
 
     if data.has_sender_raw:

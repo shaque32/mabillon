@@ -22,8 +22,10 @@ from functools import lru_cache
 from itertools import combinations
 from zoneinfo import ZoneInfo
 
+from eval.fidelity import no_answers
 from eval.fidelity.check_counts import Counts, Rec, number, plain, when, words
 from eval.fidelity.near_misses import CLAIM_DATE, is_date, near
+from eval.fidelity.usable import Usable
 
 N = r"(\d[\d,]*)"
 ABOUT_MINUTES = 8  # how a time the document calls approximate is read (case01's signed sheet)
@@ -51,6 +53,10 @@ _COUNT = re.compile(
     rf"(?<![\w.:/#¶$-])(\d[\d,]*)(?![\w:%/-])(?!\.\d)(?= (?:[a-z-]+ ){{0,3}}?{_NOUN}(?!\w))"
 )
 
+
+# "2 messages and 1 call have a date before 1990": how many of a file's records have a date that
+# cannot be their own (usable.py)
+_UNUSED_DATES = rf"(?:{N} messages?(?: and {N} calls?)?|{N} calls?) (?:has|have) a date before 1990"
 
 # Numbers that count nothing: places, ids, phone numbers, dates and lengths of time.
 NOT_COUNTS = re.compile(
@@ -90,8 +96,10 @@ READ = re.compile(
             # claim pages and the report's claims: Totals.claim
             rf"Mabillon found {N} record",
             rf"{N} contradicting or complicating items? to review",
-            rf"supporting evidence: {N} item\(s\) accepted by the local AI reviewer and {N} not",
+            rf"supporting evidence: {N} item\(s\) accepted by the AI reviewer and {N} not",
             rf"{N} retrieved records were labeled irrelevant",
+            rf"no usable answer to a question about {N} records? for this claim",
+            rf"And {N} more, listed in the audit log's entry",
             rf"{N} model rationale\(s\) withheld",
             rf"{N} to review\W*$",
             rf"{N} records? (?:complicates?|contradicts?) this",
@@ -124,10 +132,12 @@ READ = re.compile(
             rf"(?:\. {N} items? to review)?",
             rf"was not imported \({N} records?\)|{N} other artifacts in the LEAPP output",
             rf"^In ~ , {N} (?:records?|rows?) ",
+            _UNUSED_DATES,
             rf"Those holding records \({N}\)",
             rf"(?:^|, |· ){N} (?:entries|flags?)\b",
             r"Expert actions: .*?\. Pipeline runs: .*",
-            rf"{N} evidence items? stored; {N} labels? discarded; {N} reviewer failures?",
+            rf"{N} evidence items? stored; {N} answers called a record irrelevant; {N} labels?"
+            rf" discarded; {N} reviewer failures?",
             # the Selection audit: Counts.selection; on a claim's page its one line is written again
             # from the case, every count in it, by the page's reader (page_sentences.py, quoting)
             rf"Selection audit: .*? quotes {N} messages? from {N} exchanges?;"
@@ -156,7 +166,7 @@ READ = re.compile(
             # the Timeline and Gaps: Counts.timeline, Counts.gaps
             rf"Exported values for these {N} records",
             rf": {N} found\b",
-            rf"The phones hold {N} records? within {N} min of it",
+            rf"The phones (?:compared )?hold {N} records? within {N} min of it",
             rf"^\W*{N} more(?:, further from the stated time)?\W*$",
             rf"{N} records? in this series have no usable time",
             rf"holds {N} records? of any app",
@@ -202,6 +212,7 @@ _IMPORT_NOTES = {
     "messages_direction_disagrees_with_owner_marks": "Messages whose stated direction disagrees",
     "calls_owner_marks_disagree": "Calls that mark the phone's owner on both sides",
     "calls_direction_disagrees_with_owner_marks": "Calls whose stated direction disagrees",
+    "messages_not_shown_as_sent": "Messages the file does not show as sent",
     "messages_sender_also_receiver": "Messages whose sender is also listed among",
     "messages_direction_only_in_status": "Messages whose direction only the Status column",
     "calls_one_party_both_sides": "Calls naming one party as both caller and callee",
@@ -238,13 +249,18 @@ class Tally:
     verdict: str = ""
     basis: str | None = None
     override: bool = False
+    signed: bool = False  # the expert confirmed the verdict, or set one
     open_support: int = 0
     ai_accepted: int = 0
     ai_dismissed: int = 0
     open_against: int = 0
     to_confirm: int = 0
+    # the records of open_support and to_confirm: one can stand behind several parts of a claim
+    support_records: set[str] = field(default_factory=set)
+    confirm_records: set[str] = field(default_factory=set)
     dismissed: int = 0
     irrelevant: int = 0
+    unanswered: int = 0  # the records the AI gave no usable answer about, as the log names them
     shown: int = 0
     withheld: int = 0
     untested: bool = True
@@ -264,8 +280,8 @@ class Tally:
     @property
     def needs(self) -> bool:
         waiting = self.ai_accepted + self.open_support
-        return bool(
-            (self.untested and not self.override)
+        return not self.signed and bool(
+            self.untested
             or self.withheld
             or self.open_against
             or self.to_confirm
@@ -329,15 +345,20 @@ class Totals:
             "SELECT id FROM claims WHERE status IN ('accepted', 'edited') ORDER BY id"
         ).fetchall():
             self.claims[cid[0]] = Tally()
-        for cid, verdict, basis, note, why in c.execute(
-            "SELECT claim_id, verdict, supported_basis, override_note, reasons_json FROM verdicts"
-            " WHERE pipeline_run_id = ?",
+        for cid, verdict, basis, note, why, by in c.execute(
+            "SELECT claim_id, verdict, supported_basis, override_note, reasons_json,"
+            " confirmed_by FROM verdicts WHERE pipeline_run_id = ?",
             run or ("",),
         ):
             if t := self.claims.get(cid):
                 t.verdict, t.basis, t.override = verdict, basis, note is not None
+                t.signed = by is not None
                 rules = {r.split(":", 1)[0] for r in json.loads(why)}
                 t.owner_only = {"Rule 3c''"} <= rules <= {"Rule 3c''", "Rule 3c"}
+        logs = "SELECT payload_json FROM audit_log WHERE action = 'pipeline.claim' ORDER BY seq"
+        for entry in (json.loads(p) for (p,) in c.execute(logs)):
+            if t := self.claims.get(entry.get("claim_id")):
+                t.unanswered = len(entry.get("no_answer") or ())
         asked: dict[str, dict[str, tuple[str, dict | None]]] = defaultdict(dict)
         for aid, cid, is_core, kind, form, params in c.execute(
             "SELECT id, claim_id, is_core, kind, template_id, params_json FROM assumptions"
@@ -357,9 +378,10 @@ class Totals:
             )
         }
         self.withheld = self.acked = 0
-        for eid, aid, cid, stance, why, kind, status in c.execute(
-            "SELECT e.id, e.assumption_id, a.claim_id, e.stance, e.rationale, r.reviewer_kind,"
-            " r.status FROM evidence_items e JOIN assumptions a ON a.id = e.assumption_id"
+        for eid, aid, rid, cid, stance, why, kind, status in c.execute(
+            "SELECT e.id, e.assumption_id, e.record_id, a.claim_id, e.stance, e.rationale,"
+            " r.reviewer_kind, r.status FROM evidence_items e"
+            " JOIN assumptions a ON a.id = e.assumption_id"
             " LEFT JOIN evidence_reviews r ON r.evidence_id = e.id AND r.seq ="
             " (SELECT MAX(seq) FROM evidence_reviews x WHERE x.evidence_id = e.id)"
         ):
@@ -382,10 +404,13 @@ class Totals:
             if stance == "supports":
                 t.ai_accepted += status == "ai_accepted"
                 t.ai_dismissed += status == "dismissed"
-                t.open_support += status not in ("ai_accepted", "dismissed")
+                if status not in ("ai_accepted", "dismissed"):
+                    t.open_support += 1
+                    t.support_records.add(rid)
             elif status != "dismissed":
                 confirm = stance == "contradicts" and core[aid]
                 t.to_confirm += confirm
+                t.confirm_records.update([rid] if confirm else [])
                 t.open_against += not confirm
         self.coverage = {
             counts.file.get(s, s): json.loads(p)
@@ -513,6 +538,10 @@ class Totals:
             self.each(page, kind, rx, x, lambda _: true)
 
         say("labeled irrelevant", rf"{N} retrieved records were labeled irrelevant", t.irrelevant)
+        asked = "no usable answer to a question about"
+        say("records with no answer", rf"{asked} {N} records? for this claim", t.unanswered)
+        left = t.unanswered - no_answers.SHOWN
+        say("records with no answer", rf"And {N} more, listed in the audit log's entry", left)
         places: list[int] = []
         for pos in re.findall(r"<span class='pos'[^>]*>([^<]*)</span>", text):
             at = re.fullmatch(rf"(?:({re.escape(cid)})|{N}) of {N}", pos)
@@ -566,18 +595,20 @@ class Totals:
             self.each(page, kind, rx, x, lambda _: true)
 
         say(
-            "support to review", rf"Mabillon found {N} records? it reads as support", t.open_support
+            "support to review",
+            rf"Mabillon found {N} records? it reads as support",
+            len(t.support_records),
         )
         say(
             "contradictions to confirm",
             rf"Mabillon found {N} record\(s\) it reads as contradicting a core",
-            t.to_confirm,
+            len(t.confirm_records),
         )
         against = t.open_against + (0 if t.held and t.to_confirm else t.to_confirm)
         say("items against", rf"{N} contradicting or complicating items? to review", against)
         say(
             "support found",
-            rf"supporting evidence: {N} item\(s\) accepted by the local AI reviewer and {N} not",
+            rf"supporting evidence: {N} item\(s\) accepted by the AI reviewer and {N} not",
             (t.ai_accepted, t.open_support),
         )
         say("rationales withheld", rf"{N} model rationale\(s\) withheld", t.withheld)
@@ -1110,6 +1141,23 @@ class Totals:
         self.each(
             page, "files with a notice", rf"Format notices for {N} files?", x, lambda _: len(cov)
         )
+        usable = Usable(self.k.c)
+        odd = []
+        for sid in sorted(usable.last):
+            n = [
+                sum(ts is not None and usable(sid, ts) is None for (ts,) in rows)
+                for rows in (
+                    self.k.c.execute(f"SELECT ts_utc FROM {t} WHERE source_id = ?", (sid,))  # noqa: S608
+                    for t in ("messages", "calls")
+                )
+            ]
+            odd += [tuple(x or None for x in n)] * any(n)
+        says = [
+            tuple(None if v is None else number(v) for v in (m[1], m[2] or m[3]))
+            for m in re.finditer(_UNUSED_DATES, x)
+        ]
+        if says:  # a report with no such line: read_report.py
+            self.k.same(page, "records with a date not used", says, odd, "a date before 1990")
         flat = plain(text)
         known = "|".join(re.escape(plain(f)) for f in sorted(self.coverage, key=len, reverse=True))
         named = rf"Mabillon did not read all of ({known or '(?!)'}|\S+) ?: "
@@ -1221,10 +1269,17 @@ class Totals:
         self.each(
             page,
             "what the audit run stored",
-            rf"{N} evidence items? stored; {N} labels? discarded; {N} reviewer failures?",
+            rf"{N} evidence items? stored; {N} answers called a record irrelevant; {N} labels?"
+            rf" discarded; {N} reviewer failures?",
             x,
             lambda _: tuple(
-                last.get(k) for k in ("stored_items", "dropped_labels", "reviewer_failures")
+                last.get(k)
+                for k in (
+                    "stored_items",
+                    "irrelevant_labels",
+                    "dropped_labels",
+                    "reviewer_failures",
+                )
             ),
         )
         models = re.search(r"<h[23]>Model runs</h[23]>(.*?)</table>", text, re.S)

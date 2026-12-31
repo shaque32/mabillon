@@ -25,7 +25,6 @@ from core.audit.checks._common import (
     CaseData,
     Row,
     _is_emoji,
-    _ts,
     call_devices,
     calls_for_accounts,
     calls_with_no_side,
@@ -180,7 +179,8 @@ def _calls(
 ) -> list[str]:
     """The calls in the time range that are, or may be, between two of the parties, one of them the
     speaker (the claim's sender row) where it names one: each side the row gives is a party's
-    account, or one that may write the same phone number on another app. A call whose import lists
+    account, or one that may write the same phone number on another app, or one the case gives a
+    name the claim writes (`Party.also`). A call whose import lists
     both counts too (`_listed`). A blank side may be anyone, but not on a phone that is only a
     third person's, and a row that names nobody shows no call between two parties (Android logs
     hold many). With one party in all, any call of theirs, whoever's phone holds it, and any call
@@ -188,7 +188,10 @@ def _calls(
     call under way in the range counts, and one with no usable time."""
 
     def accounts(q: AssumptionParams) -> list[set[str]]:
-        return [data.account_ids(x.keys) | other_forms(data, x.keys) for x in parties(data, q)]
+        return [
+            data.account_ids(x.keys | x.also.keys()) | other_forms(data, x.keys)
+            for x in parties(data, q)
+        ]
 
     sides = accounts(p)
     if not sides:
@@ -293,14 +296,14 @@ def _on_own(data: CaseData, own: set[str], sources: set[str], window: TimeWindow
     """The calls on the one named party's own phones that leave a side blank: many logs do not
     write the phone's own side, and a call on that phone is a call of theirs."""
     rows = data.conn.execute(
-        "SELECT id, ts_utc, CASE WHEN direction = 'missed' THEN ifnull(duration_s, 0)"
+        "SELECT id, source_id, ts_utc, CASE WHEN direction = 'missed' THEN ifnull(duration_s, 0)"
         " ELSE duration_s END FROM calls"
         " WHERE (from_account_id IS NULL OR to_account_id IS NULL)"
         " AND device_id IN (SELECT value FROM json_each(?))"
         " AND source_id IN (SELECT value FROM json_each(?)) ORDER BY id",
         (json.dumps(sorted(own)), json.dumps(sorted(sources))),
     )
-    return [cid for cid, ts, dur in rows if _under_way(_ts(ts), dur, window)]
+    return [cid for cid, sid, ts, dur in rows if _under_way(data.time(sid, ts), dur, window)]
 
 
 def _under_way(ts: datetime | None, duration_s: int | None, window: TimeWindow) -> bool:

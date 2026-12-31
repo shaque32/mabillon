@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from core.restore.fold import QUOTE_MARKS
+
 WORD_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
 HANDLE_RE = re.compile(r"(?<![\w@])@[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*")
 PHONE_RE = re.compile(r"(?<![\w])\+?\d[\d\s().-]{5,}\d(?![\w])")
@@ -34,9 +36,14 @@ STOPWORDS = frozenset(
 )
 
 
+_MARKS = str.maketrans(QUOTE_MARKS)
+
+
 def normalize(text: str) -> str:
-    """Casefold, NFKC, and fold ё to е, so Russian and English compare plainly."""
-    t = unicodedata.normalize("NFKC", text).casefold()
+    """Casefold, NFKC, fold ё to е, so Russian and English compare plainly, and read every shape
+    of apostrophe and quotation mark as the straight one."""
+    # the marks first: NFKC takes "´" and "″" apart
+    t = unicodedata.normalize("NFKC", text.translate(_MARKS)).casefold()
     return t.replace("ё", "е")
 
 
@@ -59,7 +66,9 @@ def term_matches(term: str, toks: list[str], norm_text: str) -> bool:
 
 def quoted(text: str) -> list[str]:
     """Strings in double quotes, or in single quotes that are not apostrophes, as written."""
-    return _unique([(a or b).strip() for a, b in QUOTED_RE.findall(text)])
+    # looked for with every mark straight, one character for one, so the places fit the text
+    found = QUOTED_RE.finditer(text.translate(_MARKS))
+    return _unique([text[slice(*m.span(1 if m[1] else 2))].strip() for m in found])
 
 
 def extract_terms(text: str) -> tuple[list[str], list[str], list[str]]:
@@ -73,7 +82,7 @@ def extract_terms(text: str) -> tuple[list[str], list[str], list[str]]:
     numbers = [d for d in (digits(m) for m in PHONE_RE.findall(rest)) if len(d) >= 7]
     rest = PHONE_RE.sub(" ", rest)
     numbers += [m for m in re.findall(r"\d+", rest) if len(m) >= MIN_ID_DIGITS]
-    phrases = [normalize(a or b).strip() for a, b in QUOTED_RE.findall(rest)]
+    phrases = [normalize(q) for q in quoted(rest)]
     words = [re.sub(r"['’]s$", "", w) for w in tokens(rest)]
     words = [w for w in words if len(w) >= 3 and w not in STOPWORDS and not w.isdigit()]
     keywords = [p for p in phrases if " " in p] + words

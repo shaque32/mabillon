@@ -16,6 +16,7 @@ from typing import Any
 from core import pipeline
 from core.casework import cases, jobs
 from core.report.fmt import e, typed
+from core.review.redecide import refused
 from core.review.status import edited_after, type_changed_after
 from ui import parts as k
 from ui import records as screen_records
@@ -262,7 +263,7 @@ def _stopped(page: Page, s: Setup, moved: str) -> str:
         every = f"all {n:,} claims" if n > 1 else "the claim"
         then = (
             f"{moved}, so the audit reads {every}{' again' if done else ''}: one case never mixes "
-            "two AIs. Your decisions are kept, and they count where the two AIs agree."
+            f"two AIs. Your {S.KEPT}. They count where the two AIs agree."
         )
     else:
         kept = ": finished claims reuse their stored model outputs" if done else ""
@@ -428,11 +429,16 @@ def _audited_before(conn: sqlite3.Connection, s: Setup) -> str:
     longer = "" if s.on_cloud else ", for hours"
     moved = _moved(s, run)
     count = f" {moved}, so they count where the two AIs agree." if moved else ""
+    instead = (
+        "Re-run verdicts is not enough now: only a full audit brings the verdicts up to date."
+        if refused(conn, run)
+        else "To apply decisions you made since, use Re-run verdicts instead (rules only, no AI "
+        "runs)."
+    )
     return k.note(
         f"<p><b>This case was audited on {e(k.day(S.audited_at(conn, run)[0]))}{since}.</b> "
-        f"Running it again sends every claim through the AI again{longer}; your evidence "
-        f"decisions are kept.{count} To apply decisions you made since, use Re-run verdicts "
-        "instead (rules only, no AI runs).</p>"
+        f"Running it again sends every claim through the AI again{longer}; your {S.KEPT}.{count} "
+        f"{instead}</p>"
     )
 
 

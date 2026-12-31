@@ -35,7 +35,7 @@ from core.restore.store import (
     tally,
 )
 from core.restore.view import ContextView, Line, match_view
-from core.selection.audit import held_otherwise, label_unsure
+from core.selection.audit import held_otherwise, label_unsure, stored_as_one
 from core.selection.picks import Lookup
 
 REWORDED_SHOWN = 3  # messages printed for a line whose words they hold with other punctuation
@@ -282,6 +282,15 @@ def view_block(view: ContextView) -> str:
     return "".join(out)
 
 
+def same_sentence(seqs: tuple[int, ...], noun: str) -> str:
+    """That these quoted messages of an exhibit are one message (picks.py one_message)."""
+    each = [str(n) for n in seqs]
+    return (
+        f"{noun.capitalize()}s {', '.join(each[:-1])} and {each[-1]} were found in one and "
+        "the same message in the phone records."
+    )
+
+
 def found_sentence(t: Tally, split: ExcerptSplit, other_marks: int = 0) -> str:
     """How many of an exhibit's quoted messages were found, how many are in a message only with
     other punctuation, and how many parts of it are not counted as quoted messages."""
@@ -338,7 +347,9 @@ def exhibit_section(
     held = held_otherwise(conn, ex.id)
     other = {k: lk for k, lk in held.items() if lk.loose}
     if not stale:  # an old count would read as the result of the search that is due
-        out.append(f"<p>{found_sentence(counted, ex.split, len(other))}</p>")
+        said = [found_sentence(counted, ex.split, len(other))]
+        said += [same_sentence(seqs, "quoted message") for seqs in stored_as_one(conn, ex.id)]
+        out.append(f"<p>{' '.join(said)}</p>")
     else:
         out.append(f"<div class='banner'><strong>Search again.</strong> {e(stale)}</div>")
     for x in load_excerpts(conn, ex.id):

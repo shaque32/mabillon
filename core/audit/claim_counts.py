@@ -1055,7 +1055,7 @@ class Counter:
     def undated(
         self, claim: str, c: Count, beside: Sequence[Any], when: Period, on: set[str] | None = None
     ) -> list[str]:
-        """The records with no stored time that may be among those counted over a period: of a phone
+        """The records with no usable time that may be among those counted over a period: of a phone
         and a kind that stand beside them, and not of another app, way or person than the claim
         says. Nobody can tell whether they fall in it."""
         if not when.bounded or not self.search.undated:
@@ -1477,7 +1477,7 @@ def _no_time(said: str, loose: Sequence[str]) -> str:
     """Why a count, or an end, of the records of a period is open when some have no time."""
     return (
         f"{said!r} is of the records of a period, and {len(loose)} of that kind (such as"
-        f" {loose[0]}) with no stored time may belong to it, so it is open"
+        f" {loose[0]}) with no usable time may belong to it, so it is open"
     )
 
 

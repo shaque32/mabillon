@@ -151,7 +151,7 @@ def _variants() -> tuple[str, dict[str, bytes]]:
         model("Contact", field("Name", "Nobody")),
     ]  # fmt: skip
     accounts = [model("UserAccount", field("Source", "WhatsApp"), field("Username", OWNER[0]))]
-    top_im = [_msg("the same message again", id="m-dup"), _msg("on its own")]
+    top_im = [_msg("one attachment", T, id="m-dup"), _msg("on its own")]
     xml = report_xml(
         {
             "UserAccount": accounts,

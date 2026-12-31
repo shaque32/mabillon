@@ -314,3 +314,11 @@ def test_hidden_is_read_from_the_cases_own_folder(tmp_path: Path) -> None:
     assert loss_report.is_hidden(signed / "caseX" / "gold.jsonl", synthetic)
     assert not loss_report.is_hidden(signed / "caseY" / "gold.jsonl", synthetic)
     assert loss_report.is_hidden(tmp_path / "case02" / "gold.jsonl", synthetic)  # always
+
+
+def test_an_irrelevant_answer_with_no_quote_is_no_failed_quote(db):
+    """Since pipeline 0.2.4 such a call is stored as ok, and nothing is stored for it."""
+    assumption(db, "a1", "C01")
+    call(db, "a1", "r1", "ok", "irrelevant")
+    r = loss_report.build(db, [gold("C01", "r1")])
+    assert dict(r.dropped) == {"irrelevant": 1}

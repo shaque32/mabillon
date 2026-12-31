@@ -253,7 +253,7 @@ def each(files: Files, ids: Sequence[str], href: Callable[[str], str], here: str
     some = _in_time(files, ids)[:EACH]
     rows = []
     for m in files.messages(some):
-        at = f"{day(m.at)}, {clock(m.at)}" if m.at else "No time in the file"
+        at = f"{day(m.at)}, {clock(m.at)}" if m.at else "No usable time"
         name = at if m.id == here else f"<a href='{e(href(m.id))}'>{at}</a>"
         this = ", on this page" if m.id == here else ""
         rows.append(
@@ -313,6 +313,19 @@ def count_left(audit: SelectionAudit, units: Sequence[Unit]) -> int:
     """Messages sent around the quotes of these paragraphs, or the lines of these exhibits, and
     left out, as the report counts them: one seen on two phones once."""
     return totals(units, audit.same).left_out
+
+
+def no_time(passages: Iterable[Passage]) -> str:
+    """The quoted messages that have no time: nothing was looked for around them, so no page says
+    that nothing was found. "" when every one has a time. Plain text."""
+    n = len({m for p in passages if p.untimed for m in p.picked_ids})
+    if not n:
+        return ""
+    has, it = ("has", "it") if n == 1 else ("have", "them")
+    return (
+        f"{n:,} quoted message{'' if n == 1 else 's'} {has} no time, so what was sent around {it} "
+        "is not known."
+    )
 
 
 def quoting(audit: SelectionAudit) -> list[Unit]:
@@ -402,12 +415,12 @@ def left_out(files: Files, passages: Sequence[Passage], total: int, v: Voice) ->
     quoted = sum(len(p.picked_ids) for p in once(passages))
     if not timed:
         this, it = ("this message", "it") if quoted == 1 else ("these messages", "them")
-        return f"The file gives {this} no time, so what was sent around {it} cannot be told."
+        return f"The file gives {this} no usable time, so what was sent around {it} cannot be told."
     said = _left_out(files, timed, total, v, one=quoted == 1)
     if n := len(once(passages)) - len(once(timed)):
         said += (
             f" {upper(number(n))} message{'' if n == 1 else 's'} found "
-            f"{'has' if n == 1 else 'have'} no time in the file, so what was sent around "
+            f"{'has' if n == 1 else 'have'} no usable time, so what was sent around "
             f"{'it' if n == 1 else 'them'} cannot be told."
         )
     return said

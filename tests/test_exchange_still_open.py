@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import html
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 
@@ -86,8 +86,9 @@ def _accept_one(conn, actor: str):  # noqa: ANN001, ANN202
             conn.execute(
                 "INSERT INTO evidence_reviews (id, evidence_id, seq, reviewer_kind, reviewer, "
                 "status, reason, decided_at_utc) VALUES (?, ?, 1, 'counsel', ?, "
-                "'counsel_accepted', 'I read it.', '2026-12-24T00:00:00Z')",
-                (f"rv:{item.id}#1", item.id, actor),
+                "'counsel_accepted', 'I read it.', ?)",
+                # now, for a review from before the claim's words changed is of the old words
+                (f"rv:{item.id}#1", item.id, actor, datetime.now(UTC).isoformat()),
             )
     redecide(conn, EXAMINER)
     conn.commit()

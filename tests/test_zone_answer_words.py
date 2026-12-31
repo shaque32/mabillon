@@ -25,7 +25,7 @@ from core.audit import zone_hold
 from core.audit.invariants import check_report_text
 from core.report.html import render_report
 from core.review import actions
-from core.review.status import STALE, claim_state
+from core.review.status import STALE_AUDIT, changed_since_audit, claim_state
 from tests.test_zone_hold import EXAMINER, NY, PHONES, _components, _near_case
 from tests.test_zone_question_ui import _get, _post, app, built  # noqa: F401 (fixtures)
 
@@ -165,7 +165,7 @@ def test_an_answer_newer_than_the_audit_is_said_to_be_unused_by_it(case01, answe
     _audit(case01)
     _answer(case01, answer)
     st = _c10(case01)
-    assert st.explain_lines() == [STALE]  # the claim is Not current until the full audit
+    assert st.explain_lines() == [STALE_AUDIT]  # Not current until the full audit
     report = render_report(case01)
     check_report_text(report)
     items = _limits(report)
@@ -182,11 +182,13 @@ def test_an_answer_newer_than_the_audit_is_said_to_be_unused_by_it(case01, answe
     assert zone_hold.zone_lines(case01, st.assumptions, st.checks) == want
 
 
-def test_not_current_names_a_zone_answer_among_what_needs_the_full_audit():
-    assert (
-        "the full audit after a claim edit, an identity or person change or an answer about "
-        "a phone's time zone" in STALE[1]
-    )
+def test_not_current_asks_for_the_full_audit_after_a_zone_answer(case01):
+    _audit(case01)
+    run = pipeline.view_run(case01)
+    assert run is not None and changed_since_audit(case01, run) == []
+    _answer(case01, zone_hold.KEPT)
+    assert changed_since_audit(case01, run) == ["a phone's time zone changed"]
+    assert "Run the full audit again" in STALE_AUDIT[1]
 
 
 # ---------------------------------------------------------------- a near miss the hold dropped
@@ -274,7 +276,8 @@ def test_the_claim_page_after_each_answer(app, answer):  # noqa: F811
             "result is not used."
         )
         assert all(said in html.unescape(x) for x in lines)
-    assert "an answer about a phone's time zone" in text  # Not current says what to run
+    assert STALE_AUDIT[1] in text  # Not current says what to run
+    assert "A phone's time zone changed after the last audit." in text
 
 
 def test_an_answer_changed_after_the_audit_lists_the_one_the_audit_used_too(case01):

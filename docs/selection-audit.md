@@ -43,8 +43,9 @@ the same words with any punctuation between them, letter case aside.
 
 A quote is placed on a message only when every message its words are found in is one message:
 a single record, or copies of it on different sources (the same text, at most 2 minutes apart,
-as when both phones of a conversation were extracted). Otherwise the page says how often the
-words were found and places nothing:
+as when both phones of a conversation were extracted, and nothing in the files that makes them two
+messages; see Copies below). Otherwise the page says how often the words were found and places
+nothing:
 
 - found in two different messages: "Code cannot confirm they are one message seen on different
   phones, so it does not decide which one is meant";
@@ -65,11 +66,48 @@ document was found in it: a quote too far from the message's words for the match
 numbers, a paraphrase in quotation marks) is listed as not found, and the message it means
 counts as not quoted. The page says so next to the quotes not found.
 
+### Copies (`core/selection/parties.py`)
+
+Two people can write the same words within two minutes of each other. So two records are not
+copies of one message when their files give them:
+
+- two apps, each named, where neither name is the other with more words ("Messenger" and
+  "Facebook Messenger" may be one). A phone's own messages are one app under any name;
+- two senders. When both were sent from the phones they are on, the phones are two people's: their
+  own accounts on the app differ, or, where the files name them in two ways, their phone numbers;
+- other people in the conversation. A message one phone sent and another received is one only if the
+  phone that received it is of someone it was sent to. Two messages sent from one person's two
+  phones are two where nobody the first went to is in the second.
+
+Who is in a conversation is known only where a message sent from the phone lists who it went to,
+with an id for each. Everyone its other messages list is in it too, as somebody may join after the
+phone's user last wrote there. Where someone wrote there whom no message lists, the list may be a
+group's own id or an old one, and is not used. Many files list nobody, or in a group the phone's own
+user alone. Who wrote there is then only who happened to answer, and tells nothing apart.
+
+Two tools can write one account in two ways, such as a code on one phone and a user name on the
+other. So only ids of one kind (two phone numbers, or two user numbers, codes, email addresses or
+user names of one app) are ever said to be two accounts, and two phone numbers only where neither
+can be the other written another way ("07911 123456" and "+447911123456" may be one). A name may
+be written as a link ("t.me/alex_s"), and a person's name is not an id. What a file does not say
+tells nothing apart, so two records of the same words that name nobody are still read as copies.
+
+One person may use two phones, and each then holds their messages under its own number. Where the
+expert stated on Set up that the same person used both, their two numbers are never read as two
+people's. Until that is stated, the two numbers count as two senders. Two conversations of that
+person are told apart only where nobody is in both, so the same words to Kim, and within two
+minutes from their other phone to Kim and Lee, are read as one message.
+
+One message held twice can still be read as two: where a phone has a second number that its file
+does not name, and where what a conversation's messages list leaves out somebody who never wrote
+there, as a group's own id does.
+
 ## Exchanges and passages (`core/selection/audit.py`)
 
 A thread's messages, in the order Context Restore and the claim pages use (UTC time, then the
 source's order, untimed messages last), fall into **exchanges**: a pause longer than an hour
-starts a new one. A message with no usable time is an exchange of its own.
+starts a new one. A message with no usable time (`core/usable_time.py`) is an exchange
+of its own.
 
 For each paragraph, exhibit or the tags, and each exchange holding messages it picked, the report
 prints a **passage** (the screen draws the same exchange as a conversation):
@@ -106,7 +144,7 @@ holds 1 message that the exchange there does not").
 ## Totals
 
 The opening list and each heading count messages, not records: a message and its copies on other
-sources (the same text, at most 2 minutes apart, never two records of one source) count once,
+sources (see Copies above; never two records of one source) count once,
 and passages that share a message or a copy of one are one exchange. So an exchange on both
 phones counts once even when one phone lacks a quoted message and its passage is shown apart.
 
@@ -136,9 +174,16 @@ item1 with planted records against case01's own curated item1 report, and a smal
 (`eval/synthetic/paired.py`). No public Cellebrite-made UFDR exists to check it on (#73).
 
 - **Pairing.** A curated report is compared with a larger source when both list one of the
-  phone's own accounts (the same app and identifier) and both state the same device model, since
-  an account can be signed in on more than one phone. The page names those accounts. This is
-  still not proof of one phone: no importer stores a serial number or IMEI to compare.
+  phone's own accounts (the same app and identifier, a phone number by its digits) and
+  both state the same device model, since an account can be signed in on more than one phone. The
+  page names those accounts. This is still not proof of one phone: no importer stores a serial
+  number or IMEI to compare.
+- **App names.** Two tools name one app differently: a phone's texts are "SMS" in an AXIOM report
+  and "Native Messages" in a UFDR. A phone's own messages, and its own calls, are one app here
+  under any such name. No list says which other names mean one app ("Kik", "Kik Messenger"), so
+  those stay apart: a report record not found is listed with the record that only the app's name
+  keeps from being it, and that one *may be in the report*, never counted as left out. A message
+  whose app a file does not name may be of any app.
 - **Acquisition time.** Records the larger source dates after the report's extraction (a later
   extraction of the phone), or holds with no time, are never counted as left out: the report
   could not have held them. When the report's extraction time is not known, nothing is listed.

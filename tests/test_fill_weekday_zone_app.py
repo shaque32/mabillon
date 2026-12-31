@@ -53,10 +53,6 @@ HELD_CALLS = {
     "MESSAGING_APP": f"ORLOV and DIAZ had a messaging app call {_AT}.",
     "APP_CALL": f"ORLOV and DIAZ had an app call {_AT}.",
     # a lone zone word `written_zone` does not read, whatever follows it (overseer probe run 9)
-    "LONE_PACIFIC": f"ORLOV and DIAZ spoke by phone {_AT}, Pacific.",
-    "LONE_PACIFIC_ZONE": f"ORLOV and DIAZ spoke by phone {_AT} in the Pacific zone.",
-    "LONE_MOUNTAIN": f"ORLOV and DIAZ spoke by phone {_AT} Mountain.",
-    "LONE_CENTRAL": f"ORLOV and DIAZ spoke by phone {_AT}, Central.",
     "LONE_LOCAL": f"ORLOV and DIAZ spoke by phone {_AT}, local time.",
     "LONE_PT": f"ORLOV and DIAZ spoke by phone {_AT}, pt.",
 }
@@ -69,6 +65,12 @@ ANOTHER_ZONE = {
     "CALL_PACIFIC": f"ORLOV and DIAZ spoke by phone {_AT} Pacific time.",
     "CALL_PACIFIC_COMMA": f"ORLOV and DIAZ spoke by phone {_AT}, Pacific time.",
     "CALL_IN_PACIFIC": f"ORLOV and DIAZ spoke by phone {_AT}, in Pacific time.",
+    # a region's word alone is a zone there too (find I4 of 2026-12-30): not tested, no longer
+    # tested in the phone's zone with the word held as unread
+    "LONE_PACIFIC": f"ORLOV and DIAZ spoke by phone {_AT}, Pacific.",
+    "LONE_PACIFIC_ZONE": f"ORLOV and DIAZ spoke by phone {_AT} in the Pacific zone.",
+    "LONE_MOUNTAIN": f"ORLOV and DIAZ spoke by phone {_AT} Mountain.",
+    "LONE_CENTRAL": f"ORLOV and DIAZ spoke by phone {_AT}, Central.",
     "TEXT_PACIFIC": f'On March 7, 2026 Pacific time, ORLOV texted DIAZ "{Q}".',
     "TEXT_PACIFIC_COMMA": f'On March 7, 2026, Pacific time, ORLOV texted DIAZ "{Q}".',
 }
@@ -298,12 +300,12 @@ def test_a_weekday_beside_a_date_with_no_year_is_held_when_the_paragraph_names_t
         made, _, decision = _audit(case03, claim_id, answer)
     finally:
         case03.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = ?", (before, pid))
-    held = [a for a in made if a.template_id == "event" and a.is_core]
     if passes:
-        assert not held, [a.text for a in made]
+        assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
         assert decision.verdict is Verdict.SUPPORTED
     else:
-        assert held, [a.text for a in made]
+        # nor does code pick a year for "March 9": nothing is tested (duet on #413's e3f66bd1)
+        assert not made, [a.text for a in made]
         assert decision.verdict is Verdict.UNPROVEN
 
 

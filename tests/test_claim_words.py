@@ -66,6 +66,15 @@ def test_two_times_stay_two(conn):
     assert _read(conn, text)[0][1:] == ("a few minutes after 10 AM", "a few minutes after 2 PM.")
 
 
+def test_days_that_do_not_follow_each_other_are_picked_out_together(conn):
+    """Beside a number or a quote no check reads them, for the claim does not say which day is
+    meant (core/timeline/stated.py). They are still its dates."""
+    text = "(212) 555-0163 called the phone on November 17 and November 19, 2022, to follow up."
+    picked, rest = _read(conn, text)
+    assert "November 17 and November 19, 2022" in picked
+    assert not any("November" in x or "2022" in x for x in rest)
+
+
 def test_a_phone_is_picked_by_its_item_number(conn):
     picked, rest = _read(conn, "Item 1 called Item 2, not Item 12.")
     assert picked == ("Item 1", "Item 2")

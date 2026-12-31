@@ -609,7 +609,6 @@ def test_a_call_on_the_day_a_quoted_weekday_means_does_not_count():
     "text",
     [
         T.replace("told DIAZ", "wrote to DIAZ via Signal Message"),
-        T.replace("told DIAZ", "wrote to DIAZ by Text"),
         T.replace("On June", "The Records show that on June"),
         T.replace("On June", "The Phone Records show that on June"),
         T.replace("On June", "The records show that On June"),
@@ -621,6 +620,12 @@ def test_a_call_on_the_day_a_quoted_weekday_means_does_not_count():
 )
 def test_a_thing_written_with_a_capital_is_nobodys_name(text: str):
     assert audit(case(DAY, None), text)[0] is Verdict.SUPPORTED
+
+
+def test_by_text_beside_a_signal_message_is_not_tested():
+    # "Text" is nobody's name there, but a Signal message is not one sent by text either
+    text = T.replace("told DIAZ", "wrote to DIAZ by Text")
+    assert audit(case(DAY, None), text)[0] is Verdict.UNPROVEN
 
 
 def test_the_screens_say_that_typed_words_were_found():

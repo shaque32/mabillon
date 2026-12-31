@@ -45,6 +45,10 @@ DATES = (
     ("gives another order than the records", "give another order than the records"),
     ("names a weekday that is not its date's", "name a weekday that is not the date's"),
 )
+NOT_CLEARED = (
+    "Mabillon could not finish clearing a removed file from this case on this computer. Free some"
+    " disk space, close other programs and open the case again."
+)
 NAMES_SHOWN = 3  # names no person has yet that step 4 gives
 
 
@@ -69,6 +73,12 @@ def _formats(r: PageReader, n: Node) -> object:
     return r.hold(n, [("summary", head)])
 
 
+def _not_cleared(r: PageReader) -> bool:
+    """Whether the log has a file removed and no wipe after it."""
+    done = [x[3] for x in r.words.log if x[3] in ("case.remove_file", "case.wipe_removed")]
+    return done[-1:] == ["case.remove_file"]
+
+
 @rule("home", "div.pg-overview")
 def _overview(r: PageReader, n: Node) -> object:
     """Every part of the page in its place, and no other."""
@@ -77,6 +87,7 @@ def _overview(r: PageReader, n: Node) -> object:
         return GO  # no audit to speak of: this reader has no words for it
     want: list[tuple[str, str | None]] = [
         ("header.k-head", _head(s)),
+        *([("div.k-limit", NOT_CLEARED)] if _not_cleared(r) else []),
         ("div.ov-top", f"{_next(s)} {_results(s)}"),
     ]
     zones = [("section.zone-question", None)] * bool(r.zones.stated)
@@ -128,7 +139,12 @@ def _head(s: Standing) -> str:
         else f"{len(s.judged)} of {counted(len(s.judged), 'verdict')}"
         f" {'waits' if len(s.judged) == 1 else 'wait'} for you to confirm"
         f" {'it' if len(s.judged) == 1 else 'them'}"
-        " Every record is decided. The verdicts are up to date."
+        + (
+            f" No claim waits for a decision. {s.settled}."
+            if s.settled
+            else " Every record is decided."
+        )
+        + " The verdicts are up to date."
     )
     return f"{s.r.facts.case} Where this case stands, from the files to the saved report. {said}"
 
@@ -222,10 +238,15 @@ def _ai(r: PageReader) -> str:
     """One of the lines the setting has."""
     li = _ai_step(r)
     said = r.said(li) if li is not None else ""
-    for line in ("On this computer", "In the cloud: Claude, by Anthropic"):
-        if _ai_set(r) and (m := re.search(rf"{line}(?: \(claude-[\w.\-]+\))?$", said)):
-            return m[0]
-    return "Not chosen yet. Needed only to propose claims or to run the audit again."
+    sent = any(action == "cloud.sent" for _, _, _, action, *_ in r.words.log)
+    was = " Questions from this case were sent to Anthropic." if sent else ""
+    here = "From now on, on this computer" if sent else "On this computer"
+    if _ai_set(r) and said.endswith(here + was):
+        return here + was
+    m = re.search(r"In the cloud: Claude, by Anthropic(?: \(claude-[\w.\-]+\))?$", said)
+    if _ai_set(r) and m:
+        return m[0]
+    return f"Not chosen yet. Needed only to propose claims or to run the audit again.{was}"
 
 
 def _steps(s: Standing) -> list[tuple[str, str, str]]:
@@ -244,7 +265,11 @@ def _steps(s: Standing) -> list[tuple[str, str, str]]:
         f"{which} audited {clock(s.w.run[1])}"
         f"{' Something was added or changed after it' if s.overtaken else ''}"
         f"{f' {s.zones_wait}' if s.zones else ''}",
-        _review(s) if k else "Every record is decided",
+        _review(s)
+        if k
+        else f"No claim waits. {s.settled}"
+        if s.settled
+        else "Every record is decided",
         "After the new audit"
         if s.overtaken
         else "Up to date. A new decision changes a verdict only after the next update."
@@ -418,12 +443,16 @@ def _quoted(s: Standing) -> str:
         return "The document quotes no message."
     if not any(x.sure for xs in s.r.quotes.quotes.values() for x in xs):
         return "No quote in the document is tied to one message."
+    alone, after = s.r.quotes.no_time()
+    if alone:
+        return after
+    after = f" {after}" if after else ""
     k = s.left_out()
     if not k:
-        return "No message found around the document's quotes is left out."
+        return f"No message found around the document's quotes is left out.{after}"
     return (
         f"{counted(k, 'message')} around the document's quotes {'is' if k == 1 else 'are'} not"
-        " quoted in it."
+        f" quoted in it.{after}"
     )
 
 
