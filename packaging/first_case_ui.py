@@ -284,7 +284,7 @@ def step_cloud(w: Walk) -> None:
     w.says("needs an AI key: paste it")
     for key, said in (
         ("my anthropic key", "is not an Anthropic key"),  # a first try a person might make
-        (DUMMY_KEY, "this case uses Claude, in the cloud"),
+        (DUMMY_KEY, "this case uses Claude Opus 5.6, in the cloud"),
     ):
         f = w.form("/cloud/case")
         for kept in ("input[name=mode][value=fast]", "input[name=allowed]"):
