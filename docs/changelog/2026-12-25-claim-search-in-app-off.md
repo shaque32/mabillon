@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
   part by part, what they show (`core/audit/claim_search.py` 0.7.0, on
-  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.13.0). It runs after the
+  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.13.1). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -36,8 +36,9 @@
     message makes the part open (`claim_said.py`, `claim_against.py`, `claim_content.py`). A
     person's name no expert tied to the account needs confirming, even when a contact is saved
     under it (`claim_saved.py`).
-  - A part is shown only when code read every count, period, figure, long code and name in it whole
-    and found each so in what it rests on; what it cannot read is open. A count takes its days from
+  - Code compares the counts, periods, figures, codes and names it reads in a part with the records
+    the part rests on, and leaves open many wordings it does not read. It does not read every
+    wording, so a wrong part can still pass (see Still open). A count takes its days from
     the claim's own sentence alone, and an answer that calls every part shown has to hold together:
     a sentence of one message or call rests on one record (`claim_together.py`).
   - A search over a period says how many records of that kind have no stored time. A count, "only",
@@ -182,7 +183,7 @@
   expert entered: "Mario" no longer passes on "Marco". Slang stays open: "5 keys" is not "5 kilos".
   35 kinds of figure are tested both ways round. None of the 2,327 stored searches changes.
   Fifth review, 2026-12-30: counts, periods, figures and names in new wordings still passed, so the
-  default is turned round: what code cannot read whole is open. Refused now, each with a test and its
+  default is turned round: a wording code finds and cannot read is open. Refused now, each with a test and its
   right twin: "165 messages, Telegram included" on a Telegram search, "8 calls before the arrest" on
   a search of two weeks, "300 dollars" for "300 naira", the 4th floor for the 3rd, a VIN with one
   other character, "Marcos" for "Marco", and "naming Mario" beside a message that names nobody. A
@@ -200,9 +201,18 @@
   Three things changed after those runs: a rule on the claim's days came out, because it only cost
   right answers; the rule on one event no longer refuses two days or times, a time told by another
   record ("a minute before the call"), a part that runs over two sentences, or a yes with the
-  question right before it, which older right examples in the tests need; and digits joined by hyphens ("439-895") are compared whole. The recorded answers of both sets replayed on
-  the final code: still 0 of 200 wrong ones shown, 60 and 68 right ones, 10 and 25 for the agents
-  with the key.
+  question right before it, which older right examples in the tests need; and digits joined by
+  hyphens ("439-895") are compared whole.
+  Sixth review, 2026-12-31: figures, counts and periods in new wordings passed again, and a false
+  claim cut over two sentences did. Refused now, each with a test and its right twin: "$300" for
+  "R300", "300 shilling" for "300 dollars", "ticket number 44812" for 44821, "X-300" for "X-200",
+  "the fourth stall" for the third; "10 calls (PETROV's included)", "4 calls lasting any length of
+  time" and "13 messages across all apps" on narrower searches; and "gave the code 204417" on a text
+  of another day than the claim's. The rule on the claim's days is back for that. A number that
+  names something ("ticket number", "extension", "#") is now compared like any other. A count over
+  "early March" is shown only when it is the same whether that ends on the 7th, the 10th or the
+  15th. The recorded answers of both sets replayed on this code: still 0 of 200 wrong ones shown, 60
+  and 68 right ones, 5 and 21 for the agents with the key.
   Stored answers, no model run: of the 2,327, 19 end otherwise and 13 of 1,411 right ones are lost
   (E0163, E0298, E0156, E0234, C0003, C0191, C0463, C0100, case4-C28, case5-C28, case5-C30,
   case6-C28, case6-C30), so 1,398 of 1,768 answerable claims are right, 79.1%, where it was 79.8%.
@@ -234,11 +244,15 @@
   20 claims with "no room" and asks it nothing, so today only a cloud case could use it.
   Still open, wrong ones that can pass: words told of a message that hold no name, figure, day or
   code are not all checked (a yard for a quarry when the quote stops before the word); the first and
-  the later of two messages can be turned round; a missed call can be counted as connected.
+  the later of two messages can be turned round; a missed call can be counted as connected; "all
+  four were 150s" can pass on "two are 150s", and "before six in the morning on November 3" on a
+  message of November 2. No list here is whole: each review that wrote wordings against the code
+  found others.
   Still open, right ones that are held back: a count split in two ("six by A and five by B"); an
   hour or weekday the message itself speaks of ("a ride on Monday"); "not", "last" and "came first"
-  beside a record; a count with no days in its sentence in some wordings; names and days in a message
-  in other letters.
+  beside a record; a count with no days in its sentence in some wordings; "18 calls in total", "the
+  first half of March" and most counts over "early March"; "a VIN ending in 4352"; names and days in
+  a message in other letters.
 - Affects: privacy text (the signed rows on what a claim search would send); nothing else while off,
   and capabilities once turned on
 - Status doc: pending: section 8, after the "Testability step" bullet and its go/no-go bullet, add

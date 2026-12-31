@@ -304,7 +304,7 @@ _SMALL = frozenset(
     " haha half has have he her here him his hon how hun i id if ill im in instead into is it its"
     " ive just k keep kk last later left less like lmao loan lol made make man mate max maximum"
     " maybe me min minimum minus mon monday money more morning my nah net next night no nope noon"
-    " not now of off ok okay on once one only or our out over owe owed owes owing paid pay paying"
+    " not now o of off ok okay on once one only or our out over owe owed owes owing paid pay paying"
     " payment pays per plus please pls plz pp price probably rent rest right rn sat saturday say"
     " send sent she sir sis since so soon sounds still straight sun sunday sure take tax taxes than"
     " thank thanks that thats the their them then there these they this tho though those through"
@@ -316,7 +316,7 @@ _SMALL = frozenset(
     " whatever honestly actually literally frfr fr ight aight kinda".split()
 )
 _NO_NOUN = re.compile(  # "ticket 3304 came to", "another", "the code 610632 arrived"
-    r"\w+(?:ed|ly|ing)|other|came|comes|went|goes|brought|told|tells|reads?|left|became|began|got"
+    r"(?!(?:shill|sterl|str|r)ing)\w+(?:ed|ly|ing)|other|came|comes|went|goes|brought|told|tells|reads?|left|became|began|got"
     r"|gave|made|meant|sent|said|stood|took|wrote|ran|kept|held|separate|different|such"
 )
 _IN_FULL = {"ppl": "people", "tix": "tickets", "pics": "pictures", "bdrms": "bedrooms",
@@ -326,6 +326,8 @@ _LETTERS = r"[^\W\d_]"
 _BESIDE = re.compile(rf" ?(?P<w>{_LETTERS}+)")
 # "HK$300", "KES 300", "Rs 300", "₦300"
 _ODD_DOLLAR = re.compile(rf"(?<!{_LETTERS})(?P<w>{_LETTERS}{{1,3}})$")
+# "R300", "S/300", "Bs300", "$U300", "zł300": letters that stand on the number itself
+_ODD_ON = re.compile(rf"(?<![\w-])(?P<w>\$?{_LETTERS}{{1,3}}[/$.]?)$")
 _ODD_BEFORE = re.compile(
     r"(?<![A-Za-z])(?P<w>[A-Z]{3}|(?i:rs|rp|kc|kč|kr|k?sh|tsh|ush|rm|gh|fr|dhs?|sr|qr|le|lt|zl|zł))"
     r"\.? ?$"
@@ -343,6 +345,8 @@ def _odd(f: Figure, text: str) -> str:
             return c
     if f.units and not f.said[:1] == "$":
         return ""
+    if not f.units and (m := _ODD_ON.search(before)):
+        return m["w"].casefold()
     if not f.units and (m := _ODD_BEFORE.search(before)):
         if m["w"].casefold() not in _SMALL and not text.isupper():
             return m["w"].casefold()
@@ -373,12 +377,25 @@ _NTH_PLACE = re.compile(  # "the 3rd floor", "the third blue door"
     r"|window|corner|light|stop)\b",
     re.I,
 )
+_NTH_THING = re.compile(  # "behind the third dumpster"
+    rf"\bthe (?P<n>\d{{1,3}}(?:st|nd|rd|th)|{'|'.join(_NTHS)}) (?:[a-z]+ )?(?P<w>[a-z]{{3,}})\b",
+    re.I,
+)
+_NO_PLACE = frozenset(
+    "time party parties person message text call day night week month year part and that"
+    " with".split()
+)
 _WORD = re.compile(r"[\w-]+")
 # a VIN, a serial number, a long code: letters and digits together, held whole
 _LONG_CODE = re.compile(
     r"(?<![\w@.$#/-])(?=[\w-]*\d)(?=[\w-]*[A-Za-z])(?!\d+(?:st|nd|rd|th)\b|[A-Z]+-\d\d?\b|\d+-[A-Za-z]{3,}\b)[A-Za-z\d][A-Za-z\d-]{5,}"
     r"(?![\w@]|[.-]\w)"
 )
+_SHORT_CODE = re.compile(  # "X-300", "9X7Y5"; no "5pm", "20mg" or "3rd", nor "CS-1"
+    r"(?<![\w@.$#/-])(?![A-Z]{2,}-\d\d?\b)"
+    r"(?:[A-Za-z]{1,3}-?\d{1,4}[A-Za-z]?|\d+[A-Za-z]+\d[A-Za-z\d]*)(?![\w@'’]|[.-]\w)"
+)
+_ENDS_IN = re.compile(r"\b(?:ending|ends|last)(?: in| with)? $", re.I)
 _HEDGE = re.compile(
     r"\b(?:about|around|approximately|approx\.?|roughly|nearly|almost|some|over|under|more than"
     r"|less than|at least|up to|as much as|close to|just)(?: \w+)? $",
@@ -472,7 +489,10 @@ def unlike(
     for f in read(said):
         before, after = said[: f.start], said[f.end :]
         if not f.units:
-            if re.search(r"\w$", before):  # the end of "49b4c1"
+            if re.match(r"[A-Za-z]+\d", after):  # the "8" of "8caa64"
+                continue
+            unit = _odd(f, said)  # "300 naira", of "300 dollars" or of a bare "300"
+            if re.search(r"\w$", before) and not unit:  # the end of "49b4c1"
                 continue
             thing = _things(f, said)
             same = [(h, x) for h, x in counted if h.is_that(f)]
@@ -487,9 +507,10 @@ def unlike(
                 and all(h.units or x and x not in said.casefold() for h, x in same)
             ):
                 return f.said
-            unit = _odd(f, said)  # "300 naira", of "300 dollars" or of a bare "300"
             named = f.said.casefold() != "one" and not _NO_NOUN.fullmatch(unit)
-            if unit and named and same and unit[:4] not in words and all(o != unit for h, o in odd):
+            held_so = any(h.value == f.value for h in held)
+            told = re.search(rf"\b{re.escape(unit[:4])}", words)
+            if unit and named and held_so and not told and all(o != unit for _, o in odd):
                 return f"{f.said} {unit}"
             if not same and re.search(r"\d ?(?:-|–|to) ?$", before):  # "$20-300"
                 return f.said
@@ -536,6 +557,12 @@ def unlike(
     for m in _NTH_PLACE.finditer(said):
         if _nth_of(m["n"]) not in numbers | nth_there:
             return m[0]
+    for m in _NTH_THING.finditer(said):  # of a thing the message tells of, or beside its own "4th"
+        told = nth_there and m["w"].casefold() not in _NO_PLACE
+        nth = _nth_of(m["n"])  # "the first code" is the claim's own order
+        named = nth > 2 and re.search(rf"\b{m['w'][:5].casefold()}", words)
+        if (told or named) and nth not in numbers | nth_there:
+            return m[0]
     codes = {
         _squeezed(x) for t in (*mine, *lines) for x in (*_WORD.findall(t), *_LONG_CODE.findall(t))
     }
@@ -545,6 +572,11 @@ def unlike(
     for m in _LONG_CODE.finditer(said):
         label = re.search(r"\b(?:ending|ends|last)(?: in| with)? $", said[: m.start()], re.I)
         if not label and _squeezed(m[0]) not in codes:  # "the account ending in 49b4c1"
+            return m[0]
+    for m in _SHORT_CODE.finditer(said):
+        code = _squeezed(m[0])
+        ends = _ENDS_IN.search(said[: m.start()])
+        if not (any(x.endswith(code) for x in codes) if ends else code in codes):
             return m[0]
     nths = [(m[0], int(m["n"])) for m in _NTH.finditer(said)]
     if any(_NTH.search(t) for t in mine):

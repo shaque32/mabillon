@@ -48,7 +48,6 @@ def _march(**kw: str | None) -> tuple[Phone, list[str]]:
         ("over the four days beginning March 2, 2026", "four"),
         ("in the three days after March 2, 2026", "three"),
         ("on March 2, 2026 and over the following two days", "three"),
-        ("in early March 2026", "five"),
         ("in the first week of March 2026", "four"),
         ("in the last ten days of March 2026", "one"),
         ("between March 2 and March 9, 2026", "five"),
@@ -69,6 +68,16 @@ def test_a_count_is_over_the_days_the_claim_names(when: str, right: str):
             p, f"QUILL called ADEYEMI once {when}.", ids[1], searches=[short]
         )
         assert _refused(p, claim, *ids[:2], finding="differs", searches=[short]) != ""
+
+
+def test_a_number_over_early_march_is_shown_only_when_it_is_one_whenever_that_ends():
+    p, ids = _march()
+    every = _over(p, "calls", "03-01", "03-31")
+    for n in ("four", "five"):  # by the 7th, and by the 10th or the 15th
+        claim = f"QUILL called ADEYEMI {n} times in early March 2026."
+        assert "fit that" in _refused(p, claim, *ids[:2], searches=[every])
+    three = "QUILL called ADEYEMI at least three times in early March 2026."
+    assert _refused(p, three, *ids[:3], searches=[every]) == ""
 
 
 def test_a_claim_with_no_time_is_counted_over_all_the_files_hold():

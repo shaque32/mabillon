@@ -57,7 +57,7 @@ from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
 
-VERSION = "0.13.0"
+VERSION = "0.13.1"
 
 
 class _Strict(BaseModel):
@@ -147,6 +147,7 @@ _LENGTH = re.compile(
     r"(?! (?:later|after|before|earlier|apart|of|past|to|from|spans?|periods?|windows?))",
     re.I,
 )
+_HANDLE = re.compile(r"\blive:[\w.]*\w|\b[\w.+-]+@[\w.-]*\w")  # an account as a file writes it
 _LONG_FIGURE = re.compile(r"\d{1,3}(?:,\d{3})+")
 _LASTED = re.compile(
     r"\b(?:last(?:ed|ing|s)|duration|length)(?: (?:of|for|was|exactly))*\W*$", re.I
@@ -1901,6 +1902,8 @@ class AnswerCheck:
             bare = claim_counts.without_counts(claim, flat)
             for c in claim_days.word_clocks(flat):  # "ten after seven in the evening"
                 bare = bare[: c.at] + " " * (c.end - c.at) + bare[c.end :]
+            for m in _HANDLE.finditer(claim):  # who has it is read by claim_who.py
+                bare = bare[: m.start()] + " " * len(m[0]) + bare[m.end() :]
             for m in _LONG_FIGURE.finditer(flat):  # the "5" of "5,870" counts nothing
                 bare = bare[: m.start()] + m[0] + bare[m.end() :]
             figure = figure_not_held(
@@ -1918,7 +1921,7 @@ class AnswerCheck:
                     [f"{r.text} {self.search.title(r)}" for r in texts],
                     self._days_told(texts),
                     any(c.id.startswith("call:") for c in p.records),
-                    [self.search.line(r.id) for r in rows],
+                    [*(self.search.line(r.id) for r in rows), *self.search.phone_models()],
                 )
             figure = figure or code_not_held(_blank(claim)[at:end], [r.text for r in texts])
             why = figure and f"the figure {figure!r} stands in no message it cites"
@@ -2012,6 +2015,7 @@ class AnswerCheck:
         read = len(clocks) == (len(spans) or bool(edge)) and len(part) < 2
         loose = not read or self._says_an_hour(said)
         spans_: list[claim_periods.Span] = []  # the days counted over, in each fair reading
+        vague = 0  # how many more of them "early March" has
         for x, y in ((a, b), (lo, hi), (0, len(plain))):
             days = [d for d in _DAY.finditer(plain) if x <= d.start() < y]
             days = [d for d in days if not self._told_day(plain, d)] or days
@@ -2024,6 +2028,7 @@ class AnswerCheck:
             if days := own:
                 break
             if spans_ := claim_periods.months(plain[x:y]):
+                vague = len(spans_) - 1
                 break
         else:
             hinted = not claim_periods.timeless(
@@ -2136,7 +2141,10 @@ class AnswerCheck:
             alone = set()
         listed = tuple(sorted(d for d in alone if d)) if None not in alone else ()
         return replace(
-            over(first, last), also=tuple(also), listed=listed if len(listed) > 1 else ()
+            over(first, last),
+            also=tuple(also),
+            vague=vague,
+            listed=listed if len(listed) > 1 else (),
         )
 
     @staticmethod

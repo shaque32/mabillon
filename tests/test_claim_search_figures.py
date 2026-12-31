@@ -179,6 +179,41 @@ def test_a_figure_of_something_else(message: str, said: str, fine: bool):
         assert (why == "") is fine, why
 
 
+_CODES = [  # a message, what it says, and other things of the same kind that it does not say
+    ("send R300 tonight", ["R300"], ["$300", "Q300", "€300"]),
+    ("send S/300 tonight", ["S/300"], ["$300"]),
+    ("send Bs300 tonight", ["Bs300"], ["$300"]),
+    ("send $U300 tonight", ["$U300"], ["$300"]),
+    ("send 300 dollars tonight", ["$300"], ["300 shilling", "300 rs", "zł300", "300 lamps"]),
+    (
+        "ticket 44821",
+        ["ticket number 44821", "ticket 44821"],
+        ["ticket number 44812", "ticket number 54821", "ticket 44812", "invoice number 44812"],
+    ),
+    ("ext 4412", ["extension 4412"], ["extension 4421"]),
+    ("vin 1HGCM82633A004352", ["a VIN ending in 004352"], ["a VIN ending in 004353"]),
+    ("model X-200", ["model X-200", "model X200"], ["model X-300", "model X300", "model X-20"]),
+    ("ref 9X7Y5Z", ["the reference 9X7Y5Z"], ["the reference 9X7Y5", "the reference 9X7Y6Z"]),
+    ("behind the 2nd dumpster", ["the second dumpster"], ["the third dumpster"]),
+    ("the third stall", ["the third stall", "the 3rd stall"], ["the fourth stall"]),
+    ("the 3rd booth", ["the third booth"], ["the second booth", "the 13th booth"]),
+    ("on the 5th shelf", ["the fifth shelf"], ["the 4th shelf"]),
+    ("room 214", ["room 214", "room number 214"], ["room 241", "room number 241"]),
+    ("case 12 is done", ["case 12"], ["case 21"]),
+    ("locker #77", ["locker #77", "locker 77"], ["locker #76", "locker 76"]),
+    ("flight 1187", ["flight 1187"], ["flight 1178", "flight number 1178"]),
+]
+
+
+@pytest.mark.parametrize(("message", "same", "others"), _CODES, ids=[x[0] for x in _CODES])
+def test_a_number_is_compared_whole_whatever_word_or_sign_stands_by_it(message, same, others):
+    for frame in (", saying {}", ", asking about {}"):
+        for said in same:
+            assert _read(message, said, frame) == "", said
+        for said in others:
+            assert _read(message, said, frame), said
+
+
 @pytest.mark.parametrize(
     ("message", "same", "others"),
     [

@@ -35,10 +35,18 @@ _AS_SAID = re.compile(r"^ (?:per ?cent|times?)\b", re.I)  # "a hundred percent s
 _NAMES_IT = re.compile(  # "Item 3", "ending in 0177", "page 4": a number that names something
     r"(?:\b(?:item|exhibit|phone|device|line|report|case|pages?|paragraphs?|para|counts?|section"
     r"|(?:overt )?acts?|findings?(?: of fact)?|volume|tab|slide|day|step|entry"
-    r"|nos?|numbers?|unit|subject|target|account|agent|officer|room|route|end(?:ing|s|ed)?(?: (?:in"
+    r"|nos?|numbers?|ext(?:ension)?|unit|subject|target|account|agent|officer|room|route"
+    r"|end(?:ing|s|ed)?(?: (?:in"
     r"|with|on))?|digits|version|id|utc|gmt)\.? ?|#|\w[-_.@]|\w)$",
     re.I,
 )
+_ENDS_IN = re.compile(
+    r"\b(?:end(?:ing|s|ed)?|last \w+ digits)(?: (?:in|with|on|were|are|of))? $", re.I
+)
+_DIGITS = re.compile(r"\d+")
+# the document's own name for a phone or a file, where no message speaks of such a thing
+_EXHIBIT = re.compile(r"\b(Item|Exhibit|Device|Phone) $")
+_IN_A_CODE = re.compile(r"\w[-_.@]?$")  # "S23", "SUBJECT-2": claim_figures.py reads it whole
 _AT_AN_HOUR = re.compile(  # "at 8", "a little after eleven": an hour, which the times check
     r"\b(?:at|by|around|about|until|till?|before|after|past|from|to|between|and|through|near)"
     r"(?: (?:about|around|exactly|roughly))? $",
@@ -323,7 +331,15 @@ def figure_not_held(
         ):  # fmt: skip
             return " ".join(m[0].split())
         if not m["cur"]:
-            if calls or n == 1 or _NAMES_IT.search(before) or _OF_TIME.match(after):
+            if m["d"] and _ENDS_IN.search(before):
+                if any(x.endswith(m["d"]) for t in (*texts, *lines) for x in _DIGITS.findall(t)):
+                    continue
+                return m[0]
+            if calls or n == 1 or _IN_A_CODE.search(before) or _OF_TIME.match(after):
+                continue
+            if (own := _EXHIBIT.search(before)) and not any(
+                own[1].casefold() in t.casefold() for t in texts
+            ):
                 continue
             if m["d"] and _HEADS.search(before) and re.match(r"[.)] [A-Z]", after):
                 continue
@@ -347,6 +363,8 @@ def figure_not_held(
             if m["d"] and (m["d"] in ends or re.match(r"[:/]\d", after) or before[-1:] in ":/"):
                 continue
         near = max(1.0, n / 10) if _HEDGE.search(before) else 0
+        if near and _NAMES_IT.search(before):  # "about extension 4421" is of that very one
+            near = 0
         own = measured.get(m.start())
         if own and any(own.is_that(f) for f in like):
             continue

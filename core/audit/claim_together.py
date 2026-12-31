@@ -20,6 +20,7 @@ import itertools
 import re
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from core.audit import claim_answer as ca
@@ -43,6 +44,20 @@ _BESIDE = re.compile(  # and one that a time or a length is told by: "a minute b
     r"|\bthan\b[^.;]*\b(?:calls?|texts?|messages?)\b|\bthe repl(?:y|ies)\b",
     re.I,
 )
+_FROM_A_DAY = re.compile(  # a day that the claim counts from another it names
+    r"\b(?:next|following|later|earlier|previous|preceding|prior|yesterday|tomorrow|midnight|ago"
+    r"|overnight|since|until|till|(?:before|after\w*)(?! (?:\d|noon)))\b",
+    re.I,
+)
+_THE_SAME = re.compile(  # a sentence that goes on about the message or call before it
+    r"\s*(?:(?:the|that|this|the same|said) (?:text|sms|message|call|voicemail|email|e-mail|one"
+    r"|recording|conversation|exchange)|it|which|this|that)\b(?! (?:day|same day|evening|night"
+    r"|morning|afternoon|week|month|was the)\b)",
+    re.I,
+)
+_AS_ANOTHER = re.compile(  # "gave the code 204417, as the March 2 text also did"
+    r"(?<=,) (?:just )?as (?:did\b|had\b|[^,.;]{1,60}? (?:did|had|was|were)\b)", re.I
+)
 _OF_A_FILE = re.compile(  # what no one record can bear
     r"\b(?:no|not|none|never|nothing|nobody|only|any|every|holds|contains?|shows? no)\b", re.I
 )
@@ -57,6 +72,7 @@ def problems(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> list[str]
         _cut_loose(check, claim, parts)
         or _of_nobody_there(check, claim, parts)
         or _of_two_records(check, claim, parts)
+        or _of_another_day(check, claim, parts)
     )
     return [why] if why else []
 
@@ -100,10 +116,56 @@ def _of_nobody_there(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> s
     return ""
 
 
+def _of_another_day(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> str:
+    plain = ca._blank(claim)
+    days = list(ca._DAY.finditer(plain))
+    if not days or _FROM_A_DAY.search(plain):
+        return ""
+    named = [ca._date(d, ca._year_near(days, d)) for d in days]
+    for p in parts:
+        if p.finding != "shown":
+            continue
+        if p.searches and _SET.search(p.words):  # "holds four messages", of any day
+            continue
+        a, b = check._span(claim, p)
+        far = [c for c in p.records if _elsewhen(check, claim, c.id, (a, b), named)]
+        near = [c for c in p.records if c not in far]
+        if far and (not near or not _bears(check, claim, [p], near)):
+            return (
+                f"part {p.words[:60]!r}: {far[0].id} is of another day than any the claim names, so"
+                " it shows no part of it: cite the record of that day, or the part is open"
+            )
+    return ""
+
+
+def _elsewhen(
+    check: AnswerCheck,
+    claim: str,
+    record: str,
+    span: tuple[int, int],
+    named: Sequence[tuple[int, int, int] | None],
+) -> bool:
+    """Whether a record is plainly of a day that the claim does not name."""
+    r = check.search.row(record)
+    if r is None or check._in_period(claim, r, *span) is not False:
+        return False
+    told = check._days_told([r]) if r.group else set()  # "a pickup on March 14"
+    if any(n is None or n[1:] in told for n in named):
+        return False
+    moments = [t - timedelta(hours=h) for t, _ in check._moments([r.id], None, claim)
+               for h in (0, 6)]  # fmt: skip
+    return not any(
+        [t.month, t.day] == [*n[1:]] and n[0] in (0, None, t.year)
+        for t in moments for n in named if n
+    )  # fmt: skip
+
+
 def _of_two_records(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> str:
     plain = ca._flat(ca._blank(claim))
     ends = [m.end() for m in claim_sentences._END.finditer(ca._blank(claim))
             if not re.search(r"\b[ap]\.m\.\W*$", claim[: m.end()], re.I)]  # fmt: skip
+    ends = [e for e in ends if not _THE_SAME.match(claim, e)]
+    ends = sorted([*ends, *(m.start() for m in _AS_ANOTHER.finditer(plain))])
     for a, b in zip([0, *ends], [*ends, len(claim)], strict=True):
         here = [q for p in parts if (q := _within(check, claim, p, a, b))]
         cited: dict[str, CitedRecord] = {}

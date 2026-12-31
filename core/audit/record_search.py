@@ -218,6 +218,10 @@ class RecordSearch:
             "SELECT id, label, model, os_version, timezone, source_id FROM devices ORDER BY id"
         ).fetchall()
 
+    def phone_models(self) -> list[str]:
+        """The names the files give their phones, "Galaxy S23"."""
+        return [x for _, label, model, *_ in self._devices for x in (label, model) if x]
+
     @cached_property
     def _removed(self) -> set[str]:
         """Records the source itself marks as removed (its own deleted or trash mark)."""

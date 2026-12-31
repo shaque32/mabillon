@@ -811,6 +811,7 @@ class Period:
     silent: bool = False  # no day that code can derive: every record there is counts
     hinted: bool = False  # some word of the claim may yet say when, as "that night" does
     also: tuple[Period, ...] = ()  # the days of each other fair reading of the same words
+    vague: int = 0  # how many of them, from the first, are of words such as "early March"
     listed: tuple[date, ...] = ()  # each day the words name, when they name more than one alone
 
 
@@ -1379,7 +1380,9 @@ def miscounted(
             base = [r for r in base if bool(r.group) == (c.noun == _TEXT)]
         if found is not None and c.n == 1 and not c.short and _just_one(claim, c):
             continue
-        whens = (period(*c.scope), *period(*c.scope).also)
+        when = period(*c.scope)
+        whens = (when, *when.also)
+        vague = whens[: when.vague + 1] if when.vague else ()
         if c.above and re.match(r"both|all", c.said, re.I):  # "two calls: ...; both missed"
             whens += (period(*c.above.scope),)
         readings = [(rows, when) for when in whens for rows in wide.readings(c, base, when, cited)]
@@ -1423,7 +1426,7 @@ def miscounted(
                     f" names: {many[0][1]} reads as those it cites do. Search all of those days"
                     " with no narrower filter: more than the claim counts differs"
                 )
-        whys = []
+        whys, of = [], []  # why each reading does not fit, and the days it was read over
         limited = not by_words and wide.limited(c)
         for rows, when in readings:
             got = counter.fitting(claim, c, rows, when, wide.on(base))
@@ -1437,18 +1440,25 @@ def miscounted(
             whole = c.above if c.short and found is not None else None
             settled = whole and whole.n == wide.all_of(whole, rows, base)
             whys.append(_verdict(c, got, finding, logged or bool(settled)))
+            of += [when] * (len(whys) - len(of))
             if loose and got.high < c.n <= got.high + len(loose) and c.bound != "max":
                 whys[-1] = whys[-1] or _no_time(c.said, loose)
             if finding != "shown":
                 continue
             if c.more:  # "two more", and it cites those two
                 whys.append(_verdict(replace(c, n=c.more), got, finding, logged))
+                of.append(when)
             # "five texts mentioning the van": which others do is not read; a call has no words
             if limited and c.noun != _CALL and c.bound != "max":
                 mine = counter.fitting(claim, c, cited, when, wide.on(base))
                 whys.append(_verdict(c, mine, finding, logged))
-        # what one fair reading of the words fits, another does not take away
+                of.append(when)
+        # what one fair reading of the words fits, another does not take away; but "early March" may
+        # end on the 7th or on the 15th, and a number is shown only when it is that of each
         why = "" if finding == "shown" and "" in whys else next(filter(None, whys), "")
+        if not why and finding == "shown":
+            per = [[y for x, y in zip(of, whys, strict=True) if x is when] for when in vague]
+            why = next((ys[0] for ys in per if ys and "" not in ys), "")
         if not why and finding == "shown" and found is not None:
             why = wide.kept(c, whens[0])
         differ |= not why
@@ -1702,19 +1712,25 @@ _ASIDE = re.compile(
     r"(?:,(?! \d{4}\b)|;|\((?!\w+\))|(?<!\w)[-–—](?!\w))"
     r"(?! ?(?:\d+ \w+ each|each|all|both|every one)\b)"  # "two calls, 92 seconds each"
 )
+# a few words on one thing, and never the count itself
+_FEW = rf"(?:(?!\b(?:{_NOUN})\b)[^,.;()]){{1,40}}"
 # words that take in all there are, of whatever way, length, person or app, and limit nothing
 _TAKES_IN = re.compile(
     r",? \(?(?:(?:whether |both |either )?(?:short|long|brief|answered|incoming|outgoing|inbound"
     r"|outbound|missed|sent|received) (?:and|or|as well as) (?:short|long|brief|not|unanswered"
     r"|missed|incoming|outgoing|inbound|outbound|sent|received|answered)\b"
-    r"|(?:in|of) (?:both|either|any|every|all) (?:directions?|ways?|lengths?|apps?|kinds?|sorts?)\b"
+    r"|(?:(?:lasting|in|of|on|about|across|over|by|via|through|with|from|to|at) )?(?:both|either"
+    r"|any|every|all)(?: (?:the|of the|possible|sorts? of|kinds? of))?"
+    r" (?:directions?|ways?|lengths?|durations?|apps?|applications?|platforms?|services?|kinds?"
+    r"|sorts?|types?|topics?|subjects?|matters?|contacts?|parties|persons?|people|hours?|times)\b"
+    r"(?: of time)?"
     r"|(?:whatever|whoever|whichever|however|regardless of) [^,.;]*"
     r"|(?:including|not (?:only|just)|among (?:them|which)|(?:some|a few|few|many|most|several"
     r"|mostly|mainly|chiefly|largely|(?:part|half)(?= (?:of|from|were|with)\b))"
     r" (?!calls?\b|messages?\b|texts?\b)) ?[^,.;]*"
-    r"|[^,.;]{1,40} (?:included|among them)\b"
-    r"|(?:in|on|by|over|via|from|to|with) [^,.;]{1,40} (?:and|or) (?:elsewhere|beyond|more"
-    r"|others?(?: \w+)?|any\w*|every\w*)\b)\)?",
+    rf"|{_FEW} (?:included|among them|alike)\b"
+    rf"|(?:in|on|by|over|via|from|to|with) {_FEW} (?:and|or) (?:elsewhere|beyond|more"
+    r"|others?(?: \w+)?|any\w*|every\w*)\b)(?: alike\b)?\)?",
     re.I,
 )
 _DOES_BOTH = re.compile(

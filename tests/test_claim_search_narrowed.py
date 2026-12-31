@@ -242,3 +242,44 @@ def test_a_number_with_no_comma_is_a_count_too(says, n: str):
     for claim in (f"There were {n} messages on Item 1.", f"Item 1 holds {n} messages."):
         assert f"'{n} messages'" in says(claim, "messages", ONE)
     assert says("There were 1031 messages on Item 1.", "messages", ONE) == ""
+
+
+ALL_OF_THEM = [
+    "Item 1 logged {n} calls (PETROV's included).",
+    "Item 1 had {n} calls (short ones included).",
+    "Item 1 had {n} calls lasting any length of time.",
+    "Item 1 had {n} calls, incoming and outgoing alike.",
+    "Item 1 had {n} calls across all apps.",
+]
+
+
+@pytest.mark.parametrize("claim", ALL_OF_THEM)
+def test_a_word_that_takes_in_all_calls_limits_none(says, claim: str):
+    assert says(claim, "calls", ONE) == ""
+    for less in ({"direction": "incoming"}, {"direction": "outgoing"}, {"from": "PETROV"},
+                 {"max_seconds": "30"}, {"min_seconds": "30"}, HALF):  # fmt: skip
+        assert says(claim, "calls", {**ONE, **less}), less
+
+
+@pytest.mark.parametrize("claim", [
+    "Item 1 had {n} messages (Telegram included).",
+    "Item 1 had {n} messages across all apps.",
+    "Item 1 had {n} messages on all topics.",
+    "Item 1 had {n} messages, incoming and outgoing alike.",
+])  # fmt: skip
+def test_a_word_that_takes_in_all_messages_limits_none(says, claim: str):
+    assert says(claim, "messages", ONE) == ""
+    for less in ({"app": "Telegram"}, {"text": "need"}, {"direction": "incoming"}):
+        assert says(claim, "messages", {**ONE, **less}), less
+
+
+@pytest.mark.parametrize("when", [
+    "in early March 2026", "at the start of March 2026", "in mid-March 2026", "in late March 2026",
+    "at the end of March 2026",
+])  # fmt: skip
+def test_two_numbers_are_never_both_shown_for_a_period_told_loosely(says, when: str):
+    claim = f"There were {{n}} calls on Item 1 {when}."
+    fine = [n for n in (4, 5, 6, 8, 10, 14) if not says(claim, "calls", ONE | HALF, n=n)]
+    assert len(fine) < 2
+    first = "There were {n} calls on Item 1 between March 1, 2026 and March 15, 2026."
+    assert says(first, "calls", {**ONE, **HALF}) == ""  # its two ends are told

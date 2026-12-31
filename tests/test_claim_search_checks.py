@@ -559,6 +559,11 @@ def test_the_number_in_an_items_name_is_not_the_count():
     s = used(p, "messages", **{"from": NOOR, "after": "2026-03-04", "before": "2026-03-04"})
     claim = "Item 3 recorded 2 messages sent by NOOR on March 4, 2026."
     assert p.refused(claim, part(claim, "shown", (first, "note 0"), searches=[s])) == ""
+    lot = p.message("03-04 15:00", "item 4 is sold")
+    for n in (3, 4):  # and here it is what the message speaks of
+        claim = f"NOOR wrote on March 4, 2026 that Item {n} was sold."
+        got = p.refused(claim, part(claim, "shown", (lot, "item 4 is sold")))
+        assert (got == "") is (n == 4), got
 
 
 @pytest.mark.parametrize(("way", "said"), [("outgoing", ""), ("incoming", "went the other way")])

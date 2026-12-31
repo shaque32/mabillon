@@ -110,3 +110,25 @@ def test_a_part_that_runs_over_two_sentences_is_judged_sentence_by_sentence():
     claim = "A call was placed on March 4, 2026. A call was placed on March {}, 2026."
     assert p.refused(claim.format(6), part(claim.format(6), "shown", a, b)) == ""
     assert p.refused(claim.format(5), part(claim.format(5), "shown", a, b))
+
+
+@pytest.mark.parametrize(("first", "last"), [
+    ("On January 10, 2026, 0188 texted the phone.", " The text gave the code {}."),
+    ("On January 10, 2026, 0188 texted the phone.", " That text gave the code {}."),
+    ("On January 10, 2026, 0188 texted the phone.", " It gave the code {}."),
+    ("A text of January 10, 2026 from 0188, sent at 9:00 a.m. and received at 9:00 a.m.,",
+     " gave the code {}."),
+    ("A text of January 10, 2026 from 0188", " gave the code {}, which the phone received."),
+    ("A text of January 10, 2026 from 0188", " gave the code {}, as the March 2, 2026 text did."),
+])  # fmt: skip
+def test_what_goes_on_about_one_text_rests_on_that_one(first: str, last: str):
+    p, a, b = _codes()
+    for code, cited in (("585961", a), ("204417", b)):
+        rest = last.format(code)
+        got = p.refused(
+            first + rest,
+            part(first, "shown", (a, "your code is 585961")),
+            part(rest, "shown", (cited, f"your code is {code}")),
+        )
+        # neither code is of both days
+        assert (got == "") is (cited == a and "March" not in last), got
