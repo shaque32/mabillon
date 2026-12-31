@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -20,7 +21,7 @@ from core.db import apply_schema, connect
 from core.enrich.records import TEXTS_APART
 from core.hypotheses import explain
 from core.pipeline import load_stipulations
-from tests.checks.helpers import check, stipulate
+from tests.checks.helpers import check, stipulate, window
 from tests.fake_model import FakeModel
 from tests.test_affidavit_wording import W, claim, proposal
 
@@ -32,6 +33,7 @@ WORDS = "On my way"
 JUNE_2 = W("On June 2, 2026", "2026-06-02T00:00:00", "2026-06-03T00:00:00")
 OPEN, PASS, FAIL = CheckOutcome.INCONCLUSIVE, CheckOutcome.PASS, CheckOutcome.FAIL
 Row = tuple[Any, ...]
+DAY = window(datetime(2026, 6, 2), datetime(2026, 6, 3))
 
 
 def case(
@@ -899,6 +901,111 @@ def test_a_blank_side_on_a_phone_two_people_use_does_not_show_which() -> None:
     assert "has 2 confirmed users" in one(got, "caller").detail
     verdict, *_ = called(case(calls=calls), text, **more)
     assert verdict is Verdict.CONTRADICTED
+
+
+# ---------------------------------------------------------------- a claim that names no app
+
+
+@pytest.mark.parametrize(
+    ("app", "seconds", "outcome"),
+    [
+        ("Viber", None, OPEN),  # its length is not known, so it does not show the claim's call
+        ("Viber", 120, PASS),
+        ("unknown", None, OPEN),  # the same on the phone's own call log
+    ],
+)
+def test_a_call_with_no_length_on_another_app_does_not_show_who_called(
+    app: str, seconds: int | None, outcome: CheckOutcome
+) -> None:
+    """ "(212) 555-0111 called Marcus Reyes at about 11:54 a.m. for two minutes"."""
+    calls = (
+        ("c:p1:a", HIS, MINE, "2026-06-02T15:50:00Z", 120),
+        ("c:p1:b", MINE, HIS, "2026-06-02T15:54:00Z", seconds, app),
+    )
+    number = [f"a:p1:unknown:{MINE}"]
+    r = check(
+        case(calls=calls),
+        "caller",
+        person_ids=[REYES],
+        account_ids=number,
+        sent_by=number,
+        channels=["call", "unknown"],
+        duration_s=(90, 150),
+        window=window(
+            datetime(2026, 6, 2, 11, 39), datetime(2026, 6, 2, 12, 9), "at about 11:54 a.m."
+        ),
+    )
+    assert r.outcome is outcome, r.detail
+    assert "c:p1:b" in r.record_ids
+
+
+@pytest.mark.parametrize(
+    ("app", "others", "outcome"),
+    [
+        ("Viber", False, OPEN),
+        ("unknown", False, OPEN),
+        ("Viber", True, FAIL),  # confirmed as a third person's
+    ],
+)
+def test_a_call_with_an_untied_number_on_any_app_keeps_the_length_fail_away(
+    app: str, others: bool, outcome: CheckOutcome
+) -> None:
+    calls = (
+        ("c:p1:a", MINE, HIS, "2026-06-02T15:00:00Z", 30),
+        ("c:p1:b", MINE, HIS, "2026-06-03T15:00:00Z", 125),
+        ("c:p1:c", MINE, SPARE, "2026-06-02T17:00:00Z", 125, app),
+    )
+    conn = case(calls=calls, links={HIS: (REYES,)} | ({SPARE: (ORLOV,)} if others else {}))
+    r = check(
+        conn,
+        "record_time",
+        person_ids=[DIAZ, REYES],
+        device_ids=["dev:p1"],
+        channels=["call", "unknown"],
+        duration_s=(90, 150),
+        window=DAY,
+    )
+    assert r.outcome is outcome, r.detail
+    assert ("c:p1:c" in r.record_ids) == (outcome is OPEN)
+
+
+def test_the_caller_fail_reads_an_untied_number_on_any_app() -> None:
+    calls = (
+        ("c:p1:a", MINE, HIS, "2026-06-02T15:00:00Z", 30),
+        ("c:p1:c", SPARE, MINE, AT_5, 30, "Viber"),
+    )
+    more = dict(people=["Marcus Reyes"], accounts=[])
+    text = "On June 2, 2026, Marcus Reyes called Item 1."
+    verdict, got, *_ = called(case(calls=calls), text, **more)
+    assert (one(got, "caller").outcome, verdict) == (OPEN, Verdict.UNPROVEN)
+    links = {HIS: (REYES,), SPARE: (ORLOV,)}
+    verdict, *_ = called(case(calls=calls, links=links), text, **more)
+    assert verdict is Verdict.CONTRADICTED
+
+
+# ---------------------------------------------------------------- a shared account in a group
+
+
+@pytest.mark.parametrize("shared", [True, False])
+@pytest.mark.parametrize("way", [dict(sent_by=[DIAZ]), dict(each_way=True)])
+def test_a_shared_senders_message_to_the_persons_own_account_is_not_shown_as_theirs(
+    way: dict[str, Any], shared: bool
+) -> None:
+    msgs = (
+        ("m:p1:1", SPARE, HIS, "2026-06-02T15:00:00Z", "one"),
+        ("m:p1:2", SPARE, HIS, "2026-06-02T16:00:00Z", "two"),
+        ("m:p1:3", HIS, MINE, "2026-06-02T17:00:00Z", "three"),
+    )
+    links = {HIS: (REYES,), MINE: (DIAZ,), SPARE: (DIAZ, ORLOV) if shared else (DIAZ,)}
+    conn = case(msgs, links=links, owner=None)
+    conn.executemany(
+        "INSERT INTO message_recipients (message_id, account_id) VALUES (?, ?)",
+        [(f"m:p1:{n}", f"a:p1:Viber:{MINE}") for n in (1, 2)],
+    )
+    more = dict(person_ids=[DIAZ, REYES], device_ids=["dev:p1"], channels=["Viber"], window=DAY)
+    r = check(conn, "message_count", expected_count=2, count_op="ge", **more, **way)
+    assert r.outcome is (OPEN if shared else PASS), r.detail
+    assert (ORLOV in r.detail) is shared
 
 
 # ---------------------------------------------------------------- lines that were untrue

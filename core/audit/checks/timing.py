@@ -893,12 +893,12 @@ def _untied_calls(
     sources: list[str],
     apps: set[str],
 ) -> list[tuple[Row, str | None]]:
-    """Every call row on the searched sources and apps, not already between the two sides,
-    that names an account no confirmed link or stipulation ties to anyone (an untied number),
-    with the reason it is not the claim's call, or None when it may be: that number may be a
-    party's, so the row keeps a length open (signed P1, "a side that cannot be placed"; Arsh,
-    2026-12-21, "Keep it open (Unproven)"). The reasons form a closed list; any row they do not
-    dismiss holds (overseer ruling on #304, 2026-12-21):
+    """Every call row on the searched sources and apps (every app when the claim names none), not
+    already between the two sides, that names an account no confirmed link or stipulation ties to
+    anyone (an untied number), with the reason it is not the claim's call, or None when it may be:
+    that number may be a party's, so the row keeps a length open (signed P1, "a side that cannot be
+    placed"; Arsh, 2026-12-21, "Keep it open (Unproven)"). The reasons form a closed list; any row
+    they do not dismiss holds (overseer ruling on #304, 2026-12-21):
     (a) dated outside the window;
     (b) logged as incoming or outgoing with a stored length that does not fit;
     (c) a named side, not a party's own account (nor, with one party, a line of the phone
@@ -927,7 +927,7 @@ def _untied_calls(
         for r in calls_for_accounts(data, untied)
         if r.id not in placed
         and r.source_id in sources
-        and (not apps or r.app.strip().lower() in apps)
+        and (not apps or names_no_app(apps) or r.app.strip().lower() in apps)
     ]
     devices = call_devices(data, [r.id for r in rows])
     on_phone: dict[str | None, set[str]] = {}
