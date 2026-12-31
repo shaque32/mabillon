@@ -166,8 +166,10 @@ sender (`not_shown_as_sent`); neither has any sent row of a table without that c
 notice the app wrote, so it has neither either (`system_row`). An ALEAPP Snapchat row whose `Record
 Origin` is not `Live` is a recovered row, read as Telegram's are (below). A username or name beside
 an id is kept as the account's display name. A sent iLEAPP Telegram
-row has neither when a line of its `Media and Action Details` gives a message flag of Unsent, Failed
-or Sending or a scheduled message namespace; a sent iLEAPP WhatsApp row has neither when its
+row has neither when a part of its `Media and Action Details` gives a message flag of Unsent, Failed
+or Sending, or a message namespace other than Cloud, Local or SecretIncoming (0 to 2): Telegram keeps
+scheduled messages and the texts saved as quick replies in namespaces of their own. A sent iLEAPP
+WhatsApp row has neither when its
 `Metadata Field 226 (scheduled time, observed)` holds a time later than the row's own, or one
 Mabillon cannot read. How iLEAPP writes these two columns was not checked against a real export.
 No other chat table is known to state a send state (ALEAPP's WhatsApp and Telegram, Signal, Viber,
