@@ -351,7 +351,7 @@ _SO_FAR = (  # "The phone, a Samsung, was", "The phone that DIAZ carried was sti
 _SETS_A_CLOCK = re.compile(
     # any word of the phone's clock, its time zone or its region
     rf"(?P<clock>\b{_DEVICE}(?:{_ITS}?\s+{_CLOCK_NOUN}|{_ITS}\s+{_TIME_WORD})\b"
-    rf"|\b{_CLOCK_NOUN}{_ON_PHONE})"
+    rf"|\b{_CLOCK_NOUN}{_ON_PHONE}|\bits\s+{_CLOCK_NOUN}\b|\btheir\s+{_CLOCK_NOUN}(?<!regions)(?<!region))"
     rf"|\b(?:{_DEVICE}\s+{_TIME_WORD}|{_TIME_WORD}{_ON_PHONE})(?:\s+{_DOES}\b|\s*[:=])"
     rf"|\b(?:regions?|times?|clocks?)\s+settings?\b"
     rf"|\b(?:{_SET}|{_CHANGED}|kept|left|put)\s+(?:[\w'\u2019-]+\s+){{0,3}}?{_TIME_WORD}{_ON_PHONE}\s+(?:(?:back|over)\s+)?"
@@ -365,7 +365,7 @@ _SETS_A_CLOCK = re.compile(
     rf"|\b{_DEVICE}{_SO_FAR}\s+(?:display|record|show|stor|report|list|gave|give|kept|keep|tell|told)\w*\s+"
     rf"(?:(?:its|the|all|every)\s+){{0,2}}times?\s+(?:in|on|for|as|from)\s+{_CAPITAL}"
     rf"|\b(?:{_DEVICE}{_ITS}?\s+settings?|settings?{_ON_PHONE})(?:\s+[\w'\u2019-]+){{0,6}}?\s+{_CAPITAL}"
-    rf"|\b{_DEVICE}{_SO_FAR}\s+(?:kept|keeps|showed|shows|displayed|displays|used|uses|followed|on|in)\s+"
+    rf"|\b(?:{_DEVICE}{_SO_FAR}|it|they)\s+(?:kept|keeps|showed|shows|displayed|displays|used|uses|followed|on|in)\s+"
     rf"(?:the\s+(?:time|clock)\s+(?:of|in)\s+{_CAPITAL}(?!'|\u2019)|{_CAPITAL}(?:'s|\u2019s)\s+(?:time|clock|zone)\b)"
     rf"|\b{_SET}\s+(?:[\w'\u2019-]+\s+){{0,4}}?{_DEVICE}\s+(?:(?:back|over)\s+)?(?:to|as)\b(?!\s+{_NO_ZONE})"
     rf"|\b{_SET}\s+(?:[\w'\u2019-]+\s+){{0,4}}?{_DEVICE}\s+for\s+{_CAPITAL}"
@@ -416,8 +416,13 @@ _BE = (
     r"|represents?|run|runs|shows?|depends?|assumes?|derives?)"
 )
 # "stated", "in this affidavit", "of the calls", "I give below": what may stand before the verb
+# "The chat times displayed on the phone are local to Raleigh."
+_SEEN = (
+    r"(?:displayed|recorded|printed|logged|captured|extracted|recovered|saved|stored|kept|seen|found"
+    r"|visible)"
+)
 _OF_WHAT = (
-    rf"(?:\s*,[^,]{{1,60}},|\s+(?:{_SAID}|herein|here|below|above|throughout|alike"
+    rf"(?:\s*,[^,]{{1,60}},|\s+(?:{_SAID}|{_SEEN}|herein|here|below|above|throughout|alike"
     r"|(?:(?:that|which)\s+)?(?:I|we)\s+(?:have\s+)?(?:give|gave|given|stated?|list(?:ed)?|mention(?:ed)?"
     r"|cited?|used?|quoted?|noted?|report(?:ed)?)|(?:that|which)(?:\s+[\w'\u2019/-]+){1,8}?"
     rf"|(?:in|on|of|for|from|under|within|throughout|with|beside|next\s+to|by)(?:\s+(?!{_BE}\b)"

@@ -93,11 +93,13 @@
      A second set of 60 and 60 by another such writer (sha256
      33924c112d9c6ff4ec5eff3ccf7fd61490f02149ad424f664f3822fcd3cc6576), run once on that code: 2 of
      the 60 are passed over and 1 of the 60 harmless ones stops ("REYES set an alarm on his phone to
-     wake him for the early delivery"). The two are in the Open line.
+     wake him for the early delivery"). Both were fixed after that count, with the forms around them:
+     what is said of "the times displayed" (recorded, printed, extracted, saved, seen) "on" a phone,
+     and "its clock" or "it showed the time in" after a phone the sentence names.
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
 - Where: PR #419, not merged
-- Verified: 1,534 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
+- Verified: 1,569 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
   them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
   verdict moves, with the phone-zone question answered or not; two claims not tested before give
@@ -129,11 +131,12 @@
   clock"). Passed over besides the three above: a zone in small letters
   ("est"), "+05 applies" and "COT applies" away from a phone's setting, and some
   wordings of what a phone was set to; a true claim from such a document can still be Contradicted.
-  Measured on 120 sentences by two writers who had not seen the code: 2 passed over ("When the TARGET
-  TELEPHONE was powered on, its clock showed the time in Denver, Colorado.", "The chat times
-  displayed on the TARGET PHONE are local to Kansas City, Missouri."). Measured on generated
+  Measured on 120 sentences by two writers who had not seen the code, 60 at a time on the code of
+  then: 2 passed over ("When the TARGET TELEPHONE was powered on, its clock showed the time in
+  Denver, Colorado.", "The chat times displayed on the TARGET PHONE are local to Kansas City,
+  Missouri."). Both are fixed since; no new fresh set was run, so 2 of 120 stays the rate. Measured on generated
   sentences: the duet's 133,298 on a70f03c2, 10.7%; this change's own 7,896, weighted to the forms
-  that review names, 28.4% on a70f03c2 and 17.9% now. What passes there: a city in small letters
+  that review names, 28.4% on a70f03c2 and 15.9% now. What passes there: a city in small letters
   ("The phone was on chicago time", "was changed to chicago"), a phone that "followed" or "used" a
   place, "DIAZ kept the phone on Chicago", "The phone had Chicago as its home city", "Chicago was the
   city set on the phone", and a city in capitals after "on" ("was on CHICAGO"). Of the zones on the
