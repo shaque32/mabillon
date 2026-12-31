@@ -27,7 +27,11 @@ from tests.zone_sentences import (
     GIVES_A_ZONE,
     GIVES_NONE,
     IN_ONE_NUMBER,
+    PHONE_SET_ANOTHER_LISTED,
+    PHONE_SET_ELSEWHERE,
+    PHONE_SET_IN_NEW_YORK,
     REFUSED_ALL_THE_SAME,
+    SET_TO_NO_ZONE,
     ZONES,
 )
 from ui.gaps_rows import _dated_claims
@@ -172,7 +176,7 @@ def test_what_is_not_on_the_closed_list_is_refused(sentence):
 
 
 def _abbreviations() -> set[str]:
-    """Every abbreviation the time zone database has used since 1970."""
+    """Every abbreviation the time zone database has used since 1970, "-05" (Bogota) too."""
     out = {"Z", "UT"}
     for name in available_timezones():
         zone = ZoneInfo(name)
@@ -181,14 +185,19 @@ def _abbreviations() -> set[str]:
             for y in range(1970, 2038, 1)
             for m in (1, 7)
         }
-    return {x for x in out if x[-1:].isalpha()}
+    return out
 
 
 def test_every_abbreviation_of_the_zone_database_is_read_or_refused():
     names = _abbreviations()
     assert {"SAST", "WIB", "WEST", "ChST", "NZDT", "EDT"} <= names
-    for z in sorted(names | {"EST5EDT", "MST7MDT", "WAST", "ICT"}):
-        for form in ("All times in this affidavit are in {}.", "The log is in {}.", "{} is used."):
+    assert {"-05", "+0530"} <= names
+    for z in sorted(names | {"EST5EDT", "MST7MDT", "WAST", "ICT", "COT", "VET", "ART"}):
+        forms = ["All times in this affidavit are in {}.", "The phone was set to {}."]
+        # after other words "-05" is any number, and COT any three letters
+        if z[-1:].isalpha() and z not in {"COT", "VET", "ART"}:
+            forms += ["The log is in {}.", "{} is used."]
+        for form in forms:
             found = document_zone.statements(form.format(z))
             assert found, form.format(z)
 
@@ -213,7 +222,7 @@ def test_only_a_seized_phone_can_be_set_to_a_zone(whose):
     assert _zone("DIAZ's phone was set to UTC.") is None
 
 
-@pytest.mark.parametrize("sentence", GIVES_NONE)
+@pytest.mark.parametrize("sentence", GIVES_NONE + SET_TO_NO_ZONE)
 def test_a_zone_or_a_time_word_alone_gives_the_document_no_zone(sentence):
     assert _zone(sentence) is None
     assert [s for s in document_zone.statements(sentence) if not s.phone_set] == []
@@ -295,6 +304,37 @@ def test_a_phone_the_document_says_was_set_to_another_zone():
     conn = _case(text, "The phone was set to UTC.")
     (st,) = [s for s in read_document(conn) if s.paragraph_id == "p0"]
     assert st.note == document_zone.PHONE_SET
+
+
+@pytest.mark.parametrize("said", PHONE_SET_ELSEWHERE + PHONE_SET_ANOTHER_LISTED)
+def test_no_word_a_phone_is_set_to_has_to_be_known(said):
+    """The sentence's shape is enough (duet's review of e766d817): the message stands where the
+    document's words put it, five hours off the phone's own clock, and a true claim is not
+    contradicted."""
+    text = _said("On June 2, 2026, at 9:07 p.m.")
+    for dated, words in ((text, "On June 2, 2026, at 9:07 p.m."), (_said("On June 2, 2026"),) * 2):
+        conn = _case(dated, said)
+        _message(conn, "msg:1", "2026-06-03T04:30:00Z")
+        made, why = _run(conn, dated, words.split(", Marcus")[0])
+        assert not made and "the document says" in why, why
+        (st,) = [s for s in read_document(conn) if s.paragraph_id == "p0"]
+        assert st.kind == "unread"
+
+
+@pytest.mark.parametrize("said", PHONE_SET_IN_NEW_YORK + SET_TO_NO_ZONE)
+def test_a_phone_set_to_its_own_clock_or_to_no_zone_stops_no_claim(said):
+    text = _said("On June 2, 2026, at 9:07 p.m.")
+    conn = _case(text, said)
+    _message(conn, "msg:1", "2026-06-03T01:07:10Z")
+    made, why = _run(conn, text, "On June 2, 2026, at 9:07 p.m.")
+    assert [r.outcome for r in _checks(conn, made)][:1] == [PASS], why
+
+
+def test_a_city_a_phone_was_only_in_is_not_its_clock():
+    for said in ("The phone was in Chicago.", "DIAZ's phone was found in Los Angeles."):
+        assert document_zone.statements(said) == []
+    (st,) = document_zone.statements("The phone was set to Chicago.")
+    assert (st.phone_set, st.zone) == (True, "central time")
 
 
 @pytest.mark.parametrize(

@@ -54,8 +54,9 @@ CITY_TIMES = {
     "anchorage time": "America/Anchorage",
     "honolulu time": "Pacific/Honolulu",
 }
+_CITY = r"(?:New\s+York|Chicago|Denver|Los\s+Angeles|Phoenix|Detroit|Anchorage|Honolulu)"
 CITY_TIME = (
-    r"(?-i:(?:New\s+York|Chicago|Denver|Los\s+Angeles|Phoenix|Detroit|Anchorage|Honolulu)"
+    rf"(?-i:{_CITY}"
     r"\s+(?:time\b|Time\b(?!\s+[A-Z][a-z])))"
 )
 _IANA = r"(?-i:America/(?:New_York|Chicago|Denver|Los_Angeles))"
@@ -125,6 +126,7 @@ _ZONE_IS = re.compile(
 # 2. its subject is the document's times, whether or not a zone is recognised in it.
 # Let through is a closed list only: a phone or device set to a zone, a place that lies in one, and
 # a zone's word inside a name. So new wording can only leave a claim untested, never contradicted.
+# Rule 3, what a phone was set to, is further down.
 
 # Every abbreviation the time zone database has used since 1970, and a few it has dropped. They
 # count anywhere in a sentence, in capitals.
@@ -253,8 +255,105 @@ _WHOSE = (
 )
 _PHONE_SET = re.compile(
     rf"[\s(\[]*{_WHOSE}{{0,3}}?{_A_PHONE}(?:'s|\u2019s)?(?:\s+(?:internal\s+)?"
-    r"(?:clock|time(?:\s+zone)?|zone))?\s+(?:is|was|were|had\s+been)\s+(?:set\s+(?:to|in|on)\s+"
+    r"(?:clock|time(?:\s+zone)?|zone|region|location)(?:\s+setting)?)?\s+(?:is|was|were|had\s+been)\s+(?:set\s+(?:to|in|on)\s+"
     r"|kept\s+(?:in|on)\s+|in\s+)?(?:the\s+)?@(?:\s+time)?(?:\s+zone)?[\s.;)\]]*",
+    re.IGNORECASE,
+)
+# "The phone was set to Chicago.", "The phone's time zone was New York.": the eight cities,
+# here with no "time" after them; "The phone was in Chicago." says nothing of its clock
+_PHONE_SET_CITY = re.compile(
+    rf"[\s(\[]*{_WHOSE}{{0,3}}?{_A_PHONE}(?:(?:'s|\u2019s)\s+(?:internal\s+)?(?:clock|time(?:\s+zone)?"
+    r"|zone|region|location(?=\s+setting))(?:\s+setting)?\s+(?:is|was|were|had\s+been)"
+    r"(?:\s+set\s+(?:to|on))?|\s+(?:is|was|were|had\s+been)\s+set\s+(?:to|on))\s+"
+    rf"(?P<city>(?-i:{_CITY}))[\s.;)\]]*",
+    re.IGNORECASE,
+)
+# Rule 3. What a phone was set to, by the sentence's shape (overseer, 2026-12-31): a sentence that
+# is none of the forms above and sets a phone, or its clock, to anything leaves the times unread.
+# No zone word has to be known. Let through is a closed list: what is plainly no zone.
+_DEVICE = (
+    r"(?:(?:cell(?:ular)?|mobile|smart|tele|i)?[\s-]?phones?|cells?|mobiles?|devices?|handsets?|tablets?|ipads?"
+    r"|galaxy|samsung|pixel|motorola|android|laptops?|computers?|(?:item|exhibit)\s+(?-i:[\dA-Z])[\w-]*)"
+    r"(?![\w-]|\s+(?:calls?|conversations?|numbers?|records?|bills?|compan(?:y|ies)|carriers?|logs?"
+    r"|messages?|contacts?|extractions?|reports?|plans?|accounts?|homes?|interviews?|seizures?"
+    r"|search(?:es)?|examinations?|sales?|purchases?)\b)"
+)
+_KIND_OF = r"(?:(?:own|internal|system|local|displayed|default|home|current|actual)\s+){0,2}"
+_CLOCK_NOUN = (
+    rf"(?:{_KIND_OF}(?:clocks?|(?:dates?\s*(?:and|&|/)\s*)?times?[\s-]zones?|timezones?|regions?|locale"
+    r"|dates?\s*(?:and|&|/)\s*times?|times?\s*(?:and|&|/)\s*dates?|(?:home|selected|chosen)\s+city"
+    r"|(?:times?|location|country|city)(?=\s+settings?\b))(?:\s+(?:settings?|display))?)"
+)
+_TIME_WORD = rf"(?:{_KIND_OF}(?:times?|zones?|city))"  # also other things: "the phone time"
+_ITS = r"(?:'s|\u2019s|'|\u2019)"
+_ON_PHONE = (
+    r"\s+(?:on|of|in|for)\s+(?:(?:the|a|this|that|his|her|their|my|our|its|both|each|every|all"
+    rf"|seized|target|subject|[\w-]+{_ITS})\s+){{0,3}}?{_DEVICE}(?!{_ITS})"
+)
+_DOES = (
+    r"(?:is|was|were|be|been|read|reads|show|shows|showed|shown|ran|runs|run|keeps|kept|set|matched"
+    r"|matches|reflected|reflects|corresponded|corresponds|followed|follows|used|uses|stayed"
+    r"|remained|said|says|gave|gives|indicated|indicates|displayed|displays|appeared|became)"
+)
+_SET = r"(?:set|setting|configured?|programmed|synchroni[sz]ed|synced)"
+_CHANGED = r"(?:changed?|changing|switch(?:ed)?|adjust(?:ed)?|reset)"
+_BY = r"(?:\s*,?\s+by\s+[\w'\u2019-]+,?)?"  # "set by DIAZ to"
+_NO_ZONE = (
+    r"(?:(?:silent|silence|vibrate|vibration|mute|muted|ring|loud|sleep|airplane|flight|focus|private"
+    r"|do\s+not\s+disturb|(?:its\s+|the\s+)?(?:factory|default)\s+(?:settings?|state|condition)"
+    r"|(?:not\s+)?(?:automatically\s+|auto[\s-]?)?(?:delete|erase|wipe|lock|unlock|record|forward"
+    r"|back\s+up|save|send|receive|accept|block|hide|expire|disappear|upload|download|answer|reject"
+    r"|meet|travel|arrive|leave|depart|fly|go|pick|deliver|testify|begin|start|end|take|make|pay"
+    r"|buy|sell|appear|call|text|connect|allow|require|prevent|store)"
+    r"|English|Spanish|French|Portuguese|Italian|German|Russian|Arabic|Chinese|Mandarin|Korean"
+    r"|Japanese|Vietnamese|Hindi|Urdu|Polish|Turkish|Creole)\b)"
+)
+# a capital word or a signed number: a place, a zone's letters, "-05"
+_CAPITAL = (
+    rf"(?:(?:the|a|an)\s+)?(?!{_NO_ZONE})(?-i:(?!(?:January|February|March|April|May|June|July|August"
+    r"|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday"
+    r"|Faraday|Verizon|AT|T-Mobile|Sprint|Cricket|Boost|Metro|Signal|WhatsApp|Telegram|Wi-?Fi"
+    r"|Bluetooth)\b)[A-Z][\w-]*|[+\-\u2212\u00b1]\s?\d+)"
+)
+# what is set beside a phone's clock: "The contact name was set to Big Mike."
+_OTHER_THING = re.compile(
+    r"\b(?:names?|nicknames?|passwords?|passcodes?|pins?|ringtones?|wallpapers?|backgrounds?|pictures?"
+    r"|photos?|status|bios?|titles?|contacts?|languages?|accounts?|profiles?|groups?|chats?|channels?"
+    r"|prices?|bail|bond|privacy|alarms?|timers?)(?:\s+(?:for|of|on)(?:\s+the)?\s+[\w'\u2019-]+)?"
+    r"\s+(?:is|was|were|(?:had|has|have)\s+been)(?:\s+\w+ly)?\s+$",
+    re.IGNORECASE,
+)
+_SO_FAR = (  # "The phone, a Samsung, was", "The phone that DIAZ carried was still"
+    r"(?:\s*,[^,]{1,40},)?(?:\s+(?!(?:and|but|or|he|she|they|when|while|because|so|who|if)\b)"
+    r"[\w'\u2019-]+){0,8}?"
+)
+_SETS_A_CLOCK = re.compile(
+    # any word of the phone's clock, its time zone or its region
+    rf"(?P<clock>\b{_DEVICE}(?:{_ITS}?\s+{_CLOCK_NOUN}|{_ITS}\s+{_TIME_WORD})\b"
+    rf"|\b{_CLOCK_NOUN}{_ON_PHONE})"
+    rf"|\b(?:{_DEVICE}\s+{_TIME_WORD}|{_TIME_WORD}{_ON_PHONE})(?:\s+{_DOES}\b|\s*[:=])"
+    rf"|\b(?:regions?|times?|clocks?)\s+settings?\b"
+    rf"|\b(?:{_SET}|{_CHANGED}|kept|left|put)\s+(?:[\w'\u2019-]+\s+){{0,3}}?{_TIME_WORD}{_ON_PHONE}\s+(?:back\s+)?"
+    r"(?:to|on|in|at|for|from|as)\b"
+    rf"|\b{_DEVICE}{_SO_FAR}\s+(?P<a>{_SET}){_BY}\s+(?:back\s+)?(?:to|as)\b(?!\s+{_NO_ZONE})"
+    rf"|\b{_DEVICE}{_SO_FAR}\s+(?P<b>(?:{_SET}|ran|kept)\s+(?:on|for|at|with)|{_CHANGED}{_BY}\s+to)\s+{_CAPITAL}"
+    rf"|\b{_DEVICE}{_SO_FAR}\s+{_SET}\s+{_HOURS}"
+    rf"|\b{_DEVICE}{_SO_FAR}\s+(?:display|record|show|stor|report|list|gave|give|kept|keep)\w*\s+"
+    rf"(?:(?:its|the|all|every)\s+){{0,2}}times?\s+(?:in|on|for|as|from)\s+{_CAPITAL}"
+    rf"|\b{_DEVICE}(?:'s|\u2019s)?\s+settings?\s+{_DOES}(?:\s+set)?(?:\s+(?:to|on|as|for))?\s+{_CAPITAL}"
+    rf"|\b{_DEVICE}{_SO_FAR}\s+(?:kept|keeps|showed|shows|displayed|displays|used|uses|followed|on|in)\s+"
+    rf"(?:the\s+(?:time|clock)\s+(?:of|in)\s+{_CAPITAL}(?!'|\u2019)|{_CAPITAL}(?:'s|\u2019s)\s+(?:time|clock|zone)\b)"
+    rf"|\b{_SET}\s+(?:[\w'\u2019-]+\s+){{0,4}}?{_DEVICE}\s+(?:back\s+)?(?:to|as)\b(?!\s+{_NO_ZONE})"
+    rf"|\b{_CHANGED}\s+(?:[\w'\u2019-]+\s+){{0,4}}?{_DEVICE}\s+(?:back\s+)?(?:to|from)\s+{_CAPITAL}"
+    rf"|\b(?:{_SET}|{_CHANGED})\s+(?:(?:the|its|his|her|their)\s+(?:clock|time|region)|it|them)\s+"
+    rf"(?:back\s+)?(?:to|on)\s+{_CAPITAL}"
+    rf"|\b(?P<c>{_SET}{_BY}\s+(?:back\s+)?to|configured\s+for)\s+{_CAPITAL}"
+    rf"|\bclocks?\s*[:=]\s*{_CAPITAL}|\bclocks?\s+(?!towers?\b)(?:[\w'\u2019-]+\s+){{0,2}}?{_DOES}(?:\s+set)?(?:\s+(?:to|on|in|at|as))?\s+{_CAPITAL}",
+    re.IGNORECASE,
+)
+# "The phone's clock was correct when it was seized."
+_CLOCK_RIGHT = re.compile(
+    r"\s+(?:is|was|were)\s+(?:accurate|correct)(?:\s+(?-i:when\s+(?:it|they|agents|I)\b[^A-Z\d]*))?[\s.;)\]]*",
     re.IGNORECASE,
 )
 _PHONES_ZONE = re.compile(rf"\b{_A_PHONE}(?:'s|\u2019s)\s+(?:own\s+)?$", re.IGNORECASE)
@@ -526,12 +625,26 @@ def _gives_a_zone(sentence: str, lead: str = "") -> str | None:
         return zones[0].group()
     if _WHERE_LISTED.fullmatch(sentence):
         return None
-    return _of_its_times(sentence)
+    return _sets_a_clock(sentence) or _of_its_times(sentence)
+
+
+def _sets_a_clock(sentence: str) -> str | None:
+    """The words that set a phone, or its clock, to something that is not plainly no zone."""
+    for m in _SETS_A_CLOCK.finditer(sentence):
+        if m["clock"] and _CLOCK_RIGHT.fullmatch(sentence, m.end()):
+            continue
+        said = next((g for g in "abc" if m[g]), None)
+        if said and _OTHER_THING.search(sentence[: m.start(said)]):
+            continue
+        return m.group().strip()
+    return None
 
 
 def _phone_set_to(sentence: str, lead: str) -> str | None:
     """The zone on the closed list a sentence says a phone was set to, and says no more."""
     zones = _away(sentence, lead)
+    if not zones and (city := _PHONE_SET_CITY.fullmatch(sentence)) is not None:
+        return f"{city['city']} time"
     if len(zones) != 1 or not re.fullmatch(_ONE_ZONE, zones[0].group(), re.IGNORECASE):
         return None
     a, b = zones[0].span()

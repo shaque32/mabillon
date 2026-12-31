@@ -19,7 +19,16 @@ from eval.fidelity.doc_times import times_in
 from eval.fidelity.doc_zone import of_sentences, phones_in
 from eval.fidelity.doc_zone import plain as unquoted
 from tests.test_fidelity_reader import fake_components
-from tests.zone_sentences import GIVES_A_ZONE, GIVES_NONE, IN_ONE_NUMBER, REFUSED_ALL_THE_SAME
+from tests.zone_sentences import (
+    GIVES_A_ZONE,
+    GIVES_NONE,
+    IN_ONE_NUMBER,
+    PHONE_SET_ANOTHER_LISTED,
+    PHONE_SET_ELSEWHERE,
+    PHONE_SET_IN_NEW_YORK,
+    REFUSED_ALL_THE_SAME,
+    SET_TO_NO_ZONE,
+)
 from tests.zone_sentences import ZONES as ZONE_NAMES
 from ui.app import App, Request
 
@@ -76,15 +85,27 @@ def test_the_two_readers_agree_on_every_sentence_of_the_class(texts):
 
 @pytest.mark.parametrize("whose", ["The phone", "DIAZ's phone's clock", "My phone", "The laptop"])
 def test_the_two_readers_agree_on_what_a_phone_was_set_to(whose):
-    for z in ZONE_NAMES:
-        text = f"{whose} was set to {z}."
-        _both_sides(text)
-        tool = {
-            _ZONES[s.zone.removesuffix(" time")]
-            for s in document_zone.statements(text)
-            if s.phone_set and s.zone
-        }
-        assert phones_in([text]) == tool, text
+    for z in (*ZONE_NAMES, "Chicago", "New York", "Raleigh", "-05", "COT", "silent", "English"):
+        _both_set(f"{whose} was set to {z}.")
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [PHONE_SET_ELSEWHERE, PHONE_SET_ANOTHER_LISTED, PHONE_SET_IN_NEW_YORK, SET_TO_NO_ZONE],
+)
+def test_the_two_readers_agree_on_every_shape_of_a_phones_setting(texts):
+    for text in texts:
+        _both_set(text)
+
+
+def _both_set(text: str) -> None:
+    _both_sides(text)
+    tool = {
+        _ZONES[s.zone.removesuffix(" time")]
+        for s in document_zone.statements(text)
+        if s.phone_set and s.zone
+    }
+    assert phones_in([unquoted(text)]) == tool, text
 
 
 def _both_sides(text: str) -> None:

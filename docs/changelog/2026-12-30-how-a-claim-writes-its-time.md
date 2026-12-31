@@ -68,12 +68,20 @@
      practice cases is read another way.
      The reason quotes the sentence and says whether it is unread, names a second zone or calls the
      times approximate; a plain form with "approximate and" is no longer read as exact times.
-     The duet's review of 35c33a06 found the closed list's own gap, now closed: what the document
-     says a phone was set to was let through without comparing it with the phone's recorded zone.
+     The duet's review of 35c33a06 found the closed list's own gap: what the document says a phone
+     was set to was let through without comparing it with the phone's recorded zone. The first fix
+     (e766d817) compared it only where the sentence held a zone word the code knows, so "The phone's
+     time zone was set to Chicago", "The phone was set to London" and "set to -05" still passed, and
+     a true claim was Contradicted. Such a sentence is now read by its shape: set to a zone on the
+     list, or to one of the eight cities (here with no "time" after it), it is compared. Set to
+     anything else, or any other mention of a phone's clock, time zone or region, its document's
+     times with no zone beside them are not tested. What is plainly no zone passes ("silent",
+     "English", "delete messages after 30 days"), and so does "The phone's clock was correct". Of
+     190 wordings written after the first form of this rule, it missed 55 then and 13 now.
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
 - Where: PR #419, not merged
-- Verified: 752 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
+- Verified: 1,156 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
   them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
   verdict moves, with the phone-zone question answered or not; two claims not tested before give
@@ -99,8 +107,12 @@
   UTC when it was seized"); letters that are also a zone ("plate CST 4411"); the times of calls
   compared with something ("The times of the calls match the toll records"); "All times relevant
   herein", "All times DIAZ called"; a capital word before "time" that is no place ("Response times",
-  "a standard time trial"). Passed over besides the three above: a zone in small letters ("est"),
-  and "The clock was Raleigh's". A count or an absence "after 9 p.m. on June
+  "a standard time trial"). With two phones, a sentence about what one was set to also stops the
+  claims about the other. So does a phone set to something harmless that is not on the list ("The
+  phone was set to Big Mike's plan"), or its clock in a harmless sentence ("I looked at the phone's
+  clock"). Passed over besides the three above: a zone in small letters
+  ("est"), "+05 applies" and "COT applies" away from a phone's setting, and a place a phone is
+  on, runs on, uses, follows or was set up in ("The phone was running on Raleigh"). A count or an absence "after 9 p.m. on June
   2" ends at that day's midnight, as on main.
   "In September and October 2026" is not read as one range (another fix's find).
 - Affects: capabilities (more ways to write a time are read; fewer wrong Contradicted), customer-facing
