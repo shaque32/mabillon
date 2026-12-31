@@ -772,15 +772,19 @@ def several_users(k: Key, users: Iterable[str]) -> str:
 
 
 def on_shared_accounts(
-    data: CaseData, person_ids: Iterable[str], record_ids: Iterable[str]
+    data: CaseData,
+    person_ids: Iterable[str],
+    record_ids: Iterable[str],
+    senders: Collection[str] = (),
 ) -> dict[Key, set[str]]:
     """The accounts with several confirmed users that alone put one of these people on one of these
     records, each with its users. The record shows the account and not which of them it was. A side
-    the record leaves blank is the phone's own account."""
+    the record leaves blank is the phone's own account. For `senders`, who the claim says sent the
+    records, an account of theirs among the receivers says nothing of who sent it."""
     shared = {k: who for k, who in _ties(data).items() if len(who) > 1}
     if not shared:
         return {}
-    theirs = [person_party(data, pid).keys for pid in person_ids]
+    theirs = [(person_party(data, pid).keys, pid in senders) for pid in person_ids]
     out: dict[Key, set[str]] = {}
     for source, device, app, way, frm, others in data.conn.execute(
         "WITH cited(id) AS (SELECT value FROM json_each(?))"
@@ -795,9 +799,10 @@ def on_shared_accounts(
     ):
         to = json.loads(others)
         on = {data.accounts[x].key for x in (frm, *to) if x in data.accounts}
+        sent = {data.accounts[frm].key} if frm in data.accounts else set()
         if (frm is None and way == "outgoing") or (not to and way in ("incoming", "missed")):
             phones = {device} if device else set(data.sources[source].device_ids)
-            on |= {
+            own = {
                 a.key
                 for a in data.accounts.values()
                 if a.device_id in phones
@@ -809,9 +814,12 @@ def on_shared_accounts(
                     )
                 )
             }
-        for keys in theirs:
-            if (mine := on & keys) and mine <= shared.keys():
-                out.update({k: shared[k] for k in mine})
+            on |= own
+            sent |= own if frm is None and way == "outgoing" else set()
+        for keys, wrote in theirs:
+            for side in (on, sent) if wrote else (on,):
+                if (mine := side & keys) and mine <= shared.keys():
+                    out.update({k: shared[k] for k in mine})
     return out
 
 

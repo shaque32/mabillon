@@ -3,7 +3,8 @@
   which call a claim means.
   Accounts: a message from a phone with no confirmed user no longer contradicts "X wrote it". An
   account with two confirmed users never shows which of them wrote or called; the check names both
-  and stays open, unless the person's own accounts give the same answer alone. A name shown with no
+  and stays open, unless the person's own accounts give the same answer alone. Being among those who
+  received a message does not show that the person sent it. A name shown with no
   identifier is one account for each chat, printed "(shown by name only)", and one confirmed link
   covers that account alone; records in no chat, such as calls, that show one name on one app of one
   file are one account, and the People page and the report say how many a link covers ("all 7 calls
@@ -16,7 +17,9 @@
   and in every phone's log before they contradict a claim or say "every call between them", and name
   a call that may be the one claimed. A call of the wrong length on the day claimed contradicts it
   (signed policy P1) even when a call of the claimed length exists on another day; one on the same day
-  as a stated clock time keeps it open.
+  as a stated clock time keeps it open. When the claim names no app, a call with a number nobody is
+  tied to keeps it open on any app, and a call with no recorded length on another app never shows who
+  called when the claim states a length.
   Messages: one with the claimed words from a number nobody is tied to, or in another phone's log,
   keeps a claim from being contradicted by a copy on another day, and is named, unless an expert
   rejected that link. So does a message or a call from such a number when the claim writes a party by
@@ -34,13 +37,17 @@
   time 1.6.11, count 1.6.10, absence 1.4.7, caller 1.2.8, weekday 1.2.9, nearest record 1.1.7,
   same_account 1.0.8, contact 1.1.4.
 - Where: PR #411
-- Verified: `tests/test_people_accounts_calls.py` (140 tests, each fault beside a neighbour that
+- Verified: `tests/test_people_accounts_calls.py` (151 tests, each fault beside a neighbour that
   must stay decided). Free replay (no model call, cloud container, 2026-12-30): 663 stored claims
   and 181 signed ones, no verdict moved. Made-up message and call logs compared with an answer
   worked out from the raw rows (1,200 logs, two
   seeds): 0 wrong verdicts. Two fresh sessions tried
   to break it, twice; every wrong verdict they found has a test.
-- Open: a claim about a phone whose own number has two confirmed users stays unproven. A message the
+- Open: for after v6, none seen to give a wrong verdict: when one account of a phone has two confirmed
+  users, the phone's other accounts lose their tie too; an app call that came in on the other side's
+  second number is read as placed by its caller, where the call log's own is not; a quote that is
+  only a skin tone or keycap mark is found inside an emoji.
+  A claim about a phone whose own number has two confirmed users stays unproven. A message the
   owner sent the other way round still holds the time check's fail. "At most" and "no contact" can
   pass without naming messages from a number nobody is tied to, as before. Two usernames in one file
   read as two accounts. Two people a phone shows by one name

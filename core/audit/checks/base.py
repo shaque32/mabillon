@@ -126,7 +126,9 @@ class TemplateCheck:
         # a confirmed link on a name two people may share settles nothing, whoever's it is
         doubtful = doubtful_names(data)
         shared = (
-            on_shared_accounts(data, p.person_ids, r.record_ids)
+            on_shared_accounts(
+                data, p.person_ids, r.record_ids, p.person_ids if p.each_way else p.sent_by
+            )
             if self.name in _DATED and not few
             else {}
         )

@@ -310,10 +310,15 @@ class CallerCheck(TemplateCheck):
             )
         for c in beside:
             when_at[c.row.id] = c.row.ts_utc
+            fits = p.duration_s is None or length_fits(
+                data, c.row.id, c.row.duration_s, p.duration_s
+            )
             if not logged_here or c.placed is None or c.row.ts_utc is None:
                 unread.append(c.row.id)
             elif c.placed != at and not c.between:
                 continue  # maybe theirs, and not placed by the caller the claim names if so
+            elif not fits:
+                unread.append(c.row.id)  # no known length, as for the log's own rows above
             elif c.placed == at and c.between:
                 agree.append(c.row.id)
             elif c.direction == "missed" or not c.between:
