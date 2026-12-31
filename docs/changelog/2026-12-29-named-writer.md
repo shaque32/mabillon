@@ -21,7 +21,7 @@
   then (quote)" is one act). Before, somebody else's message of the same few words could contradict
   the claim. Such a claim was open for an expert to accept; with no other row it is now not tested.
   The testability step follows the filler (0.5.0), so a try made before is noted, not re-run.
-- Where: PR #404
+- Where: main (#404, merged 2026-12-30)
 - Verified: `tests/test_named_writer.py`. Free replay (no model call, cloud container, 2026-12-30):
   663 stored claims and 181 signed ones, no verdict moved. 2,956 made-up claims with either side in
   the sender row: 0 wrong, the same 108 right ones supported.
@@ -32,6 +32,4 @@
   DIAZ spoke by phone, (quote)" names no writer: it was supported by a text message, and is now
   unproven.
 - Affects: capabilities (fewer wrong "supported" and wrong "contradicted").
-- Status doc: pending: section 2, filler 41: a quoted message is tied only to the person the claim's
-  own words name as its writer. "Other versions": testability step 0.5.0 (filler 41: a repair's
-  sender row must be the writer the claim's own words name).
+- Status doc: applied 2026-12-31

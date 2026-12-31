@@ -99,6 +99,7 @@ def trap_package(path: Path) -> Path:
         _chat("s", "Signal", [OWNER, SAM], _msg("ok", T2, frm=SAM)),
         _chat("u", "Telegram", [ME_TG, JO_TG], _msg("by account", T2, frm=ME_TG, to=(JO_TG,))),
     ]  # fmt: skip
+    # the same record again, on its own
     standalone = [_msg("", None, Folder="Inbox", mid="repeated-id")]
     sms = [
         model("SMS", field("Body", "sms in"), ts_field("TimeStamp", T2), field("Folder", "Inbox"),
@@ -289,17 +290,19 @@ def test_a_field_left_unchecked_is_not_met(tmp_path):
 
 def test_the_plain_side_imports_nothing_from_mabillon():
     here = Path(import_check.__file__).parent
-    for name in ("dump_ufdr.py", "import_rules.py", "dump_lava.py", "leapp_rules.py"):
+    for name in ("dump_ufdr.py", "import_rules.py", "dump_lava.py", "leapp_rules.py",
+                 "import_file.py"):  # fmt: skip
         tree = ast.parse((here / name).read_text("utf-8"))
         mods = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
         mods |= {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-        # leapp_rules.py reads the LAVA rows through dump_lava.py, the plain reader, only
-        mods -= {"eval.validation"} if name == "leapp_rules.py" else set()
+        # these read the LAVA rows through dump_lava.py, the plain reader, only
+        mods -= {"eval.validation"} if name in ("leapp_rules.py", "import_file.py") else set()
         assert not {m for m in mods if m.split(".")[0] in ("core", "ui", "eval", "tests")}, name
-    tree = ast.parse((here / "leapp_rules.py").read_text("utf-8"))
-    names = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
-             and n.module == "eval.validation" for a in n.names}  # fmt: skip
-    assert names == {"dump_lava"}
+    for name in ("leapp_rules.py", "import_file.py"):
+        tree = ast.parse((here / name).read_text("utf-8"))
+        names = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                 and n.module == "eval.validation" for a in n.names}  # fmt: skip
+        assert names == {"dump_lava"}, name
 
 
 # ---------------------------------------------------------------- planted faults are caught

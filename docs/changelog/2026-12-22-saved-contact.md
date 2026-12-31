@@ -11,7 +11,7 @@
     evidence that none existed. It no longer reads a contact the source files under another phone.
   - A claim that one entry holds several values keeps a core event for the examiner, as the case
     keeps one row for each value.
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: tests/test_fill_saved_contact.py. 1,500 random contact lists (two phones, doubled rows,
   blank names and values, other spellings): 0 answers differ from a separate count of the raw rows.
   Free replay (no model call, cloud container, 2026-12-22) on 663 claims: 5 more claims tested, 4
@@ -22,5 +22,4 @@
   came from; nor is any other country's code left out.
 - Affects: capabilities (such claims are tested and show the contact row); no privacy or performance
   change; no customer-facing claim change.
-- Status doc: pending: section 2, filler 33 and contact check 1.1.0 "a number or e-mail address that is
-  only in a contact list is looked up by the name the claim quotes; an examiner still accepts it".
+- Status doc: applied 2026-12-31

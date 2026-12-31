@@ -56,7 +56,7 @@
   sentence, read the row yourself." Why: in "arrested on March 1, and at trial PETROV said ..."
   the date is not the message's, and no list of words finds every such sentence (overseer's 372
   made sentences on #394).
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: tests/test_timeline_order_words.py (more than 100 made sentences on case01's paragraph 12: then,
   later, afterwards, subsequently, earlier, after that call, before that, shortly after, two
   weeks later, ten minutes later, both ways and none; the record on the stated date, 17 days
@@ -81,7 +81,4 @@
   but it was never delivered"), and a wait before the record ("after waiting for three hours").
 - Affects: capabilities (the timeline check's rows; no verdict); customer-facing claims (the
   timeline says where a record is, never that the sentence matches it)
-- Status doc: pending: in "Report version", change the report version to 0.53.0
-  and add "0.53.0 the timeline's chips say where a record is (At the stated time, Not
-  at the stated time, Order or distance stated), and negations and time words it does not read
-  are named (dates-order)".
+- Status doc: applied 2026-12-31

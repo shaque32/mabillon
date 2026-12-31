@@ -12,7 +12,7 @@
     claimed caller may have placed, now holds a fail open, as it does for the time check. It may be
     the call the claim means. `tests/checks/test_sideless_calls.py` expected Contradicted there, and now
     expects it only once a link says whose number it is.
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: tests/test_fill_caller_no_app.py. 1,200 random call logs (unknown and contradicting
   directions, missing sides, lengths and kinds, doubled rows, links to one, two or three apps): every
   pass and fail agrees with a separate reading of the raw rows. Free replay (no model call, cloud
@@ -24,6 +24,4 @@
   phones.
 - Affects: capabilities (who placed these calls is tested); no privacy or performance change; no
   customer-facing claim change.
-- Status doc: pending: section 2, filler 31 "who placed a call on no named app is read when its other
-  side is a person the expert named or a display name on one account"; caller 1.2.1 "a call with a
-  number nobody is linked to may hold a fail open".
+- Status doc: applied 2026-12-31

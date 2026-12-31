@@ -27,7 +27,7 @@
   rule's own sentence right under the verdict, unless the expert overrides it: it does not say that
   the event did not happen.
   The rule's text is the one Arsh signed on 2026-12-24, unchanged. Report 0.49.0.
-- Where: branch (not merged)
+- Where: main (#391, merged 2026-12-29)
 - Verified: tests/contract/test_rules_090.py, tests/checks/test_nearest.py, tests/test_near_miss.py
   (screen, report, log, lapse on edit, forged answer refused). Random logs: 20,000 small logs in 4
   seeds against a separate reading of the raw rows, 0 different. Replay of 663 development claims:
@@ -56,5 +56,4 @@
   claim read Contradicted.
   A wrong weekday beside December 31, 9999, the last date there is, is not named.
 - Affects: capabilities (a new verdict path that needs an expert)
-- Status doc: pending: rules 0.9.0 with rule 1c (a near miss an expert confirms contradicts); checks
-  nearest_record 1.0.0 and claim_weekday 1.0.0; template claim_date; filler 27; report 0.49.0
+- Status doc: applied 2026-12-31

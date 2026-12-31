@@ -4,6 +4,8 @@ read check's reference parser (eval/probe/govdoc_read_check.py). No model is cal
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -127,6 +129,87 @@ def test_bars_need_every_proposal_graded(tmp_path: Path) -> None:
     gfile.write_text(json.dumps(grade) + "\n", encoding="utf-8")
     res = ce.score([d], ce.load_grades(gfile), tmp_path)
     assert all(res["fresh"][b]["pass"] for b in ("B3", "B4", "B5", "B6"))
+
+
+GRADES = {"stated": True, "checkable": True, "qualifiers_kept": True, "type_safe": True,
+          "self_contained": True}  # fmt: skip
+ALL_BARS = ("B1", "B2", "B3", "B4", "B5", "B6")
+
+
+def _fresh_run(tmp_path: Path, held: tuple[str, ...], gold: tuple[str, ...], **more) -> dict:
+    """A run's folder with one database per document held, scored from the command line."""
+    out = tmp_path / "run"
+    out.mkdir()
+    cases, grades = {}, []
+    for name in gold:
+        (tmp_path / "gold" / name).mkdir(parents=True)
+        (tmp_path / "gold" / name / "gold.jsonl").write_text(G.model_dump_json() + "\n")
+    for name in held:
+        with closing(sqlite3.connect(out / f"{name}.db")) as c:
+            c.executescript(
+                "CREATE TABLE govdoc_paragraphs(id,label,text,para_no,page,govdoc_id);"
+                "CREATE TABLE claims(id,paragraph_id,text,claim_type);"
+                "CREATE TABLE audit_log(action,payload_json);"
+                "CREATE TABLE model_calls(seq,subject_json,raw_output);"
+            )
+            c.execute("INSERT INTO govdoc_paragraphs VALUES('p','4',?,1,1,'g')", (PARA,))
+            c.execute("INSERT INTO claims VALUES('c1','p',?,'communication')", (G.text,))
+            c.commit()
+        cases[name] = {"db": f"{name}.db", "sha256": ce.sha256_of(out / f"{name}.db")}
+        grades.append({"case": name, "para": "4", "text": G.text,
+                       "claim_type": "communication", **GRADES})  # fmt: skip
+    (out / "run.json").write_text(json.dumps({"model": "made-up", "cases": cases, **more}))
+    (out / "g.jsonl").write_text("\n".join(map(json.dumps, grades)))
+    assert ce.main(["score", "--out", str(out), "--grades", str(out / "g.jsonl"),
+                    "--extra-gold", str(tmp_path / "gold")]) == 0  # fmt: skip
+    return json.loads((out / "score.json").read_text())["fresh"]
+
+
+def test_a_whole_fresh_run_passes(tmp_path: Path) -> None:
+    res = _fresh_run(tmp_path, ("n1", "n2"), ("n1", "n2"), asked=["n1", "n2"])
+    assert res["missing_cases"] == [] and all(res[b]["pass"] for b in ALL_BARS)
+
+
+@pytest.mark.parametrize(
+    ("gold", "more"),
+    [
+        (("n1", "n2", "n3"), {}),  # an older run, which does not say what it was asked for
+        (("n1",), {"asked": ["n1", "n2", "n3"]}),  # a run that stopped, and a short gold folder
+        (("n1", "n3"), {"asked": ["n1", "n2"]}),
+    ],
+)
+def test_a_fresh_run_that_lacks_a_document_passes_no_bar(tmp_path: Path, gold, more) -> None:
+    res = _fresh_run(tmp_path, ("n1",), gold, **more)
+    assert res["cases"] == ["n1"] and res["missing_cases"] == ["n2", "n3"]
+    assert [res[b]["pass"] for b in ALL_BARS] == [False] * 6
+    md = (tmp_path / "run" / "score.md").read_text()
+    assert "NO BAR CAN PASS: case(s) not scored: n2, n3" in md
+
+
+def test_a_run_of_the_evals_own_cases_asks_for_no_fresh_document() -> None:
+    d = ce.CaseDoc("case03", {"4": PARA}, [prop(G.text)])
+    res = ce.score([d], {}, None, ["case03", "case04"])
+    assert res["fresh"] == {"cases": [], "missing_cases": []}
+
+
+@pytest.mark.parametrize("answer", ["no", "false", 0, 1, None, "absent"])
+def test_a_grade_that_is_not_true_or_false_is_refused(tmp_path: Path, answer) -> None:
+    grade = {"case": "n1", "para": "4", "text": G.text, "claim_type": "communication", **GRADES}
+    grade["stated"] = answer
+    if answer == "absent":
+        del grade["stated"]
+    path = tmp_path / "g.jsonl"
+    path.write_text(json.dumps(grade) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="g.jsonl:1: stated: give true or false"):
+        ce.load_grades(path)
+
+
+def test_run_json_keeps_every_document_a_stopped_run_was_asked_for(tmp_path: Path) -> None:
+    ce.asked_for(tmp_path, {"model": "m"}, ["n1", "n2"])
+    assert json.loads((tmp_path / "run.json").read_text())["asked"] == ["n1", "n2"]
+    header = {"model": "m"}
+    ce.asked_for(tmp_path, header, ["n2"])  # gone on with, one document left off
+    assert header["asked"] == ["n1", "n2"]
 
 
 def test_case02_is_never_scored() -> None:
