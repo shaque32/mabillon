@@ -395,7 +395,9 @@ def untied_rows(
     loose = {a.id for a in data.accounts.values() if not tied.get(a.key)}
     free = loose - everyone
     rows_for = calls_for_accounts if calls else messages_for_accounts
-    nobodys = keep(data, ("untied rows", calls), lambda: _nobodys(data, loose, calls))
+    # read again for each set of ties: a check also reads the case without a doubtful link
+    k = ("untied rows", calls, frozenset(loose))
+    nobodys = keep(data, k, lambda: _nobodys(data, loose, calls))
     pool = {r.id: r for r in [*rows_for(data, everyone), *nobodys]}
     found = [
         r
@@ -442,20 +444,23 @@ def untied_rows(
 
 
 def _nobodys(data: CaseData, loose: set[str], calls: bool) -> list[Row]:
-    """The messages, or the calls, whose every account is one no confirmed fact ties to anyone.
-    The messages are picked in the database: on a large phone most are not such."""
+    """The messages, or the calls, that two accounts no confirmed fact ties to anyone may have
+    exchanged: one of them, or no account, sent it, and one of them is among its receivers, or its
+    receivers are not all stored. Another receiver who is known takes nothing away. The messages
+    are picked in the database: on a large phone most are not such."""
     if calls:
-        rows = calls_for_accounts(data, loose)
-    else:
-        known = json.dumps(sorted(data.accounts.keys() - loose))
-        picked = data.conn.execute(
-            "SELECT m.id FROM messages m WHERE coalesce(m.sender_account_id, '') NOT IN"
-            " (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM message_recipients r"
-            " WHERE r.message_id = m.id AND r.account_id IN (SELECT value FROM json_each(?)))",
-            (known, known),
-        )
-        rows = messages_by_id(data, [i for (i,) in picked])
-    return [r for r in rows if (on := r.accounts | set(r.same_line)) and on <= loose]
+        return calls_for_accounts(data, loose)
+    known = json.dumps(sorted(data.accounts.keys() - loose))
+    picked = data.conn.execute(
+        "WITH known(id) AS (SELECT value FROM json_each(?))"
+        " SELECT m.id FROM messages m WHERE coalesce(m.sender_account_id, '') NOT IN known"
+        " AND (NOT EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id)"
+        " OR EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id"
+        " AND r.account_id NOT IN known)"
+        " OR m.id IN (SELECT value FROM json_each(?)))",
+        (known, json.dumps(sorted(data.more_receivers))),
+    )
+    return messages_by_id(data, [i for (i,) in picked])
 
 
 def _phones(data: CaseData, rows: Iterable[Row], calls: bool) -> dict[str, str | None]:
