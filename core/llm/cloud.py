@@ -100,7 +100,7 @@ API_BASE_URL = "https://api.anthropic.com"
 # supports, and 2 of 20 open items labeled supports (a joke and a hearsay); on synthetic case01
 # with the signed sheet, 95% accuracy and 0 false supported. Every item's answers:
 # eval/probe/results/2026-12-31-opus-5-6-medium-stance-v1-2.jsonl.
-# NOT SIGNED YET: waits for Arsh.
+# Signed by Arsh on 2026-12-31 ("Approve all three parts", 11:01Z, "Compare Opus 5.6 with 5.5").
 PROBE_PASSED: frozenset[tuple[str, str, str]] = frozenset(
     {
         ("claude-opus-5-5", "medium", "sha256:2863d8dbf66960f6"),
