@@ -16,7 +16,7 @@
   a listed kind ("Voice") or label ("Phone", "Cellular call", `_CALL_LABELS`) says nothing, and that
   too in any column: an Incoming call whose first Type is "Phone" was unknown and is now incoming.
   Versions: Cellebrite 0.5.3, `ufdr` 0.5.3, AXIOM 0.4.3, ufdr-check 0.6.3, import check 1.4.3.
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: 2026-12-25, cloud container, on #394 at 4f36bc29: full tests pass (19,423) and make eval prints
   the same numbers with and without it. The three public UFDRs imported before and after: exactly five
   calls change, all Instagram, from unknown to incoming (Android 12 `Call[32]`; Android 13 `Call[38]`,
@@ -41,6 +41,4 @@
   call, not that it was answered: a call with no length still does not end a "no contact" claim.
 - Affects: capabilities (such a call can support or contradict a claim about who called). Verdict
   rules, privacy, performance and customer-facing claims none.
-- Status doc: pending: importer lines `cellebrite` 0.5.1 -> 0.5.3, `ufdr` 0.5.1 -> 0.5.3, `axiom` 0.4.1 ->
-  0.4.3 (a call's Status "Unknown" leaves its stated direction as it is; every Direction, Type and
-  Status column is read, in any order).
+- Status doc: applied 2026-12-31

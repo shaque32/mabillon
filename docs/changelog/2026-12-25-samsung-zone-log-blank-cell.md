@@ -10,7 +10,7 @@
   2026-12-25 07:49Z (card cmsg_01Tcd6eEyYCVzMTtqNQCETjW48aTxQyZKGGimyuEkbyAcx). Before the final
   freeze and before any result, the importer was changed so that a blank cell in Samsung's zone
   change log is not read as a second zone. The case was first noted during a held-out data check.
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: built from ALEAPP's public source (query and columns only) and made-up tables. New
   tests in tests/test_leapp.py (blank as NULL, "" and spaces; blank cells and one zone; two names
   or a value not read beside a blank still set no zone) and tests/test_zone_sources.py (a blank
@@ -21,6 +21,4 @@
   tests pass; ruff clean.
 - Open: none known.
 - Affects: capabilities (a Samsung phone whose zone log has blank cells can get its one zone)
-- Status doc: pending: section "Importers (main)", LEAPP entry: change `leapp` 0.4.4 to 0.4.5
-  (add "0.4.5 a blank cell in Samsung's zone change log is not another zone (v6 amendment 8)"
-  to its version list).
+- Status doc: applied 2026-12-31

@@ -14,7 +14,7 @@
     kind, the page and the report no longer say "every part of the claim that has to be true is
     backed". They say who accepted evidence and that a check is still open, and that part's own
     line names the check. The verdicts do not change.
-- Where: branch (not merged)
+- Where: main (#391, merged 2026-12-29)
 - Verified: tests/contract/test_rules_0100.py; tests/test_exchange_still_open.py (one side's
   messages only, one accepted, by an expert and by counsel). tests/test_why_lines.py
   and tests/test_backed_beside_open_check.py (every mix of claim kind, reviewer and open check
@@ -28,5 +28,4 @@
   page and the report do. "Had four Viber calls with" is not covered: a call count has no each-way
   field.
 - Affects: capabilities (a verdict path that needs a reviewer)
-- Status doc: pending: rules 0.10.0 with rule 3e' (an exchange of messages needs a message each way
-  instead of one sender)
+- Status doc: applied 2026-12-31

@@ -16,7 +16,7 @@
   counted apart from those with other punctuation (`eval/fidelity/signs.py`, new), and each count
   is worked out again; before, only their sum was.
   Skype's two ways to write one id ("8:live:x", "live:x") are one account in a lead.
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: 2026-12-25, #394 at 4f36bc29, cloud container, $0: 0 mismatches on 1,200 pages of the
   three public development phones (v5 444, Android 13 338, iOS 15 418). The case databases are a
   free replay of the same audit and import code, made at the commit before the last wording
@@ -33,5 +33,4 @@
   says more than the tracer knows, and fails. It still refuses a case that holds an exhibit;
   reading one comes after #389.
 - Affects: none (evaluation only)
-- Status doc: pending: in the header's "Verified on" list and in the version list, the citation
-  tracer's version becomes 0.8.1, with #394 added after #392.
+- Status doc: applied 2026-12-31

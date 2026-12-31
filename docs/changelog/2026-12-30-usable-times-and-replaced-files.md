@@ -31,7 +31,7 @@
   Versions: assumption filler 42; absence 1.4.4, caller 1.2.5, count 1.6.7, nearest 1.1.4, time
   1.6.8, weekday 1.2.6; alternatives 1.2.5; report 0.58.0; citation tracer 0.14.0 (it has its own
   copy of the date rule and reads the changed words).
-- Where: PR #407
+- Where: main (#407, merged 2026-12-31)
 - Verified: 2026-12-30, cloud container (Linux, 4 cores), $0, synthetic and public phones only.
   tests/test_removed_file.py and tests/test_usable_time.py fail without the fixes. The 663 stored
   practice claims and the 181 signed ones, each run on this branch and on its base: every verdict,
@@ -55,10 +55,4 @@
   Gaps page counts records with an impossible date together with those that have no time at all. No
   practice phone shows a removed file or, but for one record, an impossible date: tests cover both.
 - Affects: capabilities, privacy (a removed file's rows), customer-facing claims (none new)
-- Status doc: pending: in the version list, set the versions above. Section 8, after "a wrong file
-  can be removed before the first audit, logged with its SHA-256 and reason": add "and its rows
-  are wiped (logged as case.wipe_removed; the case page and Set up say so while that could not be
-  finished)". In the Timeline and Gaps row, add "A date before 1990
-  or more than two days after the file's import is no usable time (core/usable_time.py): the
-  record is listed with the time as written and is in no pace, span or coverage;
-  Set up and the report's Limitations say how many a file has."
+- Status doc: applied 2026-12-31

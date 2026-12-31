@@ -21,7 +21,9 @@ from eval.fidelity.doc_zone import plain as unquoted
 from tests.test_fidelity_reader import fake_components
 from tests.zone_sentences import (
     FRESH_NONE,
+    FRESH_NONE_2,
     FRESH_ZONE,
+    FRESH_ZONE_2,
     GIVES_A_ZONE,
     GIVES_NONE,
     IN_ONE_NUMBER,
@@ -100,6 +102,8 @@ def test_the_two_readers_agree_on_what_a_phone_was_set_to(whose):
         SET_TO_NO_ZONE,
         FRESH_ZONE,
         FRESH_NONE,
+        FRESH_ZONE_2,
+        FRESH_NONE_2,
     ],
 )
 def test_the_two_readers_agree_on_every_shape_of_a_phones_setting(texts):
