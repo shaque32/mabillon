@@ -10,9 +10,10 @@ never that it is read in the phone's zone.
 `statements` finds every sentence that gives times a zone and says which it reads:
 - read: the whole sentence is one of a few plain forms about this document's own times ("all
   times ... are in ZONE", "I converted all times to ZONE") and ZONE is on the closed list;
-- not read: any other sentence that speaks of times and names a zone away from a clock time ("The
-  report lists its timestamps in UTC", "Times are given in Pacific Time unless marked"), a zone
-  not on the list, or an exception code does not read.
+- not read: any other sentence that names a zone away from a clock time and speaks of time in any
+  number, of the whole document, or of what is in that zone ("Every time in this affidavit is in
+  UTC", "The report lists its timestamps in UTC", "They are in UTC"), a zone not on the list, or
+  an exception code does not read. What a phone was set to is no such sentence.
 A zone right beside a clock time ("at 9:07 p.m. EST") says nothing of other times. Words in
 quotation marks are a message's, not the document's.
 
@@ -115,36 +116,85 @@ _ZONE_IS = re.compile(
     re.IGNORECASE,
 )
 
-# A sentence that may give the document's times a zone: it speaks of times in the plural (never
-# "several times", "at all times"), or of this document's time zone, and names a zone that stands
-# beside no clock time.
-_COUNTED = (
-    r"(?<!\bat\sall\s)(?<!\bat\s)(?<!\bmany\s)(?<!\bseveral\s)(?<!\bmultiple\s)(?<!\bnumerous\s)"
-    r"(?<!\btwo\s)(?<!\bthree\s)(?<!\bfour\s)(?<!\bfive\s)(?<!\bsix\s)(?<!\bother\s)(?<!\d\s)"
-    r"(?<!\bfew\s)(?<!\bseven\s)(?<!\beight\s)(?<!\bnine\s)(?<!\bten\s)(?<!\bdozens\sof\s)"
-)
-# other words for them: "all other times", "time references", "the time listed for each message",
-# "calls are listed in UTC"
-_OTHER_WORDS = (
-    rf"(?<!\bat\s)all\s+other\s+{_TIMES}|time\s+(?:references|entries|values|notations|designations)"
-    rf"|(?:each|every)\s+time\s+{_SAID}|time\s+{_SAID}\s+(?:\w+\s+)?(?:each|every|all|any)"
-    r"|(?:calls|messages|texts|records|entries|events|communications)\s+(?:\w+\s+){0,4}?"
-    rf"(?:(?:{_SAID}|recorded|displayed|logged|written|kept)\s+(?:in|to|as|using)|(?:are|were)\s+in)"
-)
-_SPEAKS = re.compile(
-    rf"\b(?:{_COUNTED}{_TIMES}|{_OTHER_WORDS}|all\s+dates|time\s+zones?\s+(?:{_SAID}\s+)?(?:{_HERE}|for\s+this\s+{_DOC})"
-    rf"|{_DOC}(?:'s|\u2019s)?\s+(?:uses|time\s+zone))\b",
+# A sentence that names a zone away from a clock time gives the times a zone, in words that are not
+# read, when it speaks of time in any number ("every time", "the time of each event", "time zone",
+# "timestamp", "dates"), of the whole document ("UTC throughout", "this report uses UTC"), or says
+# that something is in that zone ("they are in UTC", "Apple keeps its records in UTC"). The rule is
+# the class, never a list of sentences: one passed over is read in the phone's zone (PR #419).
+_TIME_WORD = re.compile(
+    r"\b(?:(?P<one>time|hour)|times|time[\s-]?stamps?|time[\s-]?zones?"
+    r"|(?<!@ )(?<!@ time )zones?|dates|hours|clocks?)\b(?!\s?-?\s?(?:zone|stamp))",
     re.IGNORECASE,
 )
-_CLOCK = r"(?:[ap]\.?\s?m\.?|noon|midnight|\d{1,2}:\d{2}(?::\d{2})?|hours|hrs\.?)"
+# "at that time", "the first time", "many times", "for some time": how often, how long or when
+_NUMBER = (
+    r"many|several|multiple|numerous|dozens\s+of|few|two|three|four|five|six|seven|eight|nine|ten"
+    r"|\d+"
+)
+_IDLE_BEFORE = re.compile(
+    rf"\b(?:{_NUMBER}|some|long|short|little|much|more|enough|spare|spent|real|full|part|from|in|on|of"
+    r"|per|an)\s+$"
+    r"|\bat\s+(?:(?:all|the|this|which|what|any|no|an?|certain|different|various|other|present"
+    r"|relevant)\s+)*$"
+    r"|\b(?:by|during|until|since|around)\s+(?:the|this)\s+$",
+    re.IGNORECASE,
+)
+_ONE_BEFORE = re.compile(
+    r"\b(?:first|second|third|last|next|same|one|that|half|past)\s+$", re.IGNORECASE
+)
+_OF_TIMES = re.compile(rf"\s+(?:{_SAID}|in\s+this\s+{_DOC}|herein)\b", re.IGNORECASE)
+_WHOLE = re.compile(
+    rf"\b(?:throughout|herein|(?:in|of|for)\s+this\s+{_DOC}|this\s+{_DOC}\s+uses?|I\s+use"
+    rf"|{_UNLESS})\b"
+    # "All UTC.": never a zone alone, which the line before may end in ("9:07 p.m." / "EDT.")
+    r"|^\W*(?:(?:all|shown|listed|given|in|as|the)\s+)+@\W*$",
+    re.IGNORECASE,
+)
+# the words right before a zone that say something is in it
+_IS_IN = re.compile(
+    r"\b(?:in|(?P<to>to|from)|into|as|on|use|used|uses|using|is|are|was|were)\s+(?P<the>the\s+)?"
+    r"[(\[]?\s*$",
+    re.IGNORECASE,
+)
+_CONVERTS = re.compile(r"\b(?:convert|adjust)", re.IGNORECASE)
+_SET = re.compile(
+    r"\b(?:set|moved|switched|changed)\s+(?:to|in|on|from)\s+(?:the\s+)?$", re.IGNORECASE
+)
+# "Raleigh is in the Eastern time zone.": where a place is, unless the sentence is about records
+_ITS_ZONE = re.compile(r"\s+(?:time\s+)?zone\b", re.IGNORECASE)
+_RECORDS = re.compile(
+    r"\b(?:events?|calls?|messages?|texts?|communications?|records?|entry|entries|logs?|acts"
+    r"|conduct|chats?|timeline|chart|table|list)\b",
+    re.IGNORECASE,
+)
+_A_PHONE = r"(?:(?:cell(?:ular)?|mobile|smart|tele)?\s?phone|device|handset|tablet|computer|laptop)"
+_PHONE_IS = re.compile(
+    rf"\b{_A_PHONE}\s+(?:is|was|were|are|used|uses|kept|keeps|stayed|remained|had)\b", re.IGNORECASE
+)
+# "The phone's time zone was Eastern Time.": what one phone was set to, not the document's times
+_PHONE_SET = re.compile(
+    rf"[\s(\[]*(?:\w+\s+){{0,3}}?{_A_PHONE}(?:'s|\u2019s)?(?:\s+(?:internal\s+)?(?:clock|time(?:\s+zone)?))?"
+    r"\s+(?:is|was|were|had\s+been)\s+(?:set\s+(?:to|in|on)\s+|kept\s+(?:in|on)\s+|in\s+)?(?:the\s+)?"
+    r"@(?:\s+time)?(?:\s+zone)?[\s.;)\]]*",
+    re.IGNORECASE,
+)
+# "Start Time", "Local time", "Face Time": a column, the phone's own time or an app, never a place
+_NO_PLACE = (
+    r"(?!(?:My|Our|Your|His|Her|Its|Their|From|At|In|On|For|To|By|With|Of|If|As|Since|Until|During"
+    r"|While|After|Before|Some|One|Another|Much|Many|Long|Such|Clock|Local|Phone|Device|The|This"
+    r"|That|Real|First|Last|Same|Each|Every|Any|All|No|What|When"
+    r"|Start|End|Sent|Received|Created|Modified|Read|Delivered|Call|Message|Event|Date|Meeting|Entry"
+    r"|Record|Total|Elapsed|Talk|Response|Arrival|Departure|Travel|Network|Connect|Server|Face|Screen"
+    r"|Prime|Show|Spare|Full|Part|Run|Air|Game)\b)"
+)
+_CLOCK = r"(?:[ap]\.?\s?m\.?|noon|midnight|\d{1,2}:\d{2}(?::\d{2})?|\d\s*(?:hours|hrs\.?))"
 _OTHER = (
     r"(?-i:BST|IST|CET|CEST|EET|EEST|MSK|GST|PKT|SGT|HKT|PHT|JST|KST|AEST|AEDT|NZST|NZDT|AST|ADT"
     r"|NST|NDT|BRT)|zulu|universal\s+time"
     r"|(?:european|british|india|indian|china|japan|korea|atlantic|newfoundland|alaska|alaskan"
     r"|hawaii|hawaiian|arabian|gulf|moscow|israel|mexico|philippine|australian)"
     r"(?:\s+(?:standard|daylight|summer))?\s+time"
-    r"|(?P<named>(?-i:(?!(?:Local|Phone|Device|The|This|That|Real|First|Last|Same)\b)[A-Z][a-z]+"
-    r"(?:\s+[A-Z][a-z]+)?)\s+time(?!\w))"
+    rf"|(?P<named>(?-i:{_NO_PLACE}[A-Z][a-z]+(?:\s+{_NO_PLACE}[A-Z][a-z]+)?)\s+time(?!\w))"
     # an area of the public time zone database, never any two words ("Signal/Telegram")
     r"|(?-i:(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Canada|Etc|Europe|Indian"
     r"|Pacific|US)/[A-Z][A-Za-z_/]+)"
@@ -155,18 +205,30 @@ _NAMES_ZONE = re.compile(
     re.IGNORECASE,
 )
 _LONE_REGION = re.compile(rf"{_REGION}(?:\s+(?:standard|daylight))?", re.IGNORECASE)
-_AFTER_CLOCK = re.compile(rf"\b{_CLOCK}\s*,?\s*(?:in\s+)?[(\[]?\s*$", re.IGNORECASE)
-_TO_A_ZONE = re.compile(
-    r"\b(?:in|to|as|are|is|on|using|times?|stamps?|the)\s*[:,]?\s*[(\[]?\s*$", re.IGNORECASE
-)
-# Where "X Time" is a zone and not a name ("the Face Time calls", "Prime Time Pizza"): the words end
-# there or a clause goes on, or the sentence opens with it ("London time is used for all times")
-_ZONE_ENDS = re.compile(
-    r"\s*(?:$|[.,;:)\]]|(?:zone|unless|except|and|or|but|as|because|since|which|when|where|while"
-    r"|throughout|herein)\b)",
+# beside a clock time: "9:07 p.m. EST", "9:07 p.m. on June 2, 2026 (EST)"
+_AFTER_CLOCK = re.compile(
+    rf"\b{_CLOCK}\s*,?\s*(?:(?:on\s+)?(?:[a-z]+day,?\s+)?[a-z]{{3,9}}\.?\s+\d{{1,2}}(?:,?\s+\d{{4}})?"
+    r"\s*,?\s*)?(?:in\s+)?[(\[]?\s*$",
     re.IGNORECASE,
 )
-_ZONE_OPENS = re.compile(r"\s+(?:is|was)\s+(?:the|used|applied|given)\b", re.IGNORECASE)
+_TO_A_ZONE = re.compile(
+    r"(?:\b(?:in|to|into|from|as|are|is|was|were|on|using|used?|uses|means?|follows?"
+    r"|assume|always|only|all|times?|stamps?|the"
+    r"|zone)\s*[:,]?|[(\[])\s*[(\[]?\s*$",
+    re.IGNORECASE,
+)
+# Where "X Time" is a zone and not a name ("the Relay Time calls"): the words end there or go on
+# with a small word, never with a noun
+_ZONE_ENDS = re.compile(
+    r"\s*(?:$|[.,;:)\]\-\u2013\u2014]|(?-i:zone|unless|except|and|or|but|so|if|than|then|not|rather"
+    r"|instead|as|because|since|which|that|when|where|while|throughout|herein|here|only|always|also|too"
+    r"|for|in|on|at|by|to|from|with|before|after|is|was|are|were|applies|applied|the|a|an|this|each"
+    r"|every|any|all|no|I|we|it|they)\b)",
+    re.IGNORECASE,
+)
+# "Eastern is the zone for each time": a region's word that opens the sentence
+_ZONE_OPENS = re.compile(r"\s+(?:is|was)\s+(?:the|used|applied|given|meant)\b", re.IGNORECASE)
+_IS_USED = re.compile(r"\s+(?:is|was)\s+(?:used|applied|meant)\b", re.IGNORECASE)
 _NAME_GOES_ON = re.compile(r"\s+(?:[A-Z][a-z]|district|part|side|region|coast|time\w)")
 _QUOTED = re.compile(r"\"[^\"]*\"|\u201c[^\u201d]*\u201d")
 # 'Coordinated Universal Time ("UTC")', '(hereinafter "UTC")': a short name, not quoted words
@@ -265,26 +327,68 @@ def unquoted(text: str) -> str:
     return _QUOTED.sub(lambda m: " " * len(m.group(0)), _SHORT_NAME.sub(keep, text))
 
 
-def _stray(sentence: str) -> str | None:
-    """The first zone the sentence names away from a clock time, or None."""
+def _strays(sentence: str, lead: str = "") -> list[re.Match[str]]:
+    """Every zone the sentence names away from a clock time. `lead` is the text right before it: a
+    sentence can break after "9:07 p.m." and leave "EDT." to the next."""
+    out = []
     for m in _NAMES_ZONE.finditer(sentence):
         before = sentence[: m.start()]
-        if _AFTER_CLOCK.search(before):
+        opens = _IS_USED.match(sentence, m.end()) or (
+            not before.strip(" ([") and _ZONE_OPENS.match(sentence, m.end())
+        )
+        if _AFTER_CLOCK.search(lead + before):
             continue
         # a region's word alone is a zone only where a zone would stand ("in Eastern"), never the
         # start of a name ("the Eastern District", "in Mountain View")
         if _LONE_REGION.fullmatch(m.group("z")) and (
-            not _TO_A_ZONE.search(before) or _NAME_GOES_ON.match(sentence, m.end())
+            not (opens or _TO_A_ZONE.search(before)) or _NAME_GOES_ON.match(sentence, m.end())
         ):
             continue
-        if m.group("named") and not (
-            _ZONE_ENDS.match(sentence, m.end())
-            or (not before.strip(" ([") and _ZONE_OPENS.match(sentence, m.end()))
-        ):
+        if m.group("named") and not _ZONE_ENDS.match(sentence, m.end()):
             continue
-        if len(m.group("z")) == 2 and not _TO_A_ZONE.search(before):  # "MT" may be initials
+        # "MT" may be initials
+        if len(m.group("z")) == 2 and not (opens or _TO_A_ZONE.search(before)):
             continue
-        return m.group("z")
+        out.append(m)
+    return out
+
+
+def _gives_a_zone(sentence: str, lead: str = "") -> str | None:
+    """The zone a sentence that is none of the plain forms gives the document's times, or None when
+    it names none, or names one and says nothing of times."""
+    zones = _strays(sentence, lead)
+    if not zones:
+        return None
+    first = zones[0].group("z")
+    # the zones' own "Time" is no word for the document's times
+    away = {z.start() for z in zones}
+    rest = _NAMES_ZONE.sub(lambda m: "@" if m.start() in away else m.group(0), sentence)
+    rest = " ".join(rest.split())
+    if _PHONE_SET.fullmatch(rest):
+        return None
+    for w in _TIME_WORD.finditer(rest):
+        before = rest[: w.start()]
+        idle = _IDLE_BEFORE.search(before) or (w["one"] and _ONE_BEFORE.search(before))
+        if not idle or _OF_TIMES.match(rest, w.end()):
+            return first
+    if _WHOLE.search(rest):
+        return first
+    for m in zones:
+        before = sentence[: m.start()]
+        # "They are in UTC."; never "the phone was in ...", initials or a name
+        if _SET.search(before) or _PHONE_IS.search(before):
+            continue
+        records = _RECORDS.search(rest) is not None
+        sure = not (m["named"] or len(m["z"]) == 2 or _LONE_REGION.fullmatch(m["z"]))
+        if sure and records:  # "The chats were exported with UTC offsets."
+            return first
+        said = _IS_IN.search(before)
+        if said is None or (said["the"] and _ITS_ZONE.match(sentence, m.end()) and not records):
+            continue
+        # "The entries were made in ET."; "DIAZ sent messages to PT" may name a person
+        person = len(m["z"]) == 2 and said["to"] and not _CONVERTS.search(rest)
+        if sure or (records and not person):
+            return first
     return None
 
 
@@ -303,7 +407,7 @@ def statements(text: str) -> list[Statement]:
                 out.append(Statement(text[a:b].strip(), a, b, _name(words), words))
                 break
         else:
-            if _SPEAKS.search(said) and (z := _stray(said)) is not None:
+            if (z := _gives_a_zone(said, plain[max(0, a - 60) : a])) is not None:
                 out.append(Statement(text[a:b].strip(), a, b, None, " ".join(z.split())))
     return out
 
