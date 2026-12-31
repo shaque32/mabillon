@@ -15,7 +15,7 @@
   own repeat: compared with itself, a run always passes bar 6. No bar's threshold and no mark
   changes.
 - Where: PR #418
-- Verified: 2026-12-30, on the import fixes (#410 at f3093e21) with this change, cloud container
+- Verified: 2026-12-30, on the import fixes (#410 at d3fdf3f1) with this change, cloud container
   (4 cores, 15 GB), $0:
   all 37 planted faults are caught and the clean cases pass. tests/test_import_whole.py plants 33
   on a UFDR and more on ALEAPP and iLEAPP output. The check then ran on the five
