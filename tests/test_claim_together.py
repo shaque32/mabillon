@@ -132,3 +132,58 @@ def test_what_goes_on_about_one_text_rests_on_that_one(first: str, last: str):
         )
         # neither code is of both days
         assert (got == "") is (cited == a and "March" not in last), got
+
+
+_JANUARY = "A text of January 10, 2026 from 0188"
+
+
+@pytest.mark.parametrize("told", [
+    # words of time that move the text to no other day
+    ", later kept by QUILL,| gave the code {}.",
+    ", sent since the account opened,| gave the code {}.",
+    "| gave the code {} (the code was sent again later).",
+    "| gave the code {}, three days before the search.",
+    ", which came weeks before the arrest,| gave the code {}.",
+])  # fmt: skip
+def test_a_text_of_a_named_day_is_that_days_whatever_else_says_when(told: str):
+    p, a, b = _codes()
+    for code, cited in (("585961", a), ("204417", b)):
+        first, rest = (_JANUARY + told.format(code)).split("|")
+        got = p.refused(first + rest, part(first, "shown", (a, "your code is 585961")),
+                        part(rest, "shown", (cited, f"your code is {code}")))  # fmt: skip
+        assert (got == "") is (cited == a), got
+
+
+@pytest.mark.parametrize("beside", [
+    ", the same code as on March 2, 2026.", ", like the March 2, 2026 text.",
+    ", just like the text of March 2, 2026.", ", matching the March 2, 2026 text.",
+    ", a code it repeated on March 2, 2026.", " like the March 2, 2026 text.",
+    " (as on March 2, 2026).", ", then again on March 2, 2026.",
+    ", unlike the text of March 2, 2026.",
+])  # fmt: skip
+def test_what_one_day_gave_is_not_shown_by_the_day_it_is_compared_with(beside: str):
+    p, a, b = _codes()
+    rest = f" gave the code 204417{beside}"
+    assert p.refused(_JANUARY + rest, part(_JANUARY, "shown", (a, "your code is 585961")),
+                     part(rest, "shown", (b, "your code is 204417")))  # fmt: skip
+
+
+def test_two_days_told_of_with_the_same_code_are_shown_by_both():
+    p = Phone()
+    a, b = (p.message(f"{d} 09:00", "your code is 585961", far=CODE) for d in ("01-10", "03-02"))
+    rest = " gave the code 585961, the same code as on March 2, 2026."
+    q = "your code is 585961"
+    parts = part(_JANUARY, "shown", (a, q)), part(rest, "shown", (a, q), (b, q))
+    assert p.refused(_JANUARY + rest, *parts) == ""
+
+
+@pytest.mark.parametrize("claim", [
+    "On January 10, 2026 0188 texted the code 585961|, and on March 2, 2026 it texted the code"
+    " 204417.",
+    "0188 texted the code 585961 on January 10, 2026| and the code 204417 on March 2, 2026.",
+])  # fmt: skip
+def test_two_texts_of_two_days_each_rest_on_their_own(claim: str):
+    p, a, b = _codes()
+    first, rest = claim.split("|")
+    assert p.refused(first + rest, part(first, "shown", (a, "your code is 585961")),
+                     part(rest, "shown", (b, "your code is 204417"))) == ""  # fmt: skip

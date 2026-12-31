@@ -44,9 +44,12 @@ _BESIDE = re.compile(  # and one that a time or a length is told by: "a minute b
     r"|\bthan\b[^.;]*\b(?:calls?|texts?|messages?)\b|\bthe repl(?:y|ies)\b",
     re.I,
 )
-_FROM_A_DAY = re.compile(  # a day that the claim counts from another it names
-    r"\b(?:next|following|later|earlier|previous|preceding|prior|yesterday|tomorrow|midnight|ago"
-    r"|overnight|since|until|till|(?:before|after\w*)(?! (?:\d|noon)))\b",
+_FROM_A_DAY = re.compile(  # a day that the claim counts from another it names, which
+    # claim_days.py counts; "three days before the search" moves nothing
+    r"\b(?:(?:next|following|previous|preceding|prior) (?:\w+ )?(?:day|morning|afternoon|evening"
+    r"|night|(?:mon|tues|wednes|thurs|fri|satur|sun)day)"
+    r"|(?:minutes?|hours?|days?|nights?|weeks?) (?:later|earlier|thereafter|(?:after|before) that)"
+    r"|the day (?:before|after)(?=,)|yesterday|tomorrow|overnight|(?:past|after) midnight)\b",
     re.I,
 )
 _THE_SAME = re.compile(  # a sentence that goes on about the message or call before it
@@ -57,6 +60,10 @@ _THE_SAME = re.compile(  # a sentence that goes on about the message or call bef
 )
 _AS_ANOTHER = re.compile(  # "gave the code 204417, as the March 2 text also did"
     r"(?<=,) (?:just )?as (?:did\b|had\b|[^,.;]{1,60}? (?:did|had|was|were)\b)", re.I
+)
+_TURNS = re.compile(
+    r",|\(|;| [–—-] |(?<= )(?:like|just like|as|matching|than|unlike|the same|again|and|but)\b",
+    re.I,
 )
 _OF_A_FILE = re.compile(  # what no one record can bear
     r"\b(?:no|not|none|never|nothing|nobody|only|any|every|holds|contains?|shows? no)\b", re.I
@@ -119,8 +126,12 @@ def _of_nobody_there(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> s
 def _of_another_day(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> str:
     plain = ca._blank(claim)
     days = list(ca._DAY.finditer(plain))
-    if not days or _FROM_A_DAY.search(plain):
-        return ""
+    if not days or any(
+        ca._EXAMINED.search(plain[max(0, d.start() - 60) : d.start()])
+        or ca._EXAMINED.match(plain[d.end() :])
+        for d in days
+    ):
+        return ""  # "the extraction of March 7 shows"
     named = [ca._date(d, ca._year_near(days, d)) for d in days]
     for p in parts:
         if p.finding != "shown":
@@ -128,6 +139,11 @@ def _of_another_day(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> st
         if p.searches and _SET.search(p.words):  # "holds four messages", of any day
             continue
         a, b = check._span(claim, p)
+        # "the next day", said in its sentence so far or, when that names no day, before it
+        starts = [m.end() for m in claim_sentences._END.finditer(plain) if m.end() <= a]
+        since = max(starts, default=0)
+        if _FROM_A_DAY.search(plain[since if any(since <= d.start() < b for d in days) else 0 : b]):
+            continue
         far = [c for c in p.records if _elsewhen(check, claim, c.id, (a, b), named)]
         near = [c for c in p.records if c not in far]
         if far and (not near or not _bears(check, claim, [p], near)):
@@ -147,7 +163,10 @@ def _elsewhen(
 ) -> bool:
     """Whether a record is plainly of a day that the claim does not name."""
     r = check.search.row(record)
-    if r is None or check._in_period(claim, r, *span) is not False:
+    if r is None:
+        return False
+    when = check._period(claim, *span)
+    if when.holds(r) is not False and (when.bounded or when.silent):
         return False
     told = check._days_told([r]) if r.group else set()  # "a pickup on March 14"
     if any(n is None or n[1:] in told for n in named):
@@ -165,7 +184,8 @@ def _of_two_records(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> st
     ends = [m.end() for m in claim_sentences._END.finditer(ca._blank(claim))
             if not re.search(r"\b[ap]\.m\.\W*$", claim[: m.end()], re.I)]  # fmt: skip
     ends = [e for e in ends if not _THE_SAME.match(claim, e)]
-    ends = sorted([*ends, *(m.start() for m in _AS_ANOTHER.finditer(plain))])
+    ends = sorted([*ends, *(m.start() for m in _AS_ANOTHER.finditer(plain)),
+                   *_beside_days(claim)])  # fmt: skip
     for a, b in zip([0, *ends], [*ends, len(claim)], strict=True):
         here = [q for p in parts if (q := _within(check, claim, p, a, b))]
         cited: dict[str, CitedRecord] = {}
@@ -194,6 +214,27 @@ def _of_two_records(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> st
                 " record the claim means; what that one does not hold is open"
             )
     return ""
+
+
+def _beside_days(claim: str) -> list[int]:
+    """Where a claim turns to another day than the one it has told of: "gave the code 204417, the
+    same code as on March 2". What stands before is of the first day alone."""
+    plain = ca._blank(claim)
+    ranges, days = ca._day_ranges(plain), list(ca._DAY.finditer(plain))
+    out = []
+    for d, e in itertools.pairwise(days):
+        between = plain[d.end() : e.start()]
+        if any(r[0] <= e.start() < r[1] for r in ranges) or re.search(
+            r"[.!?][\"”]? [A-Z\"“]", claim[d.end() : e.start()]
+        ):  # an end of a period, or a sentence of its own
+            continue
+        year = re.match(r",? \d{4},?", between)  # "January 10, 2026,"
+        lo = year.end() if year else 0
+        marks = [m.start() for m in _TURNS.finditer(between, lo)]
+        hard = [x for x in marks if between[x] in ",(;" or between[x] == " "]
+        if marks and re.search(r"\w{3}", between[lo : (hard or marks)[-1]]):
+            out.append(d.end() + (hard or marks)[-1])
+    return out
 
 
 def _answers(check: AnswerCheck, r: Any, asked: Any) -> bool:

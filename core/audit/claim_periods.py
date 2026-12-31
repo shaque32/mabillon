@@ -32,6 +32,30 @@ _OVER = re.compile(  # what may stand before it when it is a period
     r"|between|to|through|and|until) )(?:the )?(?:(?:entire |whole |full |calendar )?month of )?$",
     re.I,
 )
+# what else may stand before "of March 2026" where the whole month is meant; after any other word,
+# "the close of March", "the latter part of March", how much of it is meant is not read
+_ALL_OF = re.compile(
+    r"\b(?:month|all|whole|entirety|calls?|messages?|imessages?|texts?|voicemails?|e-?mails?|sms"
+    r"|contacts?|conversations?|records?|entries|exchanges?) of (?:the )?$",
+    re.I,
+)
+_SOME_OF = re.compile(  # "one week in March", "a few days in March"
+    r"\b(?:nights?|days?|weeks?|weekends?|weekdays|(?:mon|tues|wednes|thurs|fri|satur|sun)days"
+    r"|mornings?|afternoons?|evenings?|fortnights?|period|stretch|span|window|time|point|part"
+    r"|parts|half|spell|run) (?:in|during|within|of) $",
+    re.I,
+)
+_ON_SO_MANY = re.compile(  # "on two Tuesdays in March", which are counted themselves
+    rf"\bon (?:{NUMBER}) (?:\w+ )?\w+ (?=(?:in|during) $)", re.I
+)
+_ONE_END = re.compile(r"\b(?:to|through|and|until|from|between) (?:the )?$", re.I)
+_LESS = re.compile(  # "in March 2026, mostly at the start", "in March 2026 up to the 10th"
+    r"^,? (?:(?:mostly|mainly|chiefly|largely|early|late|especially) "
+    r"|(?:up to|until|till|before|after) (?:the )?(?:mid\w*|\d+(?:st|nd|rd|th))\b"
+    r"|(?:on|in|at|by|toward|towards) (?:the )?(?:\w+ )?(?:start|end|days?|weeks?|beginning"
+    r"|middle|half|part|weekends?|weekdays|\d+(?:st|nd|rd|th))\b)",
+    re.I,
+)
 _IN = re.compile(r"\b(?:in|during|throughout|early|mid|late|weeks? of|days of)[ -]$", re.I)
 NO_YEAR = 4  # stands for a year the words do not give; it has a February 29
 _TO = re.compile(r"^(?: to | through | and | until | ?[–-] ?)(?:early |mid-? ?|late )?$", re.I)
@@ -73,6 +97,11 @@ def _weeks_of(d: date) -> list[Span]:
     return [(monday, monday + _days(6)), (sunday, sunday + _days(6))]
 
 
+def names_a_month(text: str) -> bool:
+    """Whether a text names a month as when something was: "in March 2026", not "may have"."""
+    return any(m["y"] or _IN.search(text[: m.start()]) for m in _MONTH.finditer(text))
+
+
 def months(text: str) -> list[Span]:
     """The first and the last day of the month, or the months, that a text names as a period, once
     for each fair reading; none when it names no such period with a year."""
@@ -93,9 +122,30 @@ def months(text: str) -> list[Span]:
     a, b = _month(first_y, first_m)[0], _month(last_y, last_m)[1]
     if a > b:
         return []
-    if len(over) == 2:
-        return [(a, b)]
-    said = _OVER.search(text[: over[0].start()])
+    if len(over) == 1:
+        before = text[: over[0].start()]
+        if _ONE_END.search(before) or _LESS.search(text[over[0].end() :]):
+            return []
+        return _within(before, a, b)
+    # "from late February to early March": each end as its own words give it
+    head = _within(text[: over[0].start()], *_month(first_y, first_m))
+    tail = _within(text[over[0].end() : over[1].start()], *_month(last_y, last_m))
+    return list(dict.fromkeys((x, y) for x, _ in head for _, y in tail if x <= y))
+
+
+def some_of(before: str) -> bool:
+    """Whether the words before a month say that some of it is meant, "at the close of", and code
+    does not read how much."""
+    said = _OVER.search(before)
+    if said and (said["part"] or said["nth"]):
+        return False
+    return bool(re.search(r"\bof (?:the )?$", before, re.I)) and not _ALL_OF.search(before)
+
+
+def _within(before: str, a: date, b: date) -> list[Span]:
+    """How much of a month, from `a` to `b`, the words right before its name mean, once for each
+    fair reading, or none when they are not read."""
+    said = _OVER.search(before)
     part = (said["part"] or "").casefold() if said else ""
     if part in ("early", "beginning", "start"):
         return [(a, a + _days(n - 1)) for n in (10, 7, 15)]
@@ -107,7 +157,9 @@ def months(text: str) -> list[Span]:
         return [(a, a + _days(14)) if part[0] == "f" else (a + _days(15), b)]
     if said and said["nth"]:
         return _nth(said, a, b)
-    return [(a, b)]
+    if some_of(before):
+        return []
+    return [] if _SOME_OF.search(_ON_SO_MANY.sub(" ", before)) else [(a, b)]
 
 
 def _nth(said: re.Match[str], a: date, b: date) -> list[Span]:

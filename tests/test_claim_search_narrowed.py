@@ -25,7 +25,7 @@ def says(tmp_path_factory):  # noqa: ANN001, ANN201
         """What is said against a claim whose {n} is what the search finds; "" when it passes."""
         check = AnswerCheck(conn)
         found = check.search.run(kind, filters)
-        assert found.total > 1
+        assert found.total
         claim = claim.format(n=f"{found.total if n is None else n:,}")
         one = {
             "words": claim, "finding": finding, "confirm": None, "why": "See the search.",
@@ -283,3 +283,38 @@ def test_two_numbers_are_never_both_shown_for_a_period_told_loosely(says, when: 
     assert len(fine) < 2
     first = "There were {n} calls on Item 1 between March 1, 2026 and March 15, 2026."
     assert says(first, "calls", {**ONE, **HALF}) == ""  # its two ends are told
+
+
+@pytest.mark.parametrize("when", [
+    "at the close of March 2026", "in the opening days of March 2026", "midway through March 2026",
+    "in the latter part of March 2026", "in part of March 2026", "on weekdays in March 2026",
+    "in the days around March 10, 2026", "in the week around March 10, 2026",
+    "in the days up to March 10, 2026", "in the days either side of March 10, 2026",
+    "in late February and early March 2026", "between about March 5 and March 15, 2026",
+    "in March 2026, mostly at the start", "in March 2026 up to the 10th",
+])  # fmt: skip
+def test_a_number_is_open_over_days_that_code_does_not_read(says, when: str):
+    searches = [{}, MARCH, HALF, _over(1, 11), _over(8, 13), _over(16, 30), _over(21, 30)]
+    for n in range(2, 20):
+        claim = f"There were {n} calls on Item 1 {when}."
+        assert not [f for f in searches if not says(claim, "calls", {**ONE, **f})], n
+
+
+@pytest.mark.parametrize("when", [
+    "in March 2026", "in all of March 2026", "in the month of March 2026",
+    "from early March to late March 2026",
+])  # fmt: skip
+def test_a_whole_month_is_counted_whole(says, when: str):
+    march = {"after": "2026-03-01 00:00", "before": "2026-04-01 00:00"}
+    assert says(f"There were 14 calls on Item 1 {when}.", "calls", {**ONE, **march}) == ""
+    assert says(f"There were 13 calls on Item 1 {when}.", "calls", {**ONE, **march})
+
+
+def test_a_search_alone_shows_nothing_of_a_month_that_what_it_found_is_not_of(says):
+    march, days = {"after": "2026-03-01 00:00", "before": "2026-04-01 00:00"}, _over(1, 6)
+    for when in ("in April 2026", "in January 2026", "in March 2027", "in late March 2026",
+                 "at the close of March 2026"):  # fmt: skip
+        for f in ({}, days):
+            assert says(f"There was a call on Item 1 {when}.", "calls", {**ONE, **f}), when
+    assert says("There was a call on Item 1 in March 2026.", "calls", {**ONE, **march}) == ""
+    assert says("There was a call on Item 1 in early March 2026.", "calls", {**ONE, **days}) == ""

@@ -57,7 +57,7 @@ from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
 
-VERSION = "0.13.1"
+VERSION = "0.13.2"
 
 
 class _Strict(BaseModel):
@@ -536,6 +536,15 @@ _SOME_TIME = re.compile(  # "shortly after March 1", "in the days before March 3
     r"\b(?:(?:second|minute|hour|day|night|week|month|year)s?|shortly|soon|just|right|immediately"
     r"|leading|long|well|time|not long|sometime) $",
     re.I,
+)
+_DAYS_BY = re.compile(  # "the days around", "a week either side of": what stands before a day
+    r"\b(?:days?|nights?|weeks?|weekends?|fortnights?|months?|period|time|stretch|span|window|hours?)"
+    r" (?:[\w-]+ ){1,4}$",
+    re.I,
+)
+_ROUGHLY = re.compile(r"\b(?:about|around|approximately|roughly|circa|near) $", re.I)
+_BY_DAYS = re.compile(  # "March 10, 2026 and the days around it"
+    r"(?:,? \d{4})?,? (?:and|or|plus) (?:the|a|some|several|\w+ )*(?:days?|nights?|weeks?)\b", re.I
 )
 _NO_TIME = re.compile(  # words of time that say nothing of when: "the last of which came in at"
     r"\b(?i:that|those|these|same) (?!(?:same |very |entire |whole |early |late )?(?:"
@@ -1754,6 +1763,8 @@ class AnswerCheck:
             if len({bool(r.group) for r in cited}) > 1:  # a call's hour beside a quoted message
                 moments = self._moments([r.id for r in cited], zone, claim)
             out += self._clocks(claim, inside, moments, asked, at, clocks, told.minutes, held)
+        if p.finding == "shown" and not cited and (why := self._month_searched(claim, p, ids)):
+            out.append(why)
         out += self._spans(claim, p, beside)
         if out and p.finding == "shown":
             out[-1] += (
@@ -1761,6 +1772,31 @@ class AnswerCheck:
                 " if the very record the claim means holds another, else it is open"
             )
         return out
+
+    def _month_searched(self, claim: str, p: Part, ids: Collection[str]) -> str:
+        """Why a part that says something was in some month, and rests on searches alone, is not
+        shown: what they found has to be of that month. A number of things is counted over it
+        elsewhere."""
+        a, b = self._span(claim, p)
+        plain = _blank(claim)
+        said = plain[a:b]
+        if not ids or _DAY.search(said) or not claim_periods.names_a_month(said):
+            return ""
+        if _NONE.search(said) or any(
+            c.n > 1 and c.scope[0] < b and a < c.scope[1]
+            for c in claim_counts.counts(claim, _flat(claim))
+        ):
+            return ""
+        spans = claim_periods.months(said) or claim_periods.months(plain[:b])
+        if not spans:
+            return "which days of the month it names are meant is more than code reads"
+        for i in ids:
+            days = [t.date() for t, _ in self._moments([i], None, claim)]
+            if spans[0][0].year == claim_periods.NO_YEAR:
+                days = [d.replace(year=claim_periods.NO_YEAR) for d in days]
+            if not any(x <= d <= y for d in days for x, y in spans):
+                return f"its search found {i}, which is of another time than the month it names"
+        return ""
 
     def _only_cut(self, quote: str, ids: Iterable[str]) -> bool:
         """Whether the records that have a quote's words have them only by cutting a number."""
@@ -1916,12 +1952,17 @@ class AnswerCheck:
                 bare[end:],
             )  # fmt: skip
             if texts and not figure:
+                terms = {
+                    x for a, _, x in self.counter.labels(claim)
+                    if self.counter.given(x) or not claim_counts.reported(flat[:a])
+                }  # fmt: skip
                 figure = claim_figures.unlike(
                     bare[at:end],
                     [f"{r.text} {self.search.title(r)}" for r in texts],
                     self._days_told(texts),
                     any(c.id.startswith("call:") for c in p.records),
                     [*(self.search.line(r.id) for r in rows), *self.search.phone_models()],
+                    terms,
                 )
             figure = figure or code_not_held(_blank(claim)[at:end], [r.text for r in texts])
             why = figure and f"the figure {figure!r} stands in no message it cites"
@@ -2054,18 +2095,27 @@ class AnswerCheck:
         one_range = len(days) == 2 and any(
             r[0] <= days[0].start() and days[1].end() <= r[1] for r in _day_ranges(plain)
         )
+        if (one_range or inside) and any(_ROUGHLY.search(plain[: d.start()]) for d in days):
+            return replace(anywhen, unread=True)  # "between about March 5 and March 15"
         if any(
             _EXAMINED.search(plain[max(0, d.start() - 60) : d.start()])
             or _EXAMINED.match(plain[d.end() :])
             for d in days
-        ) or not spans_ and (
+        ):
+            return anywhen
+        if not spans_ and (
             _NEXT.search(plain) or not one_range and any(
                 # "five calls, two days; four on 21 June, one on 22 June": the days it names
                 not (m[1] and m[2] == "days" and _number(m[1]) == len({*named}))
                 for m in _SPAN.finditer(_ON_DAYS.sub(" ", said))
             )
         ):  # fmt: skip
-            return anywhen
+            # "in the days around March 10": how many days, no word says
+            unread = any(
+                _DAYS_BY.search(plain[: d.start()]) or _BY_DAYS.match(plain[d.end() :])
+                for d in days
+            )
+            return replace(anywhen, unread=unread)
         ends_ = [
             [(d.year if d.year > claim_periods.NO_YEAR else 0, d.month, d.day) for d in x]
             for x in spans_

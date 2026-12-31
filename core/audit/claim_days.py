@@ -17,7 +17,7 @@ from itertools import pairwise
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
-from core.audit import claim_agrees, claim_figures, claim_marks, claim_times
+from core.audit import claim_agrees, claim_figures, claim_marks, claim_periods, claim_times
 from core.audit import claim_answer as ca
 from core.audit.claim_counts import NUMBER, number
 from core.audit.claim_who import EITHER, GOT, SENT, Someone, fits
@@ -1310,6 +1310,10 @@ class Days:
                     if re.match(r"late|(?:the )?(?:end|last)", part)
                     else (8, 23)
                 )
+            elif m[0][:3].casefold() == "of " and claim_periods.some_of(head + "of "):
+                why = f"which days {' '.join(m[0].split())!r} means here is not read"
+                out.append(Reading(*m.span(), why))
+                continue
             if not lo:
                 continue
             want = month(word) if word else 0

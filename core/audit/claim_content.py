@@ -44,8 +44,6 @@ _ENDS_IN = re.compile(
     r"\b(?:end(?:ing|s|ed)?|last \w+ digits)(?: (?:in|with|on|were|are|of))? $", re.I
 )
 _DIGITS = re.compile(r"\d+")
-# the document's own name for a phone or a file, where no message speaks of such a thing
-_EXHIBIT = re.compile(r"\b(Item|Exhibit|Device|Phone) $")
 _IN_A_CODE = re.compile(r"\w[-_.@]?$")  # "S23", "SUBJECT-2": claim_figures.py reads it whole
 _AT_AN_HOUR = re.compile(  # "at 8", "a little after eleven": an hour, which the times check
     r"\b(?:at|by|around|about|until|till?|before|after|past|from|to|between|and|through|near)"
@@ -335,11 +333,14 @@ def figure_not_held(
                 if any(x.endswith(m["d"]) for t in (*texts, *lines) for x in _DIGITS.findall(t)):
                     continue
                 return m[0]
-            if calls or n == 1 or _IN_A_CODE.search(before) or _OF_TIME.match(after):
+            if (
+                calls
+                or n == 1
+                or _IN_A_CODE.search(before)
+                or (_OF_TIME.match(after) and not (m["d"] and re.match(r" to \d", after)))
+            ):  # "ten to six" is an hour, "9 to 5" are two
                 continue
-            if (own := _EXHIBIT.search(before)) and not any(
-                own[1].casefold() in t.casefold() for t in texts
-            ):
+            if claim_figures.own_label(before, texts):
                 continue
             if m["d"] and _HEADS.search(before) and re.match(r"[.)] [A-Z]", after):
                 continue
@@ -356,13 +357,19 @@ def figure_not_held(
                 continue
             if m["w"] and _at_the_hour(n, before, after, lines):
                 continue
-            if n <= 24 and _AT_AN_HOUR.search(before) or m["d"] and _YEAR.fullmatch(m["d"]):
+            hour = n <= 24 and _AT_AN_HOUR.search(before)
+            if (
+                hour
+                and claim_figures.hedged(before, _AT_AN_HOUR)
+                or m["d"]
+                and _YEAR.fullmatch(m["d"])
+            ):
                 continue
             if re.match(r"(?:st|nd|rd|th)\b(?! (?:st(?:reet)?|ave(?:nue)?)\b)", after, re.I):
                 continue
             if m["d"] and (m["d"] in ends or re.match(r"[:/]\d", after) or before[-1:] in ":/"):
                 continue
-        near = max(1.0, n / 10) if _HEDGE.search(before) else 0
+        near = max(1.0, n / 10) if claim_figures.hedged(before, _HEDGE) else 0
         if near and _NAMES_IT.search(before):  # "about extension 4421" is of that very one
             near = 0
         own = measured.get(m.start())
@@ -376,7 +383,7 @@ def figure_not_held(
             continue
         if _counts_them(n, f"{after} {' '.join(rest.split())}".rstrip(), many, texts):
             continue
-        near = n / 10 if _HEDGE.search(before) or re.match(r" or so\b", after) else 0
+        near = n / 10 if claim_figures.hedged(before, _HEDGE) or re.match(r" or so\b", after) else 0
         if not any(abs(n - h) <= near for h in held):
             return " ".join(m[0].split())
     return ""

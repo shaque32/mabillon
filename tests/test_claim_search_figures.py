@@ -202,6 +202,26 @@ _CODES = [  # a message, what it says, and other things of the same kind that it
     ("case 12 is done", ["case 12"], ["case 21"]),
     ("locker #77", ["locker #77", "locker 77"], ["locker #76", "locker 76"]),
     ("flight 1187", ["flight 1187"], ["flight 1178", "flight number 1178"]),
+    *(
+        (f"send {c}300 tonight", [f"{c}300", f"{c.strip()} 300"], ["$300", "€300", "300 dollars"])
+        for c in ("R ", "Q ", "K ", "Bs ", "S/ ", "$U ", "Kz ", "L ", "Br ", "Ft ", "lei ", "Rs. ")
+    ),
+    ("send $300 tonight", ["$300"], ["R 300", "Q 300", "K 300", "L 300", "N 300", "Rs.300"]),
+    ("can u add 300", ["$300"], ["R 300"]),
+    ("flight XJ-9", ["flight XJ-9", "flight XJ9"], ["flight XJ-8"]),
+    ("the code TX-4", ["the code TX-4"], ["the code TX-5"]),
+    ("the code CS-1", ["the code CS-1"], ["the code CS-2"]),
+    ("model SUBJECT-2", ["model SUBJECT-2"], ["model SUBJECT-3"]),
+    ("seat 2A", ["seat 2A"], ["seat 3A", "seat 2B", "seat 2"]),
+    ("row 12a", ["row 12A"], ["row 13A"]),
+    ("item 2A", ["item 2A"], ["item 3A"]),
+    ("bus 4X", ["bus 4X"], ["bus 5X"]),
+    ("bin R2D2", ["bin R2D2"], ["bin R2D3"]),
+    ("pin 0042", ["pin 0042"], ["pin 42", "pin 0043"]),
+    ("pin 42", ["pin 42"], ["pin 0042"]),
+    ("9 to 5", ["9 to 5"], ["8 to 5"]),
+    ("take half", ["half"], ["a third"]),
+    ("a 9mm", ["a 9mm"], ["a 10mm"]),
 ]
 
 
@@ -224,6 +244,12 @@ def test_a_number_is_compared_whole_whatever_word_or_sign_stands_by_it(message, 
         ("al was there", ["Al"], ["Alan"]),
         ("at mapleview by noon", ["Maple View"], ["Maplewood", "Maple Grove"]),
         ("the harbor diner at noon", ["Harbor Diner"], ["Harvey"]),
+        # names that are also words
+        ("marc was there", ["Marc"], ["Mark", "Will", "Summer", "June"]),
+        ("mark was there", ["Mark"], ["Marc", "April"]),
+        ("will is late", ["Will"], ["Bill", "Mark"]),
+        ("june will pay", ["June"], ["May", "August", "Will Smith"]),
+        ("merry xmas", ["Christmas"], ["Easter"]),
     ],
 )
 def test_a_name_is_held_in_full_and_not_by_its_first_letters(
@@ -232,6 +258,12 @@ def test_a_name_is_held_in_full_and_not_by_its_first_letters(
     for frame in (", saying that {} was there", ", asking about {}"):
         assert [n for n in same if _read(message, n, frame)] == []
         assert [n for n in others if not _read(message, n, frame)] == []
+
+
+@pytest.mark.parametrize("message", ["rent due 6/1/26", "rent due june 1"])
+@pytest.mark.parametrize("said", ["the rent was due in June 2026", "the rent was due June 1"])
+def test_a_month_that_says_when_is_no_name(message: str, said: str):
+    assert _read(message, said, ", saying that {}") == ""
 
 
 @pytest.mark.parametrize(

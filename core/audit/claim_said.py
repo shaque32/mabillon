@@ -20,7 +20,16 @@ from core.audit import claim_against, claim_days, claim_figures
 from core.audit import claim_answer as ca
 from core.audit.claim_content import figures_in
 from core.audit.claim_counts import NUMBER, number
-from core.audit.claim_who import _CALENDAR, _PLAIN_CAPITALS, _THINGS, _TITLE, GOT, SENT, fits
+from core.audit.claim_who import (
+    _CALENDAR,
+    _DATED,
+    _PLAIN_CAPITALS,
+    _THINGS,
+    _TITLE,
+    GOT,
+    SENT,
+    fits,
+)
 from core.identity import aliases
 
 if TYPE_CHECKING:
@@ -278,7 +287,7 @@ def _like(name: str, texts: Sequence[str]) -> bool:
     held += [a + b for a, b in pairwise(held) if len(a + b) > 4]  # "Cash App" is "CashApp"
     held += [w for h in held for w in re.findall(r"[^\W\d]+", h)]  # "0109TracFone:10"
     held += [_STREETS[w] for w in held if w in _STREETS]  # "alder ct" is "Alder Court"
-    said = [_STREETS.get(w, w) for w in said if w not in _PLAIN_CAPITALS]
+    said = [_STREETS.get(w, w) for w in said if w not in _PLAIN_CAPITALS] or said  # "June"
     return bool(said) and all(w in held for w in said)
 
 
@@ -366,6 +375,13 @@ _WEIGHS = re.compile(
 )
 _OF_A_FIGURE = frozenset(
     _stem(w) for w in "price cost costs amount number room total sum lot".split()
+)
+
+
+_NAMED_MONTH = f"(?:{'|'.join(m.capitalize() for m in sorted(MONTHS))})"
+_A_MONTH = re.compile(  # where "June" or "May" is no person
+    rf"\b(?:until|till|last|next|this|through|throughout|between) {_NAMED_MONTH}\b"
+    rf"|\b{_NAMED_MONTH}(?= (?:and|or|to|through|until) (?:\d|{_NAMED_MONTH}\b))"
 )
 
 
@@ -577,11 +593,19 @@ class Said:
         # a sentence opens with a capital, "Late on March 4", and a zone or a tongue has one
         text = _OPENS.sub(lambda m: m[0].lower(), claim[:at] + rest[at:end])[at:]
         text = _NOBODY.sub(lambda m: m[0].lower(), text)
-        return self._names(text, texts, [r.text for r in near if r.group])
+        return self._names(text, texts, [r.text for r in near if r.group], False)
 
-    def _names(self, text: str, rows: Sequence[Any], named: list[str]) -> str:
+    def _names(
+        self, text: str, rows: Sequence[Any], named: list[str], reported: bool = True
+    ) -> str:
         apps = {w for a in self.search.apps for w in _words(a)}
         sides = self._sides(rows)
+        dated = [x.span() for rx in (_DATED, _A_MONTH) for x in rx.finditer(text)]
+        # "June", "Will" and "Mark" may be people
+        plain = (_PLAIN_CAPITALS - MONTHS - _CALENDAR) | _FEASTS | _THINGS | {"pacific"}
+        if reported:  # "saying that Easter was fine"
+            plain -= {"halloween", "christmas", "easter", "thanksgiving"}
+            named = [*named, *("christmas" for t in named if re.search(r"\bx-?mas\b", t, re.I))]
         for m in _NAME.finditer(text):
             words = [w.casefold() for w in re.findall(r"[^\W\d_]+", re.sub(r"['’]s\b", "", m[0]))]
             if (
@@ -592,7 +616,10 @@ class Said:
                 and len(m[0]) > 1
                 and not self._somebody_else(m[0])
                 or any(w in apps | sides for w in words)
-                or all(w in _PLAIN_CAPITALS | _CALENDAR | _FEASTS | _THINGS for w in words)
+                or all(
+                    w in plain or w in MONTHS and any(a <= m.start() < b for a, b in dated)
+                    for w in words
+                )
                 or re.search(rf"\b{_TITLE} $", text[: m.start()], re.I)
                 or self._defined(m[0])
                 or re.match(rf"{_TITLE} ", m[0], re.I)

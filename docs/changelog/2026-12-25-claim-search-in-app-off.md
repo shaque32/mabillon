@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
   part by part, what they show (`core/audit/claim_search.py` 0.7.0, on
-  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.13.1). It runs after the
+  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.13.2). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -218,6 +218,17 @@
   case6-C28, case6-C30), so 1,398 of 1,768 answerable claims are right, 79.1%, where it was 79.8%.
   On blind run 3 alone it is 228 of 320, 71.3%, as before, under its bar of 75%.
   880 stored claims with their quotes put in other quote marks: the same outcome, all of them.
+  Seventh review, 2026-12-31: four kinds passed again. Refused now, each with a test and its right
+  twin: a letter or two set off from a number ("R 300" for "$300", "Kz 300", "L 300"), any code of
+  letters and digits ("XJ-9" for "XJ-8", "seat 2A" for "seat 3A", "SUBJECT-2") and a leading nought
+  ("0042" for "42"); a count over days no list places ("at the close of March", "the opening days",
+  "the days around March 10", "late February and early March"), and a month told on a search alone
+  whose finds are not of it ("There was a call on Item 1 in April 2026"); a part that gives one
+  day's text what another day's said, whatever else the sentence says of time or likeness ("the same
+  code as on March 2"); and names that are also words ("Mark", "Will", "Summer", "June would pay").
+  About 300 more wordings of these kinds were then tried and what passed was closed, but for those
+  under "Still open". Checker 0.13.2. Replayed: none of the 2,327 ends another way than after the
+  sixth review; both sets of 200 as there (0 wrong ones, 60 and 68 right, 5 and 21 with the key).
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -246,13 +257,15 @@
   code are not all checked (a yard for a quarry when the quote stops before the word); the first and
   the later of two messages can be turned round; a missed call can be counted as connected; "all
   four were 150s" can pass on "two are 150s", and "before six in the morning on November 3" on a
-  message of November 2. No list here is whole: each review that wrote wordings against the code
+  message of November 2; "$300" can pass on "300 fr", "AA batteries" on "AAA", and a mark such as
+  "A-" on "B+". No list here is whole: each review that wrote wordings against the code
   found others.
   Still open, right ones that are held back: a count split in two ("six by A and five by B"); an
   hour or weekday the message itself speaks of ("a ride on Monday"); "not", "last" and "came first"
   beside a record; a count with no days in its sentence in some wordings; "18 calls in total", "the
-  first half of March" and most counts over "early March"; "a VIN ending in 4352"; names and days in
-  a message in other letters.
+  first half of March" and most counts over "early March"; "a VIN ending in 4352", "a card ending in
+  4242"; "6/10" for a day; a number right after a short word that is no unit ("can 300 work", "pay jim
+  300"); one text told beside another that "also did"; names and days in a message in other letters.
 - Affects: privacy text (the signed rows on what a claim search would send); nothing else while off,
   and capabilities once turned on
 - Status doc: pending: section 8, after the "Testability step" bullet and its go/no-go bullet, add

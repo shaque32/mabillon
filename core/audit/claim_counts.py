@@ -809,6 +809,7 @@ class Period:
     last: date | None = None
     loose: bool = False  # the words may speak of hours that `holds` does not read
     silent: bool = False  # no day that code can derive: every record there is counts
+    unread: bool = False  # the words count days from a day, and how many is not read
     hinted: bool = False  # some word of the claim may yet say when, as "that night" does
     also: tuple[Period, ...] = ()  # the days of each other fair reading of the same words
     vague: int = 0  # how many of them, from the first, are of words such as "early March"
@@ -1977,7 +1978,7 @@ class _Wide:
         it to. A limit is one that stands with the number and what it counts, "10 incoming calls
         from ORLOV", and not one in a clause after them, "10 calls, some of them incoming"."""
         asked = [{k for k, v in f.items() if v} for _, f in self.asked]
-        if when.silent and when.hinted:
+        if when.unread or when.silent and when.hinted:
             return f"{c.said!r}: which days it is over is more than code reads, so it is open"
         days = (when.last - when.first).days if when.first and when.last else 9
         if when.loose and not when.silent and days > 1:  # hours of one day narrow, "later" widens

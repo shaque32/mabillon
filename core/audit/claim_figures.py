@@ -172,6 +172,7 @@ def whole(text: str) -> str:
     for c in {c for c in text if "\u2044" in unicodedata.normalize("NFKC", c)}:
         text = text.replace(c, " " + unicodedata.normalize("NFKC", c).replace("\u2044", "/"))
     text = unicodedata.normalize("NFKC", text).replace("\u2044", "/")
+    text = re.sub(r"(?<![\w.])([A-Z][A-Za-z]{1,2}\.)(?=\d\d)", r"\1 ", text)  # "Rs.300"
     text = _SPACED.sub(
         lambda m: (
             m[0].replace(" ", "")
@@ -326,11 +327,14 @@ _LETTERS = r"[^\W\d_]"
 _BESIDE = re.compile(rf" ?(?P<w>{_LETTERS}+)")
 # "HK$300", "KES 300", "Rs 300", "₦300"
 _ODD_DOLLAR = re.compile(rf"(?<!{_LETTERS})(?P<w>{_LETTERS}{{1,3}})$")
-# "R300", "S/300", "Bs300", "$U300", "zł300": letters that stand on the number itself
-_ODD_ON = re.compile(rf"(?<![\w-])(?P<w>\$?{_LETTERS}{{1,3}}[/$.]?)$")
-_ODD_BEFORE = re.compile(
-    r"(?<![A-Za-z])(?P<w>[A-Z]{3}|(?i:rs|rp|kc|kč|kr|k?sh|tsh|ush|rm|gh|fr|dhs?|sr|qr|le|lt|zl|zł))"
-    r"\.? ?$"
+# "R300", "S/ 300", "Bs 300", "$U300", "zł300": up to three letters right before the number
+_ODD_BEFORE = re.compile(r"(?<![\w'’-])(?P<w>\$?[A-Za-zÀ-ž]{1,3}[/$]?)(?P<gap>\.? ?)$")
+# and those that say no more than that a number follows, beside the small words
+_BEFORE_ONE = frozenset(
+    "add all any ask bet big bit box buy buys car cut day few gas get got guy hit job kid lay let"
+    " lot low man men new old own put ran red run saw see set sit six ten the top try two use used"
+    " via way win won yr hrs min dm re pm am dad mom sis cop dog cat van nr num hey yo oh uh um"
+    " wow lil big hot raw wet dry far led met yer da de fwd ps".split()
 )
 
 
@@ -345,11 +349,14 @@ def _odd(f: Figure, text: str) -> str:
             return c
     if f.units and not f.said[:1] == "$":
         return ""
-    if not f.units and (m := _ODD_ON.search(before)):
-        return m["w"].casefold()
     if not f.units and (m := _ODD_BEFORE.search(before)):
-        if m["w"].casefold() not in _SMALL and not text.isupper():
-            return m["w"].casefold()
+        word, plain = m["w"].casefold(), len(m["w"]) > 1 or m["w"] in "aAIi" or m["w"].islower()
+        if not m["gap"] or "." in m["gap"] and m["w"][0].isupper():  # "R300", "Rs. 300"
+            return word
+        if text.isupper():
+            plain = True
+        if not plain or word not in _SMALL | _BEFORE_ONE and not _A_PLACE.search(before):
+            return word
     if m := _BESIDE.match(after):
         word = m["w"].casefold()
         if word in ("st", "nd", "rd", "th"):
@@ -388,17 +395,38 @@ _NO_PLACE = frozenset(
 _WORD = re.compile(r"[\w-]+")
 # a VIN, a serial number, a long code: letters and digits together, held whole
 _LONG_CODE = re.compile(
-    r"(?<![\w@.$#/-])(?=[\w-]*\d)(?=[\w-]*[A-Za-z])(?!\d+(?:st|nd|rd|th)\b|[A-Z]+-\d\d?\b|\d+-[A-Za-z]{3,}\b)[A-Za-z\d][A-Za-z\d-]{5,}"
+    r"(?<![\w@.$#/-])(?=[\w-]*\d)(?=[\w-]*[A-Za-z])(?!\d+(?:st|nd|rd|th)\b|\d+-[A-Za-z]{3,}\b)[A-Za-z\d][A-Za-z\d-]{5,}"
     r"(?![\w@]|[.-]\w)"
 )
-_SHORT_CODE = re.compile(  # "X-300", "9X7Y5"; no "5pm", "20mg" or "3rd", nor "CS-1"
-    r"(?<![\w@.$#/-])(?![A-Z]{2,}-\d\d?\b)"
-    r"(?:[A-Za-z]{1,3}-?\d{1,4}[A-Za-z]?|\d+[A-Za-z]+\d[A-Za-z\d]*)(?![\w@'’]|[.-]\w)"
+_SHORT_CODE = re.compile(  # "X-300", "XJ-8", "9X7Y5", "3A"; no "5pm", "20mg", "3rd" or "2k"
+    r"(?<![\w@.$#/-])(?!\d+(?:[a-z]{2,}|[g-zKM]|(?:-[a-z]{2,})+)(?![\w-]))(?=[\w-]*\d)(?=[\w-]*[A-Za-z])"
+    r"[A-Za-z\d]+(?:-[A-Za-z\d]+)*(?![\w@'’]|[.-]\w)"
 )
-_ENDS_IN = re.compile(r"\b(?:ending|ends|last)(?: in| with)? $", re.I)
+# the document's own name for a phone or a file, where no message speaks of such a thing
+EXHIBIT = re.compile(r"\b(Item|Exhibit|Device|Phone) $")
+
+
+def own_label(before: str, texts: Sequence[str]) -> bool:
+    """Whether what follows is numbered by the document itself: "Item 3", "Exhibit 3A"."""
+    m = EXHIBIT.search(before)
+    return bool(m) and not any(m[1].casefold() in t.casefold() for t in texts)
+
+
+_NOUGHT = re.compile(r"(?<![\w.,:/$-])0\d+(?![\w:/-]|[.,]\d)")
+_SHARE = re.compile(  # "half" and "a third" of a thing, and no "half past"
+    r"\b(?:(?P<half>half)(?! past)|(?:an?|one|two) (?P<other>third|quarter)s?"
+    r"|three (?P<three>quarter)s)\b",
+    re.I,
+)
+_ENDS_IN = re.compile(r"\b(?:ending|ends|ended|last)(?: in| with)? $", re.I)
 _HEDGE = re.compile(
     r"\b(?:about|around|approximately|approx\.?|roughly|nearly|almost|some|over|under|more than"
     r"|less than|at least|up to|as much as|close to|just)(?: \w+)? $",
+    re.I,
+)
+_ASKED = re.compile(  # "asking about 300 dollars" is of 300, and no round number
+    r"\b(?:ask|talk|speak|spoke|writ|wrote|text|messag|inquir|enquir|jok|complain|tell|told|question"
+    r"|chat|convers|remind)\w*(?: (?!to\b)[\w'’-]+){0,2} about (?:(?:an?|the) )?(?:\w+ )?$",
     re.I,
 )
 # "30 days later": counted from something
@@ -408,6 +436,11 @@ _LATER = re.compile(
     r"|of (?:the|that|this|these|those|its|it|his|her|their|each|one|receiving|sending)\b)",
     re.I,
 )
+
+
+def hedged(before: str, rx: re.Pattern[str] = _HEDGE) -> bool:
+    """Whether the words before a number make it a round one: "about 300", "more than 300"."""
+    return bool(rx.search(before)) and not _ASKED.search(before)
 
 
 _WITHIN = re.compile(r"\b(?:with|w/)in $", re.I)
@@ -468,17 +501,23 @@ def _squeezed(text: str) -> str:
     return re.sub(r"[^a-z\d]", "", text.casefold())
 
 
+def _a_share(m: re.Match[str]) -> str:
+    return " ".join(re.sub(r"^(?:an|a|one) ", "1 ", m[0].casefold()).split())
+
+
 def unlike(
     said: str,
     texts: Sequence[str],
     dates: Collection[tuple[int, int]] = (),
     call: bool = False,
     lines: Sequence[str] = (),
+    terms: Collection[str] = (),
 ) -> str:
     """The first amount, length, place or "23rd" of a part that no message it cites holds in full,
     or "". `said` is the part with its own times, days and counts blanked, `dates` the months and
     days that the messages were sent on or tell of, `call` whether it cites a call as well, `lines`
-    the records it cites as the page writes them, with the accounts of each side."""
+    the records it cites as the page writes them, with the accounts of each side, `terms` the names
+    that the document gives people, such as "cs-1"."""
     said = whole(" ".join(said.split()))
     mine = [whole(t) for t in texts]
     held = [f for t in mine for f in _held(t)]
@@ -509,7 +548,9 @@ def unlike(
                 return f.said
             named = f.said.casefold() != "one" and not _NO_NOUN.fullmatch(unit)
             held_so = any(h.value == f.value for h in held)
-            told = re.search(rf"\b{re.escape(unit[:4])}", words)
+            told = re.search(
+                rf"(?<![^\W\d_]){re.escape(unit[:4])}{'' if len(unit) > 3 else r'(?!\w)'}", words
+            )
             if unit and named and held_so and not told and all(o != unit for _, o in odd):
                 return f"{f.said} {unit}"
             if not same and re.search(r"\d ?(?:-|–|to) ?$", before):  # "$20-300"
@@ -517,7 +558,7 @@ def unlike(
             continue
         if f.value == 1 and after.startswith("/"):  # "a BTC/USDT order"
             continue
-        near = (0.25 if f.of("time") else 0.1) if _HEDGE.search(before) else 0
+        near = (0.25 if f.of("time") else 0.1) if hedged(before) else 0
         # "20 grams", where the only 20 is of pills, is no figure of the message's
         unit = _odd(f, said)
         bare = f.of("dollars", "time")  # "send 300" may be dollars, never euros
@@ -569,12 +610,35 @@ def unlike(
     for t in mine:  # "ABC 1234" is the plate ABC1234
         words = _WORD.findall(t)
         codes |= {_squeezed(x + y) for x, y in zip(words, words[1:], strict=False)}
+    zeros = {n for t in mine for n in _NOUGHT.findall(t)}
+    runs = {n for t in (*mine, *lines) for n in re.findall(r"\d+", t)}
+    for m in re.finditer(r"(?<![\w.,:/$-])\d+(?![\w:/-]|[.,]\d)", said):  # "0042" is no "42"
+        if _ENDS_IN.search(said[: m.start()]):
+            continue
+        if m[0][0] == "0" and len(m[0]) > 1 and not any(n.endswith(m[0]) for n in runs):
+            return m[0]
+        longer = any(z.lstrip("0") == m[0] for z in zeros) or any(  # nor is "2A" 2
+            re.search(rf"(?<![\w.,:/$-]){m[0]}-?(?:[A-JLN-WYZ]|[a-f])(?!\w)", t) for t in mine
+        )
+        if longer and not any(
+            re.search(rf"(?<![\w.,:/]){m[0]}(?!\d|-?[A-Za-z](?!\w))", t) for t in mine
+        ):
+            return m[0]
+    if (one := _SHARE.search(said)) and (
+        own := {_a_share(m) for t in mine for m in _SHARE.finditer(t)}
+    ):
+        if _a_share(one) not in own:
+            return one[0]
     for m in _LONG_CODE.finditer(said):
         label = re.search(r"\b(?:ending|ends|last)(?: in| with)? $", said[: m.start()], re.I)
+        if m[0].casefold() in terms:
+            continue
         if not label and _squeezed(m[0]) not in codes:  # "the account ending in 49b4c1"
             return m[0]
     for m in _SHORT_CODE.finditer(said):
         code = _squeezed(m[0])
+        if m[0].casefold() in terms or own_label(said[: m.start()], mine):
+            continue
         ends = _ENDS_IN.search(said[: m.start()])
         if not (any(x.endswith(code) for x in codes) if ends else code in codes):
             return m[0]
