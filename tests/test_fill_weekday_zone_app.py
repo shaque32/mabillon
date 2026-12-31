@@ -300,12 +300,12 @@ def test_a_weekday_beside_a_date_with_no_year_is_held_when_the_paragraph_names_t
         made, _, decision = _audit(case03, claim_id, answer)
     finally:
         case03.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = ?", (before, pid))
-    held = [a for a in made if a.template_id == "event" and a.is_core]
     if passes:
-        assert not held, [a.text for a in made]
+        assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
         assert decision.verdict is Verdict.SUPPORTED
     else:
-        assert held, [a.text for a in made]
+        # nor does code pick a year for "March 9": nothing is tested (duet on #413's e3f66bd1)
+        assert not made, [a.text for a in made]
         assert decision.verdict is Verdict.UNPROVEN
 
 
