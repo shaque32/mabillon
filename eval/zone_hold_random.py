@@ -41,11 +41,11 @@ from core.audit.assumptions import instantiate
 from core.audit.zone_hold import (
     KEPT,
     PAIR_LONG,
-    _leapp_covered,
     _offset,
     _parse,
     answers,
     asked,
+    leapp_covered,
     pair,
     reps,
     reread,
@@ -67,7 +67,8 @@ class RefZoneHold:
     kept: set[str] = field(default_factory=set)  # devices the examiner said kept their zone
     answered: dict[str, str] = field(default_factory=dict)  # device -> OTHER or UNKNOWN
     given: dict[str, str] = field(default_factory=dict)  # device -> zone the examiner gave
-    covered: dict[str, tuple[datetime, datetime]] = field(default_factory=dict)  # LEAPP
+    covered: dict[str, list[zones.Stretch]] = field(default_factory=dict)  # LEAPP
+    _claims: dict[str, str] | None = None
     held: dict[str, str] = field(default_factory=dict)  # check result id -> why it waits
     reruns: int = 0
     _times: list[datetime] | None = None
@@ -80,7 +81,7 @@ class RefZoneHold:
         given = answers(conn)
         h.kept = {did for did, a in given.items() if a.answer == KEPT}
         h.answered = {did: a.answer for did, a in given.items() if a.answer != KEPT}
-        h.covered = _leapp_covered(conn)
+        h.covered = leapp_covered(conn)
         h.given = {
             did: z
             for did, (tz, _by, _at) in zones.given_zones(conn).items()
@@ -100,9 +101,8 @@ class RefZoneHold:
     phones = zone_hold.ZoneHold.phones
     moving = zone_hold.ZoneHold.moving
 
-    def _covers(self, did: str, w: TimeWindow) -> bool:
-        span = self.covered.get(did)
-        return span is not None and span[0] <= w.start_utc and w.end_utc <= span[1]
+    _covers = zone_hold.ZoneHold._covers
+    _claim_text = zone_hold.ZoneHold._claim_text
 
     def others(self, w: TimeWindow) -> list[str]:
         """One zone for each UTC offset in use that day other than the window's own."""

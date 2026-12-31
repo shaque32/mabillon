@@ -51,7 +51,7 @@ def db(case_db: sqlite3.Connection) -> sqlite3.Connection:
     c = case_db
     c.execute(
         "INSERT INTO sources VALUES ('s1', 'synthetic', 'curated_report', 'logical', 's1.xlsx',"
-        " ?, NULL, NULL, NULL, '2026-03-01T00:00:00Z')",
+        " ?, NULL, NULL, NULL, '2026-07-01T00:00:00Z')",
         ("0" * 64,),
     )
     c.execute(
@@ -291,7 +291,7 @@ def _two_phones(c: sqlite3.Connection) -> None:
     same SMS exchange and the same call."""
     c.execute(
         "INSERT INTO sources VALUES ('s2', 'synthetic', 'curated_report', 'logical', 's2.xlsx',"
-        " ?, NULL, NULL, NULL, '2026-03-01T00:00:00Z')",
+        " ?, NULL, NULL, NULL, '2026-07-01T00:00:00Z')",
         ("1" * 64,),
     )
     c.execute(

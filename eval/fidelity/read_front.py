@@ -267,13 +267,15 @@ def _each_limit(s: Standing) -> list[str]:
             f"{files_said(s.untested, of)} {come} from an untested export format. Check results"
             " against the source tool."
         )
-    held = [(r.facts.file(sid), p) for sid, p in sorted(r.words.coverage.items())]
-    if new := [name for name, p in held if p.get("format_support") == "unverified"]:
+    held = [
+        (r.facts.file(sid), p, r.zones.to_set(sid)) for sid, p in sorted(r.words.coverage.items())
+    ]
+    if new := [name for name, p, _ in held if p.get("format_support") == "unverified"]:
         out.append(
             f"The part of Mabillon that read {_names(new)} is not yet verified. Compare each record"
             " the report cites from there with the source tool."
         )
-    if short := [name for name, p in held if lines(p)]:
+    if short := [name for name, p, zone in held if lines(p, zone=zone)]:
         out.append(
             f"Mabillon did not read all of {_names(short)}. The report lists what it did not read."
         )

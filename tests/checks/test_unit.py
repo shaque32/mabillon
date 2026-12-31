@@ -26,7 +26,7 @@ def build(
     for sid in ("p1", "p2"):
         conn.execute(
             "INSERT INTO sources VALUES (?, 'synthetic', ?, 'file_system', 'f', '0', NULL, NULL,"
-            " NULL, '2026-05-01T00:00:00Z')",
+            " NULL, '2026-07-01T00:00:00Z')",
             (sid, fidelity),
         )
     conn.executemany(
@@ -941,6 +941,15 @@ def test_one_wordless_message_stored_twice_never_passes_a_count_of_two() -> None
         " WHERE id IN ('msg:p1:2', 'msg:p1:7')"
     )
     common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, sent_by=[B])
+    # with no attachment either, neither row is a message to count (bug hunt I3, 2026-12-30)
+    r = check(conn, "message_count", expected_count=1, count_op="ge", **common)
+    assert r.outcome is not CheckOutcome.PASS and "no attachment stored" in r.detail
+    for n in (2, 7):
+        conn.execute(
+            "INSERT INTO attachments (id, source_id, locator, message_id, file_name)"
+            " VALUES (?, 'p1', 'x', ?, 'a.jpg')",
+            (f"att:{n}", f"msg:p1:{n}"),
+        )
     r = check(conn, "message_count", expected_count=2, count_op="ge", **common)
     assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
     assert "have no words beside another row with none" in r.detail

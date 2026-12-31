@@ -13,12 +13,17 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 from eval.fidelity.case_facts import CALLS, Fact, Facts
 from eval.fidelity.case_words import CaseWords
 from eval.fidelity.check_counts import Counts
 from eval.fidelity.doc_times import DAYS, Said, read_times
+from eval.fidelity.import_lines import zone_words
 from eval.fidelity.time_words import after_it, time_said
+
+if TYPE_CHECKING:
+    from eval.fidelity.phone_zones import PhoneZones
 
 NEAREST = 4  # records shown for each quote or number
 AROUND = 6  # records shown around a time nothing is tied to
@@ -206,18 +211,32 @@ STATUSES = (*FLAGGED, APART, UNREAD, *NOT_READ, AT, "No record tied", "Not compa
 
 
 def moved(import_: dict) -> bool:
-    """Whether the import found that the phone changed zone."""
-    return ((import_.get("leapp") or {}).get("device") or {}).get("zone_spans") is not None
+    """Whether the import found that the phone changed zone, or its file states two (find I18)."""
+    phone = (import_.get("leapp") or {}).get("device") or {}
+    return bool(import_.get("device_zones_stated")) or phone.get("zone_spans") is not None
 
 
-def _unplaced(facts: Facts, words: CaseWords) -> list[str]:
-    """The notes that name the phones with no zone, and those that changed zone (#336)."""
-    none, more = [], []
+def unread(facts: Facts, sid: str) -> str:
+    """The words a file gives for its phone's zone, where they name none that can be read."""
+    return next(iter(zone_words(facts.db, sid)), "")
+
+
+def _label(facts: Facts, sid: str) -> str:
+    phone = facts.phone_of.get(sid)
+    return (phone and phone.label) or facts.sources[sid].file
+
+
+def _unplaced(facts: Facts, words: CaseWords, zones: PhoneZones | None) -> list[str]:
+    """The notes that name the phones with no zone, those that changed zone (#336), those the
+    examiner said were in another, and those whose zone is not in words the tool reads."""
+    none, more, other, words_ = [], [], [], []
     for sid in sorted(k for k, s in facts.sources.items() if s.kind != "govdoc"):
-        if facts.zone_names.get(sid) is None:
-            phone = facts.phone_of.get(sid)
-            name = (phone and phone.label) or facts.sources[sid].file
-            (more if moved(words.coverage.get(sid, {})) else none).append(name)
+        name = _label(facts, sid)
+        if zones is not None and zones.denied(sid):
+            other.append(name)
+        elif facts.zone_names.get(sid) is None:
+            said = words_ if unread(facts, sid) else none
+            (more if moved(words.coverage.get(sid, {})) else said).append(name)
     out = []
     if none:
         does, its = ("does", "its") if len(none) == 1 else ("do", "their")
@@ -231,17 +250,56 @@ def _unplaced(facts: Facts, words: CaseWords) -> list[str]:
             f"{', '.join(more)} recorded more than one time zone or a change of zone, so {its}"
             f" times are not placed in one zone and {its} records are not compared here."
         )
+    if other:
+        names = ", ".join(other)
+        out.append(
+            f"The answer about {names} was that the phone was in another time zone than its file"
+            " states, so its records are not compared here."
+            if len(other) == 1
+            else f"The answers about {names} were that the phones were in another time zone than"
+            " their files state, so their records are not compared here."
+        )
+    if words_:
+        does, its = ("states", "its") if len(words_) == 1 else ("state", "their")
+        out.append(
+            f"{', '.join(words_)} {does} {its} time zone in words Mabillon does not read, so {its}"
+            " records are not compared here."
+        )
     return out
 
 
+def _file_alone(names: list[str]) -> str:
+    """The note on phones compared in a zone only their file states."""
+    if len(names) == 1:
+        head, kept = f"file of {names[0]} states its time zone", "the phone kept it"
+    else:
+        head = f"files of {', '.join(names)} state their time zones"
+        kept = "the phones kept them"
+    return (
+        f"Only the {head}, and nobody has confirmed {kept} on this date, so this comparison may be"
+        " in the wrong zone."
+    )
+
+
 class CaseTimeline:
-    def __init__(self, facts: Facts, words: CaseWords, counts: Counts, tolerance: int) -> None:
-        self.facts, self.counts, self.minutes = facts, counts, tolerance
+    def __init__(
+        self,
+        facts: Facts,
+        words: CaseWords,
+        counts: Counts,
+        tolerance: int,
+        zones: PhoneZones | None = None,
+    ) -> None:
+        self.facts, self.counts, self.minutes, self.zones = facts, counts, tolerance, zones
+        # each phone's zone, less a phone the examiner said was in another: no time is read in it
+        self.placed = {
+            s: z for s, z in facts.zone_names.items() if zones is None or not zones.denied(s)
+        }
         self.pad = timedelta(minutes=tolerance)
         self.said = read_times(words)
         self.text = {p.id: p.whole for p in words.paragraphs.values()}
-        zones = {facts.zone_names.get(s.id) for s in facts.sources.values() if s.kind != "govdoc"}
-        self.shared = next(iter(zones)) if len(zones) == 1 else None
+        used = {self.placed.get(s.id) for s in facts.sources.values() if s.kind != "govdoc"}
+        self.shared = next(iter(used)) if len(used) == 1 else None
         self.names = {
             _name(v)
             for sql in (
@@ -255,7 +313,7 @@ class CaseTimeline:
             for (v,) in facts.db.execute(sql)
             if v
         }
-        self.unplaced = _unplaced(facts, words)
+        self.unplaced = _unplaced(facts, words, zones)
         tied = self._tie()
         self.rows = [self._row(s, tied.get(s.id, [])) for s in self.said]
         end = datetime.max.replace(tzinfo=UTC)
@@ -265,7 +323,7 @@ class CaseTimeline:
     # ---- one record beside one time
 
     def zone_of(self, f: Fact) -> str | None:
-        return self.facts.zone_names.get(f.source)
+        return self.placed.get(f.source)
 
     def beside(self, s: Said, f: Fact, order: str = "at") -> Beside:
         zone = s.zone or self.zone_of(f)
@@ -406,6 +464,14 @@ class CaseTimeline:
             row.notes += [n for n in x.printed if n not in row.notes]
         if s.zone is None:  # else the phones' own zones do not matter
             row.notes += self.unplaced
+            seen = {x.fact.source for t in tied for x in t.shown if x.off is not None}
+            seen |= {x.fact.source for x in row.around}
+            alone = [
+                _label(self.facts, i)
+                for i in sorted(seen)
+                if self.zones is not None and self.zones.file_alone(i, s.utc(self.placed[i]))
+            ]
+            row.notes += [_file_alone(alone)] if alone else []
         return row
 
     def _judge(self, row: Row) -> None:
@@ -475,7 +541,7 @@ class CaseTimeline:
     def _loose(self, row: Row) -> None:
         """With nothing tied: the records around a moment, or how many a day or a range holds."""
         s = row.said
-        zones = {s.zone} if s.zone else set(self.facts.zone_names.values())
+        zones = {s.zone} if s.zone else set(self.placed.values())
         if s.kind == "moment":
             near = {}
             for z in zones:
@@ -489,8 +555,14 @@ class CaseTimeline:
             )
             k = row.around_total = len(row.around)
             row.around = row.around[:AROUND]
+            # only the phones whose zone the time can be read in were searched
+            phones = [i for i, x in self.facts.sources.items() if x.kind != "govdoc"]
+            on = phones if s.zone else [i for i in phones if self.placed.get(i)]
+            if not on:
+                return
+            which = "phones" if len(on) == len(phones) else "phones compared"
             row.summary += (
-                f" The phones hold {k} record{'' if k == 1 else 's'} within {self.minutes} min of"
+                f" The {which} hold {k} record{'' if k == 1 else 's'} within {self.minutes} min of"
                 " it."
             )
             return
@@ -498,7 +570,7 @@ class CaseTimeline:
         for z in zones:
             a, b = s.utc(z or "UTC")
             for r in self.counts.between(a, b):
-                if (s.zone or self.facts.zone_names.get(r.source)) == z and r.at != b:
+                if (s.zone or self.placed.get(r.source)) == z and r.at != b:
                     held[self.phone(r.source), CALLS if r.call else r.app] += 1
         row.held = dict(sorted(held.items()))
 
@@ -511,12 +583,13 @@ class CaseTimeline:
         zone = s.zone or self.shared
         if zone is None or not s.compared:
             return ""
+        whose = ", the zone the document states for all its times" if s.of_document else ""
 
         def span(*ts: datetime | None) -> str:
             return " to ".join(f"{t:%Y-%m-%d %H:%M}" if t else "open" for t in ts)
 
         return (
-            f"Read as {span(s.start, s.end)} {zone} ({span(*s.utc(zone))} UTC); the end is"
+            f"Read as {span(s.start, s.end)} {zone}{whose} ({span(*s.utc(zone))} UTC); the end is"
             " exclusive."
         )
 
@@ -527,7 +600,7 @@ class CaseTimeline:
     def within(self, said: list[Said], a: datetime, b: datetime, source: str) -> list[Said]:
         out = []
         for s in said:
-            zone = s.zone or self.facts.zone_names.get(source)
+            zone = s.zone or self.placed.get(source)
             if not s.compared or zone is None:
                 continue
             t0, t1 = s.utc(zone)

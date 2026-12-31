@@ -417,7 +417,7 @@ def test_a_near_record_on_another_persons_phone_is_not_between_the_two():
     conn = case([])
     conn.execute(
         "INSERT INTO sources VALUES ('p2','synthetic','full_extraction','file_system','g','1',"
-        "NULL,NULL,NULL,'2026-05-01T00:00:00Z')"
+        "NULL,NULL,NULL,'2026-07-01T00:00:00Z')"
     )
     conn.execute(
         "INSERT INTO devices VALUES ('dev:p2','p2','x','phone',NULL,NULL,'America/New_York')"

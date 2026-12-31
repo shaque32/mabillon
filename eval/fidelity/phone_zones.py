@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from eval.fidelity.case_facts import LONG_MONTHS, Facts, utc
 from eval.fidelity.case_words import Assumption, CaseWords, Claim
+from eval.fidelity.import_lines import zone_words
 
 QUESTION = "Was this phone in {} on every date its claims name?"
 WHY = (
@@ -69,6 +70,24 @@ def reread(a: datetime, b: datetime, tz: str, start: str, end: str) -> tuple[dat
     )
 
 
+DAY = timedelta(days=1)
+LONG_DAY = timedelta(hours=25)  # the night the clocks go back
+Held = list[tuple[datetime, datetime]]  # the first and last record of each unbroken stretch
+
+
+def covers(held: Held, a: datetime, b: datetime) -> bool:
+    """The overseer's ruling of 2026-12-30: a dated zone record of the phone at most a day before
+    a window starts, one at most a day after it ends, and none of its days without one."""
+    if not any(x <= a and a - y <= DAY for x, y in held):
+        return False
+    if not any(b <= y and x - b <= DAY for x, y in held):
+        return False
+    known = sorted((max(x, a), min(y, b)) for x, y in held if x <= b and a <= y)
+    left = [a, *(y for _, y in known)]
+    right = [*(x for x, _ in known), b]
+    return all(q - p <= LONG_DAY for p, q in zip(left, right, strict=True))
+
+
 def phone_files(facts: Facts) -> dict[str, str]:
     """Each phone's id -> the SHA-256 of the file it came from."""
     return dict(
@@ -86,7 +105,9 @@ class PhoneZones:
         self.stated = {
             i: facts.zone_names[p.source]
             for i, p in facts.phones.items()
-            if own.get(i) and p.source in facts.zone_names
+            if own.get(i)
+            and p.source in facts.zone_names
+            and not zone_words(facts.db, p.source)  # else the zone is the examiner's
         }
         given = [
             (json.loads(p), by, at)
@@ -97,17 +118,51 @@ class PhoneZones:
         self.covered = self._own_records()
         self.now = self._newest(given)
         self.at_audit = self._newest([x for x in given if x[2] <= began])
-        # the zone the examiner gave a phone whose file states none; an entry without one clears it
-        self.given = {
-            d["device_id"]: d.get("zone") or ""
-            for _, _, _, action, p, _ in words.log
-            if action == "device.timezone"
-            for d in (json.loads(p),)
-        }
+        # the zone the examiner gave a phone whose file states none the tool reads, for the file
+        # the phone is from now; an entry without one clears it
+        self.given: dict[str, str] = {}
+        files = phone_files(facts)
+        for _, at, _, action, p, _ in words.log:
+            if action == "device.timezone":
+                d = json.loads(p)
+                i = d["device_id"]
+                if not d.get("zone"):
+                    self.given[i] = ""
+                elif i in files and self._file_of(d, at) == files[i]:
+                    self.given[i] = d["zone"]
 
-    def _own_records(self) -> dict[str, tuple[datetime, datetime]]:
-        """Each LEAPP phone's first and last dated zone record, where it recorded one zone (or
-        names of one clock) and no change of zone: a window inside them never waits (signed)."""
+    def denied(self, source: str) -> bool:
+        """Whether the examiner said the phone of this file was in another zone."""
+        p = self.facts.phone_of.get(source)
+        return p is not None and self.now.get(p.id, ("",))[0] == "other"
+
+    def to_set(self, source: str) -> list[str]:
+        """The words a file gives for its phone's zone, where they name none that can be read and
+        the examiner has given none."""
+        p = self.facts.phone_of.get(source)
+        done = p is not None and self.given.get(p.id)
+        return [] if done else zone_words(self.facts.db, source)
+
+    def file_alone(self, source: str, at: tuple[datetime | None, datetime | None]) -> bool:
+        """Whether nothing but its file's one word stands for this phone's zone between two
+        times: nobody said it kept it, and its own zone records do not cover them."""
+        p = self.facts.phone_of.get(source)
+        if (
+            p is None
+            or p.id not in self.stated
+            or self.now.get(p.id, ("",))[0] in ("kept", "other")
+        ):
+            return False
+        a, b = at
+        if a is None or b is None or p.id in self.now:
+            return True
+        return not covers(self.covered.get(p.id, []), a, b)
+
+    def _own_records(self) -> dict[str, Held]:
+        """When each LEAPP phone recorded its zone, where it recorded one zone (or names of one
+        clock) and no change of zone: the stretches its import lists, or, from an older import,
+        only the first and last record of each zone and table. None from before 2000 (a clock not
+        set yet)."""
 
         def when(v: object) -> datetime | None:
             try:
@@ -119,7 +174,7 @@ class PhoneZones:
         by_source: dict[str, list[str]] = {}
         for i, p in self.facts.phones.items():
             by_source.setdefault(p.source, []).append(i)
-        out: dict[str, tuple[datetime, datetime]] = {}
+        out: dict[str, Held] = {}
         try:
             rows = self.facts.db.execute(
                 "SELECT source_id, payload_json FROM source_coverage WHERE importer = 'leapp'"
@@ -131,11 +186,13 @@ class PhoneZones:
             seen = phone.get("zones_seen") or []
             if not phone.get("timezone") or not seen or "zone_spans" in phone:
                 continue
-            a = [t for t in (when(x.get("first")) for x in seen) if t]
-            b = [t for t in (when(x.get("last")) for x in seen) if t]
-            for i in by_source.get(source, ()):
-                if a and b:
-                    out[i] = (min(a), max(b))
+            if "zone_stretches" in phone:
+                listed = [(when(x), when(y)) for x, y in phone["zone_stretches"]]
+            else:
+                rows_ = [*seen, *(phone.get("zone_runs") or [])]
+                listed = [(when(x.get(k)),) * 2 for x in rows_ for k in ("first", "last")]
+            held = sorted({(x, y) for x, y in listed if x and y and x.year >= 2000})
+            out |= {i: held for i in by_source.get(source, ())}
         return out
 
     def _newest(self, given: list[tuple[dict, str, str]]) -> dict[str, tuple[str, str, str]]:
@@ -143,23 +200,9 @@ class PhoneZones:
         question named and the file it was given for (its SHA-256; an answer naming none, for the
         file in the case when it was given)."""
         files = phone_files(self.facts)
-        came_in = dict(
-            self.facts.db.execute(
-                "SELECT d.id, s.imported_at_utc FROM devices d JOIN sources s ON s.id = d.source_id"
-            )
-        )
-
-        def file(d: dict, at: str) -> str:
-            # an answer logged before the key was for the file in the case when it was given
-            if "source_sha256" in d:
-                return d["source_sha256"] or ""
-            i = d["device_id"]
-            if i in came_in and utc(at) and utc(came_in[i]) and utc(at) >= utc(came_in[i]):
-                return files.get(i, "")
-            return ""
-
         last = {
-            d["device_id"]: (d["zone"], file(d, at), d["answer"], by, at) for d, by, at in given
+            d["device_id"]: (d["zone"], self._file_of(d, at), d["answer"], by, at)
+            for d, by, at in given
         }
         return {
             i: x[2:]
@@ -167,13 +210,27 @@ class PhoneZones:
             if self.stated.get(i) == x[0] and files.get(i) == x[1]
         }
 
+    def _file_of(self, d: dict, at: str) -> str:
+        """The file an entry about a phone was made for: the one it names, or, for an entry from
+        before entries named one, the one in the case when it was made."""
+        if "source_sha256" in d:
+            return d["source_sha256"] or ""
+        row = self.facts.db.execute(
+            "SELECT s.sha256, s.imported_at_utc FROM devices d JOIN sources s"
+            " ON s.id = d.source_id WHERE d.id = ?",
+            (d["device_id"],),
+        ).fetchone()
+        came = utc(row[1] or "") if row else None
+        made = utc(at)
+        return row[0] if came and made and made >= came else ""
+
     # ---- a result that is not used
 
     def phones(self, params: dict, answers: dict[str, tuple[str, str, str]]) -> list[str]:
         """The phones whose stated zone a window is read in, less each one said to have kept it
-        and each LEAPP phone whose own zone records cover the window: the named ones; where no
-        named phone states that zone, every phone that does, or none if the examiner gave a named
-        phone that zone."""
+        and each LEAPP phone whose own zone records cover the window (never one said to have been
+        in another, or not known of): the named ones; where no named phone states that zone, every
+        phone that does, or none if the examiner gave a named phone that zone."""
         zone, named = (params.get("window") or {}).get("tz"), params.get("device_ids") or ()
         mine = [i for i, z in self.stated.items() if z == zone]
         if ours := [i for i in mine if i in named]:
@@ -183,8 +240,7 @@ class PhoneZones:
         at = ends(params)
 
         def covered(i: str) -> bool:
-            span = self.covered.get(i)
-            return bool(at and span and span[0] <= at[0] and at[1] <= span[1])
+            return bool(at and i not in answers and covers(self.covered.get(i, []), *at))
 
         return [i for i in mine if answers.get(i, ("",))[0] != "kept" and not covered(i)]
 

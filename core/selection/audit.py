@@ -43,6 +43,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from core import encryption
+from core.audit.record_index import files_held
 from core.contracts import short_hash
 from core.enrich.local_time import device_zone, parse_utc
 from core.restore.match import Index, texts_of
@@ -66,6 +67,7 @@ from core.selection.picks import (
 from core.timeline.gaps import Gap, find_gaps
 from core.timeline.records import CaseRecords
 from core.timeline.settings import Settings
+from core.usable_time import UsableTimes
 
 EXCHANGE_GAP = timedelta(hours=1)  # a longer pause between two messages starts a new exchange
 MIN_SIDE = 3  # messages shown before and after the picks, reaching outside the exchange if needed
@@ -310,12 +312,14 @@ class _Thread:
             " FROM messages WHERE thread_id = ?",
             (thread_id,),
         ).fetchall()
-        # core/audit/context.py's order: known times first in UTC order, then source order.
-        rows.sort(key=lambda r: (r[1] is None, r[1] or "", _natural(r[2]), r[0]))
+        usable = UsableTimes(conn)
+        at = {r[0]: usable(r[6], parse_utc(r[1])) for r in rows}
+        # core/audit/context.py's order: usable times first in UTC order, then source order.
+        rows.sort(key=lambda r: (at[r[0]] is None, at[r[0]] and r[1], _natural(r[2]), r[0]))
         self.id = thread_id
         self.msgs = [
             _Msg(
-                Facts(r[0], thread_id, r[6], folded_texts(r[5]), parse_utc(r[1])),
+                Facts(r[0], thread_id, r[6], folded_texts(r[5]), at[r[0]]),
                 r[3] or r[4] or "",
             )
             for r in rows
@@ -642,12 +646,13 @@ encryption.on_lock(_forget_indexes)  # no message text stays in memory once a ca
 
 def _index(conn: sqlite3.Connection) -> Index:
     """The matcher's index of every message body. Its tolerant and transliteration folds take
-    seconds to build in a large case, so it is kept in memory for the database file while its
-    messages are unchanged. Mabillon only ever adds messages, so their count, last rowid and total
-    length tell when they changed. Locking any case drops every kept index."""
+    seconds to build in a large case, so it is kept in memory for the database file while the
+    case holds the same files, each from the same import, and as many messages of the same total
+    length. Locking any case drops every kept index."""
     path = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
-    key = tuple(
-        conn.execute("SELECT COUNT(*), MAX(rowid), TOTAL(LENGTH(body)) FROM messages").fetchone()
+    key = (
+        files_held(conn),
+        *conn.execute("SELECT COUNT(*), MAX(rowid), TOTAL(LENGTH(body)) FROM messages").fetchone(),
     )
     kept = _INDEXES.get(path) if path else None
     if kept is not None and kept[0] == key:

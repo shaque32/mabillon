@@ -126,8 +126,10 @@ def any_date_or_length(monkeypatch: pytest.MonkeyPatch) -> None:
     Since filler 38 a claim that tells a second act, writes its call's length in an unusual shape
     or (39) names somebody the case does not know is left unread and stays Unproven
     (`own_date.py`, `own_length.py`, `_check_names`). The later guards
-    must hold on their own too, so their tests turn that first one off.
-    `test_a_claim_that_tells_two_acts_stays_unread` holds the same claims with it on.
+    must hold on their own too, so their tests turn that first one off. So a test that uses this
+    fixture does not show what the product does with its claim: with the guard on, many of these
+    claims are never read. The guard's own tests are in tests/test_own_date_and_length.py (dates and
+    lengths) and tests/test_assumption_filler.py (names).
     """
     monkeypatch.setattr("core.audit.own_date.another_acts_date", lambda *a, **k: None)
     monkeypatch.setattr("core.audit.own_length.another_length", lambda *a, **k: None)

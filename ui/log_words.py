@@ -744,6 +744,11 @@ def _device_timezone(p: dict, n: Ids) -> Said:
     phone, zone = q(_s(p, "label")), _s(p, "zone")
     if not zone:
         return Said(f"Took back the time zone given for {phone}.")
+    if said := _s(p, "file_says"):
+        return Said(
+            f"Gave {phone} the time zone {q(zone)}; its file says {q(said)}, which Mabillon does "
+            "not read."
+        )
     return Said(f"Gave {phone} the time zone {q(zone)}, which its extraction does not record.")
 
 
@@ -810,6 +815,7 @@ SENTENCES: dict[str, Callable[[dict, Ids], Said]] = {
     "case.create": lambda p, n: Said(f"Created the case {q(_s(p, 'name'))}."),
     "case.import": _case_import,
     "case.remove_file": _remove_file,
+    "case.wipe_removed": lambda p, n: Said("Wiped the removed file's rows from the case."),
     "case.backup": _case_backup,
     "case.encrypt": _case_encrypt,
     "case.passphrase": lambda p, n: Said("Changed the case's passphrase."),

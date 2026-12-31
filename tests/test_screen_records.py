@@ -926,7 +926,7 @@ def test_a_date_too_far_to_move_into_the_phones_zone_reads_as_time_unknown(conn)
         assert called.local.startswith("time unknown")
         # a conversation draws it with no time, and says what the file prints
         (m,) = talk.Files(conn).messages([M948])
-        assert m.at is None and "is not a time Mabillon can read" in talk.untimed(m)
+        assert m.at is None and "is not a time Mabillon can use" in talk.untimed(m)
         assert "<td class='t'>No time</td>" in talk.days([m])
     finally:
         conn.rollback()

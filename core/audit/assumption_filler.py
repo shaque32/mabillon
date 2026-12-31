@@ -108,7 +108,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
@@ -117,6 +117,8 @@ from core.audit import (
     about_a_day,
     call_tally,
     case_events,
+    document_zone,
+    loose_time,
     named_writer,
     no_contact,
     own_date,
@@ -176,7 +178,8 @@ from core.identity.aliases import spans as alias_spans
 from core.review import account_names
 from core.review.device_names import keys as phone_keys
 from core.review.device_names import logged_names, name_key
-from core.zones import ZONE_CHANGED, device_zones, recorded_spans, resolve_zone
+from core.usable_time import usable_sql
+from core.zones import ZONE_CHANGED, device_zones, recorded_spans, resolve_zone, zone_info
 
 PROMPT_FILE = "assumptions.md"
 PLACEHOLDERS = frozenset({"claim", "paragraph", "templates", "channels"})
@@ -366,6 +369,16 @@ MAX_PROPOSALS = 8
 #      that its party wrote the quoted words, and that nobody else did (`named_writer.py`): not
 #      REYES in "REYES, DIAZ asked, (quote)", and neither of "DIAZ and REYES wrote (quote)". The
 #      sender code adds from the claim (`stated_sender`) must pass the same reading.
+#  42: "no contact before May 1, 2023" runs from the phone's first record with a usable date
+#      (`core/usable_time.py`), as the absence check reads the phone's span.
+#  43: a region's word alone is a zone ("9:07 p.m. Eastern", "[UTC]"), and a claim with no zone
+#      beside its time is read in the one its document states for all its times
+#      (`document_zone.py`), never in the phone's. A zone code does not read, one the claim
+#      names away from its time that is not the phone's, or a document's own words for its zone
+#      that code does not read, is refused: the claim is not tested (finds I4 and I5).
+#      An end the words do not give ("before March 12", "after 9 p.m.") is never the model's
+#      guess (W17); the claim's own loose words stay beside a range the model copied short
+#      (`loose_time.marked`); "and 1 a.m." is no day (W29); "March 3 and 4" is one range (W30).
 #  44: the number in a phone's, a person's or a number's name ("Item 1", "TARGET PHONE 2") is no
 #      count (`_count_words`). "No more than", "no fewer than", "up to", "a maximum of" and "or
 #      less" are read as "at most" or "at least", and a count that is a range, an estimate, a
@@ -837,7 +850,8 @@ _MONTH_RE = "|".join(sorted(_MONTHS, key=len, reverse=True))
 _DATE_RE = re.compile(
     rf"\b({_MONTH_RE})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!:)(?:,?\s+(\d{{4}}))?"
     rf"(?:\s*(?:to|through|thru|and|until|-|–)\s*(?:({_MONTH_RE})\.?\s+)?(\d{{1,2}})\b(?!:)"
-    rf"(?:,?\s+(\d{{4}}))?)?",
+    # "March 12, 2026 and 1 a.m. on March 13" gives an hour there, not March 1 (find W29)
+    rf"(?!\s*[ap]\.?\s?m\b)(?:,?\s+(\d{{4}}))?)?",
     re.IGNORECASE,
 )
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -939,18 +953,45 @@ WRITTEN_ZONES: dict[str, timedelta | str] = {
     "central time": "America/Chicago",
     "mountain time": "America/Denver",
     "pacific time": "America/Los_Angeles",
+    # the region's word alone ("9:07 p.m. Eastern", "9:07 p.m. Eastern Standard"; `_LONE_ZONE`)
+    "eastern": "America/New_York",
+    "central": "America/Chicago",
+    "mountain": "America/Denver",
+    "pacific": "America/Los_Angeles",
+    "eastern standard": -5 * _H,
+    "eastern daylight": -4 * _H,
+    "central standard": -6 * _H,
+    "central daylight": -5 * _H,
+    "mountain standard": -7 * _H,
+    "mountain daylight": -6 * _H,
+    "pacific standard": -8 * _H,
+    "pacific daylight": -7 * _H,
+    **document_zone.CITY_TIMES,  # "Chicago time"
 }
 # Abbreviations only in capitals ("est" is not a zone); spelled-out names in any case.
 _ZONE = (
     r"(?:(?-i:UTC|GMT|AKST|AKDT|[ECMP][SD]T|HST|[ECMP]T)"
     r"|(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?\s+time)\b"
 )
+# The region's word alone, "9:07 p.m. Eastern": a zone where the sentence goes on as it would
+# after a time (find I4 of 2026-12-30: it was read in the phone's zone). Where a name may go on
+# ("9:07 p.m. Central Park", "9:07 p.m. Mountain View police") it is no zone code reads
+# (`_UNREAD_LONE`). A name in capitals ("9:07 p.m. Eastern DIAZ wrote") starts a new word group.
+_REGION = r"(?i:eastern|central|mountain|pacific)(?:\s+(?i:standard|daylight))?"
+_LONE_ENDS = (
+    r"(?=\s*(?:$|[,.;:)\]\-\u2013\u2014])|\s+(?:(?i:on|and|or|to|through|until|till|when|while|as|"
+    r"from|by|with|that|which|in|at|for|he|she|they|it|the|a|an|his|her|their)\b"
+    r"|(?-i:[A-Z][A-Z0-9'\u2019-]+)\b))"
+)
+_LONE_ZONE = rf"(?:{_REGION}\b{_LONE_ENDS})"
+_CITY = document_zone.CITY_TIME
+_ZONE_AT = rf"(?:{_ZONE}|{_CITY}|{_LONE_ZONE})"  # a zone right after a time
 _CLOCK_END = r"(?:(?:\b|(?<=\d))[ap]\.?m\.?|\bnoon|\b\d{1,2}:\d{2})"
 # "9 p.m. EDT", "9 p.m. (EDT)", "9:00 p.m., Pacific time", "9 p.m. in Pacific time". After a comma
 # "CT" may be a person ("at 9:07 p.m., CT called"), so the two-letter ones count there only after
 # "in" or in brackets.
-_BEFORE_A_ZONE = r"(?:\s*(?:in\s+)?\(?|\s*,\s*(?:in\s+\(?|\(|(?!(?-i:[ECMP]T)\b)))"
-_TIMED_ZONE_RE = re.compile(rf"{_CLOCK_END}{_BEFORE_A_ZONE}(?P<z>{_ZONE})", re.IGNORECASE)
+_BEFORE_A_ZONE = r"(?:\s*(?:in\s+)?[(\[]?|\s*,\s*(?:in\s+[(\[]?|[(\[]|(?!(?-i:[ECMP]T)\b)))"
+_TIMED_ZONE_RE = re.compile(rf"{_CLOCK_END}{_BEFORE_A_ZONE}(?P<z>{_ZONE_AT})", re.IGNORECASE)
 # A zone that code does not read, so the range is never put in the phone's zone instead: an
 # abbreviation not in capitals ("pdt", or "pt" all in lowercase, since "Pt." after a time may
 # be a place), an offset ("UTC+3"), a zone outside the US and UTC
@@ -982,8 +1023,26 @@ _ZONE_NAME = (
     r"(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}\s+Time"
     rf"|(?i:(?:[a-z]+\s+){{0,2}}(?:{_ZONE_REGIONS})(?:\s+(?:standard|daylight|summer))?\s+time))\b"
 )
+# After a time, more words that give it a zone code does not read, never the phone's (find I4):
+# a place's time with a small t ("New York time"), "Zulu" and "Z", "US Eastern", and a region's
+# word a name may go on from.
+_UNREAD_LONE = (
+    rf"(?:(?-i:Zulu|zulu|ZULU)\b|(?i:u\.?s\.?)\s+{_REGION}\b"
+    r"|(?-i:(?!(?:Local|The|This|That|These|Those|Same|Some|Any|Each|Every|Next|Last|First|At|By"
+    r"|In|On|Our|Their|His|Her|Its|Phone|Device|No|Another|Much|Real|Military|Around)\b)"
+    r"[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})\s+time\b)"
+)
+# never after "in": "at 9:07 p.m. in Central Park" is a place
+_UNREAD_REGION_RE = re.compile(
+    # "21:07Z", never the end of a time to the second ("21:14:05Z", `_states_seconds`)
+    r"(?:(?<![\d:])\d{1,2}:\d{2}|(?i:[ap]\.?m\b\.?))\s*(?P<utc>Z)(?![\w.])"
+    # "E.S.T.", "E.T.", "EST5EDT", "NYC time"
+    rf"|(?i:{_CLOCK_END})\s*(?P<z>"
+    r"[(\[]?[ECMP]\.\s?(?:[SD]\.\s?)?T\b|[ECMP]ST\d[ECMP]DT\b|[A-Z]{2,4}\s+[Tt]ime\b"
+    rf"|[(\[]?(?!(?i:{_ZONE})|{_LONE_ZONE}){_REGION}\b)"
+)
 _UNREAD_ZONE_RE = re.compile(
-    rf"(?i:{_CLOCK_END}{_BEFORE_A_ZONE})(?P<z>{_OFFSET_ZONE}"
+    rf"(?i:{_CLOCK_END}{_BEFORE_A_ZONE})(?P<z>{_OFFSET_ZONE}|{_UNREAD_LONE}"
     r"|(?i:utc|gmt|akst|akdt|[ecmp][sd]t|hst)\b|[ecmp]t\b"
     rf"|{_OTHER_ZONE}|{_ZONE_NAME})"
 )
@@ -994,17 +1053,17 @@ _MAYBE_ZONE_RE = re.compile(rf"(?i:{_CLOCK_END})\s*,\s*(?P<z>[ECMP]T)\b(?=\s*(?:
 # time, makes it a time of day, whatever word stands before it (`_states_seconds`; CodeRabbit
 # on #265)
 _ZONED_AFTER_RE = re.compile(
-    r"\s*(?:(?i:[ap]\.?\s?m)\b|Z\b|\(?\s*(?:"
-    rf"(?i:{_ZONE})|{_OFFSET_ZONE}"
+    r"\s*(?:(?i:[ap]\.?\s?m)\b|Z\b|[(\[]?\s*(?:"
+    rf"(?i:{_ZONE_AT})|{_OFFSET_ZONE}"
     r"|(?i:utc|gmt|akst|akdt|[ecmp][sd]t|hst)\b|[ecmp]t\b"
     rf"|{_OTHER_ZONE}|{_ZONE_NAME}))"
 )
 # After a date only an offset, or a zone in brackets, counts: a capitalized word after a date
 # may be a person ("On January 9, 2026, AST called").
 _UNREAD_DATE_ZONE_RE = re.compile(
-    rf"\s*,?\s*(?:in\s+)?(?:\(?(?P<z>{_OFFSET_ZONE})"
-    r"|\(\s*(?P<z2>(?i:utc|gmt|akst|akdt|[ecmp][sd]t|hst|[ecmp]t)\b"
-    rf"|{_OTHER_ZONE}|{_ZONE_NAME})\s*\))"
+    rf"\s*,?\s*(?:in\s+)?(?:[(\[]?(?P<z>{_OFFSET_ZONE})"
+    r"|[(\[]\s*(?P<z2>(?i:utc|gmt|akst|akdt|[ecmp][sd]t|hst|[ecmp]t)\b"
+    rf"|{_OTHER_ZONE}|{_ZONE_NAME}|{_UNREAD_LONE})\s*[)\]])"
 )
 
 
@@ -1018,10 +1077,46 @@ def unread_zone(text: str) -> str | None:
         if m is not None:
             found.append(m.group("z") or m.group("z2"))
     for z in found:
-        if not re.fullmatch(_ZONE, z, re.IGNORECASE):
+        if not re.fullmatch(rf"{_ZONE}|{_CITY}", z, re.IGNORECASE):
             return z
     m = _MAYBE_ZONE_RE.search(plain)
-    return m.group("z") if m is not None else None
+    if m is not None:
+        return m.group("z")
+    m = _UNREAD_REGION_RE.search(plain)
+    return (m.group("utc") or m.group("z")) if m is not None else None
+
+
+class StrayZone(Reject):
+    """The claim names a zone other than the phone's, away from the range read."""
+
+
+# A zone the claim names anywhere in its own words, whatever stands before it: "at 9:07 p.m. on
+# March 9, 2026, Eastern", "(times in UTC)", "9:07 p.m. on March 9, 2026, New York time". A region's
+# word alone counts only where nothing but a zone fits, and two letters ("CT") only in brackets
+# or after "in", since they may be a person.
+_STRAY_ZONE_RE = re.compile(
+    rf"(?:(?<![\w'\u2019-])(?P<off>{_OFFSET_ZONE})"
+    rf"|(?<![\w'\u2019-])(?P<z>(?!(?-i:[ECMP]T)\b)(?i:{_ZONE}))"
+    rf"|(?:\b(?i:in)\s+|[(\[]\s*)(?P<town>{_CITY})"
+    r"|(?:\b(?i:in)\s+|[(\[])(?P<two>[ECMP]T)\b"
+    rf"|(?:(?:\b(?i:in(?:\s+the)?)\s+|[,(\[]\s*|(?:19|20)\d\d\s+)(?P<lone>{_REGION})"
+    r"(?=\s*(?:$|[,.;:)\]]|(?i:zone)\b)))"
+    r"|\b(?:19|20)\d\d\s*,?\s*[(\[]?(?P<city>(?i:zulu\b)|(?!(?:Local|The|This|That|Phone|Device)\b)"
+    r"[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}\s+[Tt]ime\b)"
+    rf"|\b(?P<name>(?i:(?:{_ZONE_REGIONS})(?:\s+(?:standard|daylight|summer))?\s+time)\b))"
+)
+
+
+def stray_zones(claim: str) -> list[str]:
+    """Every time zone the claim's own words name, outside quoted words."""
+    return [
+        next(
+            g
+            for g in (m.group(k) for k in ("off", "z", "town", "two", "lone", "city", "name"))
+            if g
+        )
+        for m in _STRAY_ZONE_RE.finditer(_unquoted(_nfc(claim)))
+    ]
 
 
 _ENDS_TIMED_RE = re.compile(rf"{_CLOCK_END}\s*$", re.IGNORECASE)
@@ -1030,7 +1125,7 @@ _ENDS_DATE_RE = re.compile(r"\b(?:19|20)\d\d\s*$")
 
 def _zone_opt(name: str) -> str:
     """An optional zone right after a time: "11:11 a.m. EDT", "11:11 a.m. (EDT)"."""
-    return rf"(?:{_BEFORE_A_ZONE}(?P<{name}>{_ZONE})\)?)?"
+    return rf"(?:{_BEFORE_A_ZONE}(?P<{name}>{_ZONE_AT})[)\]]?)?"
 
 
 def _hm(off: timedelta | None) -> str:
@@ -1107,7 +1202,7 @@ def written_zone(as_written: str, claim: str = "") -> str | None:
         zm = None
         if reads_on:
             zm = (
-                re.match(rf"{_BEFORE_A_ZONE}(?P<z>{_ZONE})", rest, re.IGNORECASE)
+                re.match(rf"{_BEFORE_A_ZONE}(?P<z>{_ZONE_AT})", rest, re.IGNORECASE)
                 if timed
                 else _DATE_ZONE_RE.match(rest)
             )
@@ -1142,7 +1237,7 @@ def _written_zone_spans(as_written: str, claim: str) -> list[tuple[int, int]]:
         if reads_on:
             rest = text[i + len(words) :]
             zm = (
-                re.match(rf"{_BEFORE_A_ZONE}(?P<z>{_ZONE})", rest, re.IGNORECASE)
+                re.match(rf"{_BEFORE_A_ZONE}(?P<z>{_ZONE_AT})", rest, re.IGNORECASE)
                 if timed
                 else _DATE_ZONE_RE.match(rest)
             )
@@ -1895,6 +1990,16 @@ def _put_back(p: Proposal, near: Iterable[about_a_day.Near]) -> Proposal:
     return replace(p, params={**p.params, "window": about_a_day.marked(window, near)})
 
 
+def _with_loose_words(p: Proposal, claim: str) -> Proposal:
+    """The row with the claim's words that leave room for its time ("on the night of March 12")
+    in its time range's words, where the model copied less (`loose_time.marked`)."""
+    window = p.params.get("window") if isinstance(p.params, Mapping) else None
+    if window is None or p.template_id not in loose_time.TEMPLATES:
+        return p
+    marked = loose_time.marked(window, claim)
+    return p if marked is window else replace(p, params={**p.params, "window": marked})
+
+
 def _is_near(p: Proposal) -> bool:
     window = p.params.get("window") if isinstance(p.params, Mapping) else None
     return window is not None and about_a_day.words(window.raw) is not None
@@ -2102,11 +2207,22 @@ _LEAD_RE = re.compile(rf"\b(?:on|between|from)\s+{_WD_LEAD}$", re.IGNORECASE)
 # after a plain date, a zone in brackets, or an abbreviation that is never initials ("ET" or
 # "PT" after a date may be a person)
 _DATE_ZONE_RE = re.compile(
-    rf"\s*,?\s*(?:in\s+)?(?:\((?P<z>{_ZONE})\)|(?P<z2>(?-i:UTC|GMT|AKST|AKDT|[ECMP][SD]T|HST)\b|"
+    rf"\s*,?\s*(?:in\s+)?(?:[(\[](?P<z>{_ZONE_AT})[)\]]|(?P<z2>(?-i:UTC|GMT|AKST|AKDT|[ECMP][SD]T|HST)\b|"
     r"(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?\s+time\b))",
     re.IGNORECASE,
 )
 _FROM_RE = re.compile(rf"\b(?:between|from)\s+{_WD_LEAD}$", re.IGNORECASE)
+# One range of days written with a comma after the year, or a weekday on its last day, which
+# `_DATE_RE` reads as two dates: "from March 10, 2026, through March 14, 2026", "between Tuesday,
+# March 10, 2026 and Saturday, March 14, 2026" (find W30)
+_FULL_DAY = rf"(?:(?:{_WD_RE}),?\s+)?(?:{_MONTH_RE})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?!:)"
+_DAYS_THROUGH_RE = re.compile(
+    rf"(?:\bbetween\s+(?={_FULL_DAY}(?:,?\s+\d{{4}}\b)?\s*,?\s*and\b)|(?:\bfrom\s+|\bon\s+)?"
+    rf"(?={_FULL_DAY}(?:,?\s+\d{{4}}\b)?\s*,?\s*(?:to|through|thru|until)\b))"
+    rf"(?P<first>{_FULL_DAY}(?:,?\s+(?P<y1>\d{{4}})\b)?)\s*,?\s*(?P<join>to|through|thru|until|and)"
+    rf"\s+(?P<last>{_FULL_DAY},?\s+(?P<y2>\d{{4}})\b)",
+    re.IGNORECASE,
+)
 # a word right before the range read that leaves one end open or names a second end: "after 9
 # p.m. on", "from 9 p.m. on", "starting on", "as of", "starting on Friday,"
 _OPEN_LEAD_RE = re.compile(
@@ -2255,6 +2371,26 @@ _PART_OF_DAY_RE = re.compile(
 )
 
 
+def _days_through(m: re.Match[str]) -> tuple[datetime, datetime] | None:
+    """The first day through the last of a range `_DATE_RE` alone reads as two dates, or None when
+    it reads it as one ("from March 10, 2026 through March 14, 2026")."""
+    one = _DATE_RE.search(m.group(0))
+    if one is None or one.group(5):
+        return None
+    a, b = _DATE_RE.search(m.group("first")), _DATE_RE.search(m.group("last"))
+    if a is None or b is None:
+        return None
+    y = int(m.group("y2"))
+    try:
+        first = date(int(m.group("y1") or y), _MONTHS[a.group(1).lower()], int(a.group(2)))
+        last = date(y, _MONTHS[b.group(1).lower()], int(b.group(2)))
+    except ValueError:
+        return None
+    if last < first:
+        return None
+    return datetime.combine(first, time()), datetime.combine(last + _DAY, time())
+
+
 def stated_windows(text: str, context: str = "") -> list[StatedWindow] | None:
     """Every date the text states, as the range it plainly means, or None when any date is
     not plain: an open range ("before", "after", "since", "until", "from 9 p.m. on", "at 9
@@ -2291,7 +2427,21 @@ def stated_windows(text: str, context: str = "") -> list[StatedWindow] | None:
         return None  # a weekday that is not the date's: never pick one
     if unread_zone(plain) is not None:
         return None  # "9 p.m. pdt", "9 p.m. BST": never read in the phone's zone instead
+    whole: list[tuple[int, int]] = []  # the spans of a range of days read as one
+    for r in _DAYS_THROUGH_RE.finditer(plain):
+        days = _days_through(r)
+        if days is None:
+            continue
+        if _OPEN_LEAD_RE.search(plain[: r.start()]) or _OPEN_TAIL_RE.match(plain[r.end() :]):
+            return None
+        if _PART_OF_DAY_RE.search(plain) or _THEN_LOOSE_RE.match(plain[r.end() :]):
+            return None
+        whole.append(r.span())
+        read.append(r.span())
+        out.append(StatedWindow(text[r.start() : r.end()].strip(), *days))
     for m in _DATE_RE.finditer(plain):
+        if any(a <= m.start() and m.end() <= b for a, b in whole):
+            continue
         before = plain[max(0, m.start() - 64) : m.start()]
         if any(_has_word(before[-12:], w) for w in (*OPEN_START, *OPEN_END)):
             return None
@@ -4301,7 +4451,7 @@ _EVENT_OPEN_RE = re.compile(
 # Any zone the text writes, read or not ("in UTC", "Eastern Time", "+03:00"): an event's day is
 # read only in the phone's zone, so a claim that names a zone is refused (Codex on #201).
 _EVENT_ZONE_RE = re.compile(
-    rf"(?:\b{_ZONE}|{_OFFSET_ZONE}|\b{_OTHER_ZONE}|\b{_ZONE_NAME}|\b(?i:utc|gmt|zulu)\b)"
+    rf"(?:\b{_ZONE}|\b{_CITY}|{_OFFSET_ZONE}|\b{_OTHER_ZONE}|\b{_ZONE_NAME}|\b(?i:utc|gmt|zulu)\b)"
 )
 
 
@@ -4360,6 +4510,13 @@ def event_windows(text: str, events: list[case_events.CaseEvent]) -> list[Stated
             StatedWindow(_nfc(text)[tie.start() : t].strip(), start, start + timedelta(days=1))
         )
     return out
+
+
+_TIME_THEN_DATE_RE = re.compile(
+    rf"\b(?:after|before)\s+{_clock_re('t')}{_zone_opt('z')}\s*,?\s*(?:on\s+)?{_WD_LEAD}"
+    rf"(?:{_MONTH_RE})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?:,?\s+\d{{4}}\b)?",
+    re.IGNORECASE,
+)
 
 
 def stated_part_day(text: str, context: str = "") -> StatedWindow | None:
@@ -6047,7 +6204,7 @@ _SPAN_WORD_RE = re.compile(
 # - beside a call row, an app word ("app", "messaging", "service") is read only by a row on an
 #   app (`tests` "app"): the call log is no app.
 _WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
-_ZONE_WORD_RE = re.compile(rf"(?<![\w'\u2019-])(?:(?i:{_ZONE})|{_OTHER_ZONE}|{_ZONE_NAME})")
+_ZONE_WORD_RE = re.compile(rf"(?<![\w'\u2019-])(?:(?i:{_ZONE})|{_CITY}|{_OTHER_ZONE}|{_ZONE_NAME})")
 # a zone's word written alone ("..., Pacific.", "in the Pacific zone", "Mountain", "local"):
 # held whatever follows it, as a zone name is (validation overseer probe on #332 ff6ed80)
 _ZONE_LONE_WORD_RE = re.compile(
@@ -6529,7 +6686,7 @@ _SHAPE_FRAME_RE = re.compile(
 )
 # the words of a time frame no other rule names: a region's zone, "local time"
 _SHAPE_ZONE_RE = re.compile(
-    rf"{_ZONE}|(?i:\b(?:(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?"
+    rf"{_ZONE}|{_CITY}|(?i:\b(?:(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?"
     r"(?:\s+time)?|local\s+time|utc|gmt)\b)"
 )
 _SHAPE_WEEKDAY_RE = re.compile(rf"\b(?:{_WD_RE})\b", re.IGNORECASE)
@@ -6896,6 +7053,7 @@ class LocalAssumptionFiller:
         if gap:
             self._drop(claim, None, f"{gap}; the claim stays unproven", call.id)
             return []
+        out = [_with_loose_words(p, _unquoted(_flat(_nfc(claim.text)))) for p in out]
         if near:
             out = [_put_back(p, near) for p in out]
             if any(_is_near(p) and p.template_id not in about_a_day.TEMPLATES for p in out):
@@ -7382,6 +7540,13 @@ class LocalAssumptionFiller:
             noun = m.group("noun").casefold()
             if not unquoted_whole[at].isspace() and not any(noun in e.split() for e in extra):
                 extra.append(noun)
+        # "from March 10, 2026, through March 14, 2026": the word that joins the two ends of a
+        # range a row tests whole says nothing more (find W30)
+        cut += [
+            m.span("join")
+            for m in _DAYS_THROUGH_RE.finditer(bare)
+            if not ranges or any(a <= m.start("first") and m.end() <= b for a, b in ranges)
+        ]
         # "at 9 p.m. and at 10 p.m.": a time of day outside every kept range is one no row
         # tests (Claude review on #265); with no range at all, `coverage_gap` asks for one
         if ranges and any(
@@ -8196,7 +8361,10 @@ class LocalAssumptionFiller:
                     device_ids,
                     tpl.id,
                     p.quoted_text,
+                    said_in=claim.paragraph_id,
                 )
+            except StrayZone:
+                raise  # no other range of this claim's is known to be in that zone either
             except Reject as refused:
                 # The model's range is refused; use the range the claim states that day.
                 try:
@@ -8564,6 +8732,11 @@ class LocalAssumptionFiller:
         unread = stated is None
         if stated is None:
             part = stated_part_day(claim.text, para)
+            if part is not None and template_id in ("record_time", "caller"):
+                # "After 9 p.m. on March 12": as the claim writes it, since a later day is after
+                # it too, unlike "On March 12, after 9 p.m." (`loose_time`)
+                m = _TIME_THEN_DATE_RE.search(_unquoted(claim.text))
+                part = part if m is None else replace(part, raw=m.group(0))
             stated = [part] if part is not None else []
         tied = event_windows(claim.text, self._events())
         if tied is None and not stated:
@@ -8594,7 +8767,9 @@ class LocalAssumptionFiller:
                 raise Reject("the claim takes the event's day out, or names one of several")
             # A day code reads from the expert's event, not from words the claim writes, so it
             # is not a date check_window can find in the claim (case_events, schema 0.7.0).
-            return self._zoned_window(None, w.start, w.end, device_ids, w.raw)
+            return self._zoned_window(
+                None, w.start, w.end, device_ids, w.raw, said_in=claim.paragraph_id
+            )
         if near is not None and len(stated) > 1:
             try:
                 day = datetime.fromisoformat(near).date()
@@ -8630,7 +8805,16 @@ class LocalAssumptionFiller:
             template_id,
         )
         self._check_names(claim.text, template_id, "date")
-        return self._zoned_window(w.zone, w.start, w.end, device_ids, w.raw, w.stated)
+        return self._zoned_window(
+            w.zone,
+            w.start,
+            w.end,
+            device_ids,
+            w.raw,
+            w.stated,
+            text=claim.text,
+            said_in=claim.paragraph_id,
+        )
 
     def the_quote(self, claim: Claim, out: list[Proposal]) -> str | None:
         """The one message the claim quotes, word for word, or None.
@@ -9263,7 +9447,9 @@ class LocalAssumptionFiller:
         whole = no_contact.whole_period(said[0]) if len(said) == 1 else None
         if whole is not None:
             start, end, raw = whole
-            window = self._zoned_window(None, start, end, devices, raw)
+            window = self._zoned_window(
+                None, start, end, devices, raw, text=claim.text, said_in=claim.paragraph_id
+            )
         else:
             for w in _words(f"{lead} {tail}").split():
                 if not (w in _PREFIX_WORDS or w in _MONTHS or w in _WEEKDAYS or w.isdigit()):
@@ -12223,40 +12409,27 @@ class LocalAssumptionFiller:
         if len(device_ids) != 1 or time_mentions(text) or _NUM_DATE_RE.search(text):
             raise Reject("an open range needs one phone and no time of day")
         dates = list(_DATE_RE.finditer(text))
-        sources = self.data.sources_for(device_ids)
-        times = [
-            t
-            for (t,) in self.conn.execute(
-                # Embedded copies are left out, as the absence check's coverage leaves them out
-                # (Codex on #169).
-                "SELECT ts_utc FROM messages m WHERE source_id IN"  # noqa: S608  (constant SQL; values are bound)
-                f" (SELECT value FROM json_each(?)) AND ts_utc IS NOT NULL AND {NOT_COPY}"
-                " UNION ALL SELECT ts_utc FROM calls WHERE source_id IN"
-                " (SELECT value FROM json_each(?)) AND ts_utc IS NOT NULL",
-                (json.dumps(sources), json.dumps(sources)),
-            )
-        ]
-        if not times:
+        edges = self._record_edges(device_ids)
+        if edges is None:
             raise Reject("the phone holds no dated record to run an open range to")
-        tz = self._phone_zone(device_ids)
+        if stray_zones(text):
+            raise Reject("the claim names a time zone, which an open range does not read")
+        doc_zone = self._document_zone(claim.paragraph_id)
+        tz = "UTC" if doc_zone in ("utc", "gmt") else self._phone_zone(device_ids)
         zone = ZoneInfo(tz)
 
-        def instant(ts: str) -> datetime:
-            t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-            return t if t.tzinfo else t.replace(tzinfo=UTC)
-
         # From the first record to the last one, inclusive, so a full extraction spans it.
-        # The edges stay instants: a wall time in a repeated hour would shift them by the
-        # clock change (Codex on #169).
-        first_utc = min(instant(t) for t in times).astimezone(UTC)
-        last_utc = max(instant(t) for t in times).astimezone(UTC)
+        first_utc, last_utc = edges
         first, last = first_utc.astimezone(zone), last_utc.astimezone(zone)
-        span = f"the extraction's first dated record ({first:%B} {first.day}, {first.year})"
-        end_span = f"its last dated record ({last:%B} {last.day}, {last.year})"
+        span = f"{loose_time.FIRST_RECORD} ({first:%B} {first.day}, {first.year})"
+        end_span = f"{loose_time.LAST_RECORD} ({last:%B} {last.day}, {last.year})"
 
         def window(start: datetime | None, end: datetime | None, raw: str) -> TimeWindow:
             """A range from a local midnight (start) or to one (end, exclusive); a missing
             end is the extraction's own."""
+            for t in (start, end):
+                if t is not None and doc_zone is not None:  # the phone keeps the document's zone
+                    self._read_zone(doc_zone, t, t + timedelta(minutes=1), device_ids)
             lo = start.replace(tzinfo=zone).astimezone(UTC) if start else first_utc
             hi = (
                 end.replace(tzinfo=zone).astimezone(UTC) - timedelta(microseconds=1)
@@ -12369,6 +12542,8 @@ class LocalAssumptionFiller:
         device_ids: list[str],
         template_id: str,
         quote: str = "",
+        *,
+        said_in: str = "",
     ) -> Any:
         if not _verbatim(w.as_written, claim_text):
             raise Reject("the window's words are not written in the claim")
@@ -12466,7 +12641,57 @@ class LocalAssumptionFiller:
                 "the claim times one act from another, so its stated time is not this one's"
             )
         self._check_names(claim_text, template_id, "date")
-        return self._zoned_window(zone, start, end, device_ids, w.as_written.strip(), stated)
+        loose = loose_time.read(_unquoted(w.as_written))
+        if loose is not None and loose.is_open and not loose.of_a_date:
+            # "after 9 p.m. on March 12": its other end is the day's, never the model's (W17)
+            if loose.kind == "after":
+                end = datetime.combine(start.date(), time()) + _DAY
+            else:
+                start = datetime.combine((end - timedelta(minutes=1)).date(), time())
+        window = self._zoned_window(
+            zone,
+            start,
+            end,
+            device_ids,
+            w.as_written.strip(),
+            stated,
+            text=claim_text,
+            said_in=said_in,
+        )
+        if loose is None or not loose.of_a_date:
+            return window
+        # "before March 12": it has no other end, so the range runs to the phone's own first or
+        # last record (W17), or to the day beside the date when the phone holds none before it
+        edges = self._record_edges(device_ids)
+        lo, hi = window.start_utc, window.end_utc
+        if loose.kind == "before":
+            lo = min([hi - _DAY, *(edges[:1] if edges else ())])
+        else:
+            hi = max([lo + _DAY, *(edges[1:] if edges else ())])
+        return window.model_copy(update={"start_utc": lo, "end_utc": hi})
+
+    def _record_edges(self, device_ids: list[str]) -> tuple[datetime, datetime] | None:
+        """The first and the last dated message or call on these phones (every phone of the case
+        when none is named), or None when they hold none. A date no phone can have ends no range
+        (core/usable_time.py). Embedded copies are left out, as the absence check's coverage
+        leaves them out (Codex on #169)."""
+        sources = json.dumps(self.data.sources_for(device_ids))
+        times = [
+            t if t.tzinfo else t.replace(tzinfo=UTC)
+            for (ts,) in self.conn.execute(
+                "SELECT ts_utc FROM messages m JOIN sources s ON s.id = m.source_id"  # noqa: S608  (constant SQL; values are bound)
+                " WHERE source_id IN (SELECT value FROM json_each(?))"
+                f" AND {usable_sql('ts_utc', 's.imported_at_utc')} AND {NOT_COPY}"
+                " UNION ALL SELECT ts_utc FROM calls c JOIN sources s ON s.id = c.source_id"
+                " WHERE source_id IN (SELECT value FROM json_each(?))"
+                f" AND {usable_sql('ts_utc', 's.imported_at_utc')}",
+                (sources, sources),
+            )
+            for t in (datetime.fromisoformat(ts.replace("Z", "+00:00")),)
+        ]
+        # The edges stay instants: a wall time in a repeated hour would shift them by the clock
+        # change (Codex on #169).
+        return (min(times).astimezone(UTC), max(times).astimezone(UTC)) if times else None
 
     def _zoned_window(
         self,
@@ -12476,12 +12701,19 @@ class LocalAssumptionFiller:
         device_ids: list[str],
         raw: str,
         stated: tuple[datetime, ...] = (),
+        *,
+        text: str = "",
+        said_in: str = "",
     ) -> Any:
-        """The range in the zone `_read_zone` gives, with each end read as the one instant it
+        """The range in the zone `_read_zone` gives (the one beside its times, else one the
+        claim's `text` names elsewhere, else the one the document of paragraph `said_in` states,
+        else the phone's), with each end read as the one instant it
         is there. On the night the clocks go back, "1:59 a.m. EDT" in New York ends at 2:00
         a.m., which is EST: read as is, the minute would be 61 minutes (Codex on #150). Each
         time the words state (`StatedWindow.stated`) must be one instant there too: an
         approximate end can widen past a time the clocks skip or repeat."""
+        if zone is None:
+            zone = self._named_zone(text, start, end, device_ids) or self._document_zone(said_in)
         tz = self._read_zone(zone, start, end, device_ids)
         fixed = WRITTEN_ZONES[" ".join(zone.split()).casefold()] if zone else None
         want = fixed if isinstance(fixed, timedelta) else None
@@ -12602,6 +12834,39 @@ class LocalAssumptionFiller:
                 )
         return tz
 
+    def _named_zone(
+        self, text: str, start: datetime, end: datetime, device_ids: list[str]
+    ) -> str | None:
+        """The zone the claim names away from its time ("at 9:07 p.m. on March 9, 2026,
+        Eastern"), once it is known to be the phone's own at both ends of the range; None when
+        the claim names none. Any other is refused: code cannot tell which time it belongs to,
+        and the phone's zone is never read in its place (find I4)."""
+        named = stray_zones(text)
+        for z in named:
+            known = " ".join(z.split()).casefold()
+            if known not in WRITTEN_ZONES:
+                raise StrayZone(f"the claim names a time zone code does not read ({z!r})")
+            try:
+                tz = self._read_zone(known, start, end, device_ids)
+            except Reject as e:
+                raise StrayZone(str(e)) from None
+            if tz == "UTC":
+                raise StrayZone(f"the claim names {z}, but not right beside its time")
+        return " ".join(named[0].split()).casefold() if named else None
+
+    def _document_zone(self, paragraph_id: str) -> str | None:
+        """The one zone the claim's document states for all its times ("All times in this
+        affidavit are in UTC", core/audit/document_zone.py), or None when it states none. A
+        statement code does not read, or two zones, is refused: the claim is then never read in
+        the phone's zone instead (find I5)."""
+        if not paragraph_id:
+            return None
+        try:
+            said = document_zone.of_paragraph(self.conn, paragraph_id)
+        except document_zone.Unread as e:
+            raise Reject(f"the document states a time zone for its times, and {e}") from None
+        return said.zone if said is not None else None
+
     def _phone_zone(self, device_ids: list[str]) -> str:
         rows = [(d, tz) for d, tz in device_zones(self.conn).items()
                 if not device_ids or d in device_ids]  # fmt: skip
@@ -12617,10 +12882,8 @@ class LocalAssumptionFiller:
         if len(zones) != 1 or None in zones:
             raise Reject("the phones do not share one known time zone; name the phone")
         (tz,) = zones
-        try:
-            ZoneInfo(tz)
-        except (ZoneInfoNotFoundError, ValueError):
-            raise Reject(f"unknown phone time zone {tz!r}") from None
+        if zone_info(tz) is None:
+            raise Reject(f"unknown phone time zone {tz!r}")
         return tz
 
 

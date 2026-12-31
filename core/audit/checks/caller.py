@@ -15,7 +15,6 @@ from core.audit.checks._common import (
     Party,
     Row,
     _sides,
-    _ts,
     calls_for_accounts,
     calls_with_no_side,
     form_lines,
@@ -100,6 +99,12 @@ class CallerCheck(TemplateCheck):
     # 1.2.4: a call that writes two different lengths, both above 0, was answered (`length_fits`);
     # beside any other length the line says that it writes two. A call stored with no side for what
     # it writes twice holds the check open where it names both (`naming_both`).
+    # 1.2.5: a date outside 1990 to the import day plus two days is no usable time
+    # (core/usable_time.py).
+    # 1.2.7: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`). Words that leave room for the time ("shortly after 9
+    # p.m.", "at midnight on March 12") hold a fail open where another reading passes
+    # (`base._loose_time`).
     # 1.2.8: when the claim names no app, a call with that person on any app is read before the
     # check settles; a call another phone's log holds keeps a fail away (`_elsewhere.py`); and
     # an account the export shows by name only is that one account, never every account shown so
@@ -595,7 +600,7 @@ def _read_calls(data: CaseData, account_ids: set[str]) -> list[dict[str, Any]]:
         " OR to_account_id IN (SELECT value FROM json_each(?)) ORDER BY id",
         (ids, ids),
     ):
-        t = _ts(ts)
+        t = data.time(sid, ts)
         # a call that names one line twice reads with no side and holds (`_sides`, Claude
         # duet on 8262f6d, validation overseer on 60b09be)
         frm, tos, twice = _sides(data, frm, [to] if to else [])
