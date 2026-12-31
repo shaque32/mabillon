@@ -66,7 +66,7 @@ def state(lk: Lookup) -> State:
         return "placed"
     if lk.skipped:
         return "aside"
-    if lk.part:
+    if lk.part or (lk.cut_part and not lk.found):
         return "part"
     return "several" if lk.found else "close" if lk.loose or lk.near else "missing"
 
@@ -129,6 +129,14 @@ def otherwise(lk: Lookup) -> str:
     return f", {k.listed(each)}" if each else ""
 
 
+def cut_short(lk: Lookup) -> str:
+    """After a count of the messages that hold only a quote's words after a colon or dash: how
+    many of them hold them with another number or symbol."""
+    n, only = lk.cut_part, len(lk.hits) - lk.loose - lk.near
+    each = "" if only == 1 else "all " if n == only else f"{n:,} "
+    return f", {each}with other symbols or numbers" if n else ""
+
+
 def apart(lk: Lookup, body: str, where: str) -> tuple[str, Spans]:
     """How a message with the same words as a quote differs from it, as HTML, and the words'
     place in the message. where: what the words are typed from, "exhibit" or "document"."""
@@ -151,13 +159,21 @@ def to_check(files: Files, lk: Lookup, where: str, href: str = "") -> str:
     """What to look at by hand for words found but not placed, as HTML. href: a page that shows
     the message, or lists them."""
     n = len(lk.hits)
-    if n == 1 and not lk.part:
+    part = state(lk) == "part"
+    if n == 1 and not part:
         said, _ = apart(lk, files.messages(lk.hits)[0].line.body, where)
         return (f"<a href='{href}'>{said}</a>" if href else said) + _in_front(files, lk)
     many = k.count(n, "message")
     many = f"<a href='{href}'>{many}</a>" if href else many
-    if lk.part:
-        return f"Only the words after a colon or dash were found, in {many}."
+    if part:
+        only = n - lk.loose - lk.near
+        if only == n:
+            return f"Only the words after a colon or dash were found, in {many}{cut_short(lk)}."
+        how = k.listed([what for _, what in kinds(lk)], "or")
+        return (
+            f"In {many}: all its words, with {how}, in {n - only:,}, and only the words after a "
+            f"colon or dash in {only:,}{cut_short(lk)}. Find the right one by hand."
+        )
     return f"In {many}{otherwise(lk)}. Find the right one by hand.{_in_front(files, lk)}"
 
 
@@ -237,7 +253,7 @@ def each(files: Files, ids: Sequence[str], href: Callable[[str], str], here: str
     some = _in_time(files, ids)[:EACH]
     rows = []
     for m in files.messages(some):
-        at = f"{day(m.at)}, {clock(m.at)}" if m.at else "No time in the file"
+        at = f"{day(m.at)}, {clock(m.at)}" if m.at else "No usable time"
         name = at if m.id == here else f"<a href='{e(href(m.id))}'>{at}</a>"
         this = ", on this page" if m.id == here else ""
         rows.append(
@@ -399,12 +415,12 @@ def left_out(files: Files, passages: Sequence[Passage], total: int, v: Voice) ->
     quoted = sum(len(p.picked_ids) for p in once(passages))
     if not timed:
         this, it = ("this message", "it") if quoted == 1 else ("these messages", "them")
-        return f"The file gives {this} no time, so what was sent around {it} cannot be told."
+        return f"The file gives {this} no usable time, so what was sent around {it} cannot be told."
     said = _left_out(files, timed, total, v, one=quoted == 1)
     if n := len(once(passages)) - len(once(timed)):
         said += (
             f" {upper(number(n))} message{'' if n == 1 else 's'} found "
-            f"{'has' if n == 1 else 'have'} no time in the file, so what was sent around "
+            f"{'has' if n == 1 else 'have'} no usable time, so what was sent around "
             f"{'it' if n == 1 else 'them'} cannot be told."
         )
     return said

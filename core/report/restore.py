@@ -35,7 +35,7 @@ from core.restore.store import (
     tally,
 )
 from core.restore.view import ContextView, Line, match_view
-from core.selection.audit import label_unsure, reworded
+from core.selection.audit import held_otherwise, label_unsure, stored_as_one
 from core.selection.picks import Lookup
 
 REWORDED_SHOWN = 3  # messages printed for a line whose words they hold with other punctuation
@@ -177,25 +177,42 @@ def reworded_text(conn: sqlite3.Connection, lk: Lookup) -> str:
     out = [
         "<p><span class='nf'>Not found word for word.</span> The same words with different "
         f"punctuation are in {n:,} message{'' if n == 1 else 's'}, so this line is not counted as "
-        "found."
-        + (
-            f" In at least one, {shown(lk.before)} in front of the words was not compared: "
-            "Mabillon cannot tell whether it is part of what the exhibit quotes."
-            if label_unsure(conn, lk)
-            else ""
-        )
-        + "</p><ul class='notes'>"
+        f"found.{_not_compared(conn, lk)}</p><ul class='notes'>"
     ]
-    for rid in lk.reworded[:REWORDED_SHOWN]:
+    return "".join(out) + _listed(conn, lk.reworded) + "</ul>"
+
+
+def _not_compared(conn: sqlite3.Connection, lk: Lookup) -> str:
+    if not label_unsure(conn, lk):
+        return ""
+    return (
+        f" In at least one, {shown(lk.before)} in front of the words was not compared: "
+        "Mabillon cannot tell whether it is part of what the exhibit quotes."
+    )
+
+
+def other_symbols_text(conn: sqlite3.Connection, lk: Lookup) -> str:
+    """After "Not found": the messages holding the line's words with another symbol or number."""
+    ids = tuple(rid for rid in lk.hits if rid not in lk.reworded)
+    return (
+        "<p>The same words with other symbols or numbers are in "
+        f"{len(ids):,} message{'' if len(ids) == 1 else 's'}.{_not_compared(conn, lk)} Check this "
+        f"line against the exhibit.</p><ul class='notes'>{_listed(conn, ids)}</ul>"
+    )
+
+
+def _listed(conn: sqlite3.Connection, ids: tuple[str, ...]) -> str:
+    out = []
+    for rid in ids[:REWORDED_SHOWN]:
         source, locator, body = conn.execute(
             "SELECT source_id, locator, body FROM messages WHERE id = ?", (rid,)
         ).fetchone()
         out.append(
             f"<li><span class='mono'>{e(source)} {e(locator)}</span> (observed): {shown(body)}</li>"
         )
-    if n > REWORDED_SHOWN:
-        out.append(f"<li>{n - REWORDED_SHOWN:,} more.</li>")
-    return "".join(out) + "</ul>"
+    if len(ids) > REWORDED_SHOWN:
+        out.append(f"<li>{len(ids) - REWORDED_SHOWN:,} more.</li>")
+    return "".join(out)
 
 
 def context_table(lines: tuple[Line, ...] | list[Line]) -> str:
@@ -265,6 +282,15 @@ def view_block(view: ContextView) -> str:
     return "".join(out)
 
 
+def same_sentence(seqs: tuple[int, ...], noun: str) -> str:
+    """That these quoted messages of an exhibit are one message (picks.py one_message)."""
+    each = [str(n) for n in seqs]
+    return (
+        f"{noun.capitalize()}s {', '.join(each[:-1])} and {each[-1]} were found in one and "
+        "the same message in the phone records."
+    )
+
+
 def found_sentence(t: Tally, split: ExcerptSplit, other_marks: int = 0) -> str:
     """How many of an exhibit's quoted messages were found, how many are in a message only with
     other punctuation, and how many parts of it are not counted as quoted messages."""
@@ -318,9 +344,12 @@ def exhibit_section(
     )
     counted = tally(conn, ex.id)
     stale = stale_reason(conn, ex.id)
-    other = reworded(conn, ex.id)
+    held = held_otherwise(conn, ex.id)
+    other = {k: lk for k, lk in held.items() if lk.loose}
     if not stale:  # an old count would read as the result of the search that is due
-        out.append(f"<p>{found_sentence(counted, ex.split, len(other))}</p>")
+        said = [found_sentence(counted, ex.split, len(other))]
+        said += [same_sentence(seqs, "quoted message") for seqs in stored_as_one(conn, ex.id)]
+        out.append(f"<p>{' '.join(said)}</p>")
     else:
         out.append(f"<div class='banner'><strong>Search again.</strong> {e(stale)}</div>")
     for x in load_excerpts(conn, ex.id):
@@ -337,6 +366,8 @@ def exhibit_section(
         if not matches:
             lk = other.get(x.id)
             out.append(reworded_text(conn, lk) if lk else not_found_text(conn, x))
+            if not lk and x.id in held:
+                out.append(other_symbols_text(conn, held[x.id]))
             continue
         if len(matches) > 1:
             if len(matches) >= MAX_MATCHES:  # x.searched says when more were found

@@ -19,6 +19,7 @@ from urllib.parse import unquote
 from eval.fidelity.case_facts import MONTHS, Fact, length_words, order, utc
 from eval.fidelity.case_people import People, counted, listed
 from eval.fidelity.case_quotes import pause
+from eval.fidelity.case_standing import goes
 from eval.fidelity.case_words import Assumption, Claim, Item, by_name
 from eval.fidelity.claim_state import CONFIRM
 from eval.fidelity.near_misses import is_date
@@ -237,9 +238,13 @@ def _page(r: PageReader, n: Node) -> object:
 
 def _links(r: PageReader, n: Node, x: Record) -> None:
     """The page's links are about this record and this claim, a step goes the way it says, and the
-    link back opens the claim at this item."""
+    link back opens the claim at this item. An exhibit that shows the message is named in a link
+    to it."""
     mine = {x.item.id, x.c.id, x.f.id}
-    for a in n.find("a"):
+    shown = [a for a in n.find("a") if a.attrs.get("href", "").startswith("/exhibit")]
+    want = r.quotes.marks().exhibits(x.f.id) if x.f.kind == "message" else []
+    goes(r, shown, [(name, f"/exhibit?id={i}") for i, name in want], n)
+    for a in (a for a in n.find("a") if a not in shown):
         q, to = r.query(a), a.attrs.get("href", "")
         ids = [*q.get("id", []), *q.get("item", [])]
         if "#ev" in to:
@@ -364,7 +369,9 @@ def _whose(x: Record) -> str:
 
 def _twice(r: PageReader, f: Fact) -> str:
     """What a record writes more than once, or names more people for than the case stores."""
-    lines = (r.two_texts(f), r.group_call(f), r.no_side(f), r.lengths(f))
+    lines = (
+        r.two_texts(f), r.group_call(f), r.no_side(f), r.lengths(f), r.unsent(f), r.more_to(f),
+    )  # fmt: skip
     return " ".join(x for x in lines if x)
 
 
@@ -576,7 +583,7 @@ def _shows_sender(x: Record, a: Assumption) -> str:
 def _shows_time(r: PageReader, f: Fact) -> str:
     day = on_day(r, f)
     if day is None or f.utc is None:
-        return "The file gives it no time that can be read."
+        return "The file gives it no usable time."
     out = f"{_did(f)} {when(r, f)}"
     out += f", {length_words(f.seconds)} long." if f.seconds else "."
     there = f.utc.date()
@@ -663,7 +670,7 @@ def _talk(r: PageReader, n: Node) -> object:
 
 def _day_said(day: date | None) -> str:
     if day is None:
-        return "No time in the file"
+        return "No usable time"
     return f"{day:%A}, {short(day)}, {day.year}"
 
 
@@ -733,9 +740,9 @@ def _more(r: PageReader, way: str, some: list[Fact], target: Fact) -> str:
         if target.utc is None:
             said = counted(len(timed), "message with a time", "messages with a time")
         said += span([on_day(r, f) for f in timed])
-        return said + (f", and {k:,} with no time" if k else "")
+        return said + (f", and {k:,} with no usable time" if k else "")
     if target.utc is not None:
-        return counted(k, "message with no time", "messages with no time")
+        return counted(k, "message with no usable time", "messages with no usable time")
     side = "before" if way == "earlier" else "after"
     return counted(k, f"message listed {side} it", f"messages listed {side} it")
 
@@ -983,7 +990,7 @@ def _filed(x: Record) -> str:
     sheet = _sheet(r, f)
     out = [f"{x.file}, {sheet[0]} sheet, row {sheet[1]}" if sheet else f"{x.file}, at {f.locator}"]
     if f.kind != "contact":
-        time = "no time that can be read" if f.raw else "no time given"
+        time = "no usable time" if f.raw else "no time given"
         time = stored_utc(f) if f.utc else time
         out.append(
             f"Its message: {time}" if f.kind == "attachment" else time[:1].upper() + time[1:]

@@ -20,6 +20,7 @@ from core.audit.testability import ACCEPT_ACTION
 from core.casework import remove
 from core.claims.propose import PROPOSE_ACTION
 from core.report.fmt import e, q, said, value
+from core.review import reworded
 from core.review.activity import VIEW
 from core.review.redecide import CARRY_ACTION
 from ui import log_steps as L
@@ -366,14 +367,16 @@ class Rows:
             more = f", for {n} parts of the claim"
         status = x.text("status") or "no status"
         verb = W.DECIDED.get(status) or f"Set to {q(status)}"
+        why = _why(x.text("reason"))
+        if reworded.CHANGED in x.p:
+            verb, why = W.ASKED, e(x.text("reason"))
         on = f" on {self.claim(x)}" if W.claim_of(x.p) else ""
         columns = (
             "<li class='lg-sub lg-cols'><p class='lg-t'>Entry</p><p class='lg-w'>Record</p>"
             "<p class='lg-x'>The part of the claim it was judged for</p></li>"
         )
         return _Told(
-            f"<p>{verb} {k.count(records, 'record')}{on}{more}.</p>"
-            + _quiet(_why(x.text("reason"))),
+            f"<p>{verb} {k.count(records, 'record')}{on}{more}.</p>" + _quiet(why),
             self.inside(s, lambda y: judged[y.seq][0], lambda y: judged[y.seq][1], head=columns),
         )
 
@@ -407,7 +410,9 @@ class Rows:
         )
 
     def stipulations(self, s: Step) -> _Told:
-        words = [q(W.without_id(x.text("statement"))) for x in s.entries]
+        words = [
+            " ".join((q(W.without_id(x.text("statement"))), *W.who_that_is(x.p))) for x in s.entries
+        ]
         return _Told(
             f"<p>Confirmed who used each phone, {k.count(len(words), 'stipulation')}.</p>"
             + _quiet(*words),

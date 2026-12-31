@@ -34,8 +34,9 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections import defaultdict
-from collections.abc import Sequence
+from bisect import bisect_left
+from collections import Counter, defaultdict, deque
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import combinations, groupby
@@ -43,29 +44,35 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from core import encryption
+from core.audit.record_index import files_held
 from core.contracts import short_hash
 from core.enrich.local_time import device_zone, parse_utc
 from core.restore.match import Index, texts_of
 from core.restore.store import known_label, load_excerpts, load_matches, searched_statement, tally
 from core.restore.view import Line, ThreadInfo, message_lines, thread_info
+from core.selection.parties import Chats, told_apart
 from core.selection.picks import (
+    COPY_WINDOW,
     MAX_PLACES,
     Facts,
     Lookup,
     Place,
     case_names,
+    chats_of,
     document_lookups,
     exhibit_ids,
     exhibit_lookups,
     facts,
     folded_texts,
     look_up,
+    one_message,
     same_message,
     tagged,
 )
 from core.timeline.gaps import Gap, find_gaps
 from core.timeline.records import CaseRecords
 from core.timeline.settings import Settings
+from core.usable_time import UsableTimes
 
 EXCHANGE_GAP = timedelta(hours=1)  # a longer pause between two messages starts a new exchange
 MIN_SIDE = 3  # messages shown before and after the picks, reaching outside the exchange if needed
@@ -304,18 +311,23 @@ class _Msg:
 class _Thread:
     """One thread's messages in order, and the exchange each one belongs to."""
 
-    def __init__(self, conn: sqlite3.Connection, thread_id: str) -> None:
+    def __init__(
+        self, conn: sqlite3.Connection, thread_id: str, chats: Chats | None = None
+    ) -> None:
         rows = conn.execute(
-            "SELECT id, ts_utc, locator, sender_account_id, sender_raw, body, source_id"
+            "SELECT id, ts_utc, locator, sender_account_id, sender_raw, body, source_id, direction"
             " FROM messages WHERE thread_id = ?",
             (thread_id,),
         ).fetchall()
-        # core/audit/context.py's order: known times first in UTC order, then source order.
-        rows.sort(key=lambda r: (r[1] is None, r[1] or "", _natural(r[2]), r[0]))
+        chat = (chats or Chats()).of(conn, [thread_id])[thread_id]
+        usable = UsableTimes(conn)
+        at = {r[0]: usable(r[6], parse_utc(r[1])) for r in rows}
+        # core/audit/context.py's order: usable times first in UTC order, then source order.
+        rows.sort(key=lambda r: (at[r[0]] is None, at[r[0]] and r[1], _natural(r[2]), r[0]))
         self.id = thread_id
         self.msgs = [
             _Msg(
-                Facts(r[0], thread_id, r[6], folded_texts(r[5]), parse_utc(r[1])),
+                Facts(r[0], thread_id, r[6], folded_texts(r[5]), at[r[0]], chat.who(r[3], r[7])),
                 r[3] or r[4] or "",
             )
             for r in rows
@@ -371,6 +383,18 @@ def _between(run: list[int]) -> list[tuple[Role, int | None, int]]:
         + [("between", None, len(run) - 2 * half)]
         + [("between", i, 0) for i in run[-half:]]
     )
+
+
+class _Threads(dict[str, _Thread]):
+    """Each thread, read when it is first asked for."""
+
+    def __init__(self, conn: sqlite3.Connection, chats: Chats) -> None:
+        super().__init__()
+        self.conn, self.chats = conn, chats
+
+    def __missing__(self, thread_id: str) -> _Thread:
+        self[thread_id] = th = _Thread(self.conn, thread_id, self.chats)
+        return th
 
 
 def _layout(th: _Thread, picks: list[int], a: int, b: int) -> list[tuple[Role, int | None, int]]:
@@ -561,17 +585,47 @@ def _copies(x: _Built, p: _Built) -> bool:
 
 def not_copied(here: Sequence[Facts], there: Sequence[Facts]) -> tuple[int, int]:
     """How many messages of each of two exchanges have no copy in the other (`same_message`),
-    each message the copy of one at most. Pairs are made in time order, the earliest message
-    still free first, which leaves the fewest over: two blank messages half an hour apart are
-    two, and "ok" sent twice on both phones is two copies even when one clock is a minute off."""
-    free = sorted((m for m in there if m.utc is not None), key=lambda m: m.utc or _LAST)
-    copied = 0
-    for m in sorted(here, key=lambda m: m.utc or _LAST):
-        twin = next((k for k, x in enumerate(free) if same_message(m, x)), None)
-        if twin is not None:
-            del free[twin]
-            copied += 1
-    return len(here) - copied, len(there) - copied
+    each message the copy of one at most, in the pairs that leave the fewest over: two blank
+    messages half an hour apart are two, and "ok" sent twice on both phones is two copies even
+    when one clock is a minute off. A message takes the earliest copy still free, or one whose
+    own message can take another."""
+    timed: dict[str, list[tuple[datetime, int]]] = defaultdict(list)  # by text, in time order
+    for k, x in sorted(enumerate(there), key=lambda kx: kx[1].utc or _LAST):
+        for text in x.texts if x.utc is not None else ():
+            timed[text].append((x.utc, k))
+
+    def near(m: Facts) -> Iterator[int]:
+        for text in m.texts if m.utc is not None else ():
+            at = timed.get(text, [])
+            first = bisect_left(at, True, key=lambda x: m.utc - x[0] <= COPY_WINDOW)
+            for utc, k in at[first:]:
+                if utc - m.utc > COPY_WINDOW:
+                    break
+                yield k
+
+    copy: dict[int, int] = {}  # position in here -> position in there of its copy
+    of: dict[int, int] = {}  # and the other way
+    no_use: set[int] = set()  # in there: nothing that leads from these is free
+    for i in sorted(range(len(here)), key=lambda i: here[i].utc or _LAST):
+        asked: dict[int, int] = {}  # position in there -> who in here asked for it
+        asking = deque([i])
+        while asking:
+            j = asking.popleft()
+            for k in sorted(near(here[j]), key=of.__contains__):  # those still free first
+                if k in asked or k in no_use or not same_message(here[j], there[k]):
+                    continue
+                asked[k] = j
+                if k in of:
+                    asking.append(of[k])
+                    continue
+                while k is not None:  # free: each who asked takes it, and gives up its own
+                    j = asked[k]
+                    of[k], copy[j], k = j, k, copy.get(j)
+                asking.clear()
+                break
+        if i not in copy:
+            no_use |= asked.keys()
+    return len(here) - len(copy), len(there) - len(copy)
 
 
 def _merged(spans: tuple[tuple[int, int], ...]) -> tuple[tuple[int, int], ...]:
@@ -591,7 +645,7 @@ def _unit_passages(
     places: list[Place],
     selection: set[str],
     maybe: set[str],
-    threads: dict[str, _Thread],
+    threads: _Threads,
 ) -> list[Passage]:
     """Every passage of one unit in time order, each copy on another source right after the
     passage it copies."""
@@ -601,8 +655,6 @@ def _unit_passages(
         spans[p.thread_id][p.record_id] = _merged((*got, *p.spans))
     built: list[_Built] = []
     for tid in sorted(spans):
-        if tid not in threads:
-            threads[tid] = _Thread(conn, tid)
         th = threads[tid]
         by_exchange: dict[int, dict[str, tuple[tuple[int, int], ...]]] = defaultdict(dict)
         for rid, sp in spans[tid].items():
@@ -642,12 +694,13 @@ encryption.on_lock(_forget_indexes)  # no message text stays in memory once a ca
 
 def _index(conn: sqlite3.Connection) -> Index:
     """The matcher's index of every message body. Its tolerant and transliteration folds take
-    seconds to build in a large case, so it is kept in memory for the database file while its
-    messages are unchanged. Mabillon only ever adds messages, so their count, last rowid and total
-    length tell when they changed. Locking any case drops every kept index."""
+    seconds to build in a large case, so it is kept in memory for the database file while the
+    case holds the same files, each from the same import, and as many messages of the same total
+    length. Locking any case drops every kept index."""
     path = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
-    key = tuple(
-        conn.execute("SELECT COUNT(*), MAX(rowid), TOTAL(LENGTH(body)) FROM messages").fetchone()
+    key = (
+        files_held(conn),
+        *conn.execute("SELECT COUNT(*), MAX(rowid), TOTAL(LENGTH(body)) FROM messages").fetchone(),
     )
     kept = _INDEXES.get(path) if path else None
     if kept is not None and kept[0] == key:
@@ -661,11 +714,11 @@ def _index(conn: sqlite3.Connection) -> Index:
     return index
 
 
-def reworded(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
+def held_otherwise(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
     """Excerpt id -> the lookup of each quoted message Context Restore did not find, where some
-    message holds the same words with different punctuation. The exhibit's section and the draft
-    request read this, and the Selection audit the same lookup (exhibit_lookups), so the three
-    say the same of a line."""
+    message holds the same words with different punctuation, or with other symbols or numbers.
+    The exhibit's section reads this, and the Selection audit the same lookup (exhibit_lookups),
+    so the two say the same of a line."""
     t = tally(conn, exhibit_id)
     if not t.missing or not t.searched:
         return {}
@@ -674,15 +727,38 @@ def reworded(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
     for x in load_excerpts(conn, exhibit_id):
         if x.id not in t.aside and not load_matches(conn, x.id):
             lk = look_up(conn, x.text, x.seq, index)
-            if lk.loose and not lk.found:
+            if (lk.loose or lk.near) and not lk.found:
                 out[x.id] = lk
     return out
+
+
+def reworded(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
+    """Those of held_otherwise that some message holds with different punctuation only. The draft
+    request leaves these out of its misses. A line held only with another symbol or number ("$500"
+    and "€500") is a miss, so it is never here."""
+    return {k: lk for k, lk in held_otherwise(conn, exhibit_id).items() if lk.loose}
 
 
 def label_unsure(conn: sqlite3.Connection, lk: Lookup) -> bool:
     """Some message holds only the words after text that is more than a time and a known name, so
     that text may be part of what the exhibit quotes (as Tally.unsure, for a line reworded)."""
     return bool(lk.before) and not known_label(conn, lk.before)
+
+
+def stored_as_one(conn: sqlite3.Connection, exhibit_id: str) -> list[tuple[int, ...]]:
+    """The exhibit's quoted messages that are one and the same message, by number (picks.py
+    one_message): of those the last search found in one, the ones the Selection audit places on
+    one. A line that other messages hold with other marks may be any of them."""
+    aside = tally(conn, exhibit_id).aside
+    lines = [x for x in load_excerpts(conn, exhibit_id) if x.id not in aside]
+    held = {x.id: {f.record_id for f in load_matches(conn, x.id)} for x in lines}
+    times = Counter(record for records in held.values() for record in records)
+    alike = [x for x in lines if any(times[record] > 1 for record in held[x.id])]
+    if not alike:
+        return []
+    index = _index(conn)
+    placed = {text: look_up(conn, text, 0, index).places for text in {x.text for x in alike}}
+    return one_message((x.seq, placed[x.text]) for x in alike)
 
 
 @dataclass(frozen=True)
@@ -750,7 +826,8 @@ def selection_audit(
         for lk in lookups[p.ids[0]]:
             placed[p.doc].update(pl.record_id for pl in lk.places)
             hits[p.doc].update(lk.hits)
-    threads: dict[str, _Thread] = {}
+    chats = chats_of(index)
+    threads = _Threads(conn, chats)
     units: list[Unit] = []
     for p in paras:
         pid = p.ids[0]
@@ -820,7 +897,7 @@ def selection_audit(
         unsearched=tuple(unsearched),
         paragraphs=len(paras),
         docs=tuple(dict.fromkeys((p.doc, p.title) for p in paras)),
-        same=_same_messages(conn, units),
+        same=_same_messages(conn, units, chats),
     )
 
 
@@ -849,17 +926,20 @@ def quiet(p: Passage, stretches: list[Gap]) -> tuple[Quiet, ...]:
     return tuple(sorted(out, key=lambda q: (q.side == "after", q.start_utc)))
 
 
-def _same_messages(conn: sqlite3.Connection, units: list[Unit]) -> dict[str, str]:
+def _same_messages(
+    conn: sqlite3.Connection, units: list[Unit], chats: Chats | None = None
+) -> dict[str, str]:
     """For every message in the passages' exchanges that has a copy on another source
     (core/selection/picks.py same_message), the id that stands for all its copies. A group never
-    holds two messages of one source, so two like messages on one phone stay two."""
+    holds two messages of one source, so two like messages on one phone stay two, nor two that the
+    files tell apart (core/selection/parties.py)."""
     ids = sorted({r for u in units for p in u.passages for r in p.exchange_ids})
     by_text: dict[str, list[Facts]] = defaultdict(list)
-    for f in facts(conn, ids).values():
+    for f in facts(conn, ids, chats).values():
         for text in f.texts:
             by_text[text].append(f)
     head = {i: i for i in ids}
-    sources = {i: {f.source_id} for fs in by_text.values() for f in fs for i in [f.id]}
+    groups = {f.id: [f] for fs in by_text.values() for f in fs}
 
     def root(x: str) -> str:
         while head[x] != x:
@@ -868,11 +948,16 @@ def _same_messages(conn: sqlite3.Connection, units: list[Unit]) -> dict[str, str
 
     for group in by_text.values():
         for a, b in combinations(sorted(group, key=lambda f: (f.utc or _LAST, f.id)), 2):
-            ra, rb = root(a.id), root(b.id)
-            if ra != rb and same_message(a, b) and not sources[ra] & sources[rb]:
-                keep, drop = min(ra, rb), max(ra, rb)
+            if not same_message(a, b):
+                continue
+            keep, drop = sorted((root(a.id), root(b.id)))
+            if keep != drop and not any(
+                x.source_id == y.source_id or told_apart(x.who, y.who)
+                for x in groups[keep]
+                for y in groups[drop]
+            ):
                 head[drop] = keep
-                sources[keep] |= sources.pop(drop)
+                groups[keep] += groups.pop(drop)
     return {i: root(i) for i in ids if root(i) != i}
 
 
@@ -1070,7 +1155,7 @@ def lookup_note(lk: Lookup) -> str:
         (how, n)
         for how, n in (
             ("different punctuation", lk.loose),
-            ("other symbols or numbers", lk.near),
+            ("other symbols or numbers", lk.near + (lk.cut_part if lk.found else 0)),
         )
         if n
     ]
@@ -1081,6 +1166,13 @@ def lookup_note(lk: Lookup) -> str:
         return (
             "The whole quote was not found. Only the words after a colon or dash were found, in "
             f"{_n(lk.found, 'message')}, so it is not placed." + loose
+        )
+    if lk.cut_part and not lk.found:
+        n = lk.cut_part
+        return (
+            "The whole quote was not found. Only the words after a colon or dash, with other "
+            f"symbols or numbers, are in {_n(n, 'message')}, so it is not placed and "
+            f"{'it is' if n == 1 else 'they are'} marked as may be quoted." + loose
         )
     if not lk.found and not kinds:
         return (

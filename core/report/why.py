@@ -25,7 +25,6 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.audit.assumptions import CLAIM_ONLY_TEMPLATES
 from core.contracts import (
@@ -41,6 +40,8 @@ from core.report.fmt import e, q
 from core.report.names import Names
 from core.review import device_names
 from core.review.owner_rule import owner_rule_alone
+from core.usable_time import UsableTimes
+from core.zones import zone_info
 
 _RULE = re.compile(r"^Rule (\w+'{0,2}): ")
 # a record's id may hold a space ("call:item2:Call Log!19"): it is known by its kind and a colon
@@ -144,9 +145,8 @@ def _zone(name: str | None) -> tuple[tzinfo, str] | None:
     """The zone and how a reader says it: 'New York time', or 'UTC'."""
     if not name:
         return None
-    try:
-        z = ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
+    z = zone_info(name)
+    if z is None:
         return None
     if name.upper() in ("UTC", "ETC/UTC"):
         return z, "UTC"
@@ -193,6 +193,7 @@ class _Case:
         self.names = names
         self._records: dict[str, _Record] = {}
         self._phones: dict[str, str] | None = None
+        self._usable = UsableTimes(conn)
 
     def record(self, rid: str) -> _Record:
         if rid in self._records:
@@ -206,7 +207,7 @@ class _Case:
         ).fetchone()
         if m is not None:
             out.source_id, ts, out.offset_min, out.ts_raw = m[0], m[1], m[2], m[3]
-            out.ts_utc = datetime.fromisoformat(ts) if ts else None
+            out.ts_utc = self._usable(m[0], datetime.fromisoformat(ts) if ts else None)
             if m[5]:
                 out.sender = " ".join(x for x in (m[4], m[5]) if x)
                 out.saved_as = m[6] or None
@@ -216,7 +217,7 @@ class _Case:
             ).fetchone()
             if c is not None:
                 out.source_id, out.offset_min, out.ts_raw = c[0], c[2], c[3]
-                out.ts_utc = datetime.fromisoformat(c[1]) if c[1] else None
+                out.ts_utc = self._usable(c[0], datetime.fromisoformat(c[1]) if c[1] else None)
             else:
                 k = self.conn.execute(
                     "SELECT source_id, name FROM contacts WHERE id = ?", (rid,)

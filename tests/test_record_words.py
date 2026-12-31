@@ -624,6 +624,7 @@ WRITTEN = {
 # ("deleted 88 messages")
 CLAIM_READERS = {
     "core/audit/assumption_filler.py",
+    "core/audit/named_writer.py",
     "core/claims/limits.py",
     "core/claims/safe_type.py",
 }
@@ -1018,7 +1019,8 @@ def test_an_examiner_or_a_case_named_leader_can_work(tmp_path):
 
 
 def _decide_everything(conn: sqlite3.Connection, who: str) -> None:
-    """One examiner did all there is to do in a case, then ran the rules again over it."""
+    """One examiner did all there is to do in a case, ran the full audit it then needs, and decided
+    on the verdicts."""
     conn.execute("DELETE FROM case_events")  # `_case` writes it straight in, with no log entry
     for (item,) in conn.execute("SELECT id FROM evidence_items ORDER BY id LIMIT 12").fetchall():
         actions.decide_evidence(conn, item, EvidenceStatus.ACCEPTED, who, "seen")
@@ -1035,7 +1037,7 @@ def _decide_everything(conn: sqlite3.Connection, who: str) -> None:
     device = conn.execute("SELECT id FROM devices ORDER BY id").fetchone()[0]
     actions.name_device(conn, device, ["ITEM 9"], who)
     add_exhibit(conn, "Exhibit 5", "see you there", ExcerptSplit.LINE, who)
-    redecide(conn, who)
+    _audit(conn)
     claims = [r[0] for r in conn.execute("SELECT DISTINCT claim_id FROM verdicts")]
     for claim in claims:
         actions.confirm_verdict(conn, claim, who)

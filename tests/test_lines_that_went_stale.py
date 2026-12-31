@@ -140,14 +140,16 @@ def test_a_withdrawn_stipulation_is_not_reported_as_never_recorded(screen):
     assert len(ids) == 2
     _post(app, "/stipulation/withdraw", id=ids[0], back="/setup")
     line = _item(conn, "was withdrawn after the verdicts were set")
-    assert "Dana Reyes withdrew on" in line and "until the verdicts are re-run." in line
+    assert "Dana Reyes withdrew on" in line and "until a new full audit has run." in line
     _post(app, "/stipulation/withdraw", id=ids[1], back="/setup")
     items = _items(conn)
     assert not any("stipulation was recorded" in x for x in items)
     assert any(x.startswith("No device-ownership stipulation stands.") for x in items)
     assert sum("was withdrawn after the verdicts were set" in x for x in items) == 2
-    redecide(conn, ME)  # now no verdict rests on them
-    items = _items(conn)
+    with pytest.raises(actions.ReviewError, match="run the full audit"):  # the line says so too
+        redecide(conn, ME)
+    pipeline.run_audit(conn, demo._components(conn, demo.load_gold()))
+    items = _items(conn)  # now no verdict rests on them
     assert any(x.startswith("No device-ownership stipulation stands.") for x in items)
     assert not any("was withdrawn after" in x for x in items)
 

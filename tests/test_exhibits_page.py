@@ -9,6 +9,7 @@ import re
 import shutil
 import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -18,8 +19,10 @@ from core.contracts import ExcerptSplit
 from core.db import apply_schema, connect
 from core.restore.match import MATCHER_VERSION
 from core.restore.store import load_excerpts, load_exhibits
+from core.review.actions import stipulate_device_owner
 from core.selection.audit import selection_audit
 from eval import run_pipeline
+from tests import test_two_senders as two_senders
 from ui import exhibits_page as X
 from ui.app import App, Request, Response
 
@@ -266,6 +269,23 @@ def test_a_count_is_not_kept_past_a_change_to_the_messages(app, conn) -> None:
     row = _rows(_get(app))["Exhibit 4"]
     assert row.startswith("1 of 2 messages found, in the Telegram conversation @northstar on")
     assert "1 was not found. Check the typing of 1 message" in row
+
+
+def test_a_count_is_not_kept_past_a_statement_of_who_used_a_phone(tmp_path) -> None:
+    """One message, held on one person's two phones under the number of each."""
+    db = tmp_path / "two.db"
+    with closing(sqlite3.connect(db)) as conn:
+        two_senders.case(*two_senders.IN_STEP, own=two_senders.TWO_PHONES).backup(conn)
+        app = App(db, expert="Test Expert", port=8765)
+        _add(app, "on my way now")
+        two_senders.used(conn, {"p1": "Alex Stone"}).commit()
+        row = _rows(_get(app))["Exhibit 4"]
+        assert row.startswith("0 of 1 message found. It is in 2 messages"), row
+        ((alex,),) = conn.execute("SELECT person_id FROM stipulations")
+        stipulate_device_owner(conn, "dev:p2", "Alex Stone", "expert:Test Expert", person_id=alex)
+        conn.commit()
+    row = _rows(_get(app))["Exhibit 4"]
+    assert row.startswith("1 of 1 message found") and "The same message is also on" in row, row
 
 
 def test_a_long_list_is_counted_over_several_views(app, monkeypatch) -> None:

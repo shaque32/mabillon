@@ -68,7 +68,8 @@ the scripted case).
   both are found, and the next two messages are left out. An exhibit never changes a verdict.
 - **`mabillon demo --paired`** builds the same scripted case and then imports `item1-full.ufdr`,
   a UFDR of Item 1 that holds records the curated report does not (eval/synthetic/paired.py). It
-  is imported after the audit, so every verdict is the same as in the plain demo. Quoted
+  is imported after the audit, so every verdict is the same as in the plain demo, and every page
+  says that the verdicts are out of date until the full audit runs again, as in a real case. Quoted
   messages (Selection in the menu) then shows the paired selection audit (each report record
   found once, more than once or not found in the UFDR, and the records left out near each
   claim), and C05's page says the UFDR holds 4 records within an hour of its messages that the

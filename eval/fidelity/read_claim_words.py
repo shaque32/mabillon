@@ -58,8 +58,12 @@ _SPOKEN = (  # "half past nine", "a quarter to midnight", "ten minutes before no
     rf"\s+(?:to|past|before|after|till|until))\s+(?:midnight|noon|{_HOUR}(?![\w:/]))"
     rf"|(?<!\w){_HOUR}\s+o['’]clock)"
 )
+_DAY_FIRST = (  # "27 July", "the 1st of May"; "may" with no capital is the verb
+    rf"(?<![\w:/.\-])[0-3]?\d(?:st|nd|rd|th)?\s+(?:of\s+)?(?-i:{_MONTH})"
+)
 _WHEN = re.compile(  # what is always picked: a date with its day, a time of day
-    rf"\b{_DAY}|\b{_MONTH}\s+20\d\d|\b\d{{1,2}}:\d\d|\b\d{{1,2}} ?[ap]\.?m\b|\b{_SPOKEN}"
+    rf"\b{_DAY}|{_DAY_FIRST}|\b{_MONTH}\s+20\d\d|\b\d{{1,2}}:\d\d|\b\d{{1,2}} ?[ap]\.?m\b"
+    rf"|\b{_SPOKEN}"
     r"|(?<![\w/.\-])\d{1,2}/\d{1,2}/(?:20)?\d\d(?![\w/])"
     r"|(?<![\w:/.\-])[0-2]\d:?[0-5]\d\s*(?:hrs?|hours)\b|\b(?:midnight|noon)\b",
     re.I,

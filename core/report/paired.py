@@ -15,14 +15,22 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.enrich.local_time import format_local
 from core.report.fmt import e
 from core.report.restore import q
 from core.restore.store import FIDELITY_WORDS
 from core.selection.audit import gap_text
-from core.selection.paired import ClaimNearby, Nearby, Pair, PairedCheck, Rec
+from core.selection.paired import (
+    ClaimNearby,
+    Match,
+    Nearby,
+    Pair,
+    PairedCheck,
+    Rec,
+)
+from core.selection.parties import names_an_app
+from core.zones import zone_info
 
 SHOW = 25  # records listed per claim and pair; the rest are counted
 SHOW_RECORDS = 50  # report records not found or found more than once, listed per pair
@@ -61,11 +69,7 @@ def _index(check: PairedCheck, p: Pair) -> int:
 
 
 def _when(r: Rec, zone: str | None) -> str:
-    try:
-        z = ZoneInfo(zone) if zone else None
-    except (ZoneInfoNotFoundError, ValueError):
-        z = None
-    return format_local(r.ts, z, r.ts_raw)
+    return format_local(r.ts, zone_info(zone), r.ts_raw)
 
 
 def _distance(n: Nearby, anchor_ts: object) -> str:
@@ -101,6 +105,23 @@ def _counts(p: Pair) -> str:
     )
 
 
+def not_found(m: Match, p: Pair, where: str = "") -> str:
+    """A report record not found, and what may be it on an app of another name: "not found on Kik,
+    but a message with the same words on Kik Messenger may be it"."""
+    recs, r = [p.full_records[rid] for rid in m.candidates], m.record
+    if not recs:
+        return f"not found{where}"
+    what = f"a {r.kind}" if len(recs) == 1 else _n(len(recs), r.kind)
+    if r.kind == "message":
+        what += " with the same words" if r.text else " with no text"
+    there = " or ".join(sorted({_app(x.app, "an app without a name") for x in recs}))
+    return f"not found on {_app(r.app, 'its app')}{where}, but {what} on {there} may be it"
+
+
+def _app(name: str, unnamed: str) -> str:
+    return q(name) if names_an_app(name) else unnamed
+
+
 def _unsure(p: Pair) -> str:
     """The report's records not found, or found more than once, so every state is visible."""
     odd = [m for m in p.matches if m.state != "matched"]
@@ -110,7 +131,7 @@ def _unsure(p: Pair) -> str:
     for m in odd[:SHOW_RECORDS]:
         r = m.record
         state = (
-            "not found in the larger source"
+            not_found(m, p, " in the larger source")
             if m.state == "unmatched"
             else f"found {len(m.candidates):,} times, or another report record could be the same "
             "one, so code does not decide which"
@@ -135,25 +156,30 @@ def _left_out(p: Pair) -> str:
     msgs, calls = (p.full_count(k, "not_in_report") for k in ("message", "call"))
     threads = p.missing_threads()
     whole = sum(1 for t in threads if t[4])
-    may_be = sum(1 for s in p.full_state.values() if s == "may_be")
     line = (
         f"<p><strong>{_source(p, True)} holds {_n(msgs, 'message')} in "
         f"{_n(len(threads), 'conversation')}"
         + (f" ({whole:,} of them not in the report at all)" if whole else "")
         + f" and {_n(calls, 'call')} that the report does not.</strong>"
     )
-    if may_be:
+    if may_be := p.may_be(other_app=False):
         line += (
             f" Not counted: {_n(may_be, 'record')} that may be in the report: a report record "
             "could be one of several, or a report record not found is near it in the same app "
             "and direction, so it may be that record printed differently."
         )
+    if other := p.may_be(other_app=True):
+        line += (
+            f" {'Also not' if may_be else 'Not'} counted: {_n(other, 'record')} that may be in "
+            "the report under another app name, since two tools can name one app differently or "
+            "not name it."
+        )
     later = sum(1 for s in p.full_state.values() if s == "not_compared")
     if later:
         line += (
             f" Also not counted: {_n(later, 'record')} dated after the report's extraction, or "
-            "with no time to place before it (every contact), so the report may not have been "
-            "able to hold them."
+            "with no usable time to place before it (every contact), so the report may not have "
+            "been able to hold them."
         )
     out = [line + "</p>"]
     if threads:
@@ -184,7 +210,7 @@ def _claim(cn: ClaimNearby, index: int, claim_link: Callable[[str], str] | None,
     head = f"<p><strong>{name}</strong>: {len(cn.anchors):,} of the claim's records are on these "
     head += "two sources"
     if cn.untimed:
-        head += f" ({_n(len(cn.untimed), 'has', 'have')} no time, so nothing is near it)"
+        head += f" ({_n(len(cn.untimed), 'has', 'have')} no usable time, so nothing is near it)"
     div = (
         f"<div class='pair-claim' id='{e(anchor(cn.claim_id, index))}' "
         f"data-claim='{e(cn.claim_id)}'>"

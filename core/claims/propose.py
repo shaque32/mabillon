@@ -49,7 +49,7 @@ from core.ingest.govdoc import (
 )
 from core.pipeline import claim_digest
 from core.review import audit_log
-from core.timeline.stated import sentences
+from core.timeline.stated import sentences, stop_in_doubt
 
 PROPOSE_ACTION = "claims.proposed"
 PROPOSER = "system:claim-extractor"
@@ -82,47 +82,10 @@ class ProposeResult:
     links_failed: bool = False  # the call for what they point back to failed (core/claims/links.py)
 
 
-# Abbreviations that _stop_in_doubt cannot tell by their letters: parts of a document, streets,
-# offices, states and days as printed, and the words that shorten in lower case.
-_CUT_SHORT = frozenset(
-    "Acad Agcy Agts Am Apr Ariz Assoc Asst App Apps Art Arts Att Attach Attn Atty Aug Ave Bldg"
-    " Bur Cal Calif Chap Cir Civ Cl Colo Com Comm Conn Cos Cust Dec Def Del Dep Dept Dets Dir"
-    " Dist Div Doc Ed Est Ex Exec Exh Exhs Ext Exs Feb Fed Fig Figs Fla Fri Ga Gov Ill Inc Ind"
-    " Inst Inv Invest Jan Jul Jun Kan La Lic Mar Mass Me Mem Messrs Mich Minn Misc Miss Mo Mon"
-    " Mont Mot Neb Nev Nov Oct Off Okla Op Ops Ore Pa Par Para Paras Pen Pol Pres Proc Reg Regs"
-    " Rep Req Res Resp Rte Sat Sec Secs Sen Sep Sept Ste Sun Sup Supp Tab Tel Tenn Ter Thu Thur"
-    " Thurs Treas Tue Tues Univ Va Veh Ver Vol Vols Wash Wed Wis Wyo Yds al approx apt art"
-    " attach av ave avg chap cir dept dist enc encl esp est etc ex excl exh ext fig figs gov"
-    " ibid id incl inst int lic max mem min mins misc mos op orig oz par para paras pos prox rec"
-    " ref reg rep req sec secs seq ste sup supp tel temp univ veh ver viz vol vols yds".split()
-)
-_LAST_WORD = re.compile(r"(?<![^\W\d_])([^\W\d_]+(?:['’][^\W\d_]{1,2})?)\.[\"'”’)\]]*\s*$")
-_DEP_T = re.compile(r"[A-Z]\w*(?<!n)['’](?:t|l|n|y|rs?)")  # "Dep't", "Int'l", not "didn't"
-_VOWEL = re.compile(r"[aeiouy]|[^\x00-\x7f]", re.IGNORECASE)
-# '4 only after', 'B-2', 'IV', '§ 5': what follows 'Ex.', but 'A' and 'I' may open a sentence
-_NUMBER_NEXT = re.compile(
-    r"[\"“'‘(\[]*(?:\d|[§¶#]|(?![AI]\s+[a-z])[A-Z](?![^\W\d_])|[IVXLC]{2,}\b)"
-)
-
-
 def _stop_in_doubt(before: str, after: str) -> bool:
-    """The full stop between two pieces of a paragraph may be an abbreviation's: a known one, a
-    word with no vowel ('Blvd.', but not 'SMS.'), a short word with a number or a letter after it
-    ('Annx. B'), or one with too little before it for a sentence ('10.', 'The Encyc.')."""
-    if ends_in_abbreviation(before) or len(before.split()) <= 2:
-        return True
-    m = _LAST_WORD.search(before)
-    if m is None:
-        return False
-    word = m[1]
-    capitals = len(word) > 1 and word.isupper()
-    return bool(
-        word in _CUT_SHORT
-        or (capitals and word.title() in _CUT_SHORT)
-        or _DEP_T.fullmatch(word)
-        or (not capitals and not _VOWEL.search(word))
-        or (len(word) <= 5 and _NUMBER_NEXT.match(after))
-    )
+    """The full stop between two pieces of a paragraph may be an abbreviation's (stop_in_doubt), or
+    has too little before it for a sentence ('10.', 'The Encyc.')."""
+    return len(before.split()) <= 2 or stop_in_doubt(before, after)
 
 
 def _open_quotes(text: str, cut: CutEnds) -> list[tuple[int, int]]:

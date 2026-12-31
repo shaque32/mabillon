@@ -239,7 +239,7 @@ class Files:
             names[mid].append(name)
         for ln in records._lines(self.conn, new, self.sources):
             _, app, title, _, device = known.get(ln.record_id, ("", "", "", "", ""))
-            utc = _utc(times.get(ln.record_id))
+            utc = self.sources.usable(ln.source_id, _utc(times.get(ln.record_id)))
             files = tuple(names.get(ln.record_id, ()))
             self._seen[ln.record_id] = Msg(
                 ln, utc, self.local(utc, device), files, app, title, device
@@ -315,7 +315,8 @@ class Talk:
         stored = dict(
             conn.execute("SELECT id, ts_utc FROM messages WHERE thread_id = ?", (info.id,))
         )
-        self.times = [_utc(stored[i]) for i in self.ids]
+        usable = files.sources.usable
+        self.times = [usable(info.source_id, _utc(stored[i])) for i in self.ids]
         self.pos = {r: i for i, r in enumerate(self.ids)}
 
     @cached_property
@@ -357,7 +358,7 @@ class Talk:
         ):
             party = next((x for x in (a, b) if x and identifier_key(x, app) == key), None)
             if party is not None:
-                utc = _utc(ts)
+                utc = self.files.sources.usable(sid, _utc(ts))
                 at = self.files.local(utc, self.device)
                 out.append(
                     Call(
@@ -501,7 +502,7 @@ def untimed(m: Msg) -> str:
     if m.at is not None:
         return ""
     if m.line.raw:
-        return f"The file prints “{q(m.line.raw)}”, which is not a time Mabillon can read."
+        return f"The file prints “{q(m.line.raw)}”, which is not a time Mabillon can use."
     return "The file gives it no time."
 
 
@@ -601,7 +602,7 @@ def days(
 
 def by_day(rows: Iterable[Row], beside: str = "") -> str:
     out = []
-    for date, group in groupby(rows, key=lambda r: day(r[0]) if r[0] else "No time in the file"):
+    for date, group in groupby(rows, key=lambda r: day(r[0]) if r[0] else "No usable time"):
         out.append(
             f"<p class='pl-day'><b>{date}</b>{f'<span>{beside}</span>' if beside else ''}</p>"
             f"<table class='pl-talk'>{_HEAD}<tbody>{''.join(row for _, row in group)}</tbody>"
@@ -636,9 +637,9 @@ def _fold(view: View, i: int, shown: Shown) -> str:
             named += f", {clock(times[0])} to {clock(times[-1])}"
         else:
             named += f", {dates(times[0], times[-1], view.year)}"
-        named += f", and {number(untimed)} with no time" if untimed else ""
+        named += f", and {number(untimed)} with no usable time" if untimed else ""
     else:
-        named = f"{untimed:,} {way}message{'' if untimed == 1 else 's'} with no time"
+        named = f"{untimed:,} {way}message{'' if untimed == 1 else 's'} with no usable time"
     drawn = _nearest(view, i)
     body = days(talk.msgs(drawn), shown)
     if len(drawn) < b + 1 - a:

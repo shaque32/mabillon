@@ -14,12 +14,12 @@ import re
 from collections import Counter
 from datetime import datetime, timedelta
 
-from eval.fidelity import no_answers
+from eval.fidelity import no_answers, read_exhibits
 from eval.fidelity.case_facts import utc
 from eval.fidelity.case_timeline import moved
 from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
-from eval.fidelity.import_lines import headline, lines
+from eval.fidelity.import_lines import headline, lines, many, see, zone_words
 from eval.fidelity.near_misses import steps
 from eval.fidelity.not_tested import NOT_SET_UP
 from eval.fidelity.page_tree import Node
@@ -92,8 +92,11 @@ def _report(r: PageReader, n: Node) -> object:
     for head in want:
         i, j = said.get(bare(head), (0, 0))
         if (parts := parts_of[head]) and j:
-            rest = i + 1 + len(parts) if head in SHARED else j
+            shared = head in SHARED or (head == "Context Restore" and r.exhibits.all)
+            rest = i + 1 + len(parts) if shared else j
             _fill(r, n, kids[i + 1 : min(rest, j)], parts)
+            if head == "Context Restore" and r.exhibits.all:
+                read_exhibits.read(r, n, kids[i + 1 + len(parts) : j])
     return GO
 
 
@@ -286,7 +289,7 @@ def _limits(r: PageReader) -> list[Part]:
             out.append(
                 "A device-ownership stipulation was withdrawn after the verdicts were set."
                 f" {x['decided_by']} withdrew on {x['decided_at_utc']}: {x['statement']} A verdict"
-                " in this report may rest on it until the verdicts are re-run."
+                " in this report may rest on it until a new full audit has run."
             )
     said = {a: {} for a in ("device.names", "device.timezone")}
     for _, at, by, action, payload, _ in _log(r):
@@ -304,6 +307,8 @@ def _limits(r: PageReader) -> list[Part]:
         )
     aside = []  # each given zone of a phone that its import found to have changed zone
     for d, (x, by, at) in sorted(said["device.timezone"].items()):
+        if not x["zone"]:  # cleared, as when its file was removed
+            continue
         phone = f"{f.phones[d].label} ({d})"
         if x["zone"] and moved(w.coverage.get(f.phones[d].source, {})):
             aside.append(
@@ -312,10 +317,13 @@ def _limits(r: PageReader) -> list[Part]:
                 " more than one time zone or a change of zone, so no one zone places all its"
                 " records and a timed claim on it is not tested."
             )
-        elif x["zone"]:
+        elif x["zone"] and d in r.zones.given:  # else for a file that was removed
+            said_so = "records no time zone"
+            if words := " ".join(zone_words(f.db, f.phones[d].source)):
+                said_so = f"states its time zone as {words}, which Mabillon does not read"
             out.append(
                 "The phone's time zone is an expert statement, not a finding. The extraction of"
-                f" {phone} records no time zone; {by} said on {at} that it kept time in"
+                f" {phone} {said_so}; {by} said on {at} that it kept time in"
                 f" {x['zone']}. Mabillon did not verify it. "
                 + rests(at, "Every time range on this phone was read in that zone.")
             )
@@ -345,7 +353,8 @@ def _limits(r: PageReader) -> list[Part]:
             )
     out += _notices(r, {s.id for s in sources})
     for sid, p in sorted(w.coverage.items()):
-        out += _import(r, f.sources[sid].file, p)
+        out += _import(r, f.sources[sid].file, p, r.zones.to_set(sid))
+        out += _dates(r, sid)
     return [[*out, *_meanings(r)]]
 
 
@@ -355,7 +364,27 @@ def _notices(r: PageReader, sources: set[str]) -> list[str]:
     return [f"{last[s]} File {r.file_of(s)}." for s in sorted(last) if s in sources]
 
 
-def _import(r: PageReader, file: str, p: dict) -> list[str]:
+def _dates(r: PageReader, sid: str) -> list[str]:
+    """The file's messages and calls with a date that cannot be their own (usable.py)."""
+    odd = [
+        x
+        for kind in ("message", "call")
+        for x in r.facts.recs.values()
+        if x.kind == kind and x.source == sid and x.stored and not x.utc
+    ]
+    if not odd:
+        return []
+    kinds = Counter(x.kind for x in odd)
+    held = " and ".join(many(n, kind) for kind, n in kinds.items())
+    have, their = ("has", "its") if len(odd) == 1 else ("have", "their")
+    return [
+        f"In {r.facts.sources[sid].file}, {held} {have} a date before 1990 or more than two days"
+        f" after the import. Mabillon does not use it as {their} time, so a claim about a time can"
+        " stay open." + see([x.locator for x in odd])
+    ]
+
+
+def _import(r: PageReader, file: str, p: dict, zone: list[str]) -> list[str]:
     out = []
     if p.get("format_support") == "unverified":
         out.append(
@@ -371,10 +400,11 @@ def _import(r: PageReader, file: str, p: dict) -> list[str]:
                 " Reader before it is relied on.",
             }.get(str(p.get("importer")), UNREADABLE.format("this kind of file"))
         )
-    if left := lines(p, r.services_told):
+    if left := lines(p, r.services_told, zone):
         out.append(
-            f"Mabillon did not read all of {file}: {headline(p)} Records in the parts listed here"
-            " are not in the evidence Mabillon reviewed, and times it could not read are not used."
+            f"Mabillon did not read all of {file}: {headline(p, zone)} Records in the parts"
+            " listed here are not in the evidence Mabillon reviewed, and times it could not read"
+            " are not used."
             f" {' '.join(left)}"
         )
     return out
@@ -721,17 +751,32 @@ def _quiet(r: PageReader) -> list[Part]:
     more = f" {threads} more stretches inside single threads are listed on the review screen."
     return [
         f"Stretches of at least {r.hours} h with no records, on each phone and in each app, where"
-        f" the series' own pace would put at least 8 records. {NOT_FOUND}{more if threads else ''}"
+        f" the series' own pace would put at least 8 records. {NOT_FOUND}{more if threads else ''}",
+        *_other_zone(r),
+    ]
+
+
+def _other_zone(r: PageReader) -> list[str]:
+    """The phones the examiner said were in another zone, whose quiet stretches the report does
+    not set beside the document's times."""
+    f = r.facts
+    kept = sorted(sid for sid, s in f.sources.items() if s.kind != "govdoc")
+    names = [f.phone_of[sid].label for sid in kept if r.zones.denied(sid)]
+    if not names or not r.timeline.rows:
+        return []
+    were, their = ("was", "its") if len(names) == 1 else ("were", "their")
+    return [
+        f"{', '.join(names)} {were} in another time zone than stated, by the examiner's answer, so"
+        f" {their} quiet stretches are not matched to dates in the document."
     ]
 
 
 def _restore(r: PageReader) -> list[Part]:
-    held = r.facts.db.execute("SELECT COUNT(*) FROM exhibits").fetchone()[0]
     return [
         "Messages the government quotes in its exhibits, found in the extraction and shown in their"
         " own conversations. Code finds and verifies every match; no model decides one. Context can"
         " weaken or strengthen the government's reading.",
-        UNREADABLE.format("an exhibit") if held else "No exhibit was added to this case.",
+        *([] if r.exhibits.all else ["No exhibit was added to this case."]),
     ]
 
 
@@ -936,8 +981,8 @@ def _table(r: PageReader, n: Node) -> object:
 
 @rule("report", "pre.letter")
 def _letter(r: PageReader, n: Node) -> object:
-    """The draft request: what it says was produced, and each file it asks for as the case holds
-    it. Its lines about exhibits are not read: see _restore."""
+    """The draft request: what it says was produced, each file it asks for as the case holds it,
+    and the exhibits whose messages were not found."""
     db = r.facts.db
     m = re.search(r"\(Mabillon request draft ([\d.]+)\)", r.said(n))
     first = m is not None and m[1] == "1.1.0"  # the letter as it was before 1.2.0
@@ -975,7 +1020,7 @@ def _letter(r: PageReader, n: Node) -> object:
     return r.same(
         n,
         " ".join(
-            [said, *asked, *([whole] if full else []), SIGNED]
+            [said, *asked, *([] if first else _not_located(r)), *([whole] if full else []), SIGNED]
             + [f"(Mabillon request draft {'1.1.0' if first else '1.2.0'})"]
         ),
     )
@@ -1003,6 +1048,69 @@ def _produced(curated: list[bool]) -> str:
         out += (
             f" {who} {'do' if many else 'does'} not state whether everything in the extraction is"
             " included."
+        )
+    return out
+
+
+def _not_located(r: PageReader) -> list[str]:
+    """The exhibits with a message not found, and how many say nothing until searched again."""
+    x = r.exhibits
+    due = [ex for ex in x.all if x.due(ex) or not any(p.sources for p in ex.parts)]
+    current = [ex for ex in x.all if ex not in due]
+    held = [(ex.label, *x.found(ex), sum(bool(x.reworded(p)) for p in ex.parts)) for ex in current]
+    # found, or found with other marks, beside words that may be the message's too
+    loose = {id(p) for ex in current for p in ex.parts if x.reworded(p) and x.in_front(p)}
+    front = len(loose)
+    beside = [
+        (ex.label, sum(not x.aside(p) and (x.unsure(p) or id(p) in loose) for p in ex.parts))
+        for ex in current
+    ]
+    out = [
+        f"- {label}: {of - got - same} of {of} quoted message{'' if of == 1 else 's'} not located"
+        for label, got, of, same in held
+        if got + same < of
+    ]
+    if out:
+        out = [
+            "In addition, some messages quoted in the government's exhibits could not be located in"
+            " the phone records produced so far, so the defense cannot review them in context:",
+            *out,
+            "Please produce the native records for those messages with their surrounding"
+            " conversations, or identify where they appear in the material already produced.",
+        ]
+    if k := sum(same for *_, same in held) - front:
+        out.append(
+            f"[Before sending: {k} quoted message{' is' if k == 1 else 's are'} not listed as not"
+            f" located. The phone records do not hold {'it' if k == 1 else 'them'} word for word,"
+            " but a message holds the same words with different punctuation. The exhibit's page"
+            " shows which.]"
+        )
+    if k := sum(n for _, n in beside):
+        where = "; ".join(f"{label}: {n}" for label, n in beside if n)
+        out.append(
+            f"[Before sending: {k} quoted message{' is' if k == 1 else 's are'} not listed as not"
+            f" located ({where}), but the exhibit prints words or a time beside"
+            f" {'it' if k == 1 else 'them'} that Mabillon did not compare with the phone records."
+            " If those are part of the message, ask for it too. The exhibit's page shows them.]"
+        )
+    left = [(ex.label, sum(x.aside(p) for p in ex.parts)) for ex in current]
+    if k := sum(n for _, n in left):
+        where = "; ".join(f"{label}: {n}" for label, n in left if n)
+        parts = "part of an exhibit is" if k == 1 else "parts of the exhibits are"
+        out.append(
+            f"[Before sending: {k} {parts} not counted as"
+            f" {'a quoted message' if k == 1 else 'quoted messages'} ({where}), because"
+            f" {'it' if k == 1 else 'each'} is only a name, a time, or one word printed beside"
+            f" them. If {'it' if k == 1 else 'one'} is a message itself and the phone records do"
+            f" not show it, ask for it too. The exhibit's page marks {'it' if k == 1 else 'them'}.]"
+        )
+    if due:
+        k = len(due)
+        out.append(
+            f"[Before sending: this draft does not say whether the messages in {k}"
+            f" exhibit{'' if k == 1 else 's'} were located. The files in the case, or Mabillon's"
+            " search, changed after the last search, or the case held no message to search. The"
+            f" Exhibits page marks {'it' if k == 1 else 'each one'}.]"
         )
     return out
 

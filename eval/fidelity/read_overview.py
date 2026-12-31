@@ -10,6 +10,7 @@ import json
 import re
 
 from eval.fidelity.case_accounts import unplaced
+from eval.fidelity.case_exhibits import Pasted
 from eval.fidelity.case_standing import (
     AUDIT,
     CONFIRM_STEP,
@@ -44,6 +45,10 @@ DATES = (
     ("gives another order than the records", "give another order than the records"),
     ("names a weekday that is not its date's", "name a weekday that is not the date's"),
 )
+NOT_CLEARED = (
+    "Mabillon could not finish clearing a removed file from this case on this computer. Free some"
+    " disk space, close other programs and open the case again."
+)
 NAMES_SHOWN = 3  # names no person has yet that step 4 gives
 
 
@@ -68,6 +73,12 @@ def _formats(r: PageReader, n: Node) -> object:
     return r.hold(n, [("summary", head)])
 
 
+def _not_cleared(r: PageReader) -> bool:
+    """Whether the log has a file removed and no wipe after it."""
+    done = [x[3] for x in r.words.log if x[3] in ("case.remove_file", "case.wipe_removed")]
+    return done[-1:] == ["case.remove_file"]
+
+
 @rule("home", "div.pg-overview")
 def _overview(r: PageReader, n: Node) -> object:
     """Every part of the page in its place, and no other."""
@@ -76,6 +87,7 @@ def _overview(r: PageReader, n: Node) -> object:
         return GO  # no audit to speak of: this reader has no words for it
     want: list[tuple[str, str | None]] = [
         ("header.k-head", _head(s)),
+        *([("div.k-limit", NOT_CLEARED)] if _not_cleared(r) else []),
         ("div.ov-top", f"{_next(s)} {_results(s)}"),
     ]
     zones = [("section.zone-question", None)] * bool(r.zones.stated)
@@ -367,10 +379,6 @@ def _review(s: Standing) -> str:
 def _beyond(s: Standing) -> list[tuple[str, str]]:
     r = s.r
     many = sum(f.kind in ("message", "call") for f in r.facts.recs.values()) > COUNTED
-    none = "None added yet. Paste an exhibit's messages to find them in the phones."
-    held = r.facts.db.execute("SELECT COUNT(*) FROM exhibits").fetchone()[0]
-    if held:
-        none = f"{held} added. Open it for what each one shows and leaves out."
     said = (
         (
             "Each date and time the document states, next to the phone records.",
@@ -382,7 +390,37 @@ def _beyond(s: Standing) -> list[tuple[str, str]]:
         else (_dates(r), _quoted(s), _gaps(s))
     )
     names = ("Timeline", "Quoted messages", "Gaps in the records", "Exhibits")
-    return list(zip(names, (*said, none), strict=True))
+    return list(zip(names, (*said, _exhibits(r, many)), strict=True))
+
+
+def _exhibits(r: PageReader, many: bool) -> str:
+    """Up to two exhibits, in a case small enough to count them: how many of the messages each
+    shows were found, and how many around them it leaves out."""
+    held = r.quotes.pasted.all
+    if not held:
+        return "None added yet. Paste an exhibit's messages to find them in the phones."
+    if many or len(held) > 2:
+        return f"{len(held)} added. Open it for what each one shows and leaves out."
+    return " ".join(f"{ex.label}: {_shows(r, ex)}" for ex in held)
+
+
+def _shows(r: PageReader, ex: Pasted) -> str:
+    q = r.quotes
+    if q.pasted.due(ex):
+        return "search it again, because what was found may have changed."
+    if not any(p.sources for p in ex.parts):
+        return "not searched yet, because the case holds no phone messages."
+    looked = [x for x in q.lines[ex.id] if not x.skipped]
+    if not looked:
+        return "only names and times are typed in, so there is no message to find."
+    found = sum(bool(x.sure) for x in looked)
+    said = f"{found} of {counted(len(looked), 'message')} found in the phones."
+    if n := q.left(ex.id)["left"]:
+        said += (
+            f" {counted(n, 'message')} around {'it' if found == 1 else 'them'}"
+            f" {'is' if n == 1 else 'are'} not in the exhibit."
+        )
+    return said
 
 
 def _dates(r: PageReader) -> str:

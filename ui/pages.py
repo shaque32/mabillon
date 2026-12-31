@@ -56,6 +56,7 @@ from core.report.html import (
     record_line,
     review_label,
     said,
+    signoff_html,
     stand_in_banner,
 )
 from core.report.hypotheses import alternatives_html
@@ -63,6 +64,7 @@ from core.report.names import Names, plain_ids
 from core.report.paired import claim_line
 from core.report.selection import anchor as selection_anchor
 from core.report.selection import claim_note, sender_words
+from core.review import as_shown, reworded
 from core.review import flags as F
 from core.review import withheld as W
 from core.review.status import (
@@ -73,20 +75,19 @@ from core.review.status import (
     NO_ANSWER_MORE,
     NOT_TESTED,
     OWNER_ONLY,
-    STALE,
     SUPPORTED_CHECKED,
     SUPPORTED_EXPERT,
     ClaimState,
     _agent,
     agent_fail_step,
     case_holdings,
+    changes_said,
     claim_name,
     claim_sort_key,
     claim_state,
     claim_states,
     no_answer_line,
     queue,
-    signoff,
 )
 from core.selection.audit import selection_audit
 from core.selection.paired import paired_check
@@ -356,15 +357,13 @@ def _nav(groups: list[list[tuple[str, str]]], current: str) -> str:
 
 
 def decided_since(conn: sqlite3.Connection, run: dict) -> list[str]:
-    """What the expert decided after the shown run that its verdicts do not hold yet, each kind
-    in words with its count ("2 evidence decisions"); empty when the verdicts are up to date."""
+    """What the expert decided after the shown run that running the rules again takes in, each
+    kind in words with its count ("2 evidence decisions"); empty when there is nothing of it. What
+    only a full audit takes in is not here (core/review/status.py changed_since_audit)."""
     later = conn.execute(
         "SELECT COUNT(*) FROM evidence_reviews WHERE reviewer_kind = 'expert'"
         " AND decided_at_utc > ?",
         (run["started_at_utc"],),
-    ).fetchone()[0]
-    stips = conn.execute(
-        "SELECT COUNT(*) FROM stipulations WHERE decided_at_utc > ?", (run["started_at_utc"],)
     ).fetchone()[0]
     # a confirmed failed check, or a rejection that undoes one, the claim page marks stale
     answered = _agent(conn, run)
@@ -372,8 +371,6 @@ def decided_since(conn: sqlite3.Connection, run: dict) -> list[str]:
     what = []
     if later:
         what.append(f"{later} evidence decision{'' if later == 1 else 's'}")
-    if stips:
-        what.append(f"{stips} stipulation change{'' if stips == 1 else 's'}")
     if agent:
         what.append(f"a failed-check decision on {agent} claim{'' if agent == 1 else 's'}")
     if near:
@@ -392,8 +389,18 @@ def run_banner(conn: sqlite3.Connection, page: Page, back: str) -> str:
     if run.get("partial"):
         out.append(partial_banner(conn, run))
     # a stand-in run's banner (demo or test run) is on every page: Page.stand_in
-    what = decided_since(conn, run)
-    if what and not run.get("partial") and not page.busy:
+    said, what = changes_said(conn, run), decided_since(conn, run)
+    if run.get("partial") or page.busy:
+        return "".join(out)
+    if said:  # a re-run would decide on checks that read what has changed: none is offered
+        primary = " primary" if page.expert else ""
+        out.append(
+            f"<div class='banner'><strong>Verdicts are out of date.</strong> {e(said[:1].upper())}"
+            f"{e(said[1:])} after the last audit. Re-running the verdicts is not enough: only an "
+            f"audit looks up the records again.<p><a class='button{primary}' "
+            "href='/setup?open=run#run'>Go to Run the audit</a></p></div>"
+        )
+    elif what:
         primary = " class='primary'" if page.expert else ""
         out.append(
             "<div class='banner'><strong>Verdicts are out of date.</strong> "
@@ -508,11 +515,10 @@ def _earned(st: ClaimState) -> bool:
     """The claim's Supported verdict has earned the support green: an expert, counsel or the
     code checks stand behind it, and nothing it rests on changed after the run (ClaimState.stale:
     an expert's decision on one of its items or on an agent's failed check, an edit to the claim
-    text, or any case-wide change core/review/status.py case_changed_after counts: a
-    stipulation, person, identity link, proposed links included, device name, device time zone,
-    account name or defined event). An expert's override is held to the same test, because the
-    "What has to be true" lines under it read "Not current" after such a change. A re-run makes
-    the verdict current again."""
+    text, or anything else the audit reads, core/review/status.py changed_since_audit). An
+    expert's override is held to the same test, because the "What has to be true" lines under it
+    read "Not current" after such a change. A re-run of the rules, or a new audit where it needs
+    one, makes the verdict current again."""
     return st.css in EARNED_CSS and not st.stale
 
 
@@ -564,7 +570,7 @@ def needs_you(st: ClaimState) -> bool:
         st.priority <= NEEDS_YOU
         or st.css == "v-supai"
         or st.ai_dismissed > 0
-        or st.explain_lines() == [STALE]  # its verdict waits on a re-run
+        or st.not_current  # its verdict waits on a re-run or on a new audit
     )
 
 
@@ -790,8 +796,8 @@ def _need_chips(st: ClaimState) -> str:
         todo.append(f"{st.ai_dismissed} dismissed by the AI reviewer, not by you")
     if st.owner_only and any(text == OWNER_ONLY[1] for _, text in st.needs()):
         todo.append("Check who used the phone")
-    if not st.edited_after_run and (st.decided_after_run or st.explain_lines() == [STALE]):
-        todo.append("Waits on a re-run")
+    if not st.edited_after_run and (st.decided_after_run or st.not_current):
+        todo.append("Waits on a new audit" if st.needs_audit else "Waits on a re-run")
     dismissed = sum(
         1
         for x in st.evidence
@@ -865,7 +871,7 @@ def _splits(rows: list[ClaimState], named: bool = False) -> list[str]:
     for n, words in (
         (len(rows) - len(plain), "expert override"),
         (sum(1 for st in rows if st.untested), "not tested"),
-        (sum(1 for st in rows if st.explain_lines() == [STALE]), "not current"),
+        (sum(1 for st in rows if st.not_current), "not current"),
     ):
         if n:
             out.append(f"{n} {words}")
@@ -1111,11 +1117,16 @@ def _tier_badge(item: EvidenceItem, last_kind: str | None) -> str:
     return f"<span class='badge b-open'>{e(tier.value)}</span>"
 
 
-def _decide_form(page: Page, item: EvidenceItem, decided: bool, back: str) -> str:
+def _seen(what: str) -> str:
+    """What the page shows of the thing a form decides (core/review/as_shown.py), sent with it."""
+    return f"<input type='hidden' name='seen' value='{what}'>"
+
+
+def _decide_form(page: Page, item: EvidenceItem, seen: str, decided: bool, back: str) -> str:
     reopen = "<button type='submit' name='status' value='open'>Reopen</button>" if decided else ""
     return page.form(
         "/evidence/decide",
-        f"<input type='hidden' name='id' value='{e(item.id)}'>"
+        f"<input type='hidden' name='id' value='{e(item.id)}'>{_seen(seen)}"
         "<input type='text' class='wide' name='reason' required maxlength='500' "
         "placeholder='Reason' aria-label='Reason'><br>"
         "<button type='submit' name='status' value='accepted'>Accept</button>"
@@ -1125,12 +1136,12 @@ def _decide_form(page: Page, item: EvidenceItem, decided: bool, back: str) -> st
     )
 
 
-def _confirm_form(page: Page, item: EvidenceItem, back: str) -> str:
+def _confirm_form(page: Page, item: EvidenceItem, seen: str, back: str) -> str:
     """Rule 1b's finalizing step: one click accepts the contradiction with the expert's reason
     and re-runs the verdicts, so the claim becomes contradicted at once."""
     return page.form(
         "/evidence/confirm",
-        f"<input type='hidden' name='id' value='{e(item.id)}'>"
+        f"<input type='hidden' name='id' value='{e(item.id)}'>{_seen(seen)}"
         "<input type='text' class='wide' name='reason' required maxlength='500' "
         "placeholder='Reason' aria-label='Reason'><br>"
         "<button type='submit' name='status' value='accepted'>Confirm contradiction</button>"
@@ -1165,6 +1176,8 @@ def review_words(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     if r is None or r[0] == "ai":
         return review_label(conn, item)  # not reviewed, or the AI reviewer: as the report says
     kind, who, status, reason = r
+    if (kind, status) == ("expert", "open") and (again := reworded.asked_again(conn, item.id)):
+        return _asked_again(again)
     words = f": \u201c{said(reason)}\u201d" if reason and reason.strip() else ""
     if kind == "counsel":
         # work product for the lawyer, never an expert's acceptance
@@ -1173,6 +1186,26 @@ def review_words(conn: sqlite3.Connection, item: EvidenceItem) -> str:
         return f"{what} by counsel {name}, not an expert{words}"
     what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
     return f"{what} by {typed(str(who).removeprefix('expert:'))}{words}"
+
+
+def _asked_again(again: reworded.Again) -> str:
+    """Why an item its claim's rewording reopened waits again: what was done to the claim, the
+    decision it had, and what the claim read then."""
+    name = typed(again.who.partition(":")[2])
+    who = {"ai": "the AI reviewer", "counsel": f"counsel {name}, not an expert,"}
+    why = f": \u201c{said(again.reason)}\u201d" if again.kind != "ai" else "."
+    return (
+        f"Asked again, because {again.since} after {who.get(again.kind, name)} {again.did} this"
+        f"{why} {claim_then(again)}"
+    ).strip()
+
+
+def claim_then(again: reworded.Again) -> str:
+    """What the claim said when an earlier decision was made; "" when that was not logged."""
+    said_ = [f"The claim read then: \u201c{q(again.text)}\u201d"] if again.text else []
+    if again.claim_type:
+        said_.append(f"It was listed as {e(again.claim_type.replace('_', ' '))} then.")
+    return " ".join(said_)
 
 
 def _neighbours(lines: list[ContextLine]) -> int:
@@ -1667,6 +1700,8 @@ def _review_state(conn: sqlite3.Connection, item: EvidenceItem, confirm: bool) -
         return f"<span class='badge b-counsel'>{e(COUNSEL_GROUP)}</span>"
     if item.status == EvidenceStatus.DISMISSED:
         return "<span class='badge b-ai'>Dismissed by the AI reviewer, not reviewed by you</span>"
+    if reworded.asked_again(conn, item.id):
+        return "<span class='badge b-todo'>Asked again</span>"
     if review_label(conn, item) != "Not reviewed":
         return "<span class='badge b-todo'>Reopened</span>"
     return "<span class='badge b-todo'>Not reviewed</span>"
@@ -1856,9 +1891,17 @@ def _viewer_item(
             else f"{verb} if this record {stance} the part above; Dismiss if it does not."
         )
         form = (
-            _confirm_form(page, item, back)
+            _confirm_form(page, item, as_shown.of_item(conn, st, item.id), back)
             if confirm
-            else _decide_form(page, item, st.last_reviewer.get(item.id) == "expert", back)
+            else _decide_form(
+                page,
+                item,
+                as_shown.of_item(conn, st, item.id),
+                # asked again, it is open already: there is nothing to reopen
+                st.last_reviewer.get(item.id) == "expert"
+                and reworded.asked_again(conn, item.id) is None,
+                back,
+            )
         )
         review = (
             f"<div class='v-review'>{judged}"
@@ -1985,7 +2028,8 @@ def _decided_rows(
                 f"<span class='by'>{who}</span><span class='tog'>Reason and details"
                 f"{icon('down')}</span></summary>"
                 + (f"<p class='reason'>{reason}</p>" if reason else "")
-                + f"<p class='ev-sub'>Change your decision</p>{_decide_form(page, x, True, back)}"
+                + "<p class='ev-sub'>Change your decision</p>"
+                + _decide_form(page, x, as_shown.of_item(conn, st, x.id), True, back)
                 + "<p class='ev-sub'>Exported values and model note</p>"
                 + f"<p>{rec}</p>"
                 + _exported(conn, x, found, row)
@@ -2098,10 +2142,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         else:
             verdict.append(why_html)
         tech = _why_tech(conn, st, d)
-        signed = signoff(conn, d)
-        if signed:
-            note = f" Note: {said(d.override_note)}" if d.override_note else ""
-            verdict.append(f"<p class='signoff'><strong>{e(signed)}</strong>{note}</p>")
+        verdict.append(signoff_html(conn, d))
     verdict.append("</section>")
     head.append("".join(verdict))
 
@@ -2335,7 +2376,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         rest.append("<h2 id='evidence'>Evidence</h2>")
         rest.extend(ev)
     alts = _alternatives(conn, st)
-    if alts and not alts.startswith("<details"):  # a note that they wait for a re-run
+    if alts and not alts.startswith("<details"):  # a note that they wait for an audit
         rest.append(alts)
         alts = ""
     hidden = [x for x in st.evidence if x.stance == Stance.IRRELEVANT]
@@ -3156,7 +3197,7 @@ def _alternatives(conn: sqlite3.Connection, st: ClaimState) -> str:
     if st.edited_after_run:
         return (
             "<p class='muted'>Other explanations are worked out from the audited claim. The claim "
-            f"{st.changed} changed after this audit, so they show again after a re-run.</p>"
+            f"{st.changed} changed after this audit, so they show again after the next one.</p>"
         )
     alts = explain.alternatives(explain.load(conn), st.assumptions)
     if not alts:
@@ -3174,13 +3215,16 @@ def _verdict_forms(page: Page, st: ClaimState, back: str) -> str:
     """The expert's sign-off, inside the claim page's "Confirm or override the verdict" fold:
     how it works first, then the two forms."""
     cid = e(st.claim.id)
+    seen = _seen(as_shown.of_verdict(st))
+    own = st.decision is not None and st.decision.override_note is not None
+    stays = " Confirming an override keeps it one, with its note." if own else ""
     return (
         "<p class='muted'>A confirmation or override applies to this run's verdict. After "
         "re-running the verdicts, confirm again. Supported needs supporting evidence you "
-        "accepted on this claim, which the verdict then cites.</p>"
+        f"accepted on this claim, which the verdict then cites.{stays}</p>"
         + page.form(
             "/verdict",
-            f"<input type='hidden' name='claim' value='{cid}'>"
+            f"<input type='hidden' name='claim' value='{cid}'>{seen}"
             "<input type='hidden' name='action' value='confirm'>"
             "<input type='text' class='wide' name='note' maxlength='500' "
             "placeholder='Note (optional)'><br><button type='submit'>Confirm this verdict</button>",
@@ -3189,7 +3233,7 @@ def _verdict_forms(page: Page, st: ClaimState, back: str) -> str:
         )
         + page.form(
             "/verdict",
-            f"<input type='hidden' name='claim' value='{cid}'>"
+            f"<input type='hidden' name='claim' value='{cid}'>{seen}"
             "<input type='hidden' name='action' value='override'>"
             # nothing is picked until the expert picks: a dropdown opened on Supported
             + _choice_bar(

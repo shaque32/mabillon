@@ -242,7 +242,8 @@ ON_A_CLAIM = Group(
         Word("irrelevant", "The record does not bear on the part."),
         Word(
             "Accept",
-            "You agree with the label on this record. It counts once the verdicts are re-run.",
+            "You agree with the label on this record. It counts from the next re-run of the "
+            "verdicts or full audit.",
         ),
         Word(
             "Dismiss",
@@ -267,12 +268,13 @@ ON_A_CLAIM = Group(
         ),
         Word(
             "Re-run verdicts",
-            "Applies the fixed rules again to the stored records and your decisions. No AI runs.",
+            "Applies the fixed rules again to the stored records and your decisions. No AI runs. "
+            "It is not enough after a change that needs a full audit.",
         ),
         Word(
             "full audit",
-            "Runs the searches, checks, AI labels and rules again. Needed after a new or "
-            "changed file, claim, name, account, time zone or event.",
+            "Runs the searches, checks, AI labels and rules again. Needed after a change to who "
+            "used a phone, or a new or changed file, claim, name, account, time zone or event.",
         ),
         Word(
             "AI reviewer",

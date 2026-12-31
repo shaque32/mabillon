@@ -397,7 +397,8 @@ def test_android_messages_calls_and_contacts(tmp_path: Path) -> None:
     nm = "Native Messages"
     assert msgs == [
         # the Google Messages copy of SMS 5 is skipped; the RCS message is imported once
-        ("get_googlemessages/rowid=2", nm, "outgoing", "photo"),
+        # (it has no direction: that table never says whether a message was sent)
+        ("get_googlemessages/rowid=2", nm, "unknown", "photo"),
         ("get_sms_mms/msg_id=5", nm, "incoming", "where are you"),
         ("get_sms_mms/msg_id=6", nm, "outgoing", "on my way"),
         ("get_sms_mms/msg_id=7", nm, "unknown", "never sent"),  # a draft is never "sent"
@@ -3537,6 +3538,10 @@ def test_an_sms_id_naming_two_messages_is_refused_in_plain_words(
 ) -> None:
     """The import used to stop with "UNIQUE constraint failed: messages.id"."""
     lv = _texts([_sms("5", "one"), _sms("6", "x"), _sms("5", second)])
+    lv.paths["get_sms_mms"] = "\n".join(
+        f"data/user_de/{user}/com.android.providers.telephony/databases/mmssms.db"
+        for user in (0, 10)
+    )
     _refused(tmp_path, lv, "SMS Messages", "5")
 
 

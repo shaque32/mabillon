@@ -9,6 +9,7 @@ found here. A sentence is named by how it begins there.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterator
 
 from eval.fidelity.case_words import Claim
@@ -257,10 +258,19 @@ def _blocks(r: PageReader) -> Iterator[Want]:
 def _paragraphs(r: PageReader) -> Iterator[str]:
     """Every paragraph with a quote placed has its section, once, in order."""
     want = [f"sel-{p.id}" for p in r.quotes.paragraphs if r.quotes.exchanges[p.id]]
+    want += [f"sel-{i}" for i in r.quotes.exhibits]
     there = [n.attrs.get("id", "") for n in r.root.find("section", "sel-unit")]
     if there != want:
         lost = [x for x in want if x not in there]
         yield f"the sections of {', '.join(lost)}" if lost else "the sections in order, each once"
+
+
+def _placed(r: PageReader) -> Iterator[str]:
+    """Every exhibit has its line in the Selection audit's opening list, once."""
+    said = Counter(r.said(n) for n in r.root.find("li"))
+    for line, n in Counter(r.quotes.placed).items():
+        if said[line] != n:
+            yield f"{line} ({said[line]} of {n})"
 
 
 def unsaid(r: PageReader) -> Iterator[str]:
@@ -270,6 +280,7 @@ def unsaid(r: PageReader) -> Iterator[str]:
             yield f"what the rule {rule_name} reads ({r.fired[rule_name]} of {n})"
     if r.kind == "report":
         yield from _paragraphs(r)
+        yield from _placed(r)
     if r.kind in ("claim", "report"):
         yield from uneven(r)
     wants = [(x, 1) for x in ALWAYS.get(r.kind, ())]

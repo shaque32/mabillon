@@ -11,22 +11,26 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from eval.fidelity.case_facts import LONG_MONTHS
 from eval.fidelity.case_words import CaseWords, Paragraph
+from eval.fidelity.doc_zone import (
+    APPROXIMATE,
+    SET_TO,
+    ZONE,
+    odd_beside,
+    of_sentences,
+    phones_in,
+    plain,
+    zone_called,
+)
 
 ABOUT = timedelta(minutes=8)  # "approximate; it is read as 8 minutes either side"
 DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
-ZONES = {
-    "UTC": "UTC", "GMT": "UTC", "EST": "Etc/GMT+5", "EDT": "Etc/GMT+4", "CST": "Etc/GMT+6",
-    "CDT": "Etc/GMT+5", "MST": "Etc/GMT+7", "MDT": "Etc/GMT+6", "PST": "Etc/GMT+8",
-    "PDT": "Etc/GMT+7", "ET": "America/New_York", "EASTERN": "America/New_York",
-    "CT": "America/Chicago", "CENTRAL": "America/Chicago", "MT": "America/Denver",
-    "MOUNTAIN": "America/Denver", "PT": "America/Los_Angeles", "PACIFIC": "America/Los_Angeles",
-}  # fmt: skip
 _NOON = r"[ap]\.?\s?m\.?(?![a-z])"
 _DATE = re.compile(
     rf"(?:\b(?P<wd>{'|'.join(DAYS)}),?\s+)?\b(?P<mon>{'|'.join(LONG_MONTHS)})\s+(?P<d>\d{{1,2}})"
@@ -38,7 +42,7 @@ _CLOCK = re.compile(
     rf"(?:\b(?P<h>\d{{1,2}})(?::(?P<m>[0-5]\d))?\s*(?P<ap>{_NOON})"
     rf"|\b(?P<H>[01]?\d|2[0-3]):(?P<M>[0-5]\d)(?![\d:])(?!\s*{_NOON})"
     r"|\b(?P<w>noon|midnight)\b)"
-    rf"(?:\s*\(?\s*(?P<z>{'|'.join(ZONES)})\b\)?(?:\s+time\b)?)?",
+    rf"(?:\s*[(\[]?\s*(?P<z>{ZONE})\b[)\]]?(?:\s+time\b)?)?",
     re.I,
 )
 _FIRST = re.compile(r"\b(\d{1,2})(?::([0-5]\d))?\s+(?:and|to|-|–)\s+$")
@@ -65,7 +69,8 @@ class Said:
     end: datetime | None = None  # exclusive
     about: bool = False
     on_or_about: bool = False
-    zone: str | None = None  # the zone the document names beside it
+    zone: str | None = None  # the zone the document names beside it, or for all its times
+    of_document: bool = False  # the zone is the one it states for all its times
     weekday: tuple[str, date] | None = None
     why: str = ""  # why it is not compared
     sentence: tuple[int, int] = (0, 0)
@@ -126,19 +131,74 @@ def sentences(text: str) -> list[tuple[int, int]]:
     return [(a, b) for a, b in [*out, (at, len(text))] if text[a:b].strip()]
 
 
-def read_times(words: CaseWords) -> list[Said]:
-    """Every stated time of every document, in the document's order."""
+def read_times(words: CaseWords, phones: Iterable[str]) -> list[Said]:
+    """Every stated time of every document, in the document's order. `phones`: the zones the
+    case's phones are read in."""
     wholes: dict[tuple[str, int], list[Paragraph]] = defaultdict(list)
     for p in words.paragraphs.values():
         wholes[p.doc, p.number].append(p)
     years: dict[str, set[int]] = defaultdict(set)
     for (doc, _), parts in wholes.items():
         years[doc] |= years_of(parts[0].whole)
+    zones = document_zones(words)
     out: list[Said] = []
     for (doc, _), parts in sorted(wholes.items()):
         found = sorted(_read(parts, years[doc]), key=lambda s: (s.a, s.b))
+        found = in_zone(found, zones[doc], phones)
         out += [replace(s, id=f"st:{parts[0].id}#{k}") for k, s in enumerate(found, 1)]
     return out
+
+
+Zones = tuple[str | None, str, set[str]]
+
+
+def document_zones(words: CaseWords) -> dict[str, Zones]:
+    """Each document: the zone it states for all its times, why the page says its times are not
+    read, and the zones it says its phones were set to."""
+    texts: dict[str, dict[int, str]] = defaultdict(dict)
+    for p in words.paragraphs.values():
+        texts[p.doc][p.number] = p.whole
+    out = {}
+    for doc, wholes in texts.items():
+        said = [plain(t)[a:b] for t in wholes.values() for a, b in sentences(t)]
+        out[doc] = (*of_sentences(said), phones_in(said))
+    return out
+
+
+def in_zone(said: list[Said], stated: Zones, phones: Iterable[str]) -> list[Said]:
+    """Times with no zone beside them, in the one their document states for all its times. With
+    none, each is read in the phones' own, unless the document says a phone kept another clock."""
+    zone, why, kept = stated
+    if why:
+        return [
+            replace(s, kind="unread", start=None, end=None, why=why)
+            if s.compared and (not s.zone or why == APPROXIMATE)
+            else s
+            for s in said
+        ]
+    if zone is None and kept:
+        return [
+            replace(s, kind="unread", start=None, end=None, why=SET_TO)
+            if s.compared
+            and not s.zone
+            and not all(
+                _same_clock(t, a, b) for t in (s.start, s.end) if t for a in kept for b in phones
+            )
+            else s
+            for s in said
+        ]
+    return [
+        replace(s, zone=zone, of_document=True) if zone and s.compared and not s.zone else s
+        for s in said
+    ]
+
+
+def _same_clock(t: datetime, a: str, b: str) -> bool:
+    """Whether a wall-clock time can be one instant in both zones."""
+    one, two = (
+        {t.replace(tzinfo=ZoneInfo(z), fold=f).astimezone(UTC) for f in (0, 1)} for z in (a, b)
+    )
+    return not one.isdisjoint(two)
 
 
 def times_in(name: str, text: str, years: set[int]) -> list[Said]:
@@ -165,7 +225,7 @@ def _clocks(text: str, quoted: list[tuple[int, int]]) -> list[_Clock]:
             at = _twelve(m["h"], m["m"], m["ap"])
         else:
             continue
-        zone = ZONES[m["z"].upper()] if m["z"] else None
+        zone = zone_called(m["z"]) if m["z"] else None
         t = _Clock(m.start(), m.end(), at, None, bool(m["about"]), zone)
         first = _FIRST.search(text[max(0, t.a - 16) : t.a])
         prev = out[-1] if out else None
@@ -258,6 +318,9 @@ def _read(parts: list[Paragraph], doc_years: set[int]) -> list[Said]:
                 else:
                     continue
                 t.used = True
+                if odd_beside(text, t.a, t.b):
+                    got = {"why": "the time zone beside it is one Mabillon does not read"}
+                    break
                 start = datetime.combine(d1, t.at)
                 end = datetime.combine(d1, t.to) if t.to else start + timedelta(minutes=1)
                 pad = ABOUT if t.about else timedelta(0)

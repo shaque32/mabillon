@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from eval.fidelity.near_misses import weekday_said
+from eval.fidelity.usable import Usable
 
 ID = r"(?:msg|call):[A-Za-z0-9_.-]+:[^\s,;]+?(?=[,;)]|[.:](?:\s|$)|\s|$)"
 _PRINTED = r"\(printed [^()]*(?:\([^()]*\)[^()]*)*\)"
@@ -63,7 +64,7 @@ class NearMiss:
         return self.one(f"SELECT {column} FROM {table} WHERE id = ?", rid)  # noqa: S608
 
     def when(self, rid: str) -> datetime | None:
-        ts = self.field("ts_utc", rid)
+        ts = Usable(self.c).of(rid)
         t = datetime.fromisoformat(str(ts)) if ts else None
         return t if t is None or t.tzinfo else t.replace(tzinfo=UTC)
 

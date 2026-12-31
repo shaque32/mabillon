@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import textwrap
+import zipfile
 from contextlib import closing
 from pathlib import Path
 
@@ -271,6 +272,15 @@ def test_two_unusual_phones_run_from_the_header_to_the_score(tmp_path):
     for sid, z in zips.items():
         args += ["--phone", f"{sid}={z}"]
     assert score_hickman.main([*args, "--out", str(out)]) == 0
+    first = tmp_path / "pass1" / "results.zip"
+    again = tmp_path / "again.zip"  # the same run, packed once more
+    with zipfile.ZipFile(first) as z, zipfile.ZipFile(again, "w") as w:
+        for name in ("run.json", "case.db"):
+            w.writestr(name, z.read(name))
+    for own in (first, again):
+        args[args.index("--repeat") + 1] = str(own)
+        with pytest.raises(SystemExit, match="pass 1's own run"):
+            score_hickman.main([*args, "--out", str(tmp_path / f"own-{own.stem}")])
     s = json.loads((out / "score.json").read_text("utf-8"))
     assert s["key_mapping"]["unmapped"] == []
     assert s["import_counts"]["pass"]

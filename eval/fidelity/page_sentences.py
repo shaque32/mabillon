@@ -79,6 +79,13 @@ def _expert(r: PageReader, n: Node, v: str) -> bool:
     return v in r.facts.experts
 
 
+def _counted(r: PageReader, n: Node, v: str) -> bool:
+    """A number of a fixed sentence is worked out again by check_counts.py, which reads no exhibit's
+    own part of the Selection audit: there such a sentence would stand unchecked."""
+    unit = n if n.is_a("section", "sel-unit") else n.up("section", "sel-unit")
+    return unit is None or not unit.attrs.get("id", "").startswith("sel-exh:")
+
+
 SLOTS: dict[str, Check] = {
     "claim": _claim,
     "here": _here,
@@ -100,7 +107,7 @@ WRITTEN: list[str] = []  # each sentence as written below, in the same order
 
 
 def _checks(pat: re.Pattern[str], counts: frozenset[str]) -> Checks:
-    of = {g: SLOTS[re.sub(r"\d+$", "", g)] for g in pat.groupindex if g not in counts}
+    of = {g: _counted if g in counts else SLOTS[re.sub(r"\d+$", "", g)] for g in pat.groupindex}
 
     def checks(m: re.Match[str]) -> Iterator[tuple[Check, str]]:
         return ((c, m[g]) for g, c in of.items() if m[g] is not None)
@@ -373,6 +380,7 @@ def _uncurated(r: PageReader, n: Node, v: str) -> bool:
     )
 
 
+SLOTS.update({"pasted": lambda r, n, v: v in r.quotes.placed})
 SLOTS.update({"untagged": _untagged, "partial": _partial, "whole": _whole, "uncurated": _uncurated})
 
 say(
@@ -386,6 +394,8 @@ say(
     "In the {a#} exchanges? those quotes come from, {b#} messages? (is|are) not quoted anywhere in"
     " the document(, {c#} of them between two quoted messages)?.",
     "{untagged}",
+    "{pasted}",
+    "Exhibits",
     "{whole}",
     "{uncurated}",
     "Curated report against a larger source of the same phone",
@@ -428,6 +438,10 @@ say(
     " {n#} messages?, so it is not placed.( The same words with different punctuation are in {m#}"
     " more messages?.)?( The same words with other symbols or numbers are in {k#} more"
     " messages?.)?",
+    "⟨note⟩ The whole quote was not found. Only the words after a colon or dash, with other symbols"
+    " or numbers, are in {n#} messages?, so it is not placed and (it is|they are) marked as may be"
+    " quoted.( The same words with different punctuation are in {m#} more messages?.)?( The same"
+    " words with other symbols or numbers are in {k#} more messages?.)?",
     "⟨note⟩ Found in {n#} messages, too many to tell which one is meant. Not placed.( The same"
     " words with different punctuation are in {m#} more messages?.)?( The same words with other"
     " symbols or numbers are in {k#} more messages?.)?",
@@ -503,5 +517,6 @@ say(
     " in the same sentence. Times without a zone are read in the phone's own zone, never in the"
     " offset a report printed.",
     "The document statesPhone recordsResult",
-    "Dates that read more than one way. Mabillon never picks a month and day order.",
+    "Dates and times with no one reading. Each says why. Mabillon never picks a month and day"
+    " order.",
 )

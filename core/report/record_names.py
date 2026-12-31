@@ -136,7 +136,7 @@ _TYPED = (
     "by {} (audit log entry",
     "Verdict confirmed by {}",
     "Verdict overridden by {}",
-    "nothing it rests on changed) by {},",
+    "nothing it rests on changed) by {}",
     "later rejected by {}",
     "for every model step, attested by {} on",
     "examiner ({})",

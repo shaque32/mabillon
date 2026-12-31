@@ -13,7 +13,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Collection
 
-from core import pipeline
+from core import pipeline, zones
 from core.audit import zone_hold
 from core.report.fmt import e, q, typed
 from ui import parts as k
@@ -62,6 +62,7 @@ def section(conn: sqlite3.Connection, page: Page, back: str, wait: str = "") -> 
     if not asked:
         return ""
     given = zone_hold.answers(conn)
+    files = zones.device_files(conn)  # the file each phone shown is from, sent with its answer
     left = [did for did, _label, _zone in asked if did not in given]
     applies = (
         "A change applies when you run the audit again."
@@ -77,7 +78,7 @@ def section(conn: sqlite3.Connection, page: Page, back: str, wait: str = "") -> 
         if wait:
             form = f"<p class='zq-wait'>You can answer when {e(wait)}.</p>" if a is None else ""
         else:
-            form = page.form("/device/zone-answer", _pick(did), "zq-form", back, anchor)
+            form = page.form("/device/zone-answer", _pick(did, files), "zq-form", back, anchor)
         rows.append(
             f"<div class='zone-phone' id='zone-{e(did)}'><p class='zq-phone'><b>{q(label)}</b> "
             f"<span class='mono'>{e(did)}</span></p><p class='zq-ask' id='ask-{e(did)}'>{question}"
@@ -90,7 +91,7 @@ def section(conn: sqlite3.Connection, page: Page, back: str, wait: str = "") -> 
     )
 
 
-def _pick(did: str) -> str:
+def _pick(did: str, files: dict[str, str]) -> str:
     """The three answers, of one markup and one size, and the button. autocomplete: without it a
     browser's Back button would bring a pick back, as if one were chosen already."""
     each = "".join(
@@ -100,6 +101,7 @@ def _pick(did: str) -> str:
     )
     return (
         f"<input type='hidden' name='device' value='{e(did)}'>"
+        f"<input type='hidden' name='file' value='{e(files.get(did, ''))}'>"
         f"<fieldset class='k-pick zq-pick' aria-labelledby='ask-{e(did)}'>{each}</fieldset>"
         "<button type='submit'>Save</button>"
     )

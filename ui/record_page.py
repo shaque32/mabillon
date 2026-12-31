@@ -28,7 +28,7 @@ from urllib.parse import quote as urlquote
 
 from core import encryption, pipeline
 from core.audit import about_a_day, challenge
-from core.audit.checks._common import CaseData, Key, in_window, key, parties
+from core.audit.checks._common import CaseData, Key, account_key, in_window, parties
 from core.audit.context import chat_members, context_ids
 from core.contracts import (
     Assumption,
@@ -50,6 +50,7 @@ from core.report.html import (
     _side_note,
     ai_reason,
     group_call_note,
+    held_message_note,
     labelled_by,
     near_day_note,
     rationale_html,
@@ -59,7 +60,7 @@ from core.report.names import Names
 from core.report.restore import highlighted
 from core.report.selection import exhibit_name
 from core.restore.view import Line
-from core.review import actions, activity
+from core.review import actions, activity, as_shown, reworded
 from core.review import flags as F
 from core.review import withheld as W
 from core.review.actions import ReviewError
@@ -71,6 +72,7 @@ from core.review.status import (
     claim_state,
 )
 from core.selection.audit import gap_text, selection_audit
+from core.usable_time import usable_or_null
 from ui import parts as k
 from ui import records as screen_records
 from ui import standing
@@ -83,6 +85,7 @@ from ui.pages import (
     _flag_fields,
     _vcls,
     _verdict_icon,
+    claim_then,
     link,
     name_form,
     needs_you,
@@ -146,6 +149,7 @@ class _Review:
     status: str
     reason: str
     at: str
+    asks: bool = False  # an audit asked again about it: the claim was reworded since
 
     @property
     def stamp(self) -> str:
@@ -163,6 +167,7 @@ class _Part:
     reviews: tuple[_Review, ...]  # oldest first
     confirm: bool  # a contradiction that waits for the examiner's confirm (rule 1b)
     withheld: W.Withheld | None
+    again: reworded.Again | None = None  # what it was decided for, when an audit asks again
 
     @property
     def last(self) -> _Review | None:
@@ -253,7 +258,8 @@ class _Record:
     way: str = ""  # outgoing, incoming, missed or unknown; "" for a contact
     sender: str | None = None  # the account that sent or placed it
     to: tuple[str, ...] = ()  # the accounts it went to
-    utc: str | None = None  # its time as stored
+    utc: str | None = None  # its time as stored; None too when that is no usable one
+    stored: str | None = None  # and whether usable or not
     raw: str | None = None  # and as the file prints it, with the offset printed there
     offset: int | None = None
     seconds: int | None = None  # a call's length
@@ -368,6 +374,11 @@ def _at(ts_utc: str | None) -> datetime | None:
         return None
 
 
+def _usable(sources: screen_records.Sources, source_id: str, ts_utc: str | None) -> str | None:
+    """A stored time as it stands; None when it is no usable one."""
+    return ts_utc if sources.usable(source_id, _at(ts_utc)) else None
+
+
 def _judged(conn: sqlite3.Connection, evidence_id: str) -> _Judged | None:
     """None when the case holds no such item."""
     item = next(iter(pipeline.load_evidence(conn, [evidence_id])), None)
@@ -389,13 +400,14 @@ def _judged(conn: sqlite3.Connection, evidence_id: str) -> _Judged | None:
     ids = list(dict.fromkeys(x.assumption_id for x in items))
     rests = {a.id: a for a in pipeline.load_assumptions(conn, ids)}
     reviews: dict[str, list[_Review]] = {}
-    for eid, *r in _each(
+    asked = reworded.asked(conn)
+    for eid, rid, *r in _each(
         conn,
-        "SELECT evidence_id, seq, reviewer_kind, reviewer, status, reason, decided_at_utc"
+        "SELECT evidence_id, id, seq, reviewer_kind, reviewer, status, reason, decided_at_utc"
         " FROM evidence_reviews WHERE evidence_id IN ({}) ORDER BY evidence_id, seq",
         (x.id for x in items),
     ):
-        reviews.setdefault(eid, []).append(_Review(*r))
+        reviews.setdefault(eid, []).append(_Review(*r, asks=rid in asked))
     withheld = {w.evidence_id: w for w in W.for_items(conn, items)}
     names = Names(conn)
     parts = []
@@ -407,7 +419,9 @@ def _judged(conn: sqlite3.Connection, evidence_id: str) -> _Judged | None:
             quoted = names.for_claim(f"{st.claim.text}\n{a.params.quoted_text or ''}")
             words = quoted.html(a.text)
         confirm = current and st.contradiction_found and st.to_confirm(x)
-        parts.append(_Part(x, a, words, tuple(reviews.get(x.id, ())), confirm, withheld.get(x.id)))
+        told = tuple(reviews.get(x.id, ()))
+        again = reworded.asked_again(conn, x.id)
+        parts.append(_Part(x, a, words, told, confirm, withheld.get(x.id), again))
     return _Judged(item, st, tuple(parts), current)
 
 
@@ -440,7 +454,8 @@ def _read(conn: sqlite3.Connection, item: EvidenceItem, sources: screen_records.
             way=way,
             sender=frm,
             to=(to,) if to else (),
-            utc=utc,
+            utc=_usable(sources, stored.ref.source_id, utc),
+            stored=utc,
             raw=raw,
             offset=offset,
             seconds=seconds,
@@ -486,7 +501,8 @@ def _read(conn: sqlite3.Connection, item: EvidenceItem, sources: screen_records.
         way=m[0],
         sender=m[1],
         to=tuple(to),
-        utc=m[2],
+        utc=_usable(sources, stored.ref.source_id, m[2]),
+        stored=m[2],
         raw=m[3],
         offset=m[4],
         message=mid,
@@ -543,18 +559,22 @@ def _people(
             # a title can be the account itself, or a list of who is there: it names nobody then
             if name and ident not in name and "\n" not in name and name not in names:
                 names.append(name)
-        accounts[aid] = _Account(key(app, ident), ident, phone or "", tuple(names))
+        accounts[aid] = _Account(
+            account_key(aid, app, ident, display), ident, phone or "", tuple(names)
+        )
     linked: dict[Key, dict[str, list[str]]] = {}
-    for app, ident, status, person in conn.execute(
-        "SELECT a.app, a.identifier, l.status, p.name FROM identity_links l"
+    for aid, app, ident, display, status, person in conn.execute(
+        "SELECT a.id, a.app, a.identifier, a.display_name, l.status, p.name FROM identity_links l"
         " JOIN accounts a ON a.id = l.account_id JOIN persons p ON p.id = l.person_id"
         " ORDER BY p.name"
     ):
-        linked.setdefault(key(app, ident), {}).setdefault(status, []).append(typed(person))
+        who = account_key(aid, app, ident, display)
+        linked.setdefault(who, {}).setdefault(status, []).append(typed(person))
     phones = {
-        key(app, ident): phone
-        for app, ident, phone in conn.execute(
-            "SELECT app, identifier, device_id FROM accounts WHERE device_id IS NOT NULL"
+        account_key(aid, app, ident, display): phone
+        for aid, app, ident, display, phone in conn.execute(
+            "SELECT id, app, identifier, display_name, device_id FROM accounts"
+            " WHERE device_id IS NOT NULL"
         )
     }
     owners = {
@@ -605,6 +625,7 @@ def _twice(conn: sqlite3.Connection, rec: _Record) -> str:
         e(screen_records.two_texts(rec.words, True)) if message else "",
         group_call_note(conn, rec.id) if call else "",
         written_twice_note(conn, rec.id),
+        held_message_note(conn, rec.id),
     )
     return " ".join(x for x in said if x)
 
@@ -745,6 +766,8 @@ def _whose(s: _Shown) -> str:
 def _review(r: _Review) -> str:
     """One decision as a sentence, by who made it: the AI reviewer's never reads as a person's,
     nor a lawyer's as an expert's."""
+    if r.asks:  # Mabillon's own words, though the row names the expert who changed the claim
+        return e(r.reason)
     if r.kind == "ai":
         if r.status == "ai_accepted":
             return f"Accepted by the AI reviewer: {ai_reason(r.reason)} Not confirmed by an expert."
@@ -762,15 +785,21 @@ def _told(p: _Part, lead: str = "") -> str:
     is, where the line does not stand beside that part."""
     if p.last is None:
         return ""
+    if p.again:  # the decision the audit asks again about, with the claim it was made for
+        *_, last, _asks = p.reviews
+        then = f"<br>{claim_then(p.again)}"
+        return f"<p class='rc-by'>{lead}{_review(last)}<br>{last.stamp}{then}</p>{_before(p, 2)}"
     tier = f" · <b>{_decision(p)[1]}</b>" if p.item.status is EvidenceStatus.ACCEPTED else ""
     return f"<p class='rc-by'>{lead}{_review(p.last)}{tier}<br>{p.last.stamp}</p>{_before(p)}"
 
 
-def _before(p: _Part) -> str:
-    """The decisions before the last one, newest first: none is ever dropped."""
-    if len(p.reviews) < 2:
+def _before(p: _Part, told: int = 1) -> str:
+    """The decisions before the last one, newest first: none is ever dropped. told: how many of
+    the last the lines above have said."""
+    earlier = p.reviews[:-told]
+    if not earlier:
         return ""
-    rows = "".join(f"<li>{_review(r)}<br>{r.stamp}</li>" for r in reversed(p.reviews[:-1]))
+    rows = "".join(f"<li>{_review(r)}<br>{r.stamp}</li>" for r in reversed(earlier))
     return f"<p class='rc-by'>Before that:</p><ol class='rc-past'>{rows}</ol>"
 
 
@@ -798,13 +827,16 @@ def _waits(s: _Shown, p: _Part) -> tuple[str, str]:
     r = p.last
     if p.confirm:
         effect = f"Confirming it makes {s.name} Contradicted."
-        # a reworded claim is left out of the re-run (core/review/redecide.py)
-        reworded = s.st.edited_after_run
-        return e(CONTRADICTION_FOUND), "It waits for your decision." if reworded else effect
+        # no re-run decides it before the next full audit (core/review/redecide.py)
+        later = s.st.needs_audit
+        return e(CONTRADICTION_FOUND), "It waits for your decision." if later else effect
     if r is None:
         support = p.item.stance is Stance.SUPPORTS
         more = "It counts only if you accept it." if support else "It waits for your decision."
         return "Not reviewed", more
+    if p.again:
+        since = p.again.since
+        return "Asked again", f"{since[:1].upper()}{since[1:]} after this was decided."
     if r.kind == "counsel" and r.status == "counsel_accepted":
         return e(COUNSEL_GROUP), "<b>counsel_reviewed</b>, not confirmed by an expert"
     if r.kind == "ai" and r.status == "ai_accepted":
@@ -833,7 +865,7 @@ def _alike(parts: Sequence[_Part]) -> bool:
 
     def stands(p: _Part) -> tuple:
         decisions = [(r.kind, r.who, r.status, r.reason, k.clock(r.at)) for r in p.reviews]
-        return p.item.stance, p.confirm, decisions
+        return p.item.stance, p.confirm, decisions, p.again and claim_then(p.again)
 
     return all(stands(p) == stands(parts[0]) for p in parts)
 
@@ -886,16 +918,19 @@ def _cautions(s: _Shown) -> str:
 
 def _turns(conn: sqlite3.Connection, st: ClaimState) -> list[tuple[str, str]]:
     """(record id, evidence id) of each record the claim's rules read, in time order, one with no
-    time last: what Previous and Next step through."""
+    usable time last: what Previous and Next step through."""
     first: dict[str, str] = {}
     for x in _in_order(st, (x for x in st.evidence if x.stance is not Stance.IRRELEVANT)):
         first.setdefault(x.record_id, x.id)
     times: dict[str, str | None] = {}
+    when = usable_or_null("m.ts_utc", "s.imported_at_utc")
     for sql in (
-        "SELECT id, ts_utc FROM messages WHERE id IN ({})",
-        "SELECT id, ts_utc FROM calls WHERE id IN ({})",
-        "SELECT a.id, m.ts_utc FROM attachments a JOIN messages m ON m.id = a.message_id"
-        " WHERE a.id IN ({})",
+        f"SELECT m.id, {when} FROM messages m JOIN sources s ON s.id = m.source_id"  # noqa: S608
+        " WHERE m.id IN ({})",
+        f"SELECT m.id, {when} FROM calls m JOIN sources s ON s.id = m.source_id"  # noqa: S608
+        " WHERE m.id IN ({})",
+        f"SELECT a.id, {when} FROM attachments a JOIN messages m ON m.id = a.message_id"  # noqa: S608
+        " JOIN sources s ON s.id = m.source_id WHERE a.id IN ({})",
     ):
         times.update(_each(conn, sql, first))
 
@@ -967,9 +1002,11 @@ def _choices(p: _Part) -> dict[str, str]:
 
 
 def _bound(s: _Shown, asks: str, parts: Sequence[_Part]) -> str:
-    """What ties a form to the page it was drawn on: the item, the audit on screen, and each part
-    with the number of its last decision. decide() records nothing once any of them changed."""
+    """What ties a form to the page it was drawn on: the item, the audit on screen, the claim with
+    its verdict, and each part with the number of its last decision. decide() records nothing once
+    any of them changed."""
     fields = [("asks", asks), ("id", s.item.id), ("run", s.st.run_id or "")]
+    fields.append(("seen", as_shown.of_claim(s.st)))
     for n, p in enumerate(parts, 1):
         fields += [(f"item{n}", p.item.id), (f"seen{n}", p.seen)]
     return "".join(f"<input type='hidden' name='{e(n)}' value='{e(v)}'>" for n, v in fields)
@@ -1193,14 +1230,17 @@ def _name_first(s: _Shown, words: str) -> str:
 
 def _next(conn: sqlite3.Connection, s: _Shown, confirm: bool) -> str:
     """Where the button leads."""
+    audit = f"Next: back to {s.name}. Its verdict waits for the full audit."
+    if confirm and s.st.needs_audit:
+        return audit
     if confirm:
         return f"This re-runs the verdicts, then takes you back to {s.name}."
     others = {x.record_id for x in standing.open_items(s.st)} - {s.rec.id}
     if others and needs_you(s.st):
         wait = "waits" if len(others) == 1 else "wait"
         return f"Next: back to {s.name}, where {k.count(len(others), 'more record')} {wait}."
-    if s.st.edited_after_run:
-        return f"Next: back to {s.name}. Its verdict waits for the full audit."
+    if s.st.needs_audit:
+        return audit
     if s.page.busy or _unfinished(conn):
         return f"Next: back to {s.name}. The verdicts can be re-run once the audit has finished."
     if near := standing.near_misses(s.st):  # an answer there re-runs them
@@ -1230,8 +1270,9 @@ def _change(s: _Shown, p: _Part) -> str:
             f"{form.bound()}<div class='part' role='radiogroup' aria-label='Your decision'>"
             f"{form.pick(p)}</div>{_counted(s, [p])}{form.why(REASON)}"
             "<p class='after'>Reopened, it waits for a decision again. Every decision stays "
-            "listed here with its reason, name and time. The verdict changes only when you "
-            "re-run the verdicts.</p>",
+            "listed here with its reason, name and time. The verdict changes only "
+            f"{'with the next full audit' if s.st.needs_audit else 'when you re-run the verdicts'}"
+            ".</p>",
             "rc-change",
             s.here,
         )
@@ -1447,7 +1488,7 @@ def _shows_sender(s: _Shown, a: Assumption) -> str:
 def _shows_time(rec: _Record) -> str:
     day, at = _day_of(rec.row.local), rec.at
     if day is None or at is None:
-        return "The file gives it no time that can be read."
+        return "The file gives it no usable time."
     out = f"{_did(rec)} {screen_records.when(rec.row.local)}"
     out += f", {_length(rec.seconds)} long." if rec.seconds else "."
     # An export that prints UTC can print the day before or after. Said here, so that the date
@@ -1655,8 +1696,9 @@ def _talk(conn: sqlite3.Connection, s: _Shown) -> str:
     order = context_ids(conn, s.rec.message, WHOLE, include_target=True) if s.rec.message else ()
     if not order:
         return ""
+    usable, source_id = s.sources.usable, s.rec.row.source_id
     at = {
-        mid: _at(ts)
+        mid: usable(source_id, _at(ts))
         for mid, ts in conn.execute(
             "SELECT id, ts_utc FROM messages WHERE thread_id ="
             " (SELECT thread_id FROM messages WHERE id = ?)",
@@ -1704,9 +1746,9 @@ def _more(t: _Talk, way: str, ids: Sequence[str], rows: str) -> str:
         words = k.count(len(timed), f"{way} message" if target else "message with a time")
         words = words if target or len(timed) == 1 else f"{len(timed):,} messages with a time"
         words += _span(t.day(timed[0]), t.day(timed[-1]))
-        words += f", and {untimed:,} with no time" if untimed else ""
+        words += f", and {untimed:,} with no usable time" if untimed else ""
     elif target:
-        words = k.count(untimed, "message with no time", "messages with no time")
+        words = k.count(untimed, "message with no usable time", "messages with no usable time")
     else:
         side = "before" if way == "earlier" else "after"
         words = k.count(untimed, f"message listed {side} it", f"messages listed {side} it")
@@ -1806,7 +1848,7 @@ def _everyone(s: _Shown) -> str:
 
 def _day_words(day: date | None) -> str:
     if day is None:
-        return "No time in the file"
+        return "No usable time"
     return f"{WEEKDAYS[day.weekday()]}, {_short(day)}, {day.year}"
 
 
@@ -1984,6 +2026,7 @@ def _around_call(conn: sqlite3.Connection, s: _Shown) -> str:
     near = list(context_ids(conn, rec.id, NEAR))
     if not near:
         return ""
+    usable, source_id = s.sources.usable, rec.row.source_id  # the messages are of its file
     known = screen_records._of_messages(conn, near)
     talks = len({v[0] for v in known.values()})
     places = {
@@ -1991,7 +2034,7 @@ def _around_call(conn: sqlite3.Connection, s: _Shown) -> str:
         for mid, (_thread, app, title, _name, _phone) in known.items()
     }
     at = {
-        mid: _at(ts)
+        mid: usable(source_id, _at(ts))
         for mid, ts in _each(conn, "SELECT id, ts_utc FROM messages WHERE id IN ({})", near)
     }
     t = _read_talk(conn, s, near, at, places=places)
@@ -2008,7 +2051,7 @@ def _around_call(conn: sqlite3.Connection, s: _Shown) -> str:
         raw=rec.raw,
         body=rec.words,
         tier=s.item.tier,
-        raw_note=epoch_note(rec.raw, rec.utc),
+        raw_note=epoch_note(rec.raw, rec.stored),
     )
     t = replace(
         t,
@@ -2103,10 +2146,10 @@ def _filed(conn: sqlite3.Connection, s: _Shown) -> str:
         lines.append("The case no longer holds this record")
     elif rec.noun != "contact":
         lead = "Its message: " if rec.noun == "attachment" else ""
-        time = "no time that can be read" if rec.raw else "no time given"
+        time = "no usable time" if rec.raw else "no time given"
         lines.append(lead + (e(k.utc(rec.utc)) if rec.at else time))
         if rec.raw:
-            lines.append(f"Printed {q(rec.raw)}{e(epoch_note(rec.raw, rec.utc))}")
+            lines.append(f"Printed {q(rec.raw)}{e(epoch_note(rec.raw, rec.stored))}")
         elif rec.at:
             lines.append("The time as the file prints it is not kept")
         # the service or the kind of call the checks read, with the source's own word for it
@@ -2286,9 +2329,9 @@ def _asked(form: Mapping[str, str]) -> list[tuple[str, str, str]]:
 
 def decide(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -> Recorded:
     """Record the choices of one form of the page: one review for each part it asked, each with
-    the one reason, all of them or none. Refused when the audit on screen, the parts the form
-    asks or a decision on one of them is no longer what the page showed, so nothing is ever
-    recorded on a record, a label or an audit the examiner did not see."""
+    the one reason, all of them or none. Refused when the audit on screen, the claim, its verdict,
+    the parts the form asks or a decision on one of them is no longer what the page showed, so
+    nothing is ever recorded on a record, a label, a claim or an audit the examiner did not see."""
     asked, asks = _asked(form), form.get("asks", "")
     reason = " ".join(form.get("reason", "").split())
     with together(conn) as one:
@@ -2298,10 +2341,16 @@ def decide(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -> Rec
             raise ReviewError("no such record in this case")
         parts = on.parts_of(asks)
         same = [(eid, seen) for eid, seen, _ in asked] == [(p.item.id, p.seen) for p in parts]
-        if not (parts and same and form.get("run") == (on.st.run_id or "")):
+        same = same and form.get("run") == (on.st.run_id or "")
+        if not (parts and same):
             raise ReviewError(
                 "this record was audited or decided again after the page opened. Read it as it "
                 "stands now, then decide"
+            )
+        if form.get("seen") != as_shown.of_claim(on.st):
+            raise ReviewError(
+                "the claim or its verdict changed after the page opened. Read it as it stands "
+                "now, then decide"
             )
         answers = [answer for _, _, answer in asked]
         if any(answer not in _choices(p) for p, answer in zip(parts, answers, strict=True)):
@@ -2328,6 +2377,11 @@ def decide(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -> Rec
     if on.st.edited_after_run:
         did, _ = standing.changed(on.st)
         then = f"{on.st.name}{did}, so its verdict waits for the full audit."
+    elif on.st.needs_audit:
+        then = (
+            "The verdict waits for the next full audit, because something an audit reads has "
+            "changed since the last one."
+        )
     return Recorded(what, then, link("/claim", id=on.st.claim.id))
 
 

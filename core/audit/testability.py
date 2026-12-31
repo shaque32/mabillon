@@ -105,7 +105,7 @@ from core.audit.assumptions import (
     is_unread_event,
     templates_for,
 )
-from core.audit.checks._common import key
+from core.audit.checks._common import account_key
 from core.audit.invariants import InvariantViolation
 from core.contracts import (
     Assumption,
@@ -126,7 +126,11 @@ from core.review.device_names import logged_names, name_key
 # code's event for words no check reads (`code_events`), so a 0.2.0 try is noted as not re-run
 # rather than failing verify-bundle (CodeRabbit and the Claude review on #265).
 # 0.4.0: a repair of "X told Y, (quote)" is refused when a call may hold the words (filler 40).
-VERSION = "0.4.0"
+# 0.5.0: a repair's sender row must be the writer the claim's own words name (filler 41).
+# 0.6.0: a time is read in the zone the claim or its document writes for it (filler 43).
+# 0.7.0: tries run through filler 44, and accounts shown by name only are never one account.
+# 0.8.0: a repair is refused where a word of the claim is read by no check (filler 45).
+VERSION = "0.8.0"
 PROMPT_FILE = "agent_testability.md"  # signed copy only; the eval may name the draft
 PLACEHOLDERS = frozenset({"claim", "paragraph", "templates", "channels", "lookups", "refused"})
 REPAIR_ACTION = "testability.repair"
@@ -405,8 +409,10 @@ def account_copies(conn: sqlite3.Connection) -> Callable[[str], frozenset[str]]:
     R6), and the filler finds both for a claim that names no phone."""
     same: dict[tuple[str, Any], set[str]] = {}
     of: dict[str, tuple[str, Any]] = {}
-    for aid, app, ident in conn.execute("SELECT id, app, identifier FROM accounts ORDER BY id"):
-        k = ((app or "").casefold(), key(app or "", ident or ""))
+    for aid, app, ident, name in conn.execute(
+        "SELECT id, app, identifier, display_name FROM accounts ORDER BY id"
+    ):
+        k = ((app or "").casefold(), account_key(aid, app or "", ident or "", name))
         same.setdefault(k, set()).add(aid)
         of[aid] = k
     return lambda aid: frozenset(same[of[aid]]) if aid in of else frozenset({aid})

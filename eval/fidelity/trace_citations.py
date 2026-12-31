@@ -93,7 +93,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository, for eval/
 from eval.fidelity.case_facts import Facts  # noqa: E402  (never core/, as all of these)
 from eval.fidelity.case_words import CaseWords  # noqa: E402
-from eval.fidelity.check_counts import Counts  # noqa: E402
+from eval.fidelity.check_counts import Counts, without_exhibits  # noqa: E402
 from eval.fidelity.check_statements import SENTENCE, Statements  # noqa: E402
 from eval.fidelity.check_totals import Totals  # noqa: E402
 from eval.fidelity.claim_state import ClaimStates  # noqa: E402
@@ -101,6 +101,7 @@ from eval.fidelity.import_lines import two_lengths  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.phone_zones import PhoneZones  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
+from eval.fidelity.usable import Usable  # noqa: E402
 
 VERSION = "0.21.0"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
@@ -520,7 +521,7 @@ class Rec:
     locator: str
     kind: str
     body: str | None
-    ts_utc: str | None
+    ts_utc: str | None  # None too for a date that cannot be the record's own (usable.py)
     ts_raw: str | None
     duration_s: int | None
     parties: list[str]
@@ -538,6 +539,7 @@ class Rec:
     names: dict[str, str] = field(default_factory=dict)
     # a call whose record the import lists as writing two different lengths
     two_lengths: bool = False
+    stored_utc: str | None = None  # the time as stored, usable or not
 
 
 def _utc_said(r: Rec) -> str:
@@ -550,6 +552,7 @@ def case_records(case_db: Path) -> dict[str, Rec]:
     c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
     acct = dict(c.execute("SELECT id, identifier FROM accounts"))
     recs: dict[str, Rec] = {}
+    usable = Usable(c)
     rcpt = defaultdict(list)
     for mid, aid in c.execute("SELECT message_id, account_id FROM message_recipients"):
         rcpt[mid].append(acct.get(aid) or "")
@@ -564,16 +567,17 @@ def case_records(case_db: Path) -> dict[str, Rec]:
         "SELECT id, source_id, locator, body, ts_utc, ts_raw, sender_account_id FROM messages"
     ):
         recs[rid] = Rec(
-            rid, sid, loc, "message", body, ts, raw, None, [acct.get(snd) or ""] + rcpt[rid],
-            thread_app.get(rid), None, thread_of.get(rid),
+            rid, sid, loc, "message", body, usable(sid, ts), raw, None,
+            [acct.get(snd) or ""] + rcpt[rid], thread_app.get(rid), None, thread_of.get(rid),
+            stored_utc=ts,
         )  # fmt: skip
     for rid, sid, loc, ts, raw, dur, a, b, app in c.execute(
         "SELECT id, source_id, locator, ts_utc, ts_raw, duration_s, from_account_id,"
         " to_account_id, app FROM calls"
     ):
         recs[rid] = Rec(
-            rid, sid, loc, "call", None, ts, raw, dur, [acct.get(a) or "", acct.get(b) or ""],
-            app,
+            rid, sid, loc, "call", None, usable(sid, ts), raw, dur,
+            [acct.get(a) or "", acct.get(b) or ""], app, stored_utc=ts,
         )  # fmt: skip
     for rid, sid, loc, name, ident in c.execute(
         "SELECT id, source_id, locator, name, identifier FROM contacts"
@@ -590,7 +594,7 @@ def case_records(case_db: Path) -> dict[str, Rec]:
             msg = recs.get(mid)
             recs[rid] = Rec(
                 rid, sid, loc, "attachment", name, msg and msg.ts_utc, msg and msg.ts_raw, None,
-                msg.parties if msg else [], msg and msg.app, mid,
+                msg.parties if msg else [], msg and msg.app, mid, stored_utc=msg and msg.stored_utc,
             )  # fmt: skip
     named = {
         aid: (ident, name)
@@ -1239,6 +1243,10 @@ class Tracer:
                     for spec in v.values():
                         for x in spec.values() if isinstance(spec, dict) else ():
                             self.u.add("examiner", str(x))
+        if self.reader is not None:
+            for ex in self.reader.exhibits.all:
+                for v in (ex.label, ex.text):
+                    self.u.add("exhibit", v)
         self.u.freeze()
         # every original row by each second it holds, for message bubbles
         self.at_time: dict[datetime, list[tuple[str, Row]]] = defaultdict(list)
@@ -1301,8 +1309,10 @@ class Tracer:
 
     def check_page(self, page: str, text: str, rep: Report) -> None:
         """Every check one page gets. The fault planter runs these same checks, so a check
-        added here is tested by it too."""
+        added here is tested by it too. What a page says of an exhibit is read there word for
+        word against the stored rows (read_exhibits.py), which `fields` holds to the originals."""
         self._read = []
+        rest = without_exhibits(text)
         for check in (
             self.every_word,
             self.spans,
@@ -1329,7 +1339,7 @@ class Tracer:
             self.unread_times,
         ):
             with stopping(rep, page, check.__name__):
-                check(page, text, rep)
+                check(page, text if check == self.every_word else rest, rep)
 
     # ---- every word of the page
 
@@ -2982,18 +2992,18 @@ class Tracer:
             elif rec.body and rec.body not in texts:
                 kind = WHITESPACE if any(rec.body == v.strip() for v in texts) else WRONG_VALUE
                 rep.add(kind, "records", f"{rid} body {rec.body[:60]!r}", "not a cell of its row")
-            if rec.ts_utc:
-                t = parse_ts(rec.ts_utc)
+            if rec.stored_utc:
+                t = parse_ts(rec.stored_utc)
                 if t is None or t.replace(microsecond=0) not in times:
                     rep.add(
                         WRONG_TIME,
                         "records",
-                        f"{rid} UTC {rec.ts_utc}",
+                        f"{rid} UTC {rec.stored_utc}",
                         "not a timestamp of its row",
                     )
             if rec.ts_raw:
                 value = rec.ts_raw.split(" (")[0].strip()
-                if not rec.ts_utc and any(
+                if not rec.stored_utc and any(
                     row.twice(rec.ts_raw, _WHEN_FIELDS, " | ") for row in rows
                 ):
                     rep.counts["times a record writes twice"] += 1
@@ -3263,7 +3273,7 @@ class PageCounts:
             self._check(name, text, rep)
 
     def _check(self, name: str, text: str, rep: Report) -> None:
-        k = self.counts
+        k, text = self.counts, without_exhibits(text)
         k.bad.clear()
         k.read.clear()
         k.selection(name, text)

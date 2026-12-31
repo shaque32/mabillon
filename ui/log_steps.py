@@ -26,6 +26,7 @@ from core.casework import remove
 from core.claims.propose import PROPOSE_ACTION
 from core.enrich.local_time import parse_utc
 from core.enrich.records import KIND_BY_PREFIX
+from core.identity import phone_users
 from core.llm.cloud import is_cloud_sha
 from core.report.fmt import e, q, value
 from core.report.names import Names
@@ -188,7 +189,7 @@ class CaseNames(W.Ids):
         self._files: dict[str, list[tuple[int, str]]] = defaultdict(list)
         self._said: dict[str, list[tuple[int, str]]] = defaultdict(list)  # stipulations
         self._exhibits: dict[str, str] = {}
-        self._persons: dict[str, str] = {}
+        self._persons: dict[str, list[tuple[int, str]]] = defaultdict(list)
         self._flags: dict[str, str] = {}
         self._texts: dict[str, str] = {}  # a claim's words as it was added
         for x in log:
@@ -197,9 +198,11 @@ class CaseNames(W.Ids):
             elif x.action == "exhibit_add":
                 self._exhibits[x.text("exhibit_id")] = x.text("label")
             elif x.action == "person.add":
-                self._persons[x.text("person_id")] = x.text("name")
+                self._persons[x.text("person_id")].append((x.seq, x.text("name")))
             elif x.action == "stipulation.confirm":
                 self._said[x.text("stipulation_id")].append((x.seq, x.text("statement")))
+                if user := phone_users.read(x.p):
+                    self._persons[user.person_id].append((x.seq, user.name))
             elif x.action == "flag.add":
                 self._flags[x.text("flag_id")] = x.text("claim_id")
             elif x.action == "claim.add":
@@ -346,9 +349,20 @@ class CaseNames(W.Ids):
         for ident in (account, person):
             if ident not in self._ends:
                 self._ends[ident] = self._names.name(ident)
-        named = self._ends[person]
-        named = self._persons.get(person, "") if named == person else named
+        named = self.person(person)
         return q(self._ends[account]), q(named) if named else "a person since removed"
+
+    def person(self, person_id: str) -> str:
+        """Somebody by the name they had at this entry; "" for one no entry names. Until bundle
+        1.7.0 a phone's next user took the id of the one before (core/identity/phone_users.py)."""
+        now = self._ends.get(person_id, person_id)
+        named = self._persons.get(person_id)
+        if not named:
+            return "" if now == person_id else now
+        at = bisect_right([seq for seq, _name in named], self.seq) - 1
+        name = named[max(at, 0)][1]
+        # with the id beside it where the case tells two people of one name apart by it
+        return now if now == f"{name} ({person_id})" else name
 
     def stipulation(self, stipulation_id: str) -> str:
         # the words in force when it was withdrawn: the last ones confirmed before

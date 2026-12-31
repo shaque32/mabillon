@@ -14,6 +14,10 @@ at the file: a confirmed stipulation or a name for its device, a confirmed accou
 accepted claim or an event on the document's paragraphs, or an exhibit. What is left that
 the expert withdrew or rejected, and the model's proposals, go with the file; the entry lists
 their ids, and verify-bundle replays them.
+
+A removed file's rows are wiped: the database file is rewritten without them, and the audit log
+says so (`case.wipe_removed`). When that cannot be done at once, the case page and Set up say so
+(NOT_CLEARED), and it is done the next time the case opens.
 """
 
 from __future__ import annotations
@@ -23,11 +27,20 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+from core import db as casedb
 from core.casework.cases import Case, _logged, _now, discard
+from core.identity import phone_users
+from core.review import audit_log
 from core.review.actions import ReviewError, _expert
 
 Clock = Callable[[], datetime]
 ACTION = "case.remove_file"
+WIPED = "case.wipe_removed"  # Mabillon's own entry: every file removed so far is wiped
+# what the case page and Set up say while to_wipe is so
+NOT_CLEARED = (
+    "Mabillon could not finish clearing a removed file from this case on this computer. Free some "
+    "disk space, close other programs and open the case again."
+)
 
 
 def _ids(conn: sqlite3.Connection, sql: str, *args: object) -> list[str]:
@@ -66,14 +79,16 @@ def _blockers(conn: sqlite3.Connection, source_id: str) -> list[str]:
         ).fetchone()
     ):
         out.append("a stipulated user for its phone (withdraw it under Who used each phone)")
-    # Names the expert gave the phone, or other names for its owner, are kept by device id: a
-    # later report with the same file name gets the same id and would inherit them.
+    # Names the expert gave the phone are kept by device id: a later report with the same file name
+    # gets the same id and would inherit them.
     from core.review.device_names import logged_names
 
     named = logged_names(conn)
     if any(named.get(d) for d in devices):
         out.append("document names for its phone (clear them under Who used each phone)")
-    owners = [f"person:{d}:owner" for d in devices]
+    # Somebody in the case as this phone's user alone goes with its file (delete_rows), and nothing
+    # an expert confirmed may go with them.
+    owners = phone_users.only_of(conn, devices)
     if (
         owners
         and _has(conn, "person_aliases")
@@ -92,8 +107,7 @@ def _blockers(conn: sqlite3.Connection, source_id: str) -> list[str]:
         ).fetchone()
     ):
         out.append("a confirmed account link to a person (reject it on Identities)")
-    # A confirmed link from another file's account to this phone's user: the user's person row
-    # is kept by device id, so a later report with the same file name would take it over.
+    # A confirmed link from another file's account to this phone's user.
     if (
         owners
         and conn.execute(
@@ -160,19 +174,18 @@ def delete_rows(conn: sqlite3.Connection, source_id: str) -> dict[str, list[str]
         conn.execute(f"DELETE FROM identity_links WHERE {where}", part)  # noqa: S608
     if devices:
         # Only withdrawn stipulations can be left (a confirmed one blocks the removal); they go
-        # with the phone, and so does its owner's person row when nothing else uses it. The
-        # audit log keeps both decisions.
+        # with the phone, and so does the person who is in the case as its user alone. The audit
+        # log keeps both decisions.
+        owners = phone_users.only_of(conn, devices)
         where = f"subject_id IN ({_in(devices)}) AND status != 'confirmed'"
         gone["stipulations_removed"] = _ids(conn, _select("stipulations", where), *devices)
         conn.execute(f"DELETE FROM stipulations WHERE {where}", devices)  # noqa: S608
-        # Links not confirmed from any account to this phone's user go too (a confirmed one
-        # blocks the removal), so no later phone with the same id inherits them.
-        owners = [f"person:{d}:owner" for d in devices]
+        # Links not confirmed from any account to that person go too (a confirmed one blocks the
+        # removal).
         where = f"person_id IN ({_in(owners)}) AND status != 'confirmed'"
         gone["links_removed"] += _ids(conn, _select("identity_links", where), *owners)
         conn.execute(f"DELETE FROM identity_links WHERE {where}", owners)  # noqa: S608
-        for d in devices:
-            owner = f"person:{d}:owner"
+        for owner in owners:
             used = any(
                 conn.execute(
                     f"SELECT 1 FROM {t} WHERE person_id = ?",  # noqa: S608
@@ -246,6 +259,32 @@ def delete_rows(conn: sqlite3.Connection, source_id: str) -> dict[str, list[str]
     return gone
 
 
+def to_wipe(conn: sqlite3.Connection) -> bool:
+    """Whether a file was removed since the case's database was last rewritten."""
+    removed, wiped = conn.execute(
+        "SELECT MAX(CASE action WHEN ? THEN seq END), MAX(CASE action WHEN ? THEN seq END)"
+        " FROM audit_log WHERE action IN (?, ?)",
+        (ACTION, WIPED, ACTION, WIPED),
+    ).fetchone()
+    return removed is not None and (wiped is None or wiped < removed)
+
+
+def wipe_removed(conn: sqlite3.Connection, clock: Clock | None = None) -> bool:
+    """Rewrite the case's database without the rows of its removed files, once per removal, and
+    log it. False when there is nothing to wipe, or when the database is in use, or the disk or the
+    memory is too small for it: nothing changes then, and it is tried each time the case opens."""
+    if not to_wipe(conn):
+        return False
+    if conn.in_transaction:
+        conn.commit()
+    try:
+        conn.execute("VACUUM")
+        _logged(conn, _now(clock), "system", WIPED, {})
+    except (*casedb.OperationalError, MemoryError):  # an encrypted case is rewritten in memory
+        return False
+    return True
+
+
 def remove_file(
     case: Case,
     conn: sqlite3.Connection,
@@ -264,35 +303,84 @@ def remove_file(
             "Make a new case to start over"
         )
     row = conn.execute(
-        "SELECT file_name, sha256, kind FROM sources WHERE id = ?", (source_id,)
+        "SELECT file_name, sha256, kind, imported_at_utc FROM sources WHERE id = ?", (source_id,)
     ).fetchone()
     if row is None:
         raise ReviewError("no such file in this case")
-    file_name, sha256, kind = row
+    file_name, sha256, kind, imported = row
     blockers = _blockers(conn, source_id)
     if blockers:
         raise ReviewError(f"{file_name} is still used by " + "; ".join(blockers))
-    copy = _copy_path(case, conn, source_id, file_name)
-    with conn:
+    copy = _copy_path(case, conn, source_id, file_name)  # before the lock: it may hash files
+    # A zone the expert gave the file's phone goes with the file, read or set aside: the phone's
+    # id comes from the file's name, so another file under it would be read in that zone. It is
+    # cleared in the same write as the rows, so both happen or neither does (taken before the log
+    # reads its last entry, as cases._logged does).
+    from core.zones import GIVEN_ACTION
+
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        # read again under the lock: the file (another removal, or another file under its name),
+        # an audit, a use or a zone given since the checks above
+        now = conn.execute(
+            "SELECT sha256, imported_at_utc FROM sources WHERE id = ?", (source_id,)
+        ).fetchone()
+        if now is None or tuple(now) != (sha256, imported):  # this import, not a later one
+            raise ReviewError("this file was already removed")
+        if conn.execute("SELECT 1 FROM pipeline_runs LIMIT 1").fetchone():
+            raise ReviewError("an audit has run on this case, so its files stay")
+        if blockers := _blockers(conn, source_id):
+            raise ReviewError(f"{file_name} is still used by " + "; ".join(blockers))
+        for device_id, label in _given_zones(conn, source_id):
+            audit_log.append(
+                conn,
+                _now(clock),
+                actor,
+                GIVEN_ACTION,
+                {"device_id": device_id, "label": label, "zone": None, "removed_with": file_name},
+            )
         gone = delete_rows(conn, source_id)
-    _logged(
-        conn,
-        _now(clock),
-        actor,
-        ACTION,
-        {
-            "source_id": source_id,
-            "file_name": file_name,
-            "kind": kind,
-            "sha256": sha256,
-            "copied_to": None if copy is None else str(copy.relative_to(case.folder)),
-            "reason": reason.strip()[:500],
-            **gone,
-        },
-    )
+        # in the same write: a file never leaves a case without the log saying so
+        audit_log.append(
+            conn,
+            _now(clock),
+            actor,
+            ACTION,
+            {
+                "source_id": source_id,
+                "file_name": file_name,
+                "kind": kind,
+                "sha256": sha256,
+                "copied_to": None if copy is None else str(copy.relative_to(case.folder)),
+                "reason": reason.strip()[:500],
+                **gone,
+            },
+        )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
     if copy is not None:
         discard(copy)
+    wipe_removed(conn, clock)
     return file_name
+
+
+def _given_zones(conn: sqlite3.Connection, source_id: str) -> list[tuple[str, str]]:
+    """(device id, label) of each phone of this file with a zone the expert gave it, whether the
+    zone is read or set aside (core/zones.py)."""
+    from core.zones import given_zones, set_aside_zones
+
+    given = {**given_zones(conn), **set_aside_zones(conn)}
+    return [
+        (d, label)
+        for d, label in conn.execute(
+            "SELECT id, label FROM devices WHERE source_id = ? ORDER BY id", (source_id,)
+        )
+        if d in given
+    ]
 
 
 def _copy_path(case: Case, conn: sqlite3.Connection, source_id: str, file_name: str) -> Path | None:

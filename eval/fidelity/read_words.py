@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
 from eval.fidelity.case_accounts import Accounts
+from eval.fidelity.case_exhibits import CaseExhibits
 from eval.fidelity.case_facts import MONTHS, Fact, Facts, day_and_clock, utc
 from eval.fidelity.case_people import People
 from eval.fidelity.case_quotes import CaseQuotes
@@ -266,11 +267,20 @@ class PageReader:
         return self._quotes
 
     @property
+    def exhibits(self) -> CaseExhibits:
+        """The exhibits pasted into the case, counted again."""
+        return self.quotes.pasted
+
+    @property
     def timeline(self) -> CaseTimeline:
         """Each stated time beside its records, worked out again."""
         if self._timeline is None:
             self._timeline = CaseTimeline(
-                self.facts, self.words, self.quotes.counts, self.words.settings["tolerance_min"]
+                self.facts,
+                self.words,
+                self.quotes.counts,
+                self.words.settings["tolerance_min"],
+                self.zones,
             )
         return self._timeline
 
@@ -793,11 +803,12 @@ class PageReader:
 
     def beside(self, it: Item) -> str:
         """What stands beside a cited record: that it holds two texts, that it is a group call,
-        what it writes twice with none stored, and that it is from another day than an
-        approximate date writes."""
+        what it writes twice with none stored, that it is not shown as sent or may have more
+        receivers, and that it is from another day than an approximate date writes."""
         f = self.facts.recs[it.record]
         two = self.two_texts(f)
-        lines = (two, self.group_call(f), self.no_side(f), self.lengths(f), self.day_note(it))
+        twice = (two, self.group_call(f), self.no_side(f), self.lengths(f))
+        lines = (*twice, self.unsent(f), self.more_to(f), self.day_note(it))
         return " ".join(x for x in lines if x)
 
     def no_side(self, f: Fact) -> str:
@@ -817,6 +828,30 @@ class PageReader:
         if not said:
             return ""
         return f"This call writes two different lengths, and none is stored: {', '.join(said)}."
+
+    def unsent(self, f: Fact) -> str:
+        """That the file does not show a message as sent, with what its columns say."""
+        said = self.facts.not_sent.get(f.id)
+        if said is None:
+            return ""
+        end = " No sender and no direction is stored for it."
+        if not said:
+            return "The file does not say whether this message was sent or is a draft." + end
+        each = [
+            f"its {column} "
+            + ("is empty" if v == "" else f'is "{v}"' if v else "is not one Mabillon reads as sent")
+            for column, v in said
+        ]
+        return f"The file does not show this message as sent: {' and '.join(each)}.{end}"
+
+    def more_to(self, f: Fact) -> str:
+        """That a message may have gone to more people than it names."""
+        if f.id not in self.facts.more_to:
+            return ""
+        return (
+            "LEAPP may leave out some of the people an MMS went to, so this one may have gone to"
+            " more people than it names."
+        )
 
     def group_call(self, f: Fact) -> str:
         """Everyone a call names, where the import lists it as naming several on a side."""

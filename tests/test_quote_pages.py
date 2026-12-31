@@ -266,16 +266,14 @@ def test_a_message_with_no_time_says_what_the_file_gives(db, conn) -> None:  # n
             "UPDATE messages SET ts_utc = NULL, ts_raw = '0/0/0000 0:00' WHERE id = ?", (M(670),)
         )
     page = draw(db, "/selection/context", id=M(670))
-    assert "The file prints “0/0/0000 0:00”, which is not a time Mabillon can read." in finding(
-        page
-    )
+    assert "The file prints “0/0/0000 0:00”, which is not a time Mabillon can use." in finding(page)
     assert ["No time", "This phone"] in [row[:2] for row in rows(page)]
-    assert "<b>No time in the file</b>" in page
+    assert "<b>No usable time</b>" in page
     # around it nothing is called earlier or later, and the finding does not count
     card = page.split("<section class='pl-card'", 1)[1].split("</section>", 1)[0]
     assert "earlier" not in card and re.search(r"<summary>\d+ other messages, ", card)
     assert finding(paragraph(db, conn, "15", 670)).startswith(
-        "The file gives this message no time, so what was sent around it cannot be told."
+        "The file gives this message no usable time, so what was sent around it cannot be told."
     )
 
 
@@ -515,6 +513,41 @@ def test_each_kind_of_quote_that_needs_a_look_says_what_to_check(db, conn) -> No
     assert NEVER in nine and "item2.xlsx: examiner-curated report" in record(nine)
 
 
+def test_a_labelled_quote_that_cuts_a_number_short_says_the_number_differs(db, conn) -> None:  # noqa: F811
+    """The words after the label are in a message with another amount: neither "Not found" nor
+    words with other punctuation, on the list and on the message's own page."""
+    _reword(conn, "9", '"move it\ntonight".', '"Petrov: 500 to the lot".')
+    with conn:
+        conn.execute("UPDATE messages SET body = '$500 to the lot' WHERE id = ?", (M(952),))
+    only = "Only the words after a colon or dash were found, in"
+    said = words(draw(db, "/selection"))
+    assert f"{only} 1 message, with other symbols or numbers." in said
+    assert finding(paragraph(db, conn, "9", 952)) == (
+        "This message holds only the words after a colon or dash of “Petrov: 500 to the lot”, "
+        "with other symbols or numbers, so it may be the one quoted."
+    )
+    with conn:
+        conn.execute("UPDATE messages SET body = '500 to the lot' WHERE id = ?", (M(670),))
+    said = words(draw(db, "/selection"))
+    assert f"{only} 2 messages, 1 with other symbols or numbers." in said
+    assert finding(paragraph(db, conn, "9", 952)).startswith(
+        "“Petrov: 500 to the lot” is only in part, the words after a colon or dash, in 2 messages, "
+        "1 with other symbols or numbers, so Mabillon cannot tell which one"
+    )
+    # a message that holds the whole quote is never said to hold only its last words
+    with conn:
+        conn.execute("UPDATE messages SET body = 'Petrov, 500, to the lot' WHERE id = ?", (M(670),))
+    each = (
+        "In 2 messages: all its words, with other punctuation, in 1, and only the words after a "
+        "colon or dash in 1, with other symbols or numbers. Find the right one by hand."
+    )
+    assert each in words(draw(db, "/selection"))
+    assert finding(paragraph(db, conn, "9", 670)) == (
+        f"“Petrov: 500 to the lot” is not found as printed. {each} This is one of them. See the "
+        "other, then judge."
+    )
+
+
 def test_a_quote_not_looked_up_leads_to_the_message_that_is_just_that(db, conn) -> None:  # noqa: F811
     with conn:
         conn.execute("UPDATE messages SET body = 'Marc Garage' WHERE id = ?", (M(950),))
@@ -560,7 +593,7 @@ def test_messages_found_in_two_files_are_drawn_once(db, conn) -> None:  # noqa: 
     said = record(page)
     assert "The same message is also in item2.xlsx:" in said and "903" in said
     assert "sent at most 2 minutes apart" not in said  # that is said on Quoted messages
-    assert "times are at most 2 minutes apart." in said
+    assert "times are at most 2 minutes apart, unless the app or the people differ." in said
 
 
 # ---------------------------------------------------------------- Quoted messages, in every case

@@ -1,8 +1,9 @@
 """Messages and calls with their times, read once from the case database for the timeline
 check and the gaps view. Read-only.
 
-Times are the stored UTC value. A record's local time is in its phone's own zone
-(devices.timezone), never the offset a report printed, which can be a display setting.
+Times are the stored UTC value, None where that is no usable time (core/usable_time.py). A
+record's local time is in its phone's own zone (devices.timezone), never the offset a report
+printed, which can be a display setting.
 """
 
 from __future__ import annotations
@@ -11,19 +12,23 @@ import sqlite3
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
+from core.audit import zone_hold
 from core.audit.checks._common import calls_with_two_lengths
-from core.zones import device_zones, recorded_spans, resolve_zone
+from core.usable_time import UsableTimes
+from core.zones import (
+    Stretch,
+    device_zones,
+    recorded_spans,
+    resolve_zone,
+    stated_zone,
+    zone_info,
+)
 
 
 def zone(name: str | None) -> ZoneInfo | None:
-    if not name:
-        return None
-    try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
-        return None
+    return zone_info(name)
 
 
 def parse_utc(value: str | None) -> datetime | None:
@@ -48,6 +53,19 @@ class Phone:
     # the import found the phone recorded more than one zone or a change (core.zones
     # recorded_spans): it states zones, but no one zone places its records
     changed_zone: bool = False
+    # what else is known of its zone (find I40 of 2026-12-30): "denied", the examiner answered
+    # that the phone was in another zone, so its times are shown in the file's zone, as on every
+    # page, and no stated time is read in it (`placing`);
+    # "open", only the file states it and the examiner has not said the phone kept it; "unread",
+    # the file states one in words Mabillon does not read
+    zone_state: str = ""
+    # when its own dated zone records stand for its zone (zone_hold.leapp_covered)
+    covered: tuple[Stretch, ...] = ()
+
+    @property
+    def placing(self) -> str | None:
+        """The zone a stated time that names none is read in beside this phone's records."""
+        return None if self.zone_state == "denied" else self.tz
 
     @property
     def name(self) -> str:
@@ -69,6 +87,8 @@ class Record:
     offset_min: int | None
     tz: str | None  # the phone's zone
     parties: tuple[str, ...] = ()  # calls: both numbers as the source gave them
+    placing: str | None = None  # Phone.placing
+    stored_utc: datetime | None = None  # its time as stored, usable or not
 
     def local(self) -> datetime | None:
         z = zone(self.tz)
@@ -95,10 +115,26 @@ class CaseRecords:
         zones = device_zones(conn)
         spans = recorded_spans(conn)
         moved: set[str] = set()
-        for did, sid, label in conn.execute("SELECT id, source_id, label FROM devices ORDER BY id"):
+        states: dict[str, str] = {}
+        own = zone_hold.leapp_covered(conn)
+        covered: dict[str, tuple[Stretch, ...]] = {}
+        said = zone_hold.answers(conn)
+        asked = {did for did, _label, _zone in zone_hold.asked(conn)}
+        for did, sid, label, raw in conn.execute(
+            "SELECT id, source_id, label, timezone FROM devices ORDER BY id"
+        ):
             tz = zones.get(did)
             if sid not in labels:
-                labels[sid] = (label, resolve_zone(tz))
+                answer = said[did].answer if did in said else ""
+                if did in asked and answer == zone_hold.OTHER:
+                    states[sid] = "denied"
+                elif did in asked and answer != zone_hold.KEPT:
+                    states[sid] = "open"
+                elif raw and stated_zone(raw) is None and zone(resolve_zone(tz)) is None:
+                    states[sid] = "unread"
+                labels[sid], covered[sid] = (label, resolve_zone(tz)), ()
+                if did not in said:  # as for the hold: an answered phone is never covered
+                    covered[sid] = tuple(own.get(did, ()))
                 if did in spans:
                     moved.add(sid)
         self.phones: dict[str, Phone] = {}
@@ -107,8 +143,16 @@ class CaseRecords:
         ):
             label, tz = labels.get(sid, (file_name, None))
             self.phones[sid] = Phone(
-                sid, file_name, label or file_name, tz, fidelity, tz is None and sid in moved
+                sid,
+                file_name,
+                label or file_name,
+                tz,
+                fidelity,
+                tz is None and sid in moved,
+                states.get(sid, ""),
+                covered.get(sid, ()),
             )
+        usable = UsableTimes(conn)
         self.records: list[Record] = []
         for r in conn.execute(
             "SELECT m.id, m.source_id, m.locator, t.app, m.thread_id, t.title, m.body, m.ts_utc,"
@@ -126,10 +170,12 @@ class CaseRecords:
                     tid,
                     title,
                     body,
-                    parse_utc(ts),
+                    usable(sid, at := parse_utc(ts)),
                     raw,
                     off,
                     self._tz(sid),
+                    placing=self.phone(sid).placing,
+                    stored_utc=at,
                 )  # fmt: skip
             )
         twice = set().union(*calls_with_two_lengths(conn).values())
@@ -158,11 +204,13 @@ class CaseRecords:
                     None,
                     None,
                     what,
-                    parse_utc(ts),
+                    usable(sid, at := parse_utc(ts)),
                     raw,
                     off,
                     self._tz(sid),
                     tuple(x for x in (fi, ti) if x),
+                    self.phone(sid).placing,
+                    stored_utc=at,
                 )  # fmt: skip
             )
         self.by_id = {r.id: r for r in self.records}
@@ -183,8 +231,8 @@ class CaseRecords:
         return self.timed[lo:hi]
 
     def zones(self) -> set[str]:
-        """Every usable zone a phone states."""
-        return {p.tz for p in self.phones.values() if p.tz and zone(p.tz) is not None}
+        """Every usable zone a phone states, less a phone the examiner said was in another."""
+        return {p.placing for p in self.phones.values() if p.placing and zone(p.placing)}
 
     def _tz(self, source_id: str) -> str | None:
         p = self.phones.get(source_id)
@@ -194,8 +242,9 @@ class CaseRecords:
         return self.phones.get(source_id) or Phone(source_id, source_id, source_id, None, "unknown")
 
     def shared_zone(self) -> str | None:
-        """The one zone every phone states, or None if any phone has none or they differ."""
-        zones = {p.tz for p in self.phones.values()}
+        """The one zone every phone states, or None if any phone has none (or was in another,
+        by the examiner's answer) or they differ."""
+        zones = {p.placing for p in self.phones.values()}
         if len(zones) != 1:
             return None
         (z,) = zones

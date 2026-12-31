@@ -14,13 +14,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from itertools import islice
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from core.enrich.local_time import format_local
 from core.report.fmt import e, q
-from core.report.paired import SHOW, SHOW_RECORDS, SHOW_THREADS, anchor
+from core.report.paired import SHOW, SHOW_RECORDS, SHOW_THREADS, anchor, not_found
 from core.selection.audit import gap_text
 from core.selection.paired import ClaimNearby, Match, Nearby, Pair, PairedCheck, Rec
+from core.zones import zone_info
 from ui import parts as k
 from ui.around import para
 from ui.pages import link
@@ -127,7 +128,7 @@ def _near(files: Files, c: ClaimNearby, found: Mapping[str, Match]) -> str:
     )
     if c.untimed:
         few = len(c.untimed)
-        said += f" {upper(number(few))} {'has' if few == 1 else 'have'} no time."
+        said += f" {upper(number(few))} {'has' if few == 1 else 'have'} no usable time."
     out = [f"<p>{said}</p>"]
     left = SHOW
     for g in c.groups:
@@ -181,10 +182,7 @@ def _call(r: Rec, p: Pair) -> Call:
 
 def _zone(name: str | None) -> ZoneInfo | None:
     """The time zone a file states for its phone; None for none, and for one not known here."""
-    try:
-        return ZoneInfo(name) if name else None
-    except (ZoneInfoNotFoundError, ValueError):
-        return None
+    return zone_info(name)
 
 
 # ---------------------------------------------------------------- how they were compared
@@ -294,20 +292,24 @@ def _not_counted(p: Pair) -> str:
     """The records of the larger file that are not counted as left out, and why."""
     if not p.listed:
         return ""
-    states = list(p.full_state.values())
-    may, later = states.count("may_be"), states.count("not_compared")
+    later = list(p.full_state.values()).count("not_compared")
     said = []
-    if may:
+    if may := p.may_be(other_app=False):
         said.append(
             f"{k.count(may, 'record')} may be in the report in another form: a record of the "
             "report could be one of several, or one not found is near in the same app and "
             "direction."
         )
+    if other := p.may_be(other_app=True):
+        said.append(
+            f"{k.count(other, 'record')} may be in the report under another app name, since two "
+            "tools can name one app differently or not name it."
+        )
     if later:
         said.append(
             f"{k.count(later, 'record')} {'is' if later == 1 else 'are'} dated after the report "
-            f"was made, or {'has' if later == 1 else 'have'} no time (a contact never has one), so "
-            "the report may not have been able to hold "
+            f"was made, or {'has' if later == 1 else 'have'} no usable time "
+            "(a contact never has one), so the report may not have been able to hold "
             f"{'it' if later == 1 else 'them'}."
         )
     return para("Not counted as left out:", *said) if said else ""
@@ -338,12 +340,12 @@ def _oddly(m: Match, p: Pair) -> str:
     else:
         what = f"“{q(r.text)}”" if r.text else "no text"
     at = "" if r.kind == "contact" else f", {q(format_local(r.ts, _zone(p.report.zone), r.ts_raw))}"
-    state = "not found"
-    if m.state != "unmatched":
-        state = (
-            f"found {len(m.candidates):,} times, or another record of the report could be the "
-            "same one, so code does not decide which"
-        )
+    state = (
+        not_found(m, p)
+        if m.state == "unmatched"
+        else f"found {len(m.candidates):,} times, or another record of the report could be the "
+        "same one, so code does not decide which"
+    )
     return f"{e(r.kind.capitalize())} {q(r.locator)}{at}: {what}: {state}."
 
 

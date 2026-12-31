@@ -87,7 +87,9 @@ KEY_FILES = ("gold.jsonl", "gold_b2.jsonl", "gold_b3.jsonl")
 # blind examiner's 30 claims. Reported, never a bar; no bar and no other plan's score changes.
 # A claim printed across a page break is said to be read in part only when it is (#300 reads the
 # parts the reader joined; the driver records the rest as cut_paragraphs).
-SCORER_VERSION = "1.8.0"
+# 1.10.0 (1.9.0 is #390's): --repeat refuses pass 1's own run, the same file or another copy of it;
+# compared with itself, a run always repeats. No bar and no mark changes.
+SCORER_VERSION = "1.10.0"
 
 # Run 2's low-coverage rule 3: below this many tested claims, no accuracy claim.
 MINIMUM_TESTED = 30
@@ -828,14 +830,25 @@ def _phones_of(record: dict[str, Any]) -> list[tuple[Any, Any]]:
     return sorted((p.get("source_id"), p.get("sha256")) for p in record.get("phones") or [])
 
 
+def _run_named(record: dict[str, Any]) -> tuple[Any, ...] | None:
+    """Which run a run.json is of: its build and audit, or for one made before build ids its start
+    and audit. None when it names neither."""
+    build, started = record.get("build_id"), record.get("started_utc")
+    if build is None and started is None:
+        return None
+    return build, None if build else started, (record.get("audit") or {}).get("run_id")
+
+
 def _same_case(
     results: Path,
     first: tuple[dict[str, Any], list[str]],
     second: tuple[dict[str, Any], list[str]],
 ) -> None:
     """Refuse another pass that did not audit pass 1's case: other phones, definitions, claims
-    file or claim ids, or a run record that names no phones."""
+    file or claim ids, or a run record that names no phones; and refuse pass 1's own run."""
     (r1, m1), (r2, m2) = first, second
+    if _run_named(r1) is not None and _run_named(r1) == _run_named(r2):
+        raise SystemExit(f"--repeat {results}: this is pass 1's own run; give pass 2's results.zip")
     if not r1.get("phones") or not r2.get("phones"):
         raise SystemExit(
             f"--repeat {results}: a run record names no phones; not shown to be the same case"
@@ -1134,6 +1147,8 @@ def _score(
 ) -> dict[str, Any]:
     from core.db import connect
 
+    if repeat_of is not None and _sha256(repeat_of) == _sha256(results):
+        raise SystemExit(f"--repeat {repeat_of}: this is pass 1's own run; give pass 2's")
     run_record = _copy_db(results, db)  # the run's own run.json: versions, machine, times
     leapp = score_leapp.is_leapp_run(run_record)
     if leapp and (dump is not None or not phones):

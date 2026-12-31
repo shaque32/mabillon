@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from core import encryption, paths
-from core.db import OperationalError, apply_schema, connect, together
+from core.db import Error, OperationalError, apply_schema, connect, together
 from core.ingest.pick import REPORT_SUFFIXES
 from core.ingest.source_file import InputChanged, require_sha256, sha256_input
 from core.review import audit_log
@@ -585,22 +585,15 @@ def _refuse_unusable_report(
 ) -> None:
     """Take back an import the expert cannot have meant, with what to do instead: a PDF with no
     report tables in it (often the government document in the wrong slot), or a report whose
-    dates contradict the date order the expert stated."""
-    records = sum(
-        conn.execute(f"SELECT COUNT(*) FROM {t} WHERE source_id = ?", (source_id,)).fetchone()[0]  # noqa: S608
-        for t in ("messages", "calls", "contacts", "locations")
-    )
+    dates contradict the date order the expert stated. StillHeld when it cannot be taken back."""
     problem = None
-    if suffix == ".pdf" and records == 0:
+    if suffix == ".pdf" and _records(conn, source_id) == 0:
         problem = (
             f"{name} holds no Cellebrite report tables, so nothing was imported. If it is the "
             "government document, import it under Government document"
         )
     elif date_order is not None:
-        row = conn.execute(
-            "SELECT payload_json FROM source_coverage WHERE source_id = ?", (source_id,)
-        ).fetchone()
-        n = _counter(json.loads(row[0]), "values_contradicting_stated_date_order") if row else 0
+        n = _contradicting(conn, source_id)
         if n:
             stated = "day first" if date_order == "dmy" else "month first"
             other = "month first" if date_order == "dmy" else "day first"
@@ -609,29 +602,121 @@ def _refuse_unusable_report(
                 f"nothing was imported. Import it again with {other}, or let Mabillon work it out"
             )
     if problem is not None:
-        from core.casework.remove import ACTION, delete_rows
+        from core.casework.remove import wipe_removed
 
-        row = conn.execute("SELECT kind, sha256 FROM sources WHERE id = ?", (source_id,)).fetchone()
-        with conn:
-            delete_rows(conn, source_id)
-        # The importer's own `import` entry is already in the log: the take-back is logged as
-        # a removal, so the log never names a source the case no longer holds (verify-bundle
-        # reads it so).
-        _logged(
+        try:
+            _take_back(conn, source_id, f"refused on import: {problem}", actor, clock)
+        except (*Error, OSError, MemoryError) as err:
+            why = _why_refused(conn, source_id)
+            raise StillHeld(_still_held(name, why)) from err
+        wipe_removed(conn, clock)
+        raise _Unusable(problem)
+
+
+def _records(conn: sqlite3.Connection, source_id: str) -> int:
+    return sum(
+        conn.execute(f"SELECT COUNT(*) FROM {t} WHERE source_id = ?", (source_id,)).fetchone()[0]  # noqa: S608
+        for t in ("messages", "calls", "contacts", "locations")
+    )
+
+
+def _contradicting(conn: sqlite3.Connection, source_id: str) -> int:
+    """How many of a report's dates contradict the date order stated at its import."""
+    row = conn.execute(
+        "SELECT payload_json FROM source_coverage WHERE source_id = ?", (source_id,)
+    ).fetchone()
+    return _counter(json.loads(row[0]), "values_contradicting_stated_date_order") if row else 0
+
+
+def _take_back(
+    conn: sqlite3.Connection, source_id: str, reason: str, actor: str, clock: Clock | None
+) -> None:
+    """The importer's own `import` entry is already in the log: the take-back is logged as a
+    removal, in the same write, so the log never names a source the case no longer holds
+    (verify-bundle reads it so)."""
+    from core.casework.remove import ACTION, delete_rows
+
+    row = conn.execute(
+        "SELECT file_name, kind, sha256 FROM sources WHERE id = ?", (source_id,)
+    ).fetchone()
+    with conn:
+        delete_rows(conn, source_id)
+        audit_log.append(
             conn,
             _now(clock),
             actor,
             ACTION,
             {
                 "source_id": source_id,
-                "file_name": name,
-                "kind": row[0] if row else None,
-                "sha256": row[1] if row else None,
+                "file_name": row[0] if row else None,
+                "kind": row[1] if row else None,
+                "sha256": row[2] if row else None,
                 "copied_to": None,
-                "reason": f"refused on import: {problem}"[:500],
+                "reason": reason[:500],
             },
         )
-        raise _Unusable(problem)
+
+
+# ---------------------------------------------------------------- refused, and still in the case
+
+
+class StillHeld(ReviewError):
+    """A report that was refused at import and could not be taken back out of the case."""
+
+
+def _still_held(name: str, why: str) -> str:
+    return (
+        f"{name} is still in this case, though {why}: Mabillon could not take it out. No audit can "
+        "start until it is out. Free some disk space, close other programs and open the case again."
+    )
+
+
+def _why_refused(conn: sqlite3.Connection, source_id: str) -> str:
+    """Why the import refused a report that the case holds, "" when it had no reason to."""
+    if _contradicting(conn, source_id):
+        return "its dates contradict the date order chosen for it"
+    kind = conn.execute("SELECT kind FROM sources WHERE id = ?", (source_id,)).fetchone()
+    if kind is not None and kind[0] == "cellebrite_pdf" and _records(conn, source_id) == 0:
+        return "it holds no Cellebrite report tables"
+    return ""
+
+
+def _held_refused(case: Case, conn: sqlite3.Connection) -> list[tuple[str, str, str, Path]]:
+    """(id, name, why, Mabillon's copy) of each report whose import was refused and that is still
+    in the case. The importer logged it, no `case.import` entry follows, and its copy is in the
+    case folder: a report the command line imported has no copy there, and none is meant."""
+    out = []
+    for sid, name in conn.execute(
+        "SELECT id, file_name FROM sources WHERE kind != 'govdoc' ORDER BY id"
+    ).fetchall():
+        copy = case.inputs / name
+        why = _why_refused(conn, sid)
+        if why and copy.is_file() and _last_import(conn, sid) == "import":
+            out.append((sid, name, why, copy))
+    return out
+
+
+def _last_import(conn: sqlite3.Connection, source_id: str) -> str:
+    """The last entry on the import of the source: the importer's own, or the examiner's."""
+    entries = conn.execute(
+        "SELECT action, payload_json FROM audit_log WHERE action IN ('import', 'case.import')"
+        " ORDER BY seq DESC"
+    )
+    return next((a for a, p in entries if json.loads(p).get("source_id") == source_id), "")
+
+
+def take_back_refused(case: Case, conn: sqlite3.Connection, clock: Clock | None = None) -> bool:
+    """Take out what a refused import left in the case, when it opens. False when there is nothing
+    to take out, or it still cannot be done: the case keeps saying so, and no audit starts."""
+    done = False
+    for sid, _name, why, copy in _held_refused(case, conn):
+        try:
+            _take_back(conn, sid, f"refused on import: {why}", "system", clock)
+            discard(copy)
+        except (*Error, OSError, MemoryError):
+            continue
+        done = True
+    return done
 
 
 def _forget(conn: sqlite3.Connection, path: Path, shas: set[str | None]) -> None:
@@ -673,6 +758,7 @@ class Ready:
     blocks: bool = True  # the audit cannot start until this is ok
     acknowledge: str | None = None  # form field that lets the expert go on anyway
     step: str = ""  # the setup step it belongs to: files, claims, owners or model
+    held: bool = False  # a file refused at import that is still in the case (_held_refused)
 
 
 def readiness(case: Case, conn: sqlite3.Connection, cloud: object | None = None) -> list[Ready]:
@@ -701,6 +787,10 @@ def readiness(case: Case, conn: sqlite3.Connection, cloud: object | None = None)
             step="files",
         )
     )
+    out += [
+        Ready(False, _still_held(name, why), step="files", held=True)
+        for _, name, why, _ in _held_refused(case, conn)
+    ]
     proposed = conn.execute("SELECT COUNT(*) FROM claims WHERE status = 'proposed'").fetchone()[0]
     order = claim_order(case, conn)
     if not order:

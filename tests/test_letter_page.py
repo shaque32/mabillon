@@ -518,7 +518,9 @@ def test_before_an_audit_the_list_waits_for_it(app, conn, db, monkeypatch) -> No
     )
     assert _section(page, "What happens next").endswith(
         "3 Run the audit Every claim goes through the model, which can take hours. You can run it "
-        "now, and again when the files come: your decisions on records are kept."
+        "now, and again when the files come: your decisions on records are kept where the claim "
+        "is unchanged and the audit asks the same question about the same record and gets the "
+        "same answer."
     )
     app.jobs.current = Job("audit", db, done=0, total=23)
     page = _get(app)

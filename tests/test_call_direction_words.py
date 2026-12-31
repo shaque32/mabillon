@@ -204,7 +204,6 @@ SHAPE = {
     "ON_THE_APP": f"ORLOV and DIAZ had a call on the app {_AT}.",
     "MESSENGER_SERVICE": f"ORLOV and DIAZ had a messenger service call {_AT}.",
     "A_FRIDAY": f"ORLOV and DIAZ spoke by phone {_AT}, a Friday.",
-    "IN_THE_ZONE": f"ORLOV and DIAZ spoke by phone {_AT} in the Pacific zone.",
 }
 
 # Claude duet on dc4c5a6: quoted words are blanked before either list reads the claim, so
@@ -400,11 +399,14 @@ def test_a_quote_a_row_reads_only_in_part_holds_the_claim(case03, claim_id):
 
 @pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("claim_id", ["WHOLE_QUOTED", "WHOLE_COMMA"])
-def test_a_quote_a_row_reads_whole_stands_beside_the_call_row(case03, claim_id):
-    # the claim's own comma inside the closing mark is its punctuation, not unread words
+def test_a_quote_whose_writer_the_claim_does_not_name_holds_the_claim(case03, claim_id):
+    # "ORLOV and DIAZ spoke by phone ..., (quote)" says nobody wrote the words, so the model's
+    # sender row, which reads the quote whole, is refused (filler 41). Up to filler 40 it was kept,
+    # and a text message of DIAZ's supported what two people are said to have spoken.
     made, _, decision = _audit(case03, claim_id, BOTH_AND_SENDER)
-    assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
-    assert decision.verdict is Verdict.SUPPORTED
+    assert not [a for a in made if a.template_id == "sender"], [a.text for a in made]
+    assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
 
 
 @pytest.mark.usefixtures("any_date_or_length")
