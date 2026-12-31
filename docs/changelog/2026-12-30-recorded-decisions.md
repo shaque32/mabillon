@@ -28,18 +28,21 @@
      never copies of one, so a quote found in both is no longer placed on both (I39).
 - Where: PR #416, joined with #413's head a6d91f67 (which holds #411, #419 and main a9d43164)
 - Verified: Intel Xeon @ 2.10GHz, 4 cores, Linux, Python 3.12.3, no AI call. Each fix has a test
-  that failed without it. On the joined code (fc112d2b, 2026-12-31): the 183 test files the change
-  touches, 25,180 passed, 1 expected failure. `make eval` gives the same numbers as before: case01
-  1.00 after review, 0 false supported in every case. 663 stored practice claims and 181 signed
-  ones: no verdict moved against #413's 96dda925. 33,968 claims decided on random phone logs,
-  against a second and separate reading of them: none wrong. The demo's 896 pages: same verdicts. A
-  case with each kind of decision, exported 64 times: each passes `verify-bundle`. #419's last
-  commit, in files this change does not touch, came in after that. Before the join, on 59a666fc
-  (2026-12-30): the whole test suite but the held-out case's own files, 26,465 passed, 6 skipped, 1
-  expected failure (two of them read this note, and passed once it was put right); 63,875 random
-  claims about contacts saved with another number (b0c9da87), none wrong; a first case walked
-  through the app in a browser, all 10 steps. macOS and Windows are left to this PR's checks on
-  GitHub, which had not run when this was written.
+  that failed without it. On the joined code (fc112d2b and 6097007b, 2026-12-31): the whole test
+  suite but the held-out case's own files, 29,191 passed, 6 skipped, 1 expected failure. `make
+  eval` gives the same numbers as before: case01 1.00 after review, 0 false supported in every
+  case. 663 stored practice claims and 181 signed ones: no verdict moved against #413's 96dda925.
+  33,968 claims decided on random phone logs, against a second and separate reading of them: none
+  wrong. 78,020 random claims about contacts saved with another number: none wrong. The demo's 896
+  pages: same verdicts. A case with each kind of decision, exported 64 times: each passes
+  `verify-bundle`. One fix came in after that, for an answer given with `mabillon stipulate` where
+  the name tells who it is: the 104 test files that name a phone's user, 17,161 passed, 1 expected
+  failure; the 663 and the 181 claims again, no verdict moved; in the demo, a second person of a
+  withdrawn user's name no longer keeps C03, C07 and C12 Supported, and the same person named again
+  keeps every verdict. A first case walked through the app in a browser (59a666fc, 2026-12-30): all
+  10 steps. On GitHub, 6097007b passed on macOS, on Linux and in five of the six Windows parts;
+  that run was stopped before the sixth ended, and #408, which carries this change, has the full
+  run.
 - Open: after such a change the examiner runs a full audit, which uses the stored AI answers again
   where the records and words are the same. What was accepted about a phone's former user supports
   nothing about the next one, so those records are asked about again (in the demo, C03, C07 and C12
@@ -56,7 +59,11 @@
   there, as a group's own id does. Two groups that share a member are not told apart. A
   `verify-bundle` from before 1.7.0 fails a bundle in which an override was confirmed, or a phone's
   user is not its first. More links are proposed than before, so more records are searched for a
-  person; the checks still use only the links an expert confirmed.
+  person; the checks still use only the links an expert confirmed. After a reword, a record that
+  the AI reviewer or counsel had decided waits for an expert. A name stated for a phone, replaced,
+  and stated for it again brings back the same person, with what was decided for them. A claim
+  changed from outside the app while an audit runs is shown as changed, but only the next audit
+  asks about its records again.
 - Affects: capabilities, customer-facing claims (fewer verdicts stand after a change; none is new)
 - Status doc: pending: (1) Header, "Report version": 0.63.0 (this PR), what is decided after an
   audit. (2) Header, "Other versions": identity proposer 1.1.1, absence 1.4.9, caller 1.2.10, count
