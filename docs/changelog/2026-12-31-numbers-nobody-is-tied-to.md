@@ -26,7 +26,8 @@
   ones, and two public practice phones imported afresh (150 and 106 claims): no verdict moves.
   2,000 made-up logs, each count compared with every reading of who used the untied numbers: 162
   passed that could be false before, 0 now; 14 more than before stay open though true in every
-  reading. New tests: `tests/test_untied_counts.py`.
+  reading. 1,400 more made-up call logs across two apps, with a claim that names none: 0; without
+  part 5, 7 of the first 700 passed wrongly. New tests: `tests/test_untied_counts.py`.
   Time on the large made-up phone (200,000 messages, `eval.large_phone`, a cloud container of 4
   cores), a claim over one year of WhatsApp between two people tied by links, where 24,594 messages
   are with numbers nobody is tied to: the count check takes half a second more. The claim's whole
