@@ -35,7 +35,7 @@
     DIAZ" are read the same way. A phone number or handle written there must be tested as whom the
     message went to; "sent @northstar an SMS" is not tested where "SMS" may mean two apps, as
     "texted @northstar an SMS" already was not.
-- Where: PR #399
+- Where: main (#399, merged 2026-12-29)
 - Verified: `tests/test_told_or_typed.py`. 4,000 random logs against such claims, checked on the raw
   rows and a hidden list of what was said aloud: 216 wrong "contradicted" before, 0 now, and the
   same claims supported. Free replay (no model call, cloud container, 2026-12-29): 663 stored claims
@@ -55,7 +55,4 @@
   them was taken out of this change, for later.
 - Affects: capabilities (fewer wrong "contradicted"; fewer wrong "supported": the wrong side of a
   message, and strangers called "Said" or "DAY").
-- Status doc: pending: section 2, filler 40: a claim that one party "told" the other some words
-  stays unproven when no typed message settles it and the log holds a call in the claimed time that
-  may be theirs; and a quoted message is never tied to the person the claim says it was sent to.
-  Testability step 0.3.0 becomes 0.4.0 (it refuses the same "told" claims).
+- Status doc: applied 2026-12-31

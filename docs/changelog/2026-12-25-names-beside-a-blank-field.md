@@ -8,7 +8,7 @@
   digit, or one Mabillon writes itself ("- <exhibit>: "); some exports print "-" for a blank field
   (overseer's probe). Found by the Claude duet after #388. No importer read so far stores a blank
   app: each writes "unknown".
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: `tests/test_record_words.py`, on synthetic case01: three names, ten kinds of blank and
   seven pairs of fields, a bundle's list, and a report whose claim is left out. The new tests fail
   without the change.

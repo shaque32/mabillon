@@ -17,7 +17,7 @@
     its day, its time or who placed a call at that time (nearest record 1.1.1).
   - Not read: an absence, two separate days, a month, a part of a day ("on or about the evening of
     June 2"), and "a message about June 2", which may be its subject.
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: `tests/test_about_a_day.py`. In a cloud container, 2026-12-25, with no model call:
   - "On or about" put before every plain date of the 663 stored and 181 signed practice claims (396 and
     151 have one): the same rows are read, no Supported or Unproven changes, and each Contradicted
@@ -35,5 +35,4 @@
   be accepted by an expert when the page shows it.
 - Affects: capabilities (these claims are tested, and never Contradicted by the date alone); no
   privacy or performance change; no customer-facing claim change.
-- Status doc: pending: section 2, filler 36 "'on or about' a day passes on that day, stays open on
-  every other, and shows the examiner the records within 3 days of it".
+- Status doc: applied 2026-12-31
