@@ -1,4 +1,4 @@
-"""The import check over every stored row, not a sample (import_check.py, version 1.4.6).
+"""The import check over the stored records, threads and accounts, not a sample (import_check.py, version 1.4.6).
 
 I2 draws a seeded sample and compares it field by field; a fault in rows the sample does not reach,
 or in something no sampled field names, passes it. Here every message, call and contact the import

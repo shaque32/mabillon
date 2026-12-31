@@ -308,11 +308,10 @@ def logged_rows(conn: sqlite3.Connection) -> dict[str, Any]:
             "logged": lt.get("rows"),
             "digest_matches": lt.get("sha256") == now["tables"][t]["sha256"],
         }
-    # every table the import logged (accounts, threads, recipients... too) still hashes the same
+    # every table (accounts, threads, recipients... too) still counts and hashes as logged
+    said = (logged or {}).get("tables", {})
     out["tables_differing"] = sorted(
-        t
-        for t, v in (logged or {}).get("tables", {}).items()
-        if t not in now["tables"] or v.get("sha256") != now["tables"][t]["sha256"]
+        t for t in {*said, *now["tables"]} if said.get(t) != now["tables"].get(t)
     )
     out["pass"] = (
         logged is not None
@@ -566,6 +565,13 @@ def record_apps(rows: Plain) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- UFDR I1
+
+
+def _holds_the_import(conn: sqlite3.Connection) -> None:
+    """The case holds the file under the id it was imported as, or there is nothing to compare."""
+    for table, key in (("sources", "id"), ("source_coverage", "source_id")):
+        if not conn.execute(f"SELECT 1 FROM {table} WHERE {key} = ?", (SOURCE_ID,)).fetchone():  # noqa: S608
+            raise SystemExit(f"import_check: the case's {table} table has no row for the import")
 
 
 def _coverage(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -1509,6 +1515,7 @@ def check_ufdr(
     if after_import is not None:
         after_import(db, order)
     with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
+        _holds_the_import(conn)
         whole.index_locators(conn, SOURCE_ID)
         held = (_coverage(conn).get("ufdr") or {}).get("held_twice") or {}
         # marks on repeats and listed copies are never the importer's (it takes them back)
@@ -1818,6 +1825,7 @@ def check_leapp(
     if after_import is not None:
         after_import(db, {k: sample_order[k] + app_order[k] for k in KINDS})
     with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
+        _holds_the_import(conn)
         whole.index_locators(conn, SOURCE_ID)
         confirmed = score_leapp.confirm_skipped(conn, lava_phone)
         bar8 = score_leapp.import_counts(conn, {SOURCE_ID: lava_phone}, {SOURCE_ID: confirmed})

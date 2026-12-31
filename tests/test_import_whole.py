@@ -15,7 +15,9 @@ from pathlib import Path
 
 import pytest
 
+import core
 from core.ingest import rows_digest
+from core.review import audit_log
 from eval.synthetic.ufdr import field, many, model, one, party, report_xml, ts_field, write_package
 from eval.validation import (
     import_check,
@@ -141,8 +143,38 @@ def phone(path: Path, *more_chats: str) -> Path:
 Check = Callable[..., dict]
 
 
-def _held(monkeypatch, clean: Path, check: Check, package: Path, plant, out: Path) -> dict:
-    """The check on a copy of a clean import, with `plant` done to it and the digest redone."""
+REDO = ("rows", "coverage", "chain")
+
+
+def _relog(conn: sqlite3.Connection, redo: tuple[str, ...]) -> None:
+    """The log made to agree with the planted case, as a wrong importer would leave it: the row
+    digest, the coverage record it repeats, and the hash chain."""
+    for part, action in (("rows", "import.rows"), ("coverage", "import")):
+        if part not in redo:
+            continue
+        payload = (
+            json.dumps(rows_digest.digest(conn, "checked")) if part == "rows"
+            else conn.execute("SELECT payload_json FROM source_coverage"
+                              " WHERE source_id = 'checked'").fetchone()[0]
+        )  # fmt: skip
+        conn.execute("UPDATE audit_log SET payload_json = ? WHERE action = ? AND seq <= 3",
+                     (payload, action))  # fmt: skip
+    if "chain" in redo:
+        before = ""
+        for seq, *words in conn.execute(
+            "SELECT seq, at_utc, actor, action, payload_json FROM audit_log ORDER BY seq"
+        ).fetchall():
+            own = audit_log.entry_hash(before, *words)
+            conn.execute(
+                "UPDATE audit_log SET prev_hash = ?, hash = ? WHERE seq = ?", (before, own, seq)
+            )
+            before = own
+
+
+def _held(
+    monkeypatch, clean: Path, check: Check, package: Path, plant, out: Path, redo=REDO
+) -> dict:
+    """The check on a copy of a clean import, with `plant` done to it and the log redone."""
 
     def imported(_fmt: str, _package: Path, db: Path) -> dict:
         shutil.copy(clean / "case.db", db)
@@ -157,13 +189,7 @@ def _held(monkeypatch, clean: Path, check: Check, package: Path, plant, out: Pat
             before = conn.total_changes
             plant(conn)
             assert conn.total_changes > before, "the fault changed nothing"
-            seq, payload = conn.execute(
-                "SELECT seq, payload_json FROM audit_log WHERE action = 'import.rows'"
-            ).fetchone()
-            again = {**json.loads(payload), **rows_digest.digest(conn, "checked")}
-            conn.execute(
-                "UPDATE audit_log SET payload_json = ? WHERE seq = ?", (json.dumps(again), seq)
-            )
+            _relog(conn, redo)
             conn.commit()
 
     monkeypatch.setattr(import_check, "run_import", imported)
@@ -371,7 +397,6 @@ def test_a_fault_in_one_stored_row_is_caught_and_named(tmp_path, monkeypatch, cl
 # every table an import stores records in, and its columns' types that take no free text
 RECORD_TABLES = ("messages", "message_recipients", "message_services", "threads", "accounts",
                  "attachments", "calls", "call_kinds", "contacts")  # fmt: skip
-FILE_TABLES = ("sources", "source_coverage", "devices")  # what the file says of itself
 WAYS = ("incoming", "outgoing", "unknown")
 
 
@@ -391,40 +416,60 @@ def _other_value(column: str, kind: str, now: object) -> object:
         return next(w for w in ("Asia/Tokyo", "UTC") if w != now)
     if column == "payload_json":
         return json.dumps({**json.loads(str(now)), "apps_read_in_full": ["Planted"]})
+    if column == "seq":
+        return 99
     if kind == "INTEGER":
         return 1 if now != 1 else 0
     return f"{now}x" if now is not None else "x"
 
 
-def _columns(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
-    return [(table, name, kind) for table in (*RECORD_TABLES, *FILE_TABLES)
-            for _n, name, kind, *_ in conn.execute(f"PRAGMA table_info({table})")
-            if f"{table}.{name}" not in ("sources.id", "source_coverage.source_id")]  # fmt: skip
+def _tables(conn: sqlite3.Connection) -> list[str]:
+    return [t for (t,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'"
+                                       " AND name NOT LIKE 'sqlite_%' ORDER BY name")]  # fmt: skip
+
+
+def _cells(conn: sqlite3.Connection) -> list[tuple[str, str, str, int, tuple[str, ...]]]:
+    """Every column of every table that holds a row: (table, column, its type, the row to change,
+    what of the log to redo). One row, but of the log each."""
+    out = []
+    for table in _tables(conn):
+        rows = [r for (r,) in conn.execute(f"SELECT rowid FROM {table} ORDER BY rowid DESC")]
+        for _n, column, kind, *_ in conn.execute(f"PRAGMA table_info({table})").fetchall():
+            # a changed entry is chained again, but its hash; a changed coverage record is not
+            # repeated in the log (what the two say alike has a test of its own)
+            redo = REDO
+            if table == "audit_log":
+                redo = () if column in ("prev_hash", "hash") else ("chain",)
+            elif (table, column) == ("source_coverage", "payload_json"):
+                redo = ("rows", "chain")
+            of = rows if table == "audit_log" else rows[:1]
+            out += [(table, column, kind, row, redo) for row in of]
+    return out
 
 
 def _missed(monkeypatch, out: Path, check: Check, package: Path, tmp: Path, i2) -> list[str]:
     """The columns of which one row's value can change with the check still passing."""
     with closing(sqlite3.connect(out / "case.db")) as conn:
-        columns = _columns(conn)
-        held = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-                for t in (*RECORD_TABLES, *FILE_TABLES)}  # fmt: skip
+        cells = _cells(conn)
     missed = []
-    for n, (table, column, kind) in enumerate(columns):
-        if not held[table]:
-            continue
+    for n, (table, column, kind, row, redo) in enumerate(cells):
 
-        def plant(conn: sqlite3.Connection, table=table, column=column, kind=kind) -> None:
+        def plant(conn: sqlite3.Connection, table=table, column=column, kind=kind, row=row) -> None:
             conn.execute("PRAGMA foreign_keys = OFF")
             conn.execute("PRAGMA ignore_check_constraints = ON")
-            row, now = conn.execute(
-                f"SELECT rowid, {column} FROM {table} ORDER BY rowid DESC LIMIT 1"
+            (now,) = conn.execute(
+                f"SELECT {column} FROM {table} WHERE rowid = ?", (row,)
             ).fetchone()
             conn.execute(f"UPDATE {table} SET {column} = ? WHERE rowid = ?",
                          (_other_value(column, kind, now), row))  # fmt: skip
 
-        r = _held(monkeypatch, out, check, package, plant, tmp / f"o{n}")
+        if (table, column) in (("sources", "id"), ("source_coverage", "source_id")):
+            with pytest.raises(SystemExit, match=f"{table} table has no row for the import"):
+                _held(monkeypatch, out, check, package, plant, tmp / f"o{n}", redo=())
+            continue
+        r = _held(monkeypatch, out, check, package, plant, tmp / f"o{n}", redo)
         if r["i1"]["pass"] and i2(r):
-            missed.append(f"{table}.{column}")
+            missed.append(f"{table}.{column} of row {row}")
     return missed
 
 
@@ -482,9 +527,10 @@ def _unseen_strays(monkeypatch, out: Path, check: Check, package: Path, tmp: Pat
         strays = _stray_rows(conn)
         assert len(strays) > 12 and f"{OWN_ROW} at {NOWHERE}" in strays
         of_others = {k: v for k, v in strays.items() if v[1].get("source_id") == "other"}
-        # a table an import never writes, in the smallest row it takes
-        strays["a person"] = ("persons", dict.fromkeys(
-            (c[1] for c in conn.execute("PRAGMA table_info(persons)")), "x"))  # fmt: skip
+        # every table an import never writes, each with one row
+        for table in set(_tables(conn)) - import_whole.IMPORTED:
+            columns = [c[1] for c in conn.execute(f"PRAGMA table_info({table})")]
+            strays[f"a row of {table}"] = (table, dict.fromkeys(columns, 1))
         # the audit reads the log too: an answer on the phone's zone, an accepted proposal; and
         # an import's own entries written twice or for another file
         entry = conn.execute("SELECT * FROM audit_log WHERE action = 'import'")
@@ -502,6 +548,7 @@ def _unseen_strays(monkeypatch, out: Path, check: Check, package: Path, tmp: Pat
 
         def plant(conn: sqlite3.Connection, table=table, row=row, second=second) -> None:
             conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute("PRAGMA ignore_check_constraints = ON")
             if second:
                 _with_a_second_source(conn)
             conn.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES"
@@ -522,6 +569,74 @@ def test_no_row_can_be_added_to_a_ufdr_case_unseen(tmp_path, monkeypatch, clean)
 def test_no_column_of_a_stored_ufdr_record_can_change_unseen(tmp_path, monkeypatch, clean):
     package, out, _r = clean
     assert _missed(monkeypatch, out, _ufdr, package, tmp_path, lambda r: r["i2"]["pass"]) == []
+
+
+def test_every_table_and_column_of_the_schema_is_compared(clean):
+    """With the two sweeps above: a table the made-up phone holds no row of is one no import
+    writes, and any row in it fails; every column of the others is changed in turn. A new table or
+    column in core/schema.sql is swept without a change here."""
+    _package, out, _r = clean
+    with (
+        closing(sqlite3.connect(out / "case.db")) as conn,
+        closing(sqlite3.connect(":memory:")) as empty,
+    ):
+        empty.executescript((Path(core.__file__).parent / "schema.sql").read_text("utf-8"))
+        for t in _tables(empty):
+            info = f"PRAGMA table_info({t})"
+            assert conn.execute(info).fetchall() == empty.execute(info).fetchall(), t
+        assert _tables(conn) == _tables(empty)
+        held = {t for t in _tables(conn) if conn.execute(f"SELECT 1 FROM {t}").fetchone()}
+        assert held == import_whole.IMPORTED
+        swept = {(t, c) for t, c, *_ in _cells(conn)}
+        assert swept == {(t, c[1]) for t in held for c in conn.execute(f"PRAGMA table_info({t})")}
+
+
+def _coverage_of(out: Path) -> dict:
+    with closing(sqlite3.connect(out / "case.db")) as conn:
+        return json.loads(conn.execute("SELECT payload_json FROM source_coverage").fetchone()[0])
+
+
+def _unseen_words(monkeypatch, out: Path, check: Check, package: Path, tmp: Path, i2) -> list[str]:
+    """The keys of the coverage record that can change with the check still passing, the log
+    changed alike, but those listed as not compared; and one that check does not know."""
+    said = _coverage_of(out)
+    unseen = []
+    for n, key in enumerate(sorted({*said, "a new key"} - set(import_file.NOT_COMPARED))):
+
+        def plant(conn: sqlite3.Connection, key=key) -> None:
+            again = json.dumps({**said, key: "Planted"})
+            conn.execute("UPDATE source_coverage SET payload_json = ?", (again,))
+
+        r = _held(monkeypatch, out, check, package, plant, tmp / f"w{n}")
+        if r["i1"]["pass"] and i2(r):
+            unseen.append(key)
+    return unseen
+
+
+def test_the_coverage_record_is_compared_but_for_what_is_listed(tmp_path, monkeypatch, clean):
+    package, out, _r = clean
+    assert not import_file.COMPARED & set(import_file.NOT_COMPARED)
+    unseen = _unseen_words(monkeypatch, out, _ufdr, package, tmp_path, lambda r: r["i2"]["pass"])
+    assert unseen == []
+
+
+def test_the_result_names_what_is_not_compared(clean):
+    facts = clean[2]["i2"]["every_row"]["the file and its phone"]
+    assert facts["not_compared"] == import_file.NOT_COMPARED
+
+
+@pytest.mark.parametrize("key", ["tested", "stated_version", "notice", "format"])
+def test_a_changed_word_of_the_format_entry_is_listed(tmp_path, monkeypatch, clean, key):
+    package, out, _r = clean
+
+    def plant(conn: sqlite3.Connection) -> None:
+        conn.execute("UPDATE audit_log SET payload_json = json_set(payload_json, ?, 'x')"
+                     " WHERE action = 'import.format'", (f"$.{key}",))  # fmt: skip
+
+    r = _held(monkeypatch, out, _ufdr, package, plant, tmp_path / "out")
+    facts = r["i2"]["every_row"]["the file and its phone"]
+    assert facts["log_entries_not_the_imports"] == [
+        "audit_log 2 import.format", "audit_log has no import.format"]  # fmt: skip
 
 
 ZONE = "DeviceInfoTimeZone"
@@ -633,6 +748,20 @@ def test_a_leapp_phone_has_a_zone_only_when_its_tables_name_one():
     zone = {"Time Zone Name": "America/New_York"}
     assert read({power: [zone]}) == may
     assert read({power: [zone], changed: [{"Event": "Time zone changed"}]}) == {None}
+
+
+def test_a_report_of_two_zones_lists_both(tmp_path, monkeypatch):
+    about = [(ZONE, "America/New_York"), (ZONE, "Asia/Tokyo")]
+    xml = report_xml({"InstantMessage": [_msg("m1", "WhatsApp", AL, [ME], "one", 1)]}, about)
+    package, out = write_package(tmp_path / "phone.ufdr", xml), tmp_path / "out"
+    assert _ufdr(package, out)["i2"]["pass"]
+    assert _coverage_of(out)["device_zones_stated"] == ["America/New_York", "Asia/Tokyo"]
+
+    def plant(conn: sqlite3.Connection) -> None:
+        conn.execute("UPDATE source_coverage SET payload_json ="
+                     " json_remove(payload_json, '$.device_zones_stated')")  # fmt: skip
+
+    assert not _held(monkeypatch, out, _ufdr, package, plant, tmp_path / "o")["i2"]["pass"]
 
 
 def _renamed(xml: str, old: str, new: str) -> str:
@@ -1176,3 +1305,34 @@ def test_no_row_can_be_added_to_a_leapp_case_unseen(tmp_path, monkeypatch, leapp
 def test_no_column_of_a_stored_leapp_record_can_change_unseen(tmp_path, monkeypatch, leapp):
     _name, package, out, _r = leapp
     assert _missed(monkeypatch, out, _leapp, package, tmp_path, _leapp_passes) == []
+
+
+def test_the_coverage_record_of_a_leapp_file_is_compared_but_for_what_is_listed(
+    tmp_path, monkeypatch, leapp
+):
+    _name, package, out, _r = leapp
+    assert _unseen_words(monkeypatch, out, _leapp, package, tmp_path, _leapp_passes) == []
+
+
+def test_when_a_leapp_phone_recorded_its_zone_is_compared(tmp_path, monkeypatch):
+    lv = _android_edges()
+    for at in ("2024-03-01T17:00:00Z", "2024-03-02T16:00:00Z", "2024-03-09T16:00:00Z"):
+        lv.add("Turbo_Battery", Timestamp=at, Timezone="America/New_York")
+    package, out = lv.write_zip(tmp_path / "p.zip"), tmp_path / "out"
+    assert _leapp_passes(_leapp(package, out))
+    assert _coverage_of(out)["leapp"]["device"]["zone_stretches"] == [
+        ["2024-03-01T17:00:00Z", "2024-03-02T16:00:00Z"],
+        ["2024-03-09T16:00:00Z", "2024-03-09T16:00:00Z"]]  # fmt: skip
+    for n, (key, value) in enumerate((
+        ("zone_stretches", [["2024-03-01T17:00:00Z", "2024-03-09T16:00:00Z"]]),
+        ("zone_stretches", []), ("zone_spans", []), ("timezone", None), ("os_version", "9"),
+    )):  # fmt: skip
+
+        def plant(conn: sqlite3.Connection, key=key, value=value) -> None:
+            conn.execute("UPDATE source_coverage SET payload_json = json_set(payload_json, ?,"
+                         " json(?))", (f"$.leapp.device.{key}", json.dumps(value)))  # fmt: skip
+
+        r = _held(monkeypatch, out, _leapp, package, plant, tmp_path / f"o{n}")
+        assert not _leapp_passes(r), key
+        named = r["i2"]["every_row"]["phone"]["the file and its phone"]["wrong"]
+        assert [w["field"] for w in named] == [f"source_coverage.payload_json leapp.device.{key}"]

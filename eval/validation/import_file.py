@@ -9,6 +9,7 @@ dump_lava.py. Nothing is imported from core/.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -21,7 +22,10 @@ from zoneinfo import ZoneInfo
 
 from eval.validation import dump_lava
 
-Facts = tuple[dict[str, dict[str, set[Any] | None]], list[str]]
+# ({table: {column: the values it may hold, None when this reader cannot work them out}}, notes,
+# what the coverage record must say of the phone's zone: a UFDR's stated zones, or a LEAPP phone's
+# dated zone records)
+Facts = tuple[dict[str, dict[str, set[Any] | None]], list[str], list[Any]]
 
 # ---------------------------------------------------------------- UFDR
 
@@ -84,8 +88,7 @@ def stamp(at: datetime) -> str:
 
 
 def ufdr_facts(about: dict[str, Any], file_name: str) -> Facts:
-    """({table: {column: the values it may hold, None when this reader cannot work them out}},
-    notes), from the extractions and the metadata items of the report (dump_ufdr.py)."""
+    """From the extractions and the metadata items of the report (dump_ufdr.py)."""
     said: dict[str, list[tuple[str, str]]] = {}
     for n, (name, value) in enumerate(about["items"], 1):
         if value.strip():
@@ -126,7 +129,7 @@ def ufdr_facts(about: dict[str, Any], file_name: str) -> Facts:
             # two zones leave none; two texts of one zone leave the first
             "timezone": {zones[0] if zones else None} | ({None} if len(zones) > 1 else set()),
         },
-    }, notes  # fmt: skip
+    }, notes, zones  # fmt: skip
 
 
 # ---------------------------------------------------------------- LEAPP
@@ -146,8 +149,11 @@ ZONE_COLUMN = {
 ZONE_PROPERTY = {
     ("iLEAPP", "timezone_info"): ("Property", "Last Bootstrap Timezone", "Property Value"),
 }
+POWERLOG = ("iLEAPP", "powerlogtimezone")  # a row with no time offset is undated
 REPORT = ("ALEAPP", "bugreport_device_facts")  # never sets the zone alone
+REPORT_ZONE = "Time zone used for UTC values"
 CHANGE_LOG = ("ALEAPP", "samsung_wellbeing_timezone")
+CHANGE_NAMES = ("Previous Timezone", "New Timezone")
 # a row that says the zone changed: (column, value)
 CHANGED = {
     ("iLEAPP", "powerlogtimezone"): (
@@ -160,7 +166,8 @@ SYSTEM_PROPERTIES = {
 }
 DEVICE_TABLES = {*ZONE_COLUMN, *ZONE_PROPERTY, *CHANGED, *SYSTEM_PROPERTIES, REPORT, CHANGE_LOG}
 READ = {*ZONE_COLUMN.values(), *(c for c, _v in CHANGED.values()), "Property", "Property Value",
-        "Fact", "Value", "Origin", "Previous Timezone", "New Timezone"}  # fmt: skip
+        "Fact", "Value", "Origin", "Source File", "Timestamp", "SEGB Timestamp",
+        "Time Offset (seconds)", *CHANGE_NAMES}  # fmt: skip
 
 
 def leapp_about(folder: Path, package: Path) -> dict[str, Any]:
@@ -207,27 +214,28 @@ def one_clock(a: str, b: str) -> bool:
                for d in days)  # fmt: skip
 
 
+def _cell(r: dict[str, Any], column: str) -> str | None:
+    return str(r.get(column) if r.get(column) is not None else "").strip() or None
+
+
 def leapp_zone(rows: dict[tuple[str, str], list[dict[str, Any]]]) -> set[str | None]:
     """What the phone's time zone may be stored as: the zone its tables name when they name one,
     or none. None is always safe (the examiner is asked) and docs/ingest/leapp.md gives reasons
     this reader does not weigh, so it is noted (compare), never failed; a zone the tables do not
     name, or name beside another, is."""
 
-    def cell(r: dict[str, Any], column: str) -> str | None:
-        return str(r.get(column) if r.get(column) is not None else "").strip() or None
-
     named: set[str | None] = set()
     for key, column in ZONE_COLUMN.items():
-        named |= {cell(r, column) for r in rows.get(key, ())}
+        named |= {_cell(r, column) for r in rows.get(key, ())}
     for key, (prop, name, value) in ZONE_PROPERTY.items():
-        named |= {cell(r, value) for r in rows.get(key, ()) if cell(r, prop) == name}
+        named |= {_cell(r, value) for r in rows.get(key, ()) if _cell(r, prop) == name}
     named -= {None}
-    logged = {cell(r, c) for r in rows.get(CHANGE_LOG, ())
-              for c in ("Previous Timezone", "New Timezone")} - {None}  # fmt: skip
-    beside = {cell(r, "Value") for r in rows.get(REPORT, ())
-              if cell(r, "Fact") == "Time zone used for UTC values"
-              and cell(r, "Origin") == "derived"} - {None}  # fmt: skip
-    changed = any(cell(r, column) == value for key, (column, value) in CHANGED.items()
+    logged = {_cell(r, c) for r in rows.get(CHANGE_LOG, ())
+              for c in CHANGE_NAMES} - {None}  # fmt: skip
+    beside = {_cell(r, "Value") for r in rows.get(REPORT, ())
+              if _cell(r, "Fact") == REPORT_ZONE
+              and _cell(r, "Origin") == "derived"} - {None}  # fmt: skip
+    changed = any(_cell(r, column) == value for key, (column, value) in CHANGED.items()
                   for r in rows.get(key, ()))  # fmt: skip
     reports = {z for z in beside if not str(z).startswith("none:")}
     of = named or logged
@@ -236,6 +244,52 @@ def leapp_zone(rows: dict[tuple[str, str], list[dict[str, Any]]]) -> set[str | N
     if not of or changed or not all(one_clock(zone, z) for z in every):
         return {None}
     return {*every, None}  # several names of one clock (a renamed zone) leave one of them
+
+
+def leapp_stretches(rows: dict[tuple[str, str], list[dict[str, Any]]]) -> list[list[str]]:
+    """When a phone that recorded one zone recorded it: the first and last time of each run of
+    dated zone records at most a day apart, those before 2000 left out (docs/ingest/leapp.md). The
+    phone-zone hold asks these whether a claim's dates are covered."""
+    times: list[datetime] = []
+
+    def add(value: object) -> None:
+        if isinstance(value, int | float):
+            times.append(datetime.fromtimestamp(value, UTC))
+
+    named: set[str] = set()
+    for key, column in ZONE_COLUMN.items():
+        for r in rows.get(key, ()):
+            if zone := _cell(r, column):
+                named.add(zone)
+                if key != POWERLOG or _cell(r, "Time Offset (seconds)"):
+                    add(r.get("SEGB Timestamp" if "SEGB Timestamp" in r else "Timestamp"))
+    for key, (prop, name, value) in ZONE_PROPERTY.items():
+        named |= {z for r in rows.get(key, ()) if _cell(r, prop) == name and (z := _cell(r, value))}
+    facts = [r for r in rows.get(REPORT, ()) if _cell(r, "Origin") == "derived"]
+    for r in facts:
+        zone = _cell(r, "Value")
+        if _cell(r, "Fact") == REPORT_ZONE and zone and not zone.startswith("none:"):
+            named.add(zone)
+            of = _cell(r, "Source File")
+            at = {_cell(f, "Value") for f in facts
+                  if of and _cell(f, "Fact") == "Report time (UTC)"
+                  and _cell(f, "Source File") == of}  # fmt: skip
+            if len(at) == 1 and re.fullmatch(
+                r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", when := str(at.pop())
+            ):
+                times.append(datetime.fromisoformat(when).replace(tzinfo=UTC))
+    log = rows.get(CHANGE_LOG, ())
+    logged = {z for r in log for c in CHANGE_NAMES if (z := _cell(r, c))}
+    if len(logged) == 1 and named in (set(), logged):  # the log is one of that zone's sources
+        for r in log:
+            add(r.get("Timestamp"))
+    out: list[list[datetime]] = []
+    for t in sorted(t for t in times if t.year >= 2000):
+        if out and t - out[-1][1] <= timedelta(days=1):
+            out[-1][1] = t
+        else:
+            out.append([t, t])
+    return [[stamp(a), stamp(b)] for a, b in out]
 
 
 def leapp_facts(about: dict[str, Any], file_name: str) -> Facts:
@@ -265,10 +319,40 @@ def leapp_facts(about: dict[str, Any], file_name: str) -> Facts:
             "model": {None}, "os_version": {before + " ".join(system) if system else None},
             "timezone": leapp_zone(rows),
         },
-    }, []  # fmt: skip
+    }, [], leapp_stretches(rows)  # fmt: skip
 
 
 # ---------------------------------------------------------------- the stored rows
+
+# What an import stores that this check does not compare with the package, and why. The coverage
+# record (source_coverage.payload_json) is what the importer says of its own reading; the rest of
+# what an import stores is compared, down to the column. A key named neither here nor in COMPARED
+# fails the check, and a test walks every table and column of core/schema.sql.
+COMPARED = {"source_id", "file_name", "sha256", "fidelity", "importer", "importer_version",
+            "device_zones_stated"}  # fmt: skip
+_LISTS = "the checks read this list of records; the records are compared, the list is not"
+_PAGE = "shown on the coverage page or the report; no check of a claim reads it"
+NOT_COMPARED = {
+    "apps_read_in_full": "the absence and count checks read it (LEAPP only: a UFDR shows neither)",
+    "calls_naming_several_on_a_side": _LISTS,
+    "forwarded_records": _LISTS,
+    "calls_with_two_lengths": _LISTS,
+    "messages_not_shown_as_sent": _LISTS,
+    "messages_that_may_have_more_receivers": _LISTS,
+    "messages_with_no_direction_that_name_a_sender": _LISTS,
+    "numbered_copy_records": _LISTS + " (but two records under one id: bar I1)",
+    "records_with_sides_written_twice": _LISTS,
+    "leapp": "how LEAPP was run and what it read; of `device`, the zone and when the phone recorded"
+    " it are compared, the spans of a phone with several zones are not",
+    "ufdr": "what the package holds; its messages held twice are compared by bar I1",
+    "format_check": "it must match the log; whether the format is a tested one is not judged",
+    **dict.fromkeys(
+        ("accounts_with_multiple_display_names", "call_lengths_written", "categories_not_found",
+         "categories_read", "counts", "date_order_stated_at_import", "fidelity_reason",
+         "format_support", "hidden_sheets", "layout", "not_imported", "notes",
+         "report_date_order", "report_offset_min_applied", "report_time_zone_raw",
+         "summary_found", "tables", "unmapped_direction_values"), _PAGE),
+}  # fmt: skip
 
 # the log entries an import writes, once each, all by the system at the time of the import
 LOGGED = ("import", "import.format", "import.rows")
@@ -285,20 +369,60 @@ def _read(payload: str) -> dict[str, Any]:
     return said if isinstance(said, dict) else {}
 
 
-def log_problems(conn: sqlite3.Connection, source_id: str, at: str | None) -> list[str]:
+def log_problems(
+    conn: sqlite3.Connection, source_id: str, at: str | None, format_check: object
+) -> list[str]:
     """Every audit log entry but the three this file's import writes, by its place and action: the
-    audit reads the log too (an examiner's answer about the phone's zone, for one)."""
-    out, left = [], list(LOGGED)
-    for seq, when, actor, action, payload in conn.execute(
-        "SELECT seq, at_utc, actor, action, payload_json FROM audit_log ORDER BY seq"
-    ):
-        if (actor, when) != ("system", at) or action not in left or (
-            _read(payload).get("source_id") != source_id
-        ):  # fmt: skip
-            out.append(f"audit_log {seq} {action}")
-        else:
+    audit reads the log too (an examiner's answer about the phone's zone, for one). `format_check`
+    is what the coverage record says the import logged of the file's format. Each entry follows the
+    one before it, and its hash is over that one's and its own words (core/schema.sql)."""
+    out, left, before = [], list(LOGGED), ""
+    for n, (seq, when, actor, action, payload, prev, own) in enumerate(conn.execute(
+        "SELECT seq, at_utc, actor, action, payload_json, prev_hash, hash FROM audit_log"
+        " ORDER BY seq"), 1):  # fmt: skip
+        said = _read(payload)
+        words = json.dumps([before, when, actor, action, payload], ensure_ascii=False)
+        good = (
+            (seq, actor, when) == (n, "system", at)
+            and action in left
+            and said.get("source_id") == source_id
+            and (action != "import.format" or said == format_check)
+            and (action != "import.rows" or set(said) == {"source_id", "tables"})
+            and (prev, own) == (before, hashlib.sha256(words.encode("utf-8")).hexdigest())
+        )
+        before = own
+        if good:
             left.remove(action)
+        else:
+            out.append(f"audit_log {seq} {action}")
     return out + [f"audit_log has no {action}" for action in left]
+
+
+def zone_record_problems(
+    said: dict[str, Any], phone: dict[str, Any], written: list[Any]
+) -> list[dict[str, Any]]:
+    """What the coverage record says of the phone's zone, which places a claim's dates: of a LEAPP
+    phone stored with a zone, that zone and when the phone recorded it; of a UFDR, every zone it
+    states when it states several."""
+    zone = phone.get("timezone")
+    pairs: list[tuple[str, object, object]] = []
+    if isinstance(said.get("leapp"), dict):
+        device = said["leapp"].get("device") or {}
+        system = phone.get("os_version")
+        pairs = [("leapp.device.timezone", device.get("timezone"), zone),
+                 ("leapp.device.os_version", device.get("os_version"), system)]  # fmt: skip
+        if zone is not None:
+            pairs += [("leapp.device.zone_stretches", device.get("zone_stretches"), written),
+                      ("leapp.device.zone_spans", device.get("zone_spans"), None)]  # fmt: skip
+    else:
+        several = said.get("device_zones_stated")
+        may = [z for z in written if z in (several or ())]  # two texts of one zone are one
+        want = may if zone is None and len(may) > 1 else None
+        pairs = [("device_zones_stated", several, want)]
+        if zone is None and written and several is None:
+            pairs = [("device_zones_stated", several, written)]
+    return [{"field": f"source_coverage.payload_json {k}", "stored": a, "expected": b}
+            for k, a, b in pairs if a != b]  # fmt: skip
 
 
 def compare(
@@ -345,10 +469,20 @@ def compare(
                         ("importer", covered.get("importer")),
                         ("importer_version", covered.get("importer_version"))):  # fmt: skip
         held(f"source_coverage.payload_json {key}", said.get(key), {stored})
+    wrong += [
+        {
+            "field": f"source_coverage.payload_json {k}",
+            "stored": "a key this check does not know",
+            "expected": None,
+        }
+        for k in sorted(set(said) - COMPARED - set(NOT_COMPARED))
+    ]
+    wrong += zone_record_problems(said, phone, facts[2])
     first = conn.execute("SELECT payload_json FROM audit_log WHERE action = 'import'").fetchone()
     if first is None or _read(first[0]) != said:
         wrong.append({"field": "source_coverage.payload_json", "stored": "not as the import logged",
                       "expected": "as logged"})  # fmt: skip
-    log = log_problems(conn, source_id, imported)
+    log = log_problems(conn, source_id, imported, said.get("format_check"))
     return {"wrong": wrong, "not_checked": unread, "log_entries_not_the_imports": log,
-            "notes": notes, "pass": not wrong and not unread and not log}  # fmt: skip
+            "notes": notes, "not_compared": NOT_COMPARED,
+            "pass": not wrong and not unread and not log}  # fmt: skip
