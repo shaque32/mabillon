@@ -253,14 +253,33 @@ def test_a_number_after_a_date_is_not_always_a_second_day(words, kind):
 @pytest.mark.parametrize(
     ("lead", "at", "guess"),
     [
-        ("From June 2, 2025 until June 2, 2026", "2025-01-10T10:00", ("2025-06-02T00:00", "2026-06-02T00:00")),  # noqa: E501
-        ("Since June 2, 2025 until June 2, 2026", "2026-06-20T10:00", ("2025-06-02T00:00", "2026-06-02T00:00")),  # noqa: E501
-        ("Beginning on June 2 through 5, 2026", "2026-06-20T10:00", ("2026-06-02T00:00", "2026-06-06T00:00")),  # noqa: E501
+        ("From June 2, 2025 until June 2, 2026", "2025-01-10T10:00", ("2025-06-02T00:00", "2026-06-03T00:00")),  # noqa: E501
+        ("From June 2, 2025 until June 2, 2026", "2026-06-20T10:00", ("2025-06-02T00:00", "2026-06-03T00:00")),  # noqa: E501
+        ("From June 2 through 5, 2026", "2026-06-20T10:00", ("2026-06-02T00:00", "2026-06-06T00:00")),  # noqa: E501
     ],
 )  # fmt: skip
 def test_a_record_outside_a_range_with_both_ends_still_contradicts(lead, at, guess):
     got, _ = _time(lead, at, guess)
     assert got.outcome is FAIL, got.detail
+
+
+@pytest.mark.parametrize(
+    ("lead", "guess", "unread"),
+    [
+        # "until June 2" for a message may hold that day, and this range leaves it out
+        ("From June 2, 2025 until June 2, 2026", ("2025-06-02T00:00", "2026-06-02T00:00"), "until"),
+        ("Since June 2, 2025 until June 2, 2026", ("2025-06-02T00:00", "2026-06-03T00:00"), "Since"),  # noqa: E501
+        ("Beginning on June 2 through 5, 2026", ("2026-06-02T00:00", "2026-06-06T00:00"), "Beginning"),  # noqa: E501
+    ],
+)  # fmt: skip
+def test_a_range_with_both_ends_in_words_no_check_reads_decides_nothing(lead, guess, unread):
+    """Every word of a claim is read by a check, or code does not decide it (`whole_claim.py`)."""
+    text = f'{lead}, Marcus Reyes wrote to Owner on Viber: "{QUOTE}".'
+    conn = build([])
+    _message(conn, "msg:1", "2026-06-20T14:00:00Z")
+    made, why = _filled(conn, text, lead, guess, MESSAGE)
+    assert not [a for a in made if a.template_id == "record_time"]
+    assert any("no check read these words" in x and f'"{unread}"' in x for x in why), why
 
 
 def test_words_added_to_the_range_hide_no_zone_the_claim_writes():
