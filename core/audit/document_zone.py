@@ -489,17 +489,29 @@ _SOME_DATES = (
 )
 _KEEPER = (
     r"(?:server|phone|telephone|cellphone|device|handset|carrier|provider|company|network|software"
-    r"|tool|system|computer|tower|extraction|sender|recipient|app|platform)"
+    r"|tool|system|computer|tower|extraction|sender|recipient|app|platform|smartphone|iphone|ipad"
+    r"|tablet|laptop|machine|database|cloud|backup|(?:cell\s+)?site|service|operator|messenger|website"
+    r"|recorder|examiner)"
 )
+_THE_KEEPER = rf"the\s+(?:(?!the\b)[\w-]+\s+){{0,2}}?{_KEEPER}(?!\s+bills?\b)"
+_LED_BY = rf"(?:{_SAID}|{_SEEN}|written|taken|in|on|to|as|from|using|those|that|of)"
 _OF_A_CLOCK = (
     r"(?:(?:all|each|both|also|only|just|merely|rough|\w+ly)\s+){0,2}"
     r"(?:(?:an?\s+)?(?:approximat(?:e|ed|ions?)|estimat(?:es?|ed|ions?))\b|rough\b"
     r"|local(?=\s+(?:to|and)\b|\s*(?:[.,;)]|$))|(?:converted|adjusted|shifted|translated)\b"
-    rf"|(?:(?:{_SAID}|{_SEEN}|written|taken|in|on|to|as|from|using|those|that|of)\s+){{0,3}}"
-    rf"(?:the|its|their|each)\s+(?:(?!the\b)[\w-]+\s+){{0,2}}?{_KEEPER}['\u2019]s"
-    r"(?=\s*(?:[.,;)]|$)|\s+(?:own|local|clock|time|zone|setting)\b)"
-    rf"|(?:(?:{_SAID}|{_SEEN}|written|to|from|in)\s+){{0,2}}(?:(?:those|that)\s+of|per|as(?:\s+(?:{_SAID}|{_SEEN}))?(?:\s+(?:by|on|in))?)\s+the\s+(?:(?!the\b)[\w-]+\s+){{0,2}}?"
-    rf"{_KEEPER}\b)"
+    rf"|(?:{_LED_BY}\s+){{0,3}}(?:the|its|their|each)\s+(?:(?!the\b)[\w-]+\s+){{0,2}}?"
+    rf"{_KEEPER}['\u2019]s(?=\s*(?:[.,;)]|$)|\s+(?:own|local|clock|time|zone|setting)\b)"
+    rf"|(?:(?:{_SAID}|{_SEEN}|written|to|from|in)\s+){{0,2}}(?:(?:those|that)\s+of|per|according\s+to"
+    rf"|as(?:\s+(?:{_SAID}|{_SEEN}))?(?:\s+(?:by|on|in))?)\s+{_THE_KEEPER}\b"
+    # "based on the server's clock", "track the phone clock"
+    rf"|(?:(?!the\b)[\w-]+\s+){{0,3}}?{_THE_KEEPER}(?:['\u2019]s)?\s+"
+    r"(?:(?:own|internal|system|local)\s+)?(?:clock|time|zone)\b"
+    # "in server time", "reflect carrier time"
+    rf"|(?:(?!the\b)[\w-]+\s+){{0,3}}?(?:the\s+)?{_KEEPER}\s+time"
+    r"(?=\s*(?:[.,;)]|$)|\s+(?:and|not|unless|rather)\b)"
+    # "what the server recorded"
+    rf"|(?:what(?:ever)?|how|when|those|the\s+ones)\s+(?:that\s+)?{_THE_KEEPER}\s+"
+    rf"(?:{_SAID}|{_SEEN}|wrote|gave|showed|shows|records|keeps|has|had|received|sent)\b)"
 )
 _CHANGES = r"(?:convert|adjust|translat|shift|normali[sz]|standardi[sz])\w*"
 _DATES_ALONE = re.compile(

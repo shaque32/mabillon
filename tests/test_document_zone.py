@@ -281,6 +281,13 @@ def test_a_true_claim_from_a_document_that_keeps_utc_passes():
         "All dates are local to Chicago.",
         "All dates in this affidavit are the server's.",
         "The dates of the calls are the server's.",
+        "The dates are in server time.",
+        "These dates are in server time.",
+        "The dates are according to the server.",
+        "The dates below are according to the server.",
+        "The dates of the calls are according to the server.",
+        "The dates are based on the server's clock.",
+        "The dates track the server's clock.",
     ],
 )
 def test_a_true_claim_is_never_contradicted_when_the_zone_is_not_read(sentence):
