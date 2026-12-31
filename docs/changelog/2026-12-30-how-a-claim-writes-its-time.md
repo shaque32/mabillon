@@ -1,6 +1,6 @@
 ## 2026-12-30: How a claim writes its time: its zone, open and vague times, plain ranges (V-b2)
-- Changed: nine finds of the bug hunt of 2026-12-30 (I4, I5, W17, W18, W27, W29, W30, a stated zone
-  that stopped the audit, and three found while fixing them), in `core/audit/document_zone.py`
+- Changed: seven finds of the bug hunt of 2026-12-30 (I4, I5, W17, W18, W27, W29, W30), a stated zone
+  that stopped the audit (8 below), and what was found on the way (9 to 11), in `core/audit/document_zone.py`
   and `core/audit/loose_time.py` (both new), claim filler 43, the checks (absence 1.4.6, caller
   1.2.7, count 1.6.9, time 1.6.10, weekday 1.2.8, nearest record 1.1.6), phone-zone hold 1.1.1,
   testability 0.6.0 and report 0.60.1.
@@ -93,22 +93,23 @@
      A second set of 60 and 60 by another such writer (sha256
      33924c112d9c6ff4ec5eff3ccf7fd61490f02149ad424f664f3822fcd3cc6576), run once on that code: 2 of
      the 60 are passed over and 1 of the 60 harmless ones stops ("REYES set an alarm on his phone to
-     wake him for the early delivery"). Both were fixed after that count, with the forms around them:
-     what is said of "the times displayed" (recorded, printed, extracted, saved, seen) "on" a phone,
+     wake him for the early delivery"), and still does. The two were fixed after that count, with the
+     forms around them: what is said of "the times displayed" (recorded, printed, extracted, saved, seen) "on" a phone,
      and "its clock" or "it showed the time in" after a phone the sentence names.
      CodeRabbit then found, and the duet reproduced on 0c7523c0, that a sentence about the document's
      dates alone was passed over ("All dates are approximate", "All dates are local to Chicago", "All
      dates in this affidavit are the server's"), so a true claim could be Contradicted. What is said
      of all its dates, or of "the dates in this affidavit", now counts as said of its times. Of other
-     dates ("the dates of the calls") only words that speak of a clock count: approximate, local to,
-     converted or adjusted, the server's and, from the review of d1c8b0e2, "according to the server", the server's clock
-     ("based on", "track", "follow"), "in server time" and "what the server recorded", for a closed
-     list of who keeps a clock (server, phone, carrier and 33 more). Such a word counts only as the
-     head of its phrase, never where it describes another noun ("per the service agreement", "as shown
-     in the examiner's report"; the review of d7863e57). "All dates are in 2026", "written
+     dates ("the dates of the calls") only words that speak of a clock count: approximate, estimated or
+     rough, local, converted, adjusted, shifted or translated, the server's, those of, as or per the
+     server and, from the review of d1c8b0e2, "according to the server", the server's clock ("based
+     on", "track", "follow"), "in server time" and "what the server recorded", for a closed list of
+     who keeps a clock (server, phone, carrier and 33 more). Such a word does not count where the next
+     word is a noun it describes ("per the service agreement", "as shown in the examiner's report";
+     the review of d7863e57). It does count before "and", "or" or a comma, whatever follows, so
+     "according to the carrier and bank statements" still stops the claims, though it is harmless. "All dates are in 2026", "written
      month/day/year", "listed below", "The dates of the calls were provided by the carrier" and "match
-     the phone bill" stop nothing. Of 155 harmless endings with a keeper in them ("The dates of the
-     calls are per the phone records"), 89 written with this rule and 66 after it, none stops a claim.
+     the phone bill" stop nothing.
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
 - Where: PR #419, not merged
@@ -116,8 +117,9 @@
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
   them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
   verdict moves, with the phone-zone question answered or not; two claims not tested before give
-  another reason. The 181 signed claims: nothing moves, 0 wrong. The
-  150 claims of v5, replayed by the overseer on phones imported afresh: with the question answered
+  another reason. The 181 signed claims: nothing moves, 0 wrong. Both run
+  again on d444fb77 (2026-12-31), the same. The
+  150 claims of v5, replayed by the overseer on phones imported afresh, on an earlier head: with the question answered
   nothing moves (23 decided with the examiner's accepted evidence, 14 without, 0 wrong). With it
   unanswered V005, which V-b1 made wait, is Contradicted again, rightly: its "7:52 p.m. Eastern"
   is now read as a zone.
@@ -139,7 +141,10 @@
   compared with something ("The times of the calls match the toll records"); "All times relevant
   herein", "All times DIAZ called"; something harmless said of all the document's dates ("All
   dates were confirmed by the hotel", "Every date was a Friday", "Each date listed was a payday", "The dates given were
-  false"); a capital word before "time" that is no place ("Response times",
+  false"); a word for who keeps a clock before "and", "or" or a comma, or meant as a person ("The dates
+  of the calls are according to the carrier and bank statements", "according to the machine operator"),
+  though harmless: of 2,560 such sentences with "and" or commas that the Claude duet generated, 960 stop
+  on d444fb77; a capital word before "time" that is no place ("Response times",
   "a standard time trial"). With two phones, a sentence about what one was set to also stops the
   claims about the other. So does a phone set to something harmless that is not on the list ("The
   phone was set to Big Mike's plan"), or on somebody whose name is in capitals ("The phone was on DIAZ
@@ -149,7 +154,9 @@
   dates of the calls were recorded by the server", "The dates came from the server", "The dates are the
   server dates", "The dates are, according to the server, correct", "The dates are in
   server-time", "The dates follow the server", "The dates were logged by the server", "The dates reflect
-  the server's records", "The date stamps are according to the server") or of a keeper that is not on the
+  the server's records", "The date stamps are according to the server", "The dates are according to the
+  server's timestamps", "The dates of the calls are according to the carrier's settings", "The dates are
+  in server's time", "The dates are in server clock time") or of a keeper that is not on the
   list ("The dates are according to the camera", "what the bank recorded"); a zone in small letters
   ("The phone was on est time"), "+05 applies" and "COT applies" away from a phone's setting, and these wordings of what a phone was set to. Beside such a sentence a true claim with a time and no
   zone can read Contradicted, as on main:
@@ -167,17 +174,19 @@
     -05." With minutes ("-05:00") or "UTC" ("UTC-5") none of the generated ones passes, nor does a
     listed abbreviation in capitals or an IANA name.
 
-  `tests/zone_sentences.py` holds these as STILL_PASSED_OVER, and a test fails when one of them no
-  longer passes. How often: of 120 sentences by two writers who had not seen the code, 60 at a time on
+  `tests/zone_sentences.py` holds these as STILL_PASSED_OVER, all but "the server's timestamps", "the
+  carrier's settings" and "what the bank recorded", and a test fails when one of them no longer passes. How often: of 120 sentences by two writers who had not seen the code, 60 at a time on
   the code of then, 2 passed over ("When the TARGET TELEPHONE was powered on, its clock showed the
   time in Denver, Colorado.", "The chat times displayed on the TARGET PHONE are local to Kansas City,
   Missouri."); both are fixed since, no new set was run. Of the Claude duet's generated phone-setting
   sentences, which lean to hard forms: 13.6% of 154,440 on 27bce441 (2026-12-31); the same set gives
   20.1% on a70f03c2 and 15.4% on 8c80a774. Its earlier set of 133,298 gave 10.7% on a70f03c2. The
   change for dates alone came after these runs; on 7,896 such sentences of our own it moves none.
-  Of generated sentences about dates (nine subjects such as "the dates of the calls", 48 endings, 2026-12-31,
-  written with this fix in view): with the 20 keepers tried from the list 900 of 8,640 pass over, 10.4%,
-  all in the five wordings above; with ten that are not on it 3,546 of 4,320, 82.1%. The Claude duet's own set on
+  Of our own generated sentences about dates (nine subjects such as "the dates of the calls", 48 endings,
+  written with this fix in view), measured on d444fb77 (2026-12-31), the last code of this PR: with the
+  20 keepers tried from the list 900 of 8,640 pass over, 10.4%, all in five wordings ("based on the
+  server", "recorded by", "came from", "the server dates" and "are, according to the server, correct");
+  with ten that are not on it 3,546 of 4,320, 82.1%. The Claude duet's own set on
   d7863e57 (16 subjects, "the date stamps" among them, 57 endings, 15 keepers on the list): 2,425 of
   13,680, 17.7%.
   A count or an absence "after 9 p.m. on June
