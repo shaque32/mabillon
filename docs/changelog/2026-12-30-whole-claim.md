@@ -36,7 +36,7 @@
   testability 0.8.0, pipeline 0.2.2, time 1.6.12, caller 1.2.9, count 1.6.11, absence 1.4.8,
   nearest 1.1.8.
 - Where: PR #413
-- Verified: `tests/test_whole_claim.py` (189 tests, each fault beside a neighbour that must stay
+- Verified: `tests/test_whole_claim.py` (195 tests, each fault beside a neighbour that must stay
   decided) and `tests/test_errored_claim.py`. Free replay (no model call, cloud container,
   2026-12-30), against the same code without this change: 663 stored claims and 181 signed ones. Two
   wrong Supported are gone, every Contradicted and every right Supported stays, and no signed claim

@@ -71,6 +71,16 @@ def ask(
         template="{claim} {paragraph} {templates} {channels}",
     )
     c = claim(text, kind)
+    if para is not None:
+        conn.execute(
+            "INSERT INTO sources VALUES ('g1','govdoc','full_extraction','not_applicable','a','1',"
+            "NULL,NULL,NULL,'2026-07-01T00:00:00Z')"
+        )
+        conn.execute("INSERT INTO govdocs VALUES ('g1','g1','Affidavit','affidavit')")
+        conn.execute(
+            "INSERT INTO govdoc_paragraphs VALUES ('p0','g1',1,1,NULL,0,?,?,0)", (len(para), para)
+        )
+        c = c.model_copy(update={"paragraph_id": "p0"})
     made = TemplateAssumptionBuilder(filler).build(c)
     checks = [r for a in made for r in run_checks(a, conn)]
     verdict = decide_verdict(c, made, [], checks, [], "run:t").verdict
@@ -249,6 +259,34 @@ def test_a_day_with_no_year_is_not_read_where_the_document_writes_two(other: str
     para = f"{other} Agents arrested DIAZ on March 3, 2026."
     assert _stated_years(para) == {2025, 2026}
     assert stated_windows("On June 2, Marcus Reyes told DIAZ,", para) is None
+
+
+NO_YEAR = ("June 2", f"{DAY}T00:00", "2026-06-03T00:00")
+
+
+@pytest.mark.parametrize(
+    ("other", "read"),
+    [
+        ("In 2025, agents seized a van.", False),
+        ("After the 2025 seizure, agents watched.", False),
+        ("Agents seized a van on 2025-05-30.", False),
+        ("In 2019, agents seized a van.", False),  # not only the year before or after
+        ("Agents seized a van.", True),
+        ("In 2026, agents seized a van.", True),
+    ],
+)
+def test_two_years_in_the_document_decide_nothing_whatever_the_phones_hold(other: str, read: bool):
+    """The phone holds records of June 2026 alone, so no record speaks for the other year."""
+    para = f"{other} Agents arrested DIAZ on March 3, 2026."
+    said = f"On June 2, Marcus Reyes told DIAZ, {Q}."
+    row = {"window": NO_YEAR, "para": para, "quoted_text": QUOTE}
+    got, why = ask(case(DAY, None), said, ClaimType.TIMING, "record_time", **row)
+    assert got is (YES if read else OPEN), why
+    assert (f'{NOT_READ}"June 2"' in why) is not read
+    said = "Marcus Reyes and DIAZ had no contact on June 2."
+    got, why = ask(case(DAY, None), said, window=NO_YEAR, para=para)
+    assert got is (NO if read else OPEN), why
+    assert (f'{NOT_READ}"June 2"' in why) is not read
 
 
 @pytest.mark.parametrize(

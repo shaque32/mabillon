@@ -398,7 +398,8 @@ MAX_PROPOSALS = 8
 #      it; another gets the claim an event only an expert carries. A check that fails beside an
 #      unread word never contradicts the claim. A row is tried on each other range its words may
 #      mean ("since March 12" with that day or without it, a day with no year in the year before
-#      or after), and the claim is not tested when the outcome changes. A phone the claim says a
+#      or after), and the claim is not tested when the outcome changes, or when the document states
+#      another year than the one read for a day with none. A phone the claim says a
 #      message was sent from must be the writer's. "Spoke by phone" asks for a call that was
 #      answered and is no voicemail (`NOT_ANSWERED`). "Half an hour" and "two hours" are read to
 #      the minute, and a call up to a quarter longer is the expert's (`_a_little_longer`). A
@@ -7352,13 +7353,21 @@ class LocalAssumptionFiller:
             if found is None:
                 continue
             edges = self._record_edges([]) if held.no_year else None
+            # the document states another year too, whether the phones hold records of it or not:
+            # no year is chosen
+            read_in = {
+                t.astimezone(tz).year for t in (w.start_utc, w.end_utc - timedelta(seconds=1))
+            }
+            if held.no_year and years - read_in:
+                spans = (text[slice(*x)].strip() for x in held.no_year)
+                raise Reject(f"{NOT_READ}{_listed([*dict.fromkeys(spans)])}")
             for span in held.no_year:
                 for n in (-1, 1):
                     a, b = (_years_on(t.astimezone(tz), n) for t in (w.start_utc, w.end_utc))
                     if edges is None or edges[0] > b or a > edges[1]:
                         continue  # no record of the phones is from that year's day
                     if found is CheckOutcome.PASS and p.template_id != "no_contact":
-                        if a.year in years:  # the document states both years: neither is chosen
+                        if a.year in years:  # "December 30 to January 2", in either year
                             raise Reject(f"{NOT_READ}{_listed([text[slice(*span)].strip()])}")
                         continue
                     ranges.append((span, a.astimezone(UTC), b.astimezone(UTC), ""))
