@@ -379,7 +379,9 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 # 0.65.0: the run line counts the answers that called a record irrelevant apart from the labels
 #   discarded; a claim lists the records the AI gave no usable answer about; the AI reviewer is
 #   no longer called local, since in a case on cloud AI it is not.
-REPORT_VERSION = "0.65.0"
+# 0.65.1: where a number nobody is tied to may be a party's too, a check's line under "at most",
+#   "exactly" or "no contact" names it and says what settles it.
+REPORT_VERSION = "0.65.1"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (

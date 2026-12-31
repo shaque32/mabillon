@@ -54,7 +54,14 @@ SENTENCE = re.compile(
     r"|may name one|have no (?:usable time|recorded sender|message service)|do not say their kind"
     r"|are stored as|are on a (?:party's own number|phone the claim|number confirmed))"
     r"| of them carr(?:y|ies)\b| pairs? of counted\b| inside the window: )"
+    r"|\b(?P<n3>\d+)(?= (?:messages?|calls?|records?) (?:is|are) with )"
     r"|\bCounted (?P<n1>\d+)(?=(?: calls)?; the claim says)|\) sent (?P<n2>\d+)(?= of them|\.)"
+)
+# records with a number nobody is tied to, which may be a party's too
+_NOBODYS = (
+    r"\b(?P<n>\d+) (?P<what>messages?|calls?|records?) (?:is|are) with (?P<who>.+?)"
+    r"(?: and (?P<rest>\d+) more)?\. No confirmed link says who used (?:that account|those"
+    rf" accounts), so (?:it|they) may be between the two: (?P<ids>{_IDS}){_MORE}"
 )
 # a result the claim's own words for its time hold open
 _LOOSE = re.compile(
@@ -79,6 +86,13 @@ def _reach(words: str) -> tuple[timedelta, timedelta]:
     if re.search(r"\b(?:before|until|till|prior|earlier than|by|up to|or earlier)\b", words):
         return (any_, timedelta(0))
     return (timedelta(0), any_)
+
+
+def _held(named: str, accounts: set[str]) -> bool:
+    """Whether an account a sentence names ("tel +19195550103") is one of these, each written with
+    its own app's name ("sms +19195550103")."""
+    ident = named.removesuffix(" (shown by name only)").split(" ", 1)[-1]
+    return any(a.endswith(f" {ident}") for a in accounts)
 
 
 class Statements:
@@ -321,6 +335,24 @@ class Statements:
             named = [x.casefold() for x in m["who"].split(", ")]
             return rows_name(m) + [f"{x} is not confirmed" for x in named if x not in self.tied]
 
+        def nobodys(m: re.Match[str]) -> list[str]:
+            """Each record listed holds an account no confirmed fact ties to anyone, and each
+            account named is such a one, on one of the records unless the list is cut short."""
+            named = [x.casefold() for x in m["who"].split(", ")]
+            what = {"m": "msg:", "c": "call:"}.get(m["what"][0], "")
+            loose: set[str] = set()
+            out = listed(m, what)
+            for i in re.findall(ID, m["ids"]):
+                on = {self.account.get(x, "") for s in self.sides(i) for x in s} - self.tied
+                out += [] if on else [f"{i} holds no account that is not confirmed as someone's"]
+                loose |= on
+            if m["more"] is None:
+                wanted = len(named) + int(m["rest"] or 0)
+                out += [] if len(loose) >= wanted else [f"they hold {len(loose)} such accounts"]
+                out += [f"{x} is on none of them" for x in named if not _held(x, loose)]
+            known = [x for x in named if _held(x, self.tied) and not _held(x, loose)]
+            return out + [f"{x} is confirmed as someone's" for x in known]
+
         def blank(m: re.Match[str]) -> list[str]:
             hedged = "or a spelling" in m["how"]
             both = [i for i in re.findall(ID, m["ids"]) if all(self.sides(i))]
@@ -483,6 +515,11 @@ class Statements:
             blank,
         )
         each(
+            "records with an account nobody is tied to",
+            _NOBODYS,
+            nobodys,
+        )
+        each(
             "records with both sides missing",
             rf"{_WHAT} name neither side[^:]*: (?P<ids>{_IDS})" + _MORE,
             filled(0),
@@ -628,11 +665,18 @@ class Statements:
             for i in re.findall(ID, m.group(1))
         }
         apart |= {i for m in re.finditer(on_a_side, detail) for i in re.findall(ID, m["ids"])}
+        # a count cites every one of these, and its line lists the first ten
+        beyond = 0
+        for m in re.finditer(_NOBODYS, detail):
+            apart |= {*re.findall(ID, m["ids"])}
+            beyond += int(m["more"] or 0)
         counted = [i for i in cited if i not in apart]
         each(
             "counts",
             r"Counted (?P<n>\d+)(?: calls)?; the claim says",
-            lambda m: [] if int(m["n"]) == len(counted) else [f"the check cites {len(counted)}"],
+            lambda m: (
+                [] if int(m["n"]) == (k := len(counted) - beyond) else [f"the check cites {k}"]
+            ),
         )
         silent = [i for i in counted if i.startswith("call:") and not self._one("duration_s", i)]
         twice = two_lengths(self.c) if silent else {}

@@ -8,25 +8,33 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
+    SIDELESS_SHOWN,
     CaseData,
     Key,
+    Party,
     Row,
+    also_lines,
     bare_key,
     calls_also_naming,
     calls_for_accounts,
     calls_with_no_side,
     channel_maybe,
     channel_ok,
+    first_few,
     fmt_key,
     in_window,
     incomplete,
     involves_all,
+    keep,
+    kind_maybe,
+    kind_ok,
     local_str,
     may_be_on,
+    messages_for_accounts,
     name_only,
     namespace,
     other_form_rows,
@@ -358,6 +366,126 @@ def by_a_name(data: CaseData, p: AssumptionParams, calls: bool = False) -> bool:
         or (a_name(a.display_name) and not (calls and (a.key[0] == "tel" or names_no_app({a.app}))))
         for x in p.account_ids
         if (a := data.accounts.get(x)) is not None
+    )
+
+
+def untied_rows(
+    data: CaseData,
+    p: AssumptionParams,
+    ids: tuple[set[str], set[str]],
+    sources: Iterable[str],
+    channels: Iterable[str],
+    window: TimeWindow,
+    *,
+    calls: bool,
+    first: int | None = None,
+    skip: Iterable[str] = (),
+) -> list[Row]:
+    """The messages, or the calls, on these sources and channels, in the window or undated, between
+    one side of the claim and an account no confirmed fact ties to anyone, which the other side may
+    have used too. A side given as a number, a user id or an "@name" is that account alone; a
+    person, or a party written by a name (`by_a_name`), may have another (overseer ruling on #304,
+    (d)), unless an expert said this one is not theirs. A side a row leaves blank is the phone's
+    own (`may_use`). `first`, 0 or 1, keeps the rows that side may have sent or placed."""
+    wanted, on, done = set(sources), list(channels), set(skip)
+    pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+    persons = {i for i, who in enumerate(pids) if who or by_a_name(data, p, calls)}
+    tied, rejected, everyone = tied_people(data), rejected_links(data), ids[0] | ids[1]
+    loose = {a.id for a in data.accounts.values() if not tied.get(a.key)}
+    rows_for = calls_for_accounts if calls else messages_for_accounts
+
+    def nobodys() -> list[Row]:
+        """The rows no confirmed fact ties to anyone. Kept for every claim of the case."""
+        return [r for r in rows_for(data, loose) if r.accounts | set(r.same_line) <= loose]
+
+    pool = {
+        r.id: r for r in [*rows_for(data, everyone), *keep(data, ("untied rows", calls), nobodys)]
+    }
+    found = [
+        r
+        for r in pool.values()
+        if r.id not in done
+        and r.source_id in wanted
+        and (channel_ok(r, on) or channel_maybe(r, on))
+        and (r.ts_utc is None or in_window(r.ts_utc, window))
+        and (not calls or kind_ok(r, p.call_kinds) or kind_maybe(r, p.call_kinds))
+        and not involves_all(r, list(ids))
+    ]
+    phones = _phones(data, found, calls)
+
+    def may_use_it(r: Row, side: int) -> set[str]:
+        """The accounts on the row that may be this side's: its own, and those nobody is tied to."""
+        who = pids[side]
+        return {
+            a
+            for a in {r.sender, *r.recipients, *r.same_line} - {None}
+            if a in ids[side]
+            or (
+                side in persons
+                and a in loose - everyone
+                and (who is None or (data.accounts[a].key, who) not in rejected)
+            )
+        }
+
+    def holds(r: Row) -> bool:
+        either = not r.side_sure or bool(r.same_line)
+        for x in (0, 1) if first is None else (first,):  # the side that sent it, or may have
+            frm, to = may_use_it(r, x), may_use_it(r, 1 - x)
+            got = {*r.recipients, *r.same_line}
+            for sent, rest in ((frm, to), (to, frm)) if either else ((frm, to),):
+                y = 1 - x if sent is frm else x
+                blank = incomplete(r) and may_use(data, phones.get(r.id), pids, y, ids[y])
+                if r.sender in sent and ((rest & got) - {r.sender} or blank or r.more_receivers):
+                    return True
+                blank = incomplete(r) and may_use(data, phones.get(r.id), pids, 1 - y, ids[1 - y])
+                if r.sender is None and blank and rest & got:
+                    return True
+        return False
+
+    return sorted((r for r in found if holds(r)), key=lambda r: r.id)
+
+
+def _phones(data: CaseData, rows: Iterable[Row], calls: bool) -> dict[str, str | None]:
+    """The phone each row is from: its own or its chat's, or the only one of its source."""
+    rows = list(rows)
+    table = "calls c" if calls else "messages c JOIN threads t ON t.id = c.thread_id"
+    own = dict(
+        data.conn.execute(
+            f"SELECT c.id, {'c' if calls else 't'}.device_id FROM {table}"  # noqa: S608
+            " WHERE c.id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(r.id for r in rows)),),
+        )
+    )
+    on: dict[str, list[str]] = {}
+    for did, sid in data.conn.execute("SELECT id, source_id FROM devices"):
+        on.setdefault(sid, []).append(did)
+    alone = {sid: found[0] for sid, found in on.items() if len(found) == 1}
+    return {r.id: own.get(r.id) or alone.get(r.source_id) for r in rows}
+
+
+def untied_line(
+    data: CaseData, rows: Sequence[Row], ids: tuple[set[str], set[str]], what: str, party: Party
+) -> str:
+    """What holds a count or an absence open on such rows, and what an expert can do about it;
+    first where the case gives a name of `party` for one of the accounts (`Party.also`)."""
+    tied, own = tied_people(data), ids[0] | ids[1]
+    keys = sorted(
+        {
+            a.key
+            for r in rows
+            for x in r.accounts | set(r.same_line)
+            if x not in own and (a := data.accounts.get(x)) is not None and not tied.get(a.key)
+        }
+    )
+    given = replace(party, also={k: v for k, v in party.also.items() if k in keys})
+    whose, it = ("that account", "it is") if len(keys) == 1 else ("those accounts", "they are")
+    n, so = (f"1 {what[:-1]} is", "it") if len(rows) == 1 else (f"{len(rows)} {what} are", "they")
+    return (
+        "".join(f"{line}. " for line in also_lines(given))
+        + f"{n} with {first_few([fmt_key(k) for k in keys])}. No confirmed link says who used "
+        f"{whose}, so {so} may be between the two: "
+        f"{first_few([r.id for r in rows], SIDELESS_SHOWN)}. To settle this, an expert says under "
+        f"People and accounts whose {it}"
     )
 
 

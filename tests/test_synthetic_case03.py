@@ -37,6 +37,7 @@ from eval.synthetic.case03_generate import (
     write_affidavit_pdf,
 )
 from tests.checks.helpers import stipulate
+from tests.untied import WAITS, once_the_numbers_are_tied
 
 COMMITTED = Path(__file__).resolve().parents[1] / DEFAULT_OUT
 COMMITTED_FILES = (
@@ -240,6 +241,7 @@ def test_every_check_finds_what_the_sheet_expects(imported, sheet):
         a = instantiate(row["claim_id"], row["template_id"], row["params"], row["is_core"])
         (name,) = TEMPLATES[row["template_id"]].checks
         result = CHECKS[name].run(a, imported)
+        result = once_the_numbers_are_tied(row["claim_id"], WAITS["case03"], result, a, imported)
         assert result.outcome.value == row["expected_check"], (row["claim_id"], result.detail)
         checked += 1
     assert checked >= 30

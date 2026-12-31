@@ -46,6 +46,7 @@ from core.audit.checks._common import (
     window_str,
     zone_notes,
 )
+from core.audit.checks._elsewhere import untied_line, untied_rows
 from core.audit.checks.base import TemplateCheck
 from core.contracts import (
     AssumptionParams,
@@ -104,7 +105,10 @@ class AbsenceCheck(TemplateCheck):
     # changes the result (`base._about_a_time`).
     # 1.4.9: where a name the claim writes may be on another account too, by a saved contact or in
     # other letters, the answer stands only if that account gives the same (`Party.also`).
-    version = "1.4.9"
+    # 1.4.11: contact between a party and an account no confirmed link ties to anyone may be with
+    # the other party, so nothing is absent past it (`untied_rows`; Claude duet on #411). A
+    # party given as a number or an id is that account alone.
+    version = "1.4.11"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -359,6 +363,23 @@ class AbsenceCheck(TemplateCheck):
                 sources,
             )
 
+        # A number nobody is tied to may be the other party's too.
+        nobodys = [
+            r
+            for calls in ((True,) if calls_only else (False, True))
+            for r in untied_rows(
+                data,
+                p,
+                (a_ids, b_ids),
+                sources,
+                p.channels,
+                p.window,
+                calls=calls,
+                first=None if caller_ids is None else int(caller_ids is b_ids),
+                skip=[*(r.id for r in [*unplaced, *sideless, *several]), *owner_rows],
+            )
+        ]
+
         # Rows that name both parties inside the window and are held only because they may not
         # be of the kind the claim names: never said to lack a party or a time (fidelity
         # check, 2026-12-22). One held only as another spelling of a number (`forms`) is named by
@@ -391,7 +412,7 @@ class AbsenceCheck(TemplateCheck):
                 if both_named
                 else "No record inside the window names both parties"
             ]
-            if unplaced or sideless or several
+            if unplaced or sideless or several or nobodys
             else ["Found none"]
         )
         empty = [r for r in unsure if r.no_words]
@@ -432,7 +453,9 @@ class AbsenceCheck(TemplateCheck):
             )
         if several:
             lines.append(several_line)
-        if not unplaced and not sideless and not several and not gaps:
+        if nobodys:
+            lines.append(untied_line(data, nobodys, (a_ids, b_ids), "records", b))
+        if not unplaced and not sideless and not several and not nobodys and not gaps:
             lines.append("Every source is a full extraction whose records span the window")
             return self.done(
                 assumption_id, CheckOutcome.PASS, searched, sentences(lines, notes), [], sources
@@ -444,7 +467,13 @@ class AbsenceCheck(TemplateCheck):
             CheckOutcome.INCONCLUSIVE,
             searched,
             sentences(lines, notes),
-            [r.id for r in unplaced + sideless[:SIDELESS_SHOWN] + several[:SIDELESS_SHOWN]],
+            [
+                r.id
+                for r in unplaced
+                + sideless[:SIDELESS_SHOWN]
+                + several[:SIDELESS_SHOWN]
+                + nobodys[:SIDELESS_SHOWN]
+            ],
             sources,
         )
 

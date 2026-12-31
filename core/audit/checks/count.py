@@ -42,6 +42,7 @@ from core.audit.checks._common import (
     writes_two_lengths,
     zone_notes,
 )
+from core.audit.checks._elsewhere import untied_line, untied_rows
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity
 from core.enrich.records import TEXTS_APART
@@ -271,7 +272,11 @@ class CountCheck(TemplateCheck):
     # changes the result (`base._about_a_time`).
     # 1.6.12: where a name the claim writes may be on another account too, by a saved contact or in
     # other letters, the answer stands only if that account gives the same (`Party.also`).
-    version = "1.6.12"
+    # 1.6.14: a message or call between a party and an account no confirmed link ties to anyone may
+    # be the other party's, so it holds "exactly" open, and "at most" where it would be one too
+    # many (`untied_rows`; Claude duet on #411). A party given as a number or an id is that account
+    # alone.
+    version = "1.6.14"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -640,6 +645,24 @@ class CountCheck(TemplateCheck):
                 )
             )
 
+        # A number nobody is tied to may be the other party's too.
+        untied = (
+            untied_rows(
+                data,
+                p,
+                (a_ids, b_ids),
+                [source_id],
+                p.channels,
+                p.window,
+                calls=False,
+                first=None if side_ids is None else int(side_ids is b_ids),
+                skip=[r.id for r in [*rows, *unplaced, *unknown_sender, *other_service, *empty]],
+            )
+            if op != "ge"
+            else []
+        )
+        if op == "le" and n + len(untied) <= want:
+            untied = []  # as many as that still fit the claim
         if copies or twins_open:
             outcome = CheckOutcome.INCONCLUSIVE
         elif op in ("eq", "le") and lo > want:
@@ -648,6 +671,7 @@ class CountCheck(TemplateCheck):
             no_time
             or one_side_silent
             or each_way_open
+            or untied
             or ((unknown_sender or unplaced or unread or other_service or empty) and op != "ge")
         ):
             outcome = CheckOutcome.INCONCLUSIVE
@@ -661,6 +685,10 @@ class CountCheck(TemplateCheck):
             # a fail on too many counted rows needs no expert to read the direction (CodeRabbit
             # on #265)
             lines.remove(_EACH_WAY_OPEN)
+        if outcome is not CheckOutcome.INCONCLUSIVE:
+            untied = []  # the fail rests on the counted rows alone
+        if untied:
+            lines.append(untied_line(data, untied, (a_ids, b_ids), "messages", b))
         if outcome is CheckOutcome.INCONCLUSIVE and n < want:
             lines.append("Finding fewer than claimed does not mean the others never existed")
         # The outcome rests on the rows that may be among them too (CodeRabbit on #264).
@@ -674,6 +702,7 @@ class CountCheck(TemplateCheck):
             for r in counted
             + no_time
             + ((unknown_sender + unplaced + other_service) if held_open else [])
+            + untied
         ]
         if twins_open:
             ids += [r.id for r in peers]
@@ -919,11 +948,32 @@ class CountCheck(TemplateCheck):
                 f"{len(elsewhere)} calls on other apps are with an account of the same number, "
                 f"which this count does not read: {', '.join(r.id for r in elsewhere)}"
             )
+        # A number nobody is tied to may be the other party's too.
+        untied = (
+            untied_rows(
+                data,
+                p,
+                (a_ids, b_ids),
+                [source_id],
+                sorted(apps) or [CALL_CHANNEL],
+                p.window,
+                calls=True,
+                first=None if caller_ids is None else int(caller_ids is b_ids),
+                skip=[*(r.id for r in [*unplaced, *sideless, *elsewhere, *several]), *owner_rows],
+            )
+            if op != "ge"
+            else []
+        )
+        if op == "le" and n + len(untied) <= want:
+            untied = []  # as many as that still fit the claim
+        if untied:
+            lines.append(untied_line(data, untied, (a_ids, b_ids), "calls", b))
         if (
             twins
             or copies
             or no_time
             or silent
+            or untied
             or ((unplaced or unread or elsewhere or open_kind or several) and op != "ge")
         ):
             outcome = CheckOutcome.INCONCLUSIVE
@@ -946,6 +996,7 @@ class CountCheck(TemplateCheck):
             for r in counted
             + no_time
             + ((unplaced + elsewhere + open_kind + several[:SIDELESS_SHOWN]) if held_open else [])
+            + untied
         ]
         return self.done(
             assumption_id,

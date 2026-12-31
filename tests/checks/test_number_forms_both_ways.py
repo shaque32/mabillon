@@ -11,8 +11,18 @@ import pytest
 
 from core.audit.checks._common import Account, _party_numbers
 from core.contracts import CheckOutcome
-from tests.checks.helpers import check, window
-from tests.checks.test_number_forms import APRIL, LINKED, OWN, OWNER, Y, _add, at_most_zero, build
+from tests.checks.helpers import check, someone_elses, window
+from tests.checks.test_number_forms import (
+    APRIL,
+    FORM,
+    LINKED,
+    OWN,
+    OWNER,
+    Y,
+    _add,
+    at_most_zero,
+    build,
+)
 
 UNFOLDED_OWN = [
     "tel:+19195550102",
@@ -44,7 +54,7 @@ def test_a_party_linked_only_to_an_unfolded_form_still_holds_the_plain_spelling(
 
 @pytest.mark.parametrize("own", UNFOLDED_OWN)
 def test_another_number_beside_an_unfolded_own_form_still_passes(own: str) -> None:
-    conn = build("Native Messages", "+19195550177")
+    conn = someone_elses(build("Native Messages", "+19195550177"), FORM)
     conn.execute("UPDATE accounts SET identifier = ? WHERE id = ?", (own, LINKED))
     r = check(conn, "no_contact", person_ids=[OWNER, Y], window=APRIL)
     assert r.outcome is CheckOutcome.PASS, (own, r.detail)
@@ -200,7 +210,7 @@ def test_a_linked_spelling_built_from_parts_holds_nothing_for_another_number(
     for sep in SEPARATORS:
         for suffix in ("", ";ext=4", "p4", ":5060"):
             own = _spelled(prefix, sep, suffix)
-            conn = build("Native Messages", "+12125550177")
+            conn = someone_elses(build("Native Messages", "+12125550177"), FORM)
             conn.execute("UPDATE accounts SET identifier = ? WHERE id = ?", (own, LINKED))
             r = check(conn, "no_contact", person_ids=[OWNER, Y], window=APRIL)
             assert r.outcome is CheckOutcome.PASS, (own, r.detail)
@@ -211,7 +221,8 @@ def test_the_runtime_guard_holds_where_a_partys_digits_give_no_number(monkeypatc
     # ever gives none, every account of seven digits or more holds instead of "no number"
     import core.audit.checks._common as common
 
-    conn = build("Native Messages", "+12125550177")  # another number: passes on its own
+    # another number, a third person's: passes on its own
+    conn = someone_elses(build("Native Messages", "+12125550177"), FORM)
     assert check(conn, "no_contact", person_ids=[OWNER, Y], window=APRIL).outcome is (
         CheckOutcome.PASS
     )

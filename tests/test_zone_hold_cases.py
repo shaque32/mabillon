@@ -24,6 +24,7 @@ from core.contracts import CheckOutcome, Verdict
 from core.db import connect
 from eval import demo
 from eval import run_pipeline as rp
+from tests.untied import WAITS as UNTIED
 from ui.app import App, Request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -164,7 +165,8 @@ def test_a_synthetic_case_unanswered_holds_c43(case, tmp_path, monkeypatch):
     Unanswered, C43 waits and stays unproven. In case05, C30's count of twelve in a night the
     clocks went back waits too (read in Africa/Abidjan it would be inconclusive), and rule 2d
     (rules 0.11.0) no longer lets accepted messages carry a number whose count check did not
-    pass, so C30 stays unproven until the answer as well. Nothing else moves."""
+    pass, so C30 stays unproven until the answer as well. The exact counts in `UNTIED` wait for
+    another reason, with or without the answer. Nothing else moves."""
     from eval.synthetic import case04_key, case05_key, case06_key
 
     key = {"case04": case04_key, "case05": case05_key, "case06": case06_key}[case]
@@ -177,7 +179,7 @@ def test_a_synthetic_case_unanswered_holds_c43(case, tmp_path, monkeypatch):
     got = {p.claim_id: p.verdict.value for p in preds}
     want = {c.claim_id: c.verdict for c in key.CLAIMS}
     assert want["C43"] == Verdict.SUPPORTED.value
-    waits = {"C43", "C30"} if case == "case05" else {"C43"}
+    waits = ({"C43", "C30"} if case == "case05" else {"C43"}) | UNTIED[case]
     assert {c for c in want if got[c] != want[c]} == waits
     assert {got[c] for c in waits} == {Verdict.UNPROVEN.value}
     assert got["C43"] == Verdict.UNPROVEN.value
