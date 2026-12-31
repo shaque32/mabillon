@@ -21,11 +21,14 @@
   an app.
   Years: "December 31, 9999" in a claim, or as an event's day, stopped the page or the audit; such a
   year is now not read, and the reason says so. A day with no year ("On June 2") is not tested where
-  its paragraph states another year ("FY2025", "30MAY25", "last year", "25-cr-00123"). A date of
+  its paragraph states another year ("FY2025", "30MAY25", "last year", "25-cr-00123"), with a loose
+  time beside it too ("Shortly after 9 p.m. on June 2"). A date of
   birth, a vehicle's or a weapon's model year, and a badge, report, exhibit, room or suite number do
   not count as one (`core/audit/year_words.py`).
   Messages: a claim that calls a message a reply is decided by code only when the other side wrote in
   the same conversation in the 24 hours before; otherwise it is the expert's.
+  Two approximate ends: "between approximately 9:00 and 9:05 p.m." moves each end from its own time.
+  Before, a time within 15 minutes of both ends moved both, so a message at 8:32 p.m. was called wrong.
   Reasons: a claim left undecided by words no check read, by a time range or by a call's length says
   that the records were searched, in place of "no record was searched".
   Near misses: a message up to half an hour from a time the claim calls approximate is not named as
@@ -39,7 +42,7 @@
   Versions: report 0.62.0, filler 45, testability 0.8.0, pipeline 0.2.2, time 1.6.12, caller 1.2.9, count 1.6.11, absence 1.4.8,
   nearest 1.1.8.
 - Where: PR #413
-- Verified: `tests/test_whole_claim.py` (701 tests, each fault beside a neighbour that must stay
+- Verified: `tests/test_whole_claim.py` (765 tests, each fault beside a neighbour that must stay
   decided) and `tests/test_errored_claim.py`. Free replay (no model call, cloud container,
   2026-12-30), against the same code without this change: 663 stored claims and 181 signed ones. Two
   wrong Supported are gone, every Contradicted and every right Supported stays, and no signed claim
@@ -67,6 +70,7 @@
   "25SEP", "05302025", "12/25"); other apostrophe marks ("′25", "ʼ25"); case and docket numbers
   ("CR-25-1234", "25cr123", "Docket 25-1234"); months, seasons and periods told from another date
   ("last March", "the previous summer", "twelve months earlier", "two summers ago").
+  A claim with two quotes, one failed and one read by no check, can be Contradicted on the failed one.
   Contrived wordings that can still be read wrongly: "with
   each other" of messages in a group, "wrote (quote) with PETROV", and "between March 10 and March 12"
   for a record on one of those two days (read as inside).
