@@ -13,7 +13,7 @@
   - The records listed for the expert follow the same rule (`core/audit/retrieval.py`), so a check never
     rests on a call kept under the spelling the claim does not name without that call being listed.
     The related threads of Restore context do too (`core/restore/view.py`).
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: tests/checks/test_skype_ids.py. 1,500 random call logs (both spellings, calls kept twice,
   missing sides, directions and times): each check answers as it does when every row has one
   spelling, and none is wrong against a separate count of the raw rows. Free replay (no model call,
@@ -27,5 +27,4 @@
   because nothing shows they are one account.
 - Affects: capabilities (claims naming a Skype contact by display name can be tested); no privacy or
   performance change; no customer-facing claim change.
-- Status doc: pending: section 2, the check versions above and filler 34 "a Skype id with and without
-  its 8: prefix is one id", and retriever 0.4.1.
+- Status doc: applied 2026-12-31

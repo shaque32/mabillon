@@ -24,7 +24,7 @@
   record holds two texts, on the record's page, beside its neighbours and under Quoted messages;
   and, on the record's page, everyone a call or a record that writes its sides twice names, and a
   call's two lengths. On People and accounts it counts such a record for everyone listed on it.
-- Where: PR #397
+- Where: main (#397, merged 2026-12-30)
 - Verified: 2026-12-25, this PR at 8c017632, cloud container, $0: 1,050 pages of the three public
   development phones (v5 384, Android 13 307, iOS 15 359), drawn at 8c017632 from the case databases
   of #394's last replay (5720a384). v5: 0 mismatches. Android 13 and iOS 15: one fault each, a real
@@ -51,5 +51,4 @@
   on this computer's clock are worked out on the clock of the computer that runs the tracer, so both
   have to be in one time zone.
 - Affects: none (evaluation only)
-- Status doc: pending: in the header's "Verified on" list and in the version list, the citation
-  tracer's version becomes 0.9.0, with #397 added after #394.
+- Status doc: applied 2026-12-31

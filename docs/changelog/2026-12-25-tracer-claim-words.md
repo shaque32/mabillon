@@ -24,7 +24,7 @@
   that hold a word Mabillon never prints.
   A time said in words ("half past nine", "ten minutes before noon") is read as a time, which the
   first list must hold, as are a date in figures, "2130 hrs", midnight and noon (Grok review).
-- Where: PR #392
+- Where: main (#392 via #394, merged 2026-12-29)
 - Verified: free replays and drawings of the public development cases, $0, cloud container.
   2026-12-24, #377 at 1da60810: 0 mismatches on 1,463 pages, 188 of them with the fold; 7,357 of
   7,364 errors planted in the folds caught; 6 of the 7 missed moved a saved contact's name or a
@@ -36,5 +36,4 @@
   finds is its own choice: one it misses must stand in the second list, and does. The tracer still
   refuses a case that holds an exhibit; reading one comes after #389.
 - Affects: none (evaluation only)
-- Status doc: pending: in the header's "Verified on" list and in the version list, "citation tracer
-  0.5.1" becomes "citation tracer 0.6.0", with this PR's number added after #388.
+- Status doc: applied 2026-12-31

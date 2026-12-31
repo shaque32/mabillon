@@ -7,7 +7,7 @@
   is locked, and made again if a file is imported or removed; it is never written to disk or to the
   case. Identity links are still read from the case for each search. The retriever's version does
   not change (0.4.1), because no result does.
-- Where: PR #393
+- Where: main (#393, merged 2026-12-29)
 - Verified: on a synthetic phone of 200,000 messages and 20,000 calls, 2026-12-29, 4-core cloud
   Linux container, one run each, #394's code with and without this change: the audit of 23 claims
   without a model took 277 s before and 39 s after, encrypted 336 s and 70 s; peak memory 369 to

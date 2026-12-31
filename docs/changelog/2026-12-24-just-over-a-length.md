@@ -20,7 +20,7 @@
     contradicts the claim.
   - Code cannot judge "just", "nearly" or "well", so each of these words keeps a core event: a call
     that fits always waits for the examiner. "Nearly" and "almost" did not, before.
-- Where: branch, not merged
+- Where: main (#394, merged 2026-12-29)
 - Verified: a closed list of every such wording, read whole, from its bound and from its length alone,
   and a call one second inside and one second outside each end of each (`tests/test_fill_calls.py`,
   `tests/test_assumption_filler.py`). 4,500 random call logs and wordings, each check result compared
@@ -33,4 +33,4 @@
   is contradicted.
 - Affects: capabilities (a call far from "just over" or "nearly" a length can now contradict the
   claim, under policy P1). No change to privacy or performance.
-- Status doc: pending: in row 5 (Assumptions), add "a stated length 'just over' or 'nearly' a number has a far end on its own side of it, and waits for an examiner before Supported (filler 28)".
+- Status doc: applied 2026-12-31

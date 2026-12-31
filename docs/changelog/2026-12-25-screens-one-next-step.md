@@ -83,7 +83,7 @@
   Claude read the claims, the time left was worked out at this computer's speed; a claim number
   holding a word Mabillon never prints was taken, and Claims and the report were then withheld; a
   name whose change the audit log could not take was used all the same.
-- Where: PR #397
+- Where: main (#397, merged 2026-12-30)
 - Verified: on synthetic cases and public phones, with no model, in one Linux container with 4
   cores. Where no other commit or date is named: on 2026-12-30, at 7d863754 against main at
   a80574c8, which is the same code without this change. After it the code changed only in what
@@ -138,29 +138,4 @@
   locked, as when its folder goes away. An AI key given with the choice of where the AI runs is
   saved only when that choice is. Not verdicts, network use, the exported report or
   customer-facing claims.
-- Status doc: pending: §5 "Sign-in, built and off": replace "no Account page" with "the Settings
-  page (`/account`) says this version has no accounts". §8 item 3: replace "a redacted summary
-  download (on the Audit log page since #177)" with "a redacted summary download (on Help since
-  #397)"; replace "the case page shows them and the flags summary read-only (#177)" with "Case
-  overview shows them and counts the flags (#397)"; replace the sentence that starts "Set up and
-  run (#350) is a rail of five steps" with "Set up and run (#397) has five steps (files, where the
-  AI runs, claims, who used each phone, run) and shows one at a time until the case is audited;
-  the choice of where the case's AI runs stands on its own step with its statement and the box
-  about sexual material involving a minor, whole and never folded"; replace "and the case page
-  leads with the claims that need the expert and a verdict count" with "and Case overview leads
-  with the next step, the results so far and the nine steps from files to report (#397)"; replace
-  "An Activity tab lists the examiner's page views" with "Examiner activity counts one person's
-  visits, time and decisions from the logged page views (#397)"; add "`/report` is a page in front
-  of the report, which is at `/report/read` (#397). Every page that names the next step reads it
-  from `ui/standing.py`." §8 item 4: add "a name in the claims can be set aside as nobody to place
-  (audit log only), an exhibit's text can be corrected, the request letter can be saved as a Word
-  document, and Gaps gives words that ask about each gap (#397)". §8 item 5, after the first
-  sentence: add "An encrypted case is locked at its next page or button once its folder or its key
-  file is gone. Locking drops from memory what `docs/encryption.md` lists, not everything: some of
-  what was read or typed last, and a recovery key not yet written down when the folder went away,
-  can stay there until Mabillon closes, and Python cannot promise to wipe memory (#397)." §8 item
-  7: replace "a Help tab on every screen page with the support contact, a short
-  what-Mabillon-does, and a bug report" with "Help on every page with or without a case: the next
-  step, answers to common questions, what every word means, Find, the support contact, and a bug
-  report". The paragraph on CI: its edit is in
-  2026-12-30-six-windows-test-parts.md, which replaces the one to five parts.
+- Status doc: applied 2026-12-31

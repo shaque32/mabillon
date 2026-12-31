@@ -28,7 +28,7 @@
   - Folder "Outbox" is no longer read as sent, however it is parted ("OutBox", "Out Box", "Out-box").
   UFDR and Cellebrite importers 0.5.5, LEAPP 0.4.6, AXIOM 0.4.5, ufdr-check 0.6.5, import check 1.4.5;
   absence check 1.4.5, count 1.6.8, time 1.6.9, weekday 1.2.7; report 0.59.0, citation tracer 0.15.0.
-- Where: PR #410
+- Where: main (#410, merged 2026-12-31)
 - Verified: on 2026-12-30, cloud container, no model, against 9ef15870: 2,100 made-up messages with
   known answers in 7 formats, 50,244 check answers: 3,909 wrong before, 0 after. 154,800 answers on
   made-up ordinary calls, texts and chats: none changed. Five public phone files before and after:
@@ -55,8 +55,4 @@
   may still name a row with no words. Faults only in Excel, PDF and AXIOM files follow in a second PR.
 - Affects: capabilities, customer-facing claims (fewer claims can be Supported or Contradicted by a
   message that was never sent; none new)
-- Status doc: pending: in the version list, UFDR and Cellebrite importers 0.5.5, LEAPP importer 0.4.6,
-  AXIOM importer 0.4.5, ufdr-check 0.6.5, import check 1.4.5, absence check 1.4.5, count 1.6.8, time
-  1.6.9, weekday 1.2.7, report 0.59.0, citation tracer 0.15.0; section 2, the import row: add "A message whose
-  file does not show it as sent has no direction and no sender, and one with no words and no
-  attachment is no message for a count or an absence."
+- Status doc: applied 2026-12-31
