@@ -289,6 +289,60 @@ def test_two_years_in_the_document_decide_nothing_whatever_the_phones_hold(other
     assert (f'{NOT_READ}"June 2"' in why) is not read
 
 
+OTHER_YEAR = [
+    "FY2025", "CY2025", "FY 2025", "FY25", "fiscal year 2025", "2025Q3", "Q3-2025", "'25",
+    "\u201925", "May '25", "the 2025 seizure", "2025-05-30", "5/30/2025", "5/30/25", "05-30-25",
+    "30 May 2025", "30 May 25", "30MAY2025", "May 2025", "2025/2026", "mid-2025",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("held", [(2026,), (2025,), (2025, 2026)])
+@pytest.mark.parametrize("read_as", [2025, 2026])
+@pytest.mark.parametrize("written", OTHER_YEAR)
+def test_no_way_to_write_a_second_year_is_passed_over(written: str, read_as: int, held):
+    """Two claims on a day with no year, whichever year the model reads and the phone holds."""
+    para = f"Agents watched ({written}). Agents arrested DIAZ on March 3, 2026."
+    window = ("June 2", f"{read_as}-06-02T00:00", f"{read_as}-06-03T00:00")
+    for text, row in (
+        (f"On June 2, Marcus Reyes told DIAZ, {Q}.",
+         {"kind": ClaimType.TIMING, "template": "record_time", "quoted_text": QUOTE}),
+        ("Marcus Reyes and DIAZ had no contact on June 2.", {}),
+    ):  # fmt: skip
+        conn = case(f"{held[0]}-06-02", None)
+        if len(held) == 2:
+            conn.execute(
+                "INSERT INTO messages (id,source_id,locator,thread_id,sender_account_id,direction,"
+                "ts_utc,body) VALUES ('m2','s','x','t','a:reyes','incoming',"
+                "'2026-06-02T16:00:00Z',?)",
+                (QUOTE,),
+            )
+            conn.execute("INSERT INTO message_recipients VALUES ('m2','a:diaz',NULL)")
+        got, why = ask(conn, text, window=window, para=para, **row)
+        assert got is OPEN and f'{NOT_READ}"June 2"' in why, why
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["2026", "FY2026", "'26", "2026-03-01", "3/1/26", "2025 Elm Street", "at 2025 hours",
+     "2025hrs", "$2025", "(646) 555-2025", "@dave2025", "dave2025@example.com", "Room 25",
+     'he wrote "back in \u201925"', "the men's 25 messages"],
+)  # fmt: skip
+def test_one_year_is_still_read_beside_it(written: str):
+    para = f"Agents watched ({written}). Agents arrested DIAZ on March 3, 2026."
+    text = f"On June 2, Marcus Reyes told DIAZ, {Q}."
+    row = {"window": NO_YEAR, "para": para, "quoted_text": QUOTE}
+    got, why = ask(case(DAY, None), text, ClaimType.TIMING, "record_time", **row)
+    assert got is YES, why
+
+
+def test_a_date_written_year_first_gives_its_year():
+    para = "Agents arrested DIAZ on 2026-03-03."
+    row = {"window": NO_YEAR, "para": para, "quoted_text": QUOTE}
+    text = f"On June 2, Marcus Reyes told DIAZ, {Q}."
+    got, why = ask(case(DAY, None), text, ClaimType.TIMING, "record_time", **row)
+    assert got is YES, why
+
+
 @pytest.mark.parametrize(
     "other",
     ["DIAZ lived at 2025 Elm Street.", "He was seen at 2025 hours.", "He paid $2025.",

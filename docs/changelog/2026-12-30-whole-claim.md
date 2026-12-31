@@ -36,7 +36,7 @@
   testability 0.8.0, pipeline 0.2.2, time 1.6.12, caller 1.2.9, count 1.6.11, absence 1.4.8,
   nearest 1.1.8.
 - Where: PR #413
-- Verified: `tests/test_whole_claim.py` (195 tests, each fault beside a neighbour that must stay
+- Verified: `tests/test_whole_claim.py` (337 tests, each fault beside a neighbour that must stay
   decided) and `tests/test_errored_claim.py`. Free replay (no model call, cloud container,
   2026-12-30), against the same code without this change: 663 stored claims and 181 signed ones. Two
   wrong Supported are gone, every Contradicted and every right Supported stays, and no signed claim
@@ -50,7 +50,8 @@
 - Open: a record at exactly 10:00:00 p.m. counts as inside "between 9:00 and 10:00 p.m."; these stay
   not tested though a reader could settle them: "one message", "a single message", "a
   second call", "REYES or DIAZ", "3/12/26", "in March of 2026", "local time", and a day with no year
-  where the document states two years. Contrived wordings that can still be read wrongly: "with
+  where its paragraph states two years, in any form ("FY2025", "'25", "Case No. 2025-CR-1"), or
+  names its one year only as "the 2026 seizure". Contrived wordings that can still be read wrongly: "with
   each other" of messages in a group, "wrote (quote) with PETROV", and "between March 10 and March 12"
   for a record on one of those two days (read as inside).
 - Affects: capabilities (fewer wrong "supported" and wrong "contradicted"; some claims are now not
