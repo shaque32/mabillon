@@ -227,7 +227,16 @@
   day's text what another day's said, whatever else the sentence says of time or likeness ("the same
   code as on March 2"); and names that are also words ("Mark", "Will", "Summer", "June would pay").
   About 300 more wordings of these kinds were then tried and what passed was closed, but for those
-  under "Still open". Checker 0.13.2. Replayed: none of the 2,327 ends another way than after the
+  under "Still open". A fresh reader (Opus 5.6, no model run) then broke that code before it was
+  pushed, so the rule was turned round: a number of any kind in what somebody is said to have
+  written stands in the message (`core/audit/claim_told.py`: years, "9 o'clock", "every three
+  weeks", 60/40, addresses, ordinals, limits, ages); one day is counted alone only after words such
+  as "on" ("up to March 15", "from March 15 onward" and "excluding weekends" leave the count open,
+  and "March 15 and 29" are two days); a name that is also a plain word stands in the message as a
+  name (`claim_names.py`: "he will pay" names no Will, "mrs green" no Mr. Green); "the same code"
+  is held by both messages; and a text dated by its month alone is one text. Tested with 307 wrong
+  numbers on 100 messages and 35 ways to name a period (`tests/test_claim_told.py`,
+  `test_claim_search_narrowed.py`, `test_claim_together.py`). Checker 0.13.2. Replayed: none of the 2,327 ends another way than after the
   sixth review; both sets of 200 as there (0 wrong ones, 60 and 68 right, 5 and 21 with the key).
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
@@ -258,14 +267,17 @@
   the later of two messages can be turned round; a missed call can be counted as connected; "all
   four were 150s" can pass on "two are 150s", and "before six in the morning on November 3" on a
   message of November 2; "$300" can pass on "300 fr", "AA batteries" on "AAA", and a mark such as
-  "A-" on "B+". No list here is whole: each review that wrote wordings against the code
+  "A-" on "B+"; "a zip" on "two zips", "a few dollars" on "a few hundred", "five five two one" on
+  "five five one two", "miles away" on "5 mins away", "all week" on "mon and wed", "3:15 a.m." on
+  "3:15", "within three days of March 15" read as the three days after it. No list here is whole: each review that wrote wordings against the code
   found others.
   Still open, right ones that are held back: a count split in two ("six by A and five by B"); an
   hour or weekday the message itself speaks of ("a ride on Monday"); "not", "last" and "came first"
   beside a record; a count with no days in its sentence in some wordings; "18 calls in total", "the
   first half of March" and most counts over "early March"; "a VIN ending in 4352", "a card ending in
   4242"; "6/10" for a day; a number right after a short word that is no unit ("can 300 work", "pay jim
-  300"); one text told beside another that "also did"; names and days in a message in other letters.
+  300"); "Interstate 95" on "i95", "six foot two", "17 years old" on "shes 17", "three times" on "we
+  went 3 times", "5512" on "five five one two"; counts "up to" or "from" a day "onward"; one text told beside another that "also did"; names and days in a message in other letters.
 - Affects: privacy text (the signed rows on what a claim search would send); nothing else while off,
   and capabilities once turned on
 - Status doc: pending: section 8, after the "Testability step" bullet and its go/no-go bullet, add

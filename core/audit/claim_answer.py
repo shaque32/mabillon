@@ -10,6 +10,7 @@ verdict: the examiner reads the records and decides.
 
 from __future__ import annotations
 
+import itertools
 import re
 import sqlite3
 import unicodedata
@@ -45,6 +46,7 @@ from core.audit import (
     claim_terms,
     claim_times,
     claim_together,
+    claim_told,
     claim_who,
 )
 from core.audit.claim_calls import CallWords, of_calls_alone, of_each
@@ -286,7 +288,9 @@ _FILLER = re.compile(
 _OPENS = ("between", "beginning", "starting", "commencing")
 _NIGHT = re.compile(r"\b(?:night|overnight)\b[^.;]{0,30}$", re.I)
 _STOP = re.compile(
-    r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bMrs)(?<! [ap])[.!?;]\s+(?=[\"“'(]?[A-Z\d])|\n"
+    r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bMrs)(?<! [ap])(?<!\bJan)(?<!\bFeb)(?<!\bMar)(?<!\bApr)"
+    r"(?<!\bJun)(?<!\bJul)(?<!\bAug)(?<!\bSep)(?<!\bSept)(?<!\bOct)(?<!\bNov)(?<!\bDec)"
+    r"[.!?;]\s+(?=[\"“'(]?[A-Z\d])|\n"
 )
 # an order of events that no check reads: "after those messages", "first"; not "after 12:28 a.m."
 _IN_ORDER = re.compile(
@@ -552,6 +556,59 @@ _NO_TIME = re.compile(  # words of time that say nothing of when: "the last of w
     + r")s?\b)|\b(?:SECOND|FIRST|LAST) (?=[A-Z])"
     r"|\b(?i:the) (?:first|second|last)(?: of (?:which|them))? (?=(?:arrived|came|was|of|on|at)\b)"
 )
+
+
+# What may stand right before the one day that something is counted on, "on", "the evening of", and
+# right after it. After other words, "up to March 15", "within three days of March 15", or before
+# them, "March 15 onward", it is the end of a span or its middle, and how long that is, is not read.
+_ON_THE_DAY = re.compile(
+    r"(?:^|[,;:(\x00-]|\b(?:on|on or (?:about|around)|dated|date|of|for|in|at|that|this|same|is"
+    rf"|was|were|{_NUMBER}|calls?|texts?|messages?|entries|records?|and|or"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+    r"|(?:early|late)|morning|afternoon|evening|night|\w+['’]s|\w+s['’])[,.]?) ?(?:the )?$",
+    re.I,
+)
+_OF_A_SPAN = re.compile(  # "the weekend of", "a week of", "as of", "the 15th and 29th of"
+    r"\bas of (?:the )?$|\b\d{1,2}(?:st|nd|rd|th)(?:,? (?:and|or|to|through|&)|,) (?:the )?$"
+    r"|\b(?:between|start|beginning|end)\b[^.;]{0,40}\b(?:and|to|through|until|till) (?:the )?$"
+    r"|(?<!early )(?<!late )(?<!morning )(?<!evening )(?<!night )(?<!small )\bhours of (?:the )?$"
+    r"|\b(?:weekends?|days?|weeks?|fortnight|months?|minutes|nights|run-?up|start|end|side"
+    r"|ahead|short|vicinity|time|or|between|to|because|out)(?: either side)? of (?:the )?$"
+    r"|\b(?:from|between|through|until|till|to|up to|as of|since|by|after|before)"
+    r" (?:the )?\d{1,2}(?:st|nd|rd|th)? (?:and|or|to|through) (?:the )?$",
+    re.I,
+)
+_SOME_OF_IT = re.compile(  # hours that no clock time bounds: "late on March 15"
+    r"\b(early|late|overnight|night)(?: hours| evening| morning)?(?: on| of)?,? (?:the )?$",
+    re.I,
+)
+_AND_ON = re.compile(
+    r"^,? (?:(?:and |or )?(?:on(?!ly)\b(?! \w)|onwards?|forward"
+    r"|(?:to|through|until|till) (?!\w+ (?:to|the phone)\b)"
+    r"|(?:and|or) (?:after|before|later|earlier|thereafter|beyond|since|until|onwards?)"
+    r"|(?:after|before) (?:noon|midnight|dark|dawn|lunch|work|hours)))\b",
+    re.I,
+)
+# "on March 15, March 22 and March 29"; the days after a colon are those of the records found
+_ONE_BY_ONE = re.compile(r"(?:\bon|\bboth|\bdated|\bof|\bfor)(?: the)? $", re.I)
+_NEXT_ONE = re.compile(r"(?:,? (?:and|&)(?: on)?|,) (?:on )?", re.I)
+_BY_NOON = re.compile(r"\b(?:before|after|until|till|by|since) (?:noon|midnight|midday)\b", re.I)
+# days taken out of those that are counted over: "in March 2026, excluding weekends"
+_BUT_FOR = re.compile(
+    r"\b(?:excluding|except(?:ing)?(?: for| on)?|apart from|aside from|other than|not counting|not"
+    r" including|leaving out|but not|save for|minus|barring|outside(?: of)?|besides)\b[^.;]*?"
+    r"(?:\b(?:weekends?|weekdays?|days?|nights?|holidays?|week|month|mornings?|evenings?"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b|\d)"
+    r"|\b(?:weekends?|weekdays?) only\b|\bonly (?:on|counting) (?:weekends?|weekdays?)\b",
+    re.I,
+)
+
+
+def _some_of_it(word: str, sent: Sequence[datetime]) -> bool:
+    """Whether every fair local time of a record is well within "early", "late" or "the night of" a
+    day. Elsewhere its words decide nothing: 2 p.m. may be late for somebody."""
+    hours = {t.hour for t in sent}
+    return hours <= {*(range(9) if word == "early" else [*range(17, 24), *range(7)])}
 
 
 def _day_ranges(text: str) -> list[_DayRange]:
@@ -1965,6 +2022,17 @@ class AnswerCheck:
                     terms,
                 )
             figure = figure or code_not_held(_blank(claim)[at:end], [r.text for r in texts])
+            if texts and not figure:
+                blank = _blank(claim)
+                figure = claim_told.unsaid(
+                    self.search.without_names(blank),
+                    (at, end),
+                    blank,
+                    [f"{r.text} {self.search.title(r)}" for r in texts],
+                    [x for r in texts if r.ts for x in claim_said.Said(self).sent(r)],
+                    {len({r.id for r in texts}), len({self.counter.on_day(r) for r in texts})},
+                    [self.search.line(r.id) for r in rows],
+                )
             why = figure and f"the figure {figure!r} stands in no message it cites"
         if not why and texts == rows and re.search(r"\bcode|\bPIN\b", said):
             names = [n for r in texts if r.sides[0]
@@ -2054,6 +2122,7 @@ class AnswerCheck:
         edge = claim_times.bound(plain[: hours[0].start()]) if len(hours) == 1 else None
         part = {x.lower() for x in _DAYTIME.findall(said)}
         read = len(clocks) == (len(spans) or bool(edge)) and len(part) < 2
+        unread = bool(_BY_NOON.search(said)) and not self._says_an_hour(_BY_NOON.sub("", said))
         loose = not read or self._says_an_hour(said)
         spans_: list[claim_periods.Span] = []  # the days counted over, in each fair reading
         vague = 0  # how many more of them "early March" has
@@ -2069,6 +2138,8 @@ class AnswerCheck:
             if days := own:
                 break
             if spans_ := claim_periods.months(plain[x:y]):
+                if _BUT_FOR.search(said):
+                    return claim_counts.Period(lambda r: None, loose=loose, unread=True)
                 vague = len(spans_) - 1
                 break
         else:
@@ -2083,13 +2154,27 @@ class AnswerCheck:
             if d[1] and (m := _DAY_LIST.match(plain, d.start())):  # "March 7 and 8, 2026"
                 year = re.match(r",? (\d{4})\b", plain[m.end() :])
                 named = [(n[0] or int(year[1]) if year else n[0], *x[1:]) for x in named]
-                named += [(*named[0][:2], int(x)) for x in re.findall(r"\b\d{1,2}", m[0])]
+                more = [(*named[0][:2], int(x)) for x in re.findall(r"\b\d{1,2}", m[0])]
+                named += more
+                if len(days) == 1 and not re.search(r"to|through|or\b|[-–]", m[0][3:]):
+                    named = more  # "March 15 and 29": those two
         if len(days) == 1 and (d := _real_day(*named[0]) if named else None):
             spans_ = claim_periods.around(plain, *days[0].span(), d, d)
             if spans_:
                 m_, n_ = claim_periods.phrase(plain, *days[0].span())
                 loose = not read or self._says_an_hour(plain[lo:m_] + plain[n_:hi])
+        some = ""  # "late" on the day, where no clock time bounds it
         inside = [r for r in _day_ranges(plain) if r[0] < days[0].start() < r[1]]
+        if days and (unread or _BUT_FOR.search(said)):
+            return replace(anywhen, unread=True)
+        if len(days) == 1 and not spans_ and not inside:
+            left, right = plain[: days[0].start()][-60:], plain[days[0].end() :]
+            on_it = _ON_THE_DAY.search(left) and not _AND_ON.match(right)
+            if m := None if spans else _SOME_OF_IT.search(left):
+                some = m[1].casefold()
+            on_it = on_it or _BOUND.search(left) or _EXAMINED.search(left)
+            if _OF_A_SPAN.search(left) or not (some or on_it):
+                return replace(anywhen, unread=True)
         if len(days) == 1 and inside and not spans_:
             named = [inside[0][2], inside[0][3]]
         one_range = len(days) == 2 and any(
@@ -2130,7 +2215,7 @@ class AnswerCheck:
             not first[0] and first != (0, 0, 0) or not last[0]
         ):  # a day with no year bounds nothing
             if first[1:] != last[1:] or len(named) > 1:
-                return anywhen
+                return replace(anywhen, unread=one_range)
         night = timedelta(hours=7 if re.search(r"\b(?:over)?night\b", said, re.I) else 0)
         own_zones, no_year = _named_zones(plain), not first[0]
 
@@ -2161,7 +2246,7 @@ class AnswerCheck:
 
         def over(first: Any, last: Any, off: int = 2) -> claim_counts.Period:
             def holds(r: Any) -> bool | None:
-                if r.ts is None:
+                if r.ts is None or some and not _some_of_it(some, claim_said.Said(self).sent(r)):
                     return None
                 if zones := [z for z in (self.search.zone(r.device_id), *own_zones) if z]:
                     return there(r, zones, first, last, off)
@@ -2172,6 +2257,28 @@ class AnswerCheck:
             ends = [_real_day(*d) for d in (first, last)]
             return claim_counts.Period(holds, True, ends[0], ends[1], loose)
 
+        in_one = len(days) == 1 < len(named)  # "March 15 and 29"
+        alone = {_real_day(*n) for n in named} if in_one or len(named) == len(days) else set()
+        if any(r[0] <= d.start() < r[1] for r in _day_ranges(plain) for d in days):
+            alone = set()
+        listed = tuple(sorted(d for d in alone if d)) if None not in alone else ()
+        listed = listed if len(listed) > 1 else ()
+        # "on March 15 and March 29": those days, and none between
+        one_by_one = (
+            days
+            and _ONE_BY_ONE.search(plain[: days[0].start()])
+            and all(
+                _NEXT_ONE.fullmatch(plain[x.end() : y.start()]) for x, y in itertools.pairwise(days)
+            )
+        )
+        if listed and one_by_one and not ends_:
+            each = [over((d.year, d.month, d.day), (d.year, d.month, d.day)) for d in listed]
+
+            def on_one(r: Any) -> bool | None:
+                so = [x.holds(r) for x in each]
+                return True if True in so else None if None in so else False
+
+            return claim_counts.Period(on_one, True, listed[0], listed[-1], loose, listed=listed)
         also = [over(*x) for x in ends_[1:]]
         day = _real_day(*(first if last[0] == 9999 else last))
         if (
@@ -2186,16 +2293,7 @@ class AnswerCheck:
             (x, y) != (a, b) and (x, y) != (lo, hi) and _LOG_SAYS.search(said)
         ):  # "the phone holds four messages", of any day
             also.append(claim_counts.Period(lambda r: None if r.ts is None else True))
-        alone = {_real_day(*n) for n in named} if len(named) == len(days) else set()
-        if any(r[0] <= d.start() < r[1] for r in _day_ranges(plain) for d in days):
-            alone = set()
-        listed = tuple(sorted(d for d in alone if d)) if None not in alone else ()
-        return replace(
-            over(first, last),
-            also=tuple(also),
-            vague=vague,
-            listed=listed if len(listed) > 1 else (),
-        )
+        return replace(over(first, last), also=tuple(also), vague=vague, listed=listed)
 
     @staticmethod
     def _told_day(plain: str, d: re.Match[str]) -> bool:

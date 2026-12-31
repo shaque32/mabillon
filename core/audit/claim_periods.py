@@ -49,6 +49,9 @@ _ON_SO_MANY = re.compile(  # "on two Tuesdays in March", which are counted thems
     rf"\bon (?:{NUMBER}) (?:\w+ )?\w+ (?=(?:in|during) $)", re.I
 )
 _ONE_END = re.compile(r"\b(?:to|through|and|until|from|between) (?:the )?$", re.I)
+_BEGINS = re.compile(  # "starting in March 2026": nothing says how long it went on
+    r"\b(?:start|beginn|commenc|end|resum|continu)(?:ing|s|ed) (?:in|with|during) (?:the )?$", re.I
+)
 _LESS = re.compile(  # "in March 2026, mostly at the start", "in March 2026 up to the 10th"
     r"^,? (?:(?:mostly|mainly|chiefly|largely|early|late|especially) "
     r"|(?:up to|until|till|before|after) (?:the )?(?:mid\w*|\d+(?:st|nd|rd|th))\b"
@@ -124,6 +127,8 @@ def months(text: str) -> list[Span]:
         return []
     if len(over) == 1:
         before = text[: over[0].start()]
+        if _BEGINS.search(before):
+            return []
         if _ONE_END.search(before) or _LESS.search(text[over[0].end() :]):
             return []
         return _within(before, a, b)

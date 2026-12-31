@@ -16,7 +16,7 @@ from datetime import date, datetime
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from core.audit import claim_against, claim_days, claim_figures
+from core.audit import claim_against, claim_days, claim_figures, claim_names
 from core.audit import claim_answer as ca
 from core.audit.claim_content import figures_in
 from core.audit.claim_counts import NUMBER, number
@@ -606,6 +606,8 @@ class Said:
         if reported:  # "saying that Easter was fine"
             plain -= {"halloween", "christmas", "easter", "thanksgiving"}
             named = [*named, *("christmas" for t in named if re.search(r"\bx-?mas\b", t, re.I))]
+        if other := claim_names.other_title(text, named):
+            return f"no message it cites names {other!r}: it gives that name another title"
         for m in _NAME.finditer(text):
             words = [w.casefold() for w in re.findall(r"[^\W\d_]+", re.sub(r"['’]s\b", "", m[0]))]
             if (
@@ -632,6 +634,7 @@ class Said:
             # "she has it": whom it means is for a reader to say
             if not (
                 _like(m[0], named)
+                and not claim_names.only_a_word(m[0], text[: m.start()], named)
                 or any(  # a name that an expert entered for them, in full
                     aliases.written(a, x)
                     for a in self.search.aliases_of(re.sub(r"['’]s\b", "", m[0]))

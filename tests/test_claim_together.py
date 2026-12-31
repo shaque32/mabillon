@@ -187,3 +187,42 @@ def test_two_texts_of_two_days_each_rest_on_their_own(claim: str):
     first, rest = claim.split("|")
     assert p.refused(first + rest, part(first, "shown", (a, "your code is 585961")),
                      part(rest, "shown", (b, "your code is 204417"))) == ""  # fmt: skip
+
+
+@pytest.mark.parametrize("claim", [
+    "On January 10, 2026, 0188 texted the code 585961.| On March 2, 2026, it sent the same code.",
+    "On January 10, 2026, 0188 texted a code.| On March 2, 2026, 0188 sent that code again.",
+    "On January 10, 2026, 0188 texted a code.| On March 2, 2026, 0188 resent the code.",
+    "0188 texted a code on January 10, 2026,| and texted the same code on March 2, 2026.",
+    "On January 10, 2026, 0188 texted a code.| On March 2, 2026, 0188 texted an identical message.",
+])  # fmt: skip
+def test_the_same_code_is_one_that_both_texts_hold(claim: str):
+    first, rest = claim.split("|")
+    p, a, b = _codes()
+    assert p.refused(first + rest, part(first, "shown", (a, "your code is 585961")),
+                     part(rest, "shown", (b, "your code is 204417")))  # fmt: skip
+    p, q = Phone(), "your code is 585961"
+    a, b = (p.message(f"{d} 09:00", q, far=CODE) for d in ("01-10", "03-02"))
+    assert p.refused(first + rest, part(first, "shown", (a, q)), part(rest, "shown", (b, q))) == ""
+
+
+@pytest.mark.parametrize("told", [
+    "A January 2026 text from 0188", "In January 2026, a text from 0188",
+    "A text from 0188 in early January 2026", "The earlier text from 0188",
+])  # fmt: skip
+def test_a_text_dated_by_its_month_or_order_is_one_text(told: str):
+    for rest in (" gave the code {}.", ". The code was {}.", ". It gave the code {}."):
+        p, a, b = _codes()
+        for code, cited in (("585961", a), ("204417", b)):
+            last = rest.format(code)
+            c = told + last
+            got = p.refused(c, part(told, "shown", (a, "your code is 585961")),
+                            part(last, "shown", (cited, f"your code is {code}")))  # fmt: skip
+            assert (got == "") is (cited == a), c
+
+
+def test_a_month_that_a_message_speaks_of_dates_no_message():
+    p = Phone()
+    a = p.message("03-02 09:00", "we do. june 7 and 12 are open", far=CODE)
+    claim = "0188 wrote that dates were open in June."
+    assert "another month" not in p.refused(claim, part(claim, "shown", (a, "june 7 and 12")))

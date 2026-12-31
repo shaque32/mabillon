@@ -246,7 +246,10 @@ _SENDING = re.compile(r"\b(?:sen[dt]\w*|receiv\w+|shar\w+|exchang\w+|forward\w+|
 _TIMES = re.compile(
     r"\b(?P<n>twice|thrice)\b"
     r"|(?<!\bat )(?<!\bthan )\b(?P<m>once)\b(?=\s*(?:$|[,.;:]|(?:on|at|by|from|and|that|during|in"
-    r"|with|over|between)\b))",
+    r"|with|over|between|before|after|until|till|up|since|as of|around|about|within|throughout"
+    r"|for|beginning|starting|ending|prior|following|circa|no|just|shortly"
+    r"|well|as|through|past|leading|ahead|each|late|early|overnight|not|some\w+"
+    r"|(?:an?|the|this|that|last) \w+)\b))",
     re.I,
 )
 # "two incoming and one outgoing", "three of them from ORLOV", "six were sent by DIAZ"

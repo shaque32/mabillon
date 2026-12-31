@@ -289,6 +289,17 @@ def _counts_them(n: float, after: str, many: Collection[int], texts: Sequence[st
     return not re.search(rf"\b{re.escape(m[1][:5])}", held)
 
 
+# "about 15 rounds" is no hour; "about 9 that evening" and "about 9 Eastern" are
+_OF_THINGS = re.compile(
+    r" (?!(?:hours?|hrs|local|that|this|the|and|or|but|in|on|at|to|when|while|with|for|by|from"
+    r"|until|before|after|as|if|each|every|tonight|tomorrow|today|yesterday|sharp|am|pm|utc|gmt"
+    r"|saying|asking|telling|because|so|instead|rather|his|her|their|where|who|which)\b"
+    r"|(?:eastern|central|mountain|pacific|mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul"
+    r"|aug|sep|oct|nov|dec))[a-z]{3,}",
+    re.I,
+)
+
+
 def figure_not_held(
     said: str,
     texts: Sequence[str],
@@ -357,7 +368,7 @@ def figure_not_held(
                 continue
             if m["w"] and _at_the_hour(n, before, after, lines):
                 continue
-            hour = n <= 24 and _AT_AN_HOUR.search(before)
+            hour = n <= 24 and _AT_AN_HOUR.search(before) and not _OF_THINGS.match(after)
             if (
                 hour
                 and claim_figures.hedged(before, _AT_AN_HOUR)

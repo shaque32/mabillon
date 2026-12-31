@@ -28,11 +28,19 @@ from core.audit import claim_said, claim_sentences, claim_times
 from core.audit.claim_one import _SET
 from core.audit.claim_who import _ACTS, EITHER, fits
 
+_MONTH_NAMES = (
+    "january february march april may june july august september october november december".split()
+)
+
 if TYPE_CHECKING:
     from core.audit.claim_answer import AnswerCheck, CitedRecord, Part
 
 # "This Is DFIR was the one who wrote it" counts nothing
 _THE_ONE = re.compile(r"\bthe one(?= (?:who|that|to)\b)|\b(?:no|any|every|some)[ -]?one\b", re.I)
+_THE_ONE_TOLD = re.compile(  # "The earlier text from 0188 gave the code": one text
+    r"^\W*the (?:earlier|later|latter|former) (?:text|sms|message|call)\b",
+    re.I,
+)
 _SECOND = re.compile(  # a second message or call beside the one told of
     r"\b(?:respon[ds]\w*|react\w*|reaction|return\w*|exchang\w*|again|another|conversations?"
     r"|correspond\w*|back|in turn|whereas|both|saved|stored|contacts?|meant|later|earlier"
@@ -58,6 +66,23 @@ _THE_SAME = re.compile(  # a sentence that goes on about the message or call bef
     r"|morning|afternoon|week|month|was the)\b)",
     re.I,
 )
+# one thing said in two messages: "sent the same code", "gave the code again", "resent the code"
+_THING = r"(?:code|pin|password|passcode)"
+_ONCE_MORE = re.compile(
+    rf"\b(?:the|that|this|an?) (?:very )?(?:same|identical) (?:\w+ ){{0,2}}{_THING}\b"
+    r"|\ban identical (?:text |chat )?(?:message|text)\b"
+    rf"|\b(?:repeat|re-?sen[dt]|re-?sent)\w* (?:\w+ ){{0,3}}{_THING}\b"
+    rf"|\b{_THING} (?:was|is|were) (?:repeated|re-?sent|the same|identical)\b"
+    r"|\bagain (?:gave|sent|texted|provided) (?:the|that|its|her|his) (?:\w+ ){0,2}(?:code|pin)\b"
+    r"|\b(?:the|that) (?:\w+ )?(?:code|pin)\b[^.;,]{0,30}\b"
+    r"(?:again(?! later)|twice|thrice|(?:two|three|four"
+    r"|\d) times)\b",
+    re.I,
+)
+_A_MONTH = re.compile(  # "a January 2026 text", with no day
+    rf"\b(?:{'|'.join(_MONTH_NAMES)})(?:,? (\d{{4}}))?\b", re.I
+)
+_WRITING_OF = re.compile(r" (?:text|sms|message|call|voicemail|chat|exchange)", re.I)
 _AS_ANOTHER = re.compile(  # "gave the code 204417, as the March 2 text also did"
     r"(?<=,) (?:just )?as (?:did\b|had\b|[^,.;]{1,60}? (?:did|had|was|were)\b)", re.I
 )
@@ -80,6 +105,7 @@ def problems(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> list[str]
         or _of_nobody_there(check, claim, parts)
         or _of_two_records(check, claim, parts)
         or _of_another_day(check, claim, parts)
+        or _not_the_same(check, claim, parts)
     )
     return [why] if why else []
 
@@ -126,7 +152,9 @@ def _of_nobody_there(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> s
 def _of_another_day(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> str:
     plain = ca._blank(claim)
     days = list(ca._DAY.finditer(plain))
-    if not days or any(
+    if not days:
+        return _of_another_month(check, plain, parts)
+    if any(
         ca._EXAMINED.search(plain[max(0, d.start() - 60) : d.start()])
         or ca._EXAMINED.match(plain[d.end() :])
         for d in days
@@ -152,6 +180,54 @@ def _of_another_day(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> st
                 " it shows no part of it: cite the record of that day, or the part is open"
             )
     return ""
+
+
+def _of_another_month(check: AnswerCheck, plain: str, parts: Sequence[Part]) -> str:
+    """The same for a claim that names one month and no day, "a January 2026 text"."""
+    named = {
+        (_MONTH_NAMES.index(m[0].split()[0].strip(",").casefold()) + 1, int(m[1] or 0))
+        for m in _A_MONTH.finditer(plain)
+        if m[0][0].isupper() and (m[1] or _WRITING_OF.match(plain, m.end()))
+    }
+    others = [m[0] for m in _A_MONTH.finditer(plain) if m[0][0].isupper()]
+    others = {w.split()[0].strip(",").casefold() for w in others}
+    if len(others) != 1 or not named or ca._EXAMINED.search(plain) or _FROM_A_DAY.search(plain):
+        return ""
+    month, year = max(named, key=lambda x: x[1])
+    for p in parts:
+        if p.finding != "shown" or p.searches and _SET.search(p.words):
+            continue
+        for c in p.records:
+            at = [t for t, _ in check._moments([c.id], None, plain)]
+            at += [t - timedelta(hours=6) for t in at]
+            if at and not any(t.month == month and year in (0, t.year) for t in at):
+                return (
+                    f"part {p.words[:60]!r}: {c.id} is of another month than the claim names, so it"
+                    " shows no part of it: cite the record of that month, or the part is open"
+                )
+    return ""
+
+
+def _not_the_same(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> str:
+    """Two messages that a claim calls the same, "sent the same code", hold a code or their words
+    in common."""
+    m = _ONCE_MORE.search(ca._blank(claim))
+    if not m:
+        return ""
+    rows = {c.id: check.search.row(c.id) for p in parts for c in p.records}
+    texts = [r.text for r in rows.values() if r is not None and r.text]
+    if not texts:
+        return ""
+    long = [
+        set(re.findall(r"(?<!\d)\d{4,}(?!\d)", re.sub(r"(?<=\d)[ -](?=\d)", "", t))) for t in texts
+    ]
+    alike = len({" ".join(re.findall(r"\w+", t.casefold())) for t in texts}) == 1
+    if len(texts) > 1 and (alike or set.intersection(*long)):
+        return ""
+    return (
+        f"{m[0]!r}: the messages it cites do not hold one and the same, so that is open: cite each"
+        " message that holds it, or it differs if the record it means holds another"
+    )
 
 
 def _elsewhen(
@@ -206,7 +282,8 @@ def _of_two_records(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> st
 
         if not bare and any(len(copies(i)) == len(cited) for i in cited):
             continue
-        if not any(_bears(check, claim, here, [cited[o] for o in copies(i)])
+        if _THE_ONE_TOLD.search(plain[a:b]) or not any(
+                _bears(check, claim, here, [cited[o] for o in copies(i)])
                    for i in cited if rows[i]):  # fmt: skip
             return (
                 f"part {here[-1].words[:60]!r}: the sentence tells of one message or call, and no"
@@ -272,6 +349,7 @@ def _more_than_one(check: AnswerCheck, claim: str, plain: str, a: int, b: int) -
     long = [x for x in claim_times.amounts(said) if x.use == "length"]
     days = ca._DAY.findall(written)
     several = max(map(len, (acts, quotes, clocks, long, days))) > 1
+    said = _THE_ONE_TOLD.sub(lambda m: " " * len(m[0]), said)
     return several or any(rx.search(said) for rx in (_SET, _SECOND, _BESIDE))
 
 

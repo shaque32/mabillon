@@ -8,6 +8,8 @@ import pytest
 
 from core.audit.claim_answer import AnswerCheck, ClaimAnswer
 from eval import run_pipeline as rp
+from tests.test_claim_search_checks import part, used
+from tests.test_claim_search_wrong_details import _phone
 
 ONE = {"phone": "item1"}
 MARCH = {"after": "2026-03-01 00:00", "before": "2026-03-31 00:00"}
@@ -318,3 +320,44 @@ def test_a_search_alone_shows_nothing_of_a_month_that_what_it_found_is_not_of(sa
             assert says(f"There was a call on Item 1 {when}.", "calls", {**ONE, **f}), when
     assert says("There was a call on Item 1 in March 2026.", "calls", {**ONE, **march}) == ""
     assert says("There was a call on Item 1 in early March 2026.", "calls", {**ONE, **days}) == ""
+
+
+@pytest.mark.parametrize(("when", "right"), [
+    # code reads no first or last day in these, or they leave some days out
+    ("up to March 15, 2026", 0), ("as of March 15, 2026", 0), ("ahead of March 15, 2026", 0),
+    ("in the run-up to March 15, 2026", 0), ("from March 15, 2026 onward", 0),
+    ("from March 15, 2026 on", 0), ("from March 8 to March 15", 0),
+    ("over the weekend of March 14, 2026", 0), ("from the 1st to the 15th of March 2026", 0),
+    ("on the 15th and 29th of March 2026", 0), ("within 24 hours of March 15, 2026", 0),
+    ("between the start of the month and March 15, 2026", 0),
+    ("from the beginning of the month through March 15, 2026", 0),
+    ("in March 2026, excluding weekends", 0), ("in March 2026, except on March 15", 0),
+    ("in March 2026, not counting March 15", 0), ("starting in March 2026", 0),
+    ("ending in March 2026", 0), ("on March 15, 2026 before noon", 0),
+    ("late on March 15, 2026", 0), ("early on March 15, 2026", 0),
+    ("overnight on March 15, 2026", 0), ("no later than March 15, 2026", 0),
+    # the days named one by one, and none between them
+    ("on March 15 and March 29, 2026", 4), ("on March 15 and 29, 2026", 4),
+    ("on both March 15 and March 29, 2026", 4), ("on March 8, March 15 and March 29, 2026", 5),
+    ("on March 8, 15 and 29, 2026", 5),
+    ("on March 15, 2026", 2), ("on the 15th of March 2026", 2), ("on Mar. 15, 2026", 2),
+    ("on or about March 15, 2026", 2), ("in March 2026", 8), ("by March 15, 2026", 6),
+    ("from March 8, 2026 to March 15, 2026", 4),
+])  # fmt: skip
+def test_a_day_that_ends_or_opens_a_span_is_not_counted_alone(when: str, right: int):
+    p = _phone()
+    p.account("+16465550122", "Phone", tie="noor")
+    for i, day in enumerate(["02-20 10:00", "03-03 10:00", "03-08 10:00", "03-14 10:00",
+                             "03-15 14:00", "03-15 15:00", "03-22 11:00", "03-29 12:00",
+                             "03-29 16:00", "04-02 10:00"]):  # fmt: skip
+        p.call(day, 60 + i)
+    s = used(p, "calls")
+    told = ["QUILL called ADEYEMI {} {}.", "There {} between QUILL and ADEYEMI {}."]
+    for claim, words in zip(told, ({1: "once", 2: "twice"}, {1: "was one call"}), strict=True):
+        shown = []
+        for n in range(1, 11):
+            how = words.get(n) or (f"{n} times" if 2 in words else f"were {n} calls")
+            c = claim.format(how, when)
+            if not p.refused(c, part(c, "shown", searches=[s])):
+                shown.append(n)
+        assert shown == ([right] if right else []), claim
