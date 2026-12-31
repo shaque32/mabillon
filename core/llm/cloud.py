@@ -34,7 +34,9 @@ it for that case only, from the key sealed in that case (core/encryption.py seal
 unreadable while the case is locked; else from ~/.mabillon/cloud.json (owner-only), where a key
 saved for every case goes, and which also holds the other settings:
 
-    {"api_key": "sk-ant-...", "model": "claude-opus-5-5", "effort": "medium"}
+    {"api_key": "sk-ant-...", "model": "claude-opus-5-6", "effort": "medium"}
+
+The model named there is used only by a case whose own choice names none (core/casework/cloud.py).
 
 The API address is pinned to https://api.anthropic.com, the recipient the expert's per-case
 consent names; a config naming any other host is refused, and an ANTHROPIC_BASE_URL left in the
@@ -64,10 +66,11 @@ from core.llm.runtime import ModelOutput, parse_json_output
 
 KEY_ENV = "MABILLON_ANTHROPIC_API_KEY"
 CONFIG_ENV = "MABILLON_CLOUD_CONFIG"
-DEFAULT_MODEL = "claude-opus-5-5"
-# Opus 5.5 at medium effort is the setting the cloud bench measured on case01 (85% accuracy,
-# 0 false supported) with the signed v1.1 prompt (cloud-bench 2026-10-14c, "Audit our model
-# scoring"). Another model or effort is the expert's choice and is recorded with every run.
+DEFAULT_MODEL = "claude-opus-5-6"
+# Anthropic keeps what is sent to Opus 5.6 for 30 days unless it has approved the account to use it
+# with zero data retention; until then such an account gets an error for every request
+# (plain_failure). Opus 5.5 asks for no such approval, so a case can choose it.
+NEEDS_NO_APPROVAL = "claude-opus-5-5"
 DEFAULT_EFFORT = "medium"
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 API_BASE_URL = "https://api.anthropic.com"
@@ -91,8 +94,18 @@ API_BASE_URL = "https://api.anthropic.com"
 # item's answers:
 # eval/probe/results/2026-10-15-opus-5-5-medium-stance-v1-2.jsonl. Signed by Arsh on
 # 2026-10-20 ("Sign the entry", 00:39Z, "Audit our model scoring").
+# Opus 5.6 with the same prompt at medium effort (preregistered, 2026-12-31): on the signed set
+# contradicts precision 11/11, supports recall 33/33, nothing contradicting labeled supports; on 56
+# new items contradicts precision 14/14, supports recall 18/18, nothing contradicting labeled
+# supports, and 2 of 20 open items labeled supports (a joke and a hearsay); on synthetic case01
+# with the signed sheet, 95% accuracy and 0 false supported. Every item's answers:
+# eval/probe/results/2026-12-31-opus-5-6-medium-stance-v1-2.jsonl.
+# NOT SIGNED YET: waits for Arsh.
 PROBE_PASSED: frozenset[tuple[str, str, str]] = frozenset(
-    {("claude-opus-5-5", "medium", "sha256:2863d8dbf66960f6")}
+    {
+        ("claude-opus-5-5", "medium", "sha256:2863d8dbf66960f6"),
+        ("claude-opus-5-6", "medium", "sha256:2863d8dbf66960f6"),
+    }
 )
 REQUEST_TIMEOUT_SECONDS = 120.0
 MAX_RETRIES = 2
@@ -264,7 +277,25 @@ ASK_KEY_GIVER = "ask whoever gave you the key (Mabillon, for a pilot key)"
 _KEY_TEXT = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
 
 
-def plain_failure(e: BaseException) -> str:
+def model_name(model: str) -> str:
+    """ "claude-opus-5-6" as Anthropic writes it: "Claude Opus 5.6"."""
+    found = re.fullmatch(r"claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?", model)
+    return f"Claude {found[1].capitalize()} {found[2]}.{found[3]}" if found else model
+
+
+# what plain_failure says of an account that may not use the model, for the pages to tell it by
+NOT_APPROVED = "with zero data retention until Anthropic approves it"
+
+
+def needs_approval(e: BaseException) -> bool:
+    """The answer Anthropic's API gives an account with zero data retention that it has not approved
+    for this model: HTTP 400, "In order to access this model, your organization or workspace must
+    have data retention enabled." (platform.claude.com/docs, API and data retention, read
+    2026-12-31)."""
+    return getattr(e, "status_code", None) == 400 and "must have data retention" in str(e).lower()
+
+
+def plain_failure(e: BaseException, model: str = DEFAULT_MODEL) -> str:
     """One plain sentence for a failed API call: what happened and what the examiner can do,
     then, in brackets for support, the error's type, HTTP status and Anthropic's request id. Only
     a failure of no known kind adds the API's own message (its first 200 characters, any key in
@@ -280,6 +311,11 @@ def plain_failure(e: BaseException) -> str:
         )
         say = (f"Anthropic did not accept the cloud key; it may be mistyped, turned off or "
                f"expired. To fix it, {fix}, or {ASK_KEY_GIVER}")  # fmt: skip
+    elif needs_approval(e):
+        # never "turn data retention on": no provider may keep what a case sends (CLAUDE.md)
+        other = "" if model == NEEDS_NO_APPROVAL else f"{model_name(NEEDS_NO_APPROVAL)} or "
+        say = (f"this Anthropic account cannot use {model_name(model)} {NOT_APPROVED}; choose "
+               f"{other}this computer in step 2 of Set up and run")  # fmt: skip
     elif status == 403 or name == "PermissionDeniedError":
         say = f"Anthropic refused this key for this model; {ASK_KEY_GIVER}"
     elif status == 402 or any(w in text for w in ("credit balance", "usage limit", "spend limit")):
@@ -595,7 +631,7 @@ class ClaudeModel:
                 _error_text(e),
                 sticky=True,
                 retryable=is_retryable(e),
-                plain=plain_failure(e),
+                plain=plain_failure(e, self.cfg.model),
                 too_large=is_too_large(e),
             ) from e
         elapsed = time.perf_counter() - start
@@ -627,6 +663,9 @@ class ClaudeModel:
             raise CloudError("the cloud model declined to answer", sticky=False, response=answer)
         if resp.stop_reason == "max_tokens":
             raise CloudError("the cloud model's answer was cut off", sticky=False, response=answer)
+        if resp.stop_reason == "schema_enforcement_failed":
+            # it may still read as JSON, but the API says that it did not keep to the schema
+            return replace(answer, error="the answer did not keep to the schema")
         parsed, error = parse_json_output(text, schema)
         return replace(answer, parsed=parsed, error=error)
 

@@ -136,7 +136,7 @@ def test_a_hosted_case_binds_every_answer_to_the_log_and_says_it_cannot_be_regen
     with zipfile.ZipFile(path) as zf:
         note = zf.read(export.METHOD).decode()
         manifest = json.loads(zf.read(export.MANIFEST))
-    assert "Labels from a hosted model (Anthropic, claude-opus-5-5)" in note
+    assert "Labels from a hosted model (Anthropic, claude-opus-5-6)" in note
     assert "cannot be regenerated exactly" in note
     (stance_run,) = [m for m in manifest["models"] if m["purpose"] == "stance"]
     assert stance_run["where"] == "cloud" and stance_run["effort"] == "medium"
@@ -460,7 +460,7 @@ def test_each_cloud_answer_is_logged_with_the_api_ids_and_raw_hash(tmp_path):
     resp = _Obj(
         id="msg_01",
         _request_id="req_01",
-        model="claude-opus-5-5",
+        model="claude-opus-5-6",
         stop_reason="end_turn",
         content=[_Obj(type="text", text=text)],
         usage=_Obj(input_tokens=10, output_tokens=5),
@@ -750,7 +750,7 @@ def test_a_refused_cloud_answer_is_logged_with_its_ids(tmp_path):
     resp = _Obj(
         id="msg_02",
         _request_id="req_02",
-        model="claude-opus-5-5",
+        model="claude-opus-5-6",
         stop_reason="refusal",
         content=[_Obj(type="text", text="I can't help with that.")],
         usage=_Obj(input_tokens=10, output_tokens=5),

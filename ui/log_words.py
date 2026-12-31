@@ -26,6 +26,7 @@ from core.audit.checks.claim_date import ClaimWeekdayCheck
 from core.casework import jobs
 from core.casework.cloud import MINOR_CONTENT
 from core.identity.links import CITE_CLOSE, CITE_OPEN
+from core.llm.cloud import model_name
 from core.report.fmt import e, q, said, typed
 from core.review import activity, reworded
 from ui import parts as k
@@ -390,7 +391,8 @@ def _set_cloud(p: dict, n: Ids) -> Said:
         return Said("Set this case's AI to run on this computer.")
     stated = _s(p, "attestation")
     more = (f"The statement made then: “{e(stated)}”",) if stated else ()
-    return Said("Allowed cloud AI for this case: Claude, through Anthropic.", more=more)
+    claude = model_name(_s(p, "model")) or "Claude"  # an older entry names no model
+    return Said(f"Allowed cloud AI for this case: {e(claude)}, through Anthropic.", more=more)
 
 
 def _bundle_export(p: dict, n: Ids) -> Said:

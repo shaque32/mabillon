@@ -14,9 +14,13 @@ when all of these hold, and otherwise on the local model:
    CSAM, enticement of a minor or child sex trafficking must report it to NCMEC (18 U.S.C.
    2258A), so a marked case never uses cloud, whatever (1) says.
 3. An Anthropic key is set up on this computer (Mabillon's or the firm's; Mabillon runs no server).
-4. The configured model, at its configured effort, passed Mabillon's signed stance test with the
+4. The case's model, at the configured effort, passed Mabillon's signed stance test with the
    cloud stance prompt it would read (core/audit/prompts/stance_cloud.md; core/llm/cloud.py,
-   PROBE_PASSED). Opus 5.5 at medium effort is listed (signed by Arsh 2026-10-20).
+   PROBE_PASSED). Opus 5.6 and Opus 5.5 at medium effort are listed.
+
+The case's model is the one its expert chose with the cloud (models), kept in the same entry. An
+entry from before the choice existed names none: such a case stays on the model that answered it
+last, and one nobody asked anything takes the configured model.
 
 Then every answer of every model step in the case comes from the cloud model; a step's answers
 never mix models. If
@@ -34,7 +38,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -157,7 +161,28 @@ def case_cloud(conn: sqlite3.Connection) -> dict[str, Any]:
     if allowed:
         out["attested_by"] = row[1]
         out["attested_at"] = row[0]
+        model = payload.get("model") or _answered_by(conn)
+        if model:
+            out["model"] = str(model)
     return out
+
+
+def _answered_by(conn: sqlite3.Connection) -> str | None:
+    """The cloud model the case asked last."""
+    row = conn.execute(
+        "SELECT model_name FROM model_runs WHERE model_sha256 LIKE ?"
+        " ORDER BY started_at_utc DESC, rowid DESC LIMIT 1",
+        (f"{cloud_llm.SHA_PREFIX}%",),
+    ).fetchone()
+    return row[0] if row is not None else None
+
+
+def models() -> tuple[str, ...]:
+    """The cloud models a case can choose, the recommended one first: those that passed the signed
+    stance test at the default effort with the prompt they would read now."""
+    now = (cloud_llm.DEFAULT_EFFORT, _stance_prompt_version())
+    passed = {model for model, *rest in cloud_llm.PROBE_PASSED if tuple(rest) == now}
+    return tuple(sorted(passed, key=lambda m: (m != cloud_llm.DEFAULT_MODEL, m)))
 
 
 def chosen(conn: sqlite3.Connection) -> bool:
@@ -182,6 +207,7 @@ def choose(
         cfg = load()
     except cloud_llm.CloudConfigError as e:
         return CloudChoice(False, f"Local model: cloud AI is allowed for this case, but {e}.")
+    cfg = replace(cfg, model=c.get("model") or cfg.model)
     version = _stance_prompt_version()
     if (cfg.model, cfg.effort, version) not in cloud_llm.PROBE_PASSED:
         return CloudChoice(
@@ -218,16 +244,20 @@ def set_cloud(
     *,
     allowed: bool,
     csam: bool,
+    model: str | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> dict[str, Any]:
     """Record the expert's cloud choice for a case in its audit log (inside the case database,
-    so an encrypted case keeps it encrypted; nothing goes in the readable case.json)."""
+    so an encrypted case keeps it encrypted; nothing goes in the readable case.json). model: the
+    cloud model chosen; choose() uses it only if it passed the signed stance test."""
     from core.casework.cases import _logged
 
     _expert(actor)
     payload: dict[str, Any] = {"allowed": bool(allowed) and not csam, "csam": bool(csam)}
     if payload["allowed"]:
         payload["attestation"] = ATTESTATION
+        if model is not None:
+            payload["model"] = model
     if csam:
         payload["csam_note"] = CSAM_NOTE
     _logged(conn, clock(), actor, ACTION, payload)

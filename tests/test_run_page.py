@@ -696,6 +696,14 @@ class Refused(Exception):
             "the cloud key reached its spending limit.",
             "A cloud key that works.",
         ),
+        (
+            Refused(400, "In order to access this model, your organization or workspace must "
+                         "have data retention enabled."),
+            "this Anthropic account cannot use Claude Opus 5.6 with zero data retention until "
+            "Anthropic approves it. Choose Claude Opus 5.5 or this computer in step 2 of Set up "
+            "and run.",
+            "Anthropic's approval of this account for this model, or choose Claude Opus 5.5",
+        ),  # fmt: skip
         (Refused(429), "Anthropic is limiting how fast this key can send.", "An internet"),
         (Refused(529), "Anthropic's service is busy or down.", "An internet"),
         (Refused(418, "<b>odd</b> leader"), "the cloud call failed.", "An internet"),
@@ -713,6 +721,16 @@ def test_every_pause_says_what_happened_and_what_it_needs(screen, why, head, nee
     assert needs in words(page.split("<div class='rn-ways'>")[1].split("</section>")[0])
     if why.status_code == 418:  # the service's own words are quoted, as text
         assert "The answer was: <b>odd</b> leader." in said and "<b>odd</b>" not in page
+
+
+def test_a_case_moved_to_the_other_claude_model_starts_its_audit_again(screen):
+    app = ended(screen, Held("C02", 1, fails=CloudPaused(LOST)), claude=True)
+    assert "Resume the audit</button>" in run(app)
+    post(app, "/cloud/case", mode="fast", allowed="1", model="claude-opus-5-5")
+    app.flash = None
+    page = run(app)
+    assert "Start again with Claude</button>" in page and "Resume the audit</button>" not in page
+    assert f"{CLAIMS} to read again" in words(page)
 
 
 @pytest.mark.parametrize("start", [run_page.NOT_SENT, run_page.NOT_USED])

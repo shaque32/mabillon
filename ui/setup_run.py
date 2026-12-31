@@ -15,6 +15,7 @@ from typing import Any
 
 from core import pipeline
 from core.casework import cases, jobs
+from core.llm.cloud import model_name
 from core.report.fmt import e, typed
 from core.review.redecide import refused
 from core.review.status import edited_after, type_changed_after
@@ -328,12 +329,6 @@ def _phones(conn: sqlite3.Connection) -> list[str]:
         f"{p.title}, " + (f"used by {typed(p.person)}" if p.used else "no user stated")
         for p in each
     ]
-
-
-def model_name(model: str) -> str:
-    """ "claude-opus-5-5" as Anthropic writes it: "Claude Opus 5.5"."""
-    found = re.fullmatch(r"claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?", model)
-    return f"Claude {found[1].capitalize()} {found[2]}.{found[3]}" if found else model
 
 
 def _ai(s: Setup) -> str:
