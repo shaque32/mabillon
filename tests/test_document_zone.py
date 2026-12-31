@@ -11,7 +11,12 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from core.audit import document_zone
-from core.audit.assumption_filler import LocalAssumptionFiller, stray_zones, zone_offset
+from core.audit.assumption_filler import (
+    LocalAssumptionFiller,
+    Reject,
+    stray_zones,
+    zone_offset,
+)
 from core.audit.assumptions import TemplateAssumptionBuilder
 from core.contracts import CheckOutcome
 from core.timeline.stated import read_document
@@ -88,6 +93,14 @@ def _zone(*texts: str) -> str | None:
         ("DIAZ spent some Chicago time with REYES.", None),
         ("DIAZ wrote that night from 14 Chicago Avenue many times.", None),
         ('REYES wrote, "all times are UTC".', None),
+        # words with a slash or a capital that name no zone
+        ("The dates and times of the Signal/Telegram messages are listed below.", None),
+        ("The timestamps come from the Samsung/Android extraction.", None),
+        ("The dates and times of the Face Time calls came from Apple.", None),
+        ("The times in Prime Time Pizza's records are listed here.", None),
+        ("The messages were recorded in Mountain View.", None),
+        ("At all other times DIAZ was at home.", None),
+        ("The time listed for each call is approximate.", None),
     ],
 )
 def test_a_document_that_states_the_zone_of_its_times(sentence, zone):
@@ -103,6 +116,19 @@ def test_a_document_that_states_the_zone_of_its_times(sentence, zone):
         "All times are in UTC-5.",
         "All times are Springfield time.",
         "All times are East Chicago time.",
+        "All times are in Europe/London.",
+        "Dates and times are given in US/Eastern.",
+        "London time is used for all times in this affidavit.",
+        # one table's or list's, never the whole document's
+        "The times listed below are in UTC.",
+        "Times above are in UTC.",
+        "The timestamps shown below are UTC.",
+        "All times below are in UTC.",
+        # other words for the document's times
+        "All other times in this affidavit are in UTC.",
+        "All time references in this affidavit are in UTC.",
+        "The time listed for each message is in UTC.",
+        "All calls and messages below are listed in UTC.",
     ],
 )
 def test_a_zone_code_does_not_read_is_never_passed_over(sentence):
@@ -166,6 +192,33 @@ def test_the_timeline_reads_the_documents_zone_too():
     conn = _case(text, "All times are Springfield time.")
     (st,) = [s for s in read_document(conn) if s.paragraph_id == "p0"]
     assert st.kind == "unread" and "in words Mabillon does not read" in st.note
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        ', DIAZ texted REYES "back 9 p.m. pst tomorrow".',
+        " and again at 9:20 p.m. UTC-5, DIAZ called.",
+    ],
+)
+def test_the_timeline_reads_only_the_zone_right_beside_its_time(after):
+    conn = _case(f"On June 2, 2026, at 9:07 p.m.{after}")
+    st = next(s for s in read_document(conn) if s.start_i == 0 or "9:07" in s.text)
+    assert st.kind != "unread", st.note
+
+
+def test_a_zone_not_read_stops_no_claim_that_states_no_date():
+    """ "Never" runs to the phone's own first and last record, which no zone moves."""
+    conn = _case("Item 1 never communicated with Marcus Reyes on Viber.", "All times are in UTC-5.")
+    _message(conn, "msg:1", "2026-06-02T21:07:10Z")
+    f = LocalAssumptionFiller(FakeModel("{}"), conn)
+    phone = conn.execute("SELECT id FROM devices").fetchone()[0]
+    of = {"paragraph_id": "p0"}
+    never = claim("Item 1 never communicated with Marcus Reyes on Viber.").model_copy(update=of)
+    assert f._open_range(never, [phone]).raw.startswith("never")
+    dated = never.model_copy(update={"text": never.text.replace(".", " before June 5, 2026.")})
+    with pytest.raises(Reject):
+        f._open_range(dated, [phone])
 
 
 # ---------------------------------------------------------------- the zone a claim writes

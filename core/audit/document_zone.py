@@ -73,7 +73,8 @@ _SAID = (
     r"(?:stated|listed|given|referenced|referred\s+to|described|shown|set\s+(?:forth|out)|reported"
     r"|used|mentioned|noted|cited|contained|provided|included|expressed|appearing|presented)"
 )
-_HERE = rf"(?:(?:in|throughout|within|of)\s+this\s+{_DOC}|herein|below|above)"
+# never "below" or "above": those are one table's or list's times, not the document's
+_HERE = rf"(?:(?:in|throughout|within|of)\s+this\s+{_DOC}|herein)"
 _UNLESS = r"unless\s+(?:otherwise\s+)?(?:noted|stated|indicated|specified|marked)(?:\s+otherwise)?"
 # "Unless a time is marked UTC, ...": a zone the claim writes beside its time comes first anyway
 _LEAD = (
@@ -122,8 +123,16 @@ _COUNTED = (
     r"(?<!\btwo\s)(?<!\bthree\s)(?<!\bfour\s)(?<!\bfive\s)(?<!\bsix\s)(?<!\bother\s)(?<!\d\s)"
     r"(?<!\bfew\s)(?<!\bseven\s)(?<!\beight\s)(?<!\bnine\s)(?<!\bten\s)(?<!\bdozens\sof\s)"
 )
+# other words for them: "all other times", "time references", "the time listed for each message",
+# "calls are listed in UTC"
+_OTHER_WORDS = (
+    rf"(?<!\bat\s)all\s+other\s+{_TIMES}|time\s+(?:references|entries|values|notations|designations)"
+    rf"|(?:each|every)\s+time\s+{_SAID}|time\s+{_SAID}\s+(?:\w+\s+)?(?:each|every|all|any)"
+    r"|(?:calls|messages|texts|records|entries|events|communications)\s+(?:\w+\s+){0,4}?"
+    rf"(?:(?:{_SAID}|recorded|displayed|logged|written|kept)\s+(?:in|to|as|using)|(?:are|were)\s+in)"
+)
 _SPEAKS = re.compile(
-    rf"\b(?:{_COUNTED}{_TIMES}|all\s+dates|time\s+zones?\s+(?:{_SAID}\s+)?(?:{_HERE}|for\s+this\s+{_DOC})"
+    rf"\b(?:{_COUNTED}{_TIMES}|{_OTHER_WORDS}|all\s+dates|time\s+zones?\s+(?:{_SAID}\s+)?(?:{_HERE}|for\s+this\s+{_DOC})"
     rf"|{_DOC}(?:'s|\u2019s)?\s+(?:uses|time\s+zone))\b",
     re.IGNORECASE,
 )
@@ -134,9 +143,11 @@ _OTHER = (
     r"|(?:european|british|india|indian|china|japan|korea|atlantic|newfoundland|alaska|alaskan"
     r"|hawaii|hawaiian|arabian|gulf|moscow|israel|mexico|philippine|australian)"
     r"(?:\s+(?:standard|daylight|summer))?\s+time"
-    r"|(?-i:(?!(?:Local|Phone|Device|The|This|That|Real|First|Last|Same)\b)[A-Z][a-z]+"
-    r"(?:\s+[A-Z][a-z]+)?)\s+time(?!\w)"
-    r"|(?-i:[A-Z][a-z]+/[A-Z][A-Za-z_]+)"
+    r"|(?P<named>(?-i:(?!(?:Local|Phone|Device|The|This|That|Real|First|Last|Same)\b)[A-Z][a-z]+"
+    r"(?:\s+[A-Z][a-z]+)?)\s+time(?!\w))"
+    # an area of the public time zone database, never any two words ("Signal/Telegram")
+    r"|(?-i:(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Canada|Etc|Europe|Indian"
+    r"|Pacific|US)/[A-Z][A-Za-z_/]+)"
 )
 _NAMES_ZONE = re.compile(
     rf"(?<![\w'\u2019])(?P<z>(?-i:UTC|GMT)\s*[+\-\u2212]\s*\d{{1,2}}(?::?\d\d)?|{_NAMED}|{_ABBR}"
@@ -148,6 +159,14 @@ _AFTER_CLOCK = re.compile(rf"\b{_CLOCK}\s*,?\s*(?:in\s+)?[(\[]?\s*$", re.IGNOREC
 _TO_A_ZONE = re.compile(
     r"\b(?:in|to|as|are|is|on|using|times?|stamps?|the)\s*[:,]?\s*[(\[]?\s*$", re.IGNORECASE
 )
+# Where "X Time" is a zone and not a name ("the Face Time calls", "Prime Time Pizza"): the words end
+# there or a clause goes on, or the sentence opens with it ("London time is used for all times")
+_ZONE_ENDS = re.compile(
+    r"\s*(?:$|[.,;:)\]]|(?:zone|unless|except|and|or|but|as|because|since|which|when|where|while"
+    r"|throughout|herein)\b)",
+    re.IGNORECASE,
+)
+_ZONE_OPENS = re.compile(r"\s+(?:is|was)\s+(?:the|used|applied|given)\b", re.IGNORECASE)
 _NAME_GOES_ON = re.compile(r"\s+(?:[A-Z][a-z]|district|part|side|region|coast|time\w)")
 _QUOTED = re.compile(r"\"[^\"]*\"|\u201c[^\u201d]*\u201d")
 # 'Coordinated Universal Time ("UTC")', '(hereinafter "UTC")': a short name, not quoted words
@@ -234,7 +253,7 @@ _PLACES = {
 _LETTERS = frozenset(f"{x.lower()}t" for x in _REGIONS)
 
 
-def _plain(text: str) -> str:
+def unquoted(text: str) -> str:
     """The text with quoted words blanked, a quoted short name kept, offsets unchanged."""
 
     def keep(m: re.Match[str]) -> str:
@@ -258,6 +277,11 @@ def _stray(sentence: str) -> str | None:
             not _TO_A_ZONE.search(before) or _NAME_GOES_ON.match(sentence, m.end())
         ):
             continue
+        if m.group("named") and not (
+            _ZONE_ENDS.match(sentence, m.end())
+            or (not before.strip(" ([") and _ZONE_OPENS.match(sentence, m.end()))
+        ):
+            continue
         if len(m.group("z")) == 2 and not _TO_A_ZONE.search(before):  # "MT" may be initials
             continue
         return m.group("z")
@@ -269,7 +293,7 @@ def statements(text: str) -> list[Statement]:
     from core.timeline.stated import sentences
 
     out = []
-    plain = _plain(text)
+    plain = unquoted(text)
     for a, b in sentences(text):
         said = plain[a:b]
         for form in (_PLAIN, _CONVERTED, _ZONE_IS):

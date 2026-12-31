@@ -225,11 +225,12 @@ def _written_zone(raw: str, claim: str = "") -> bool:
 
     if _written_zone_spans(raw, raw):
         return True
-    text, words = _nfc(claim), _nfc(raw.strip())
+    text = _nfc(claim)
+    words = loose_time.copied(_nfc(raw.strip()), text)
     if not words:
         return False
     times = sum(text.startswith(words, i) for i in range(len(text)))
-    return 0 < times <= len(_written_zone_spans(raw, claim))
+    return 0 < times <= len(_written_zone_spans(words, claim))
 
 
 def _parse(value: str | None) -> datetime | None:
