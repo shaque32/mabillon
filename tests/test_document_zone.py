@@ -24,6 +24,10 @@ from tests.fake_model import FakeModel
 from tests.test_about_a_day import MESSAGE, QUOTE, _checks, _message, build
 from tests.test_affidavit_wording import claim, proposal
 from tests.zone_sentences import (
+    DATES_ALONE,
+    DATES_APPROXIMATE,
+    DATES_HARMLESS,
+    DATES_HARMLESS_THAT_STOP,
     FRESH_NONE,
     FRESH_NONE_2,
     FRESH_ZONE,
@@ -274,6 +278,9 @@ def test_a_true_claim_from_a_document_that_keeps_utc_passes():
         "All times are in America.",
         "All times are in the local time of Raleigh.",
         "The times are the server's.",
+        "All dates are local to Chicago.",
+        "All dates in this affidavit are the server's.",
+        "The dates of the calls are the server's.",
     ],
 )
 def test_a_true_claim_is_never_contradicted_when_the_zone_is_not_read(sentence):
@@ -338,6 +345,32 @@ def test_a_phone_set_to_its_own_clock_or_to_no_zone_stops_no_claim(said):
 @pytest.mark.parametrize("sentence", FRESH_ZONE + FRESH_ZONE_2)
 def test_no_fresh_sentence_on_a_phones_clock_is_passed_over(sentence):
     assert document_zone.statements(sentence)
+
+
+@pytest.mark.parametrize("sentence", (*DATES_ALONE, *DATES_HARMLESS_THAT_STOP))
+def test_a_sentence_about_the_documents_dates_alone_is_not_read(sentence):
+    """ "All dates in this affidavit are the server's." was passed over, so a true claim at 21:07
+    UTC was Contradicted (CodeRabbit's find on #413, the duet's review of 0c7523c0)."""
+    with pytest.raises(document_zone.Unread) as e:
+        document_zone.settle(document_zone.statements(sentence))
+    assert e.value.note == document_zone.NOT_READ
+
+
+@pytest.mark.parametrize("sentence", DATES_APPROXIMATE)
+def test_dates_a_document_calls_approximate(sentence):
+    with pytest.raises(document_zone.Unread) as e:
+        document_zone.settle(document_zone.statements(sentence))
+    assert e.value.note == document_zone.APPROXIMATE
+
+
+@pytest.mark.parametrize("sentence", DATES_HARMLESS)
+def test_dates_that_say_nothing_of_a_clock_stop_nothing(sentence):
+    assert document_zone.statements(sentence) == []
+
+
+def test_all_dates_in_a_zone_on_the_list_are_read():
+    assert _zone("All dates are in UTC.") == "utc"
+    assert _zone("All dates in this affidavit are in Eastern Time.") == "eastern time"
 
 
 @pytest.mark.parametrize("sentence", STILL_PASSED_OVER)
@@ -417,6 +450,8 @@ def test_a_dated_claim_is_not_tested_when_the_documents_zone_is_not_read(sentenc
         "All dates and times are approximate.",
         "All times are approximate and in Eastern Time.",
         "The times stated in this affidavit are estimates.",
+        "All dates are approximate.",
+        "The dates in this affidavit are only approximate.",
     ],
 )
 def test_no_time_is_tested_in_a_document_that_calls_its_times_approximate(sentence, zone):

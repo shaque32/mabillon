@@ -20,6 +20,10 @@ from eval.fidelity.doc_zone import of_sentences, phones_in
 from eval.fidelity.doc_zone import plain as unquoted
 from tests.test_fidelity_reader import fake_components
 from tests.zone_sentences import (
+    DATES_ALONE,
+    DATES_APPROXIMATE,
+    DATES_HARMLESS,
+    DATES_HARMLESS_THAT_STOP,
     FRESH_NONE,
     FRESH_NONE_2,
     FRESH_ZONE,
@@ -67,7 +71,8 @@ def test_a_zone_beside_a_time_is_read_by_both_sides(words):
      "All times are in UTC. All times are in Eastern Time.", "All times are in EST/PDT.",
      "The report lists its timestamps in UTC.", "At 9:07 p.m. UTC DIAZ called REYES several times.",
      "DIAZ called REYES several times at 9:07 p.m.", 'REYES wrote: "all times are in UTC".',
-     "DIAZ was at home at all times.", "All times are approximate.",
+     "DIAZ was at home at all times.", "All times are approximate.", "All dates are in UTC.",
+     "All dates in this affidavit are in Eastern Time.", "The dates in this affidavit are in UTC.",
      "The times listed below are in UTC.", "Times above are in UTC.",
      "All other times in this affidavit are in UTC.",
      "All time references in this affidavit are in UTC.",
@@ -81,7 +86,19 @@ def test_a_zone_for_all_times_is_read_by_both_sides(text):
     _both_sides(text)
 
 
-@pytest.mark.parametrize("texts", [GIVES_A_ZONE, GIVES_NONE, REFUSED_ALL_THE_SAME, IN_ONE_NUMBER])
+@pytest.mark.parametrize(
+    "texts",
+    [
+        GIVES_A_ZONE,
+        GIVES_NONE,
+        REFUSED_ALL_THE_SAME,
+        IN_ONE_NUMBER,
+        DATES_ALONE,
+        DATES_APPROXIMATE,
+        DATES_HARMLESS,
+        DATES_HARMLESS_THAT_STOP,
+    ],
+)
 def test_the_two_readers_agree_on_every_sentence_of_the_class(texts):
     for text in texts:
         for z in ZONE_NAMES if "{}" in text else [""]:

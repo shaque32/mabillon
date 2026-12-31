@@ -124,7 +124,7 @@ _ZONE_IS = re.compile(
 # The rule (overseer, 2026-12-31, after three rounds of sentences passed over): a sentence that is
 # none of the read forms means the document's times are not read, when
 # 1. it names a zone, an offset or a time zone away from a clock time, whatever else it says; or
-# 2. its subject is the document's times, whether or not a zone is recognised in it.
+# 2. its subject is the document's times, or its dates, whether or not a zone is recognised in it.
 # Let through is a closed list only: a phone or device set to a zone, a place that lies in one, and
 # a zone's word inside a name. So new wording can only leave a claim untested, never contradicted.
 # Rule 3, what a phone was set to, is further down.
@@ -458,6 +458,82 @@ _ACTS_ON_TIMES = re.compile(
     r"\s+(?:as|in|exactly|just)\b",
     re.IGNORECASE,
 )
+# The same of its dates alone: "All dates are the server's." Words for a date are common where no
+# clock is meant, so what is said of all of them, or of this document's, counts whatever it is, and
+# of others ("the dates of the calls") only what speaks of a clock.
+_RECORD = (
+    r"(?:calls?|messages?|texts?|chats?|records?|entry|entries|events?|e-?mails?|posts?|logs?"
+    r"|communications?|contacts?|voicemails?)"
+)
+_NOT_ON = (
+    r"\b(?<!\bat\s)(?<!\bon\s)(?<!\bfor\s)(?<!\bof\s)(?<!\bby\s)"
+    r"(?<!during\s)(?<!between\s)(?<!until\s)"
+)
+_ALL_DATES = (
+    rf"(?:all(?:\s+of)?(?:\s+(?:the|these|those|such))?|every|each)\s+(?:(?:other|such|relevant|listed|stated|{_RECORD})\s+)?"
+    r"dates?"
+)
+_HERE_TOO = rf"(?:{_HERE}|herein|here|below|above|throughout)"
+_ITS_DATES = (
+    rf"the\s+(?:other\s+)?dates\s+(?:{_HERE}|(?:{_SAID}|(?:that\s+)?(?:I|we)\s+(?:give|state|list|use"
+    rf"|cite))(?:\s+{_HERE_TOO})?)"
+)
+_SOME_DATES = (
+    rf"(?:{_ALL_DATES}|(?:(?:the|these|those|such|any|its|their|my|our)\s+)?(?:{_RECORD}\s+)?dates?)"
+    # "All dates and amounts are approximate."
+    r"(?:\s*(?:,\s*(?:and\s+|or\s+)?|\s(?:and|or|&)\s+)(?:the\s+)?[\w-]+){0,2}?"
+    rf"(?:\s+(?:{_SAID}|{_SEEN}|{_HERE_TOO}|(?:of|for)\s+(?:(?:all|each|every|any|of|the|these|those|this)"
+    rf"\s+){{0,3}}(?:[\w-]+\s+){{0,2}}?{_RECORD}|(?:in|on|from|by)\s+(?:the|this|these|each|every)\s+"
+    r"(?:[\w-]+\s+){0,2}?(?:reports?|extractions?|logs?|records?|tables?|charts?|exhibits?|lists?"
+    r"|spreadsheets?|phones?|devices?))){0,3}"
+)
+_KEEPER = (
+    r"(?:server|phone|telephone|cellphone|device|handset|carrier|provider|company|network|software"
+    r"|tool|system|computer|tower|extraction|sender|recipient|app|platform)"
+)
+_OF_A_CLOCK = (
+    r"(?:(?:all|each|both|also|only|just|merely|rough|\w+ly)\s+){0,2}"
+    r"(?:(?:an?\s+)?(?:approximat(?:e|ed|ions?)|estimat(?:es?|ed|ions?))\b|rough\b"
+    r"|local(?=\s+(?:to|and)\b|\s*(?:[.,;)]|$))|(?:converted|adjusted|shifted|translated)\b"
+    rf"|(?:(?:{_SAID}|{_SEEN}|written|taken|in|on|to|as|from|using|those|that|of)\s+){{0,3}}"
+    rf"(?:the|its|their|each)\s+(?:(?!the\b)[\w-]+\s+){{0,2}}?{_KEEPER}['\u2019]s"
+    r"(?=\s*(?:[.,;)]|$)|\s+(?:own|local|clock|time|zone|setting)\b)"
+    rf"|(?:(?:{_SAID}|{_SEEN}|written|to|from|in)\s+){{0,2}}(?:(?:those|that)\s+of|per|as(?:\s+(?:{_SAID}|{_SEEN}))?(?:\s+(?:by|on|in))?)\s+the\s+(?:(?!the\b)[\w-]+\s+){{0,2}}?"
+    rf"{_KEEPER}\b)"
+)
+_CHANGES = r"(?:convert|adjust|translat|shift|normali[sz]|standardi[sz])\w*"
+_DATES_ALONE = re.compile(
+    rf"{_NOT_ON}{_ALL_DATES}{_OF_WHAT}\s+{_BE}\b"
+    rf"|{_NOT_ON}{_ITS_DATES}\s+{_BE}\b"
+    rf"|^[\s(\[]*dates(?:\s+(?:{_SAID}|(?:I|we)\s+(?:give|state|list|use|cite)))?(?:\s+{_HERE_TOO})?\s+{_BE}\b"
+    rf"|{_NOT_ON}{_SOME_DATES}\s*(?:\s{_BE}|[:=])?\s+{_OF_A_CLOCK}"
+    rf"|\b(?:I|we|affiant)\s+(?:(?:have|has|then|also)\s+){{0,2}}(?:{_CHANGES}|chang\w+|correct\w*)\s+"
+    rf"(?:{_ALL_DATES}|the\s+(?:{_RECORD}\s+)?dates)\b"
+    rf"|\b{_CHANGES}\s+{_ALL_DATES}\b|\ba\s+date\s+is\s+{_SAID}\b"
+    r"|\b(?:express|giv|gave|stat|list|report|present|show|display|record|cit)\w*\s+"
+    rf"(?:{_ALL_DATES}|the\s+(?:{_RECORD}\s+)?dates)\s+(?:as|exactly|just)\b",
+    re.IGNORECASE,
+)
+# "All dates are in 2026.", "written month/day/year", "listed below": no clock is meant
+_YEAR = (
+    r"(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+    r"\s+(?:of\s+)?)?(?:19|20)\d\d"
+)
+_YMD = r"(?:months?|days?|years?|mm?|dd?|yy(?:yy)?)"
+_DATES_OF_NO_CLOCK = re.compile(
+    rf"[\s(\[]*{_LEAD}(?:{_ALL_DATES}|(?:the\s+(?:other\s+)?)?dates)(?:\s+{_SAID})?(?:\s+{_HERE_TOO})?"
+    rf"\s+(?:{_BE}|refer)\s+(?:(?:{_SAID}|written|to|in|within|from|between|during|of|for|the|a|calendar"
+    rf"|years?)\s+){{0,5}}(?:{_YEAR}(?:\s*(?:,|and|or|to|through|-|\u2013)\s*{_YEAR})*"
+    rf"|{_YMD}(?:\s*[/,.\s-]\s*{_YMD}){{1,2}}(?:\s+(?:format|order|form))?|inclusive"
+    r"|(?:US|U\.S\.|American|European|ISO)\s+(?:date\s+)?(?:format|order))"
+    rf"(?:\s*,?\s+{_UNLESS})?[\s.;)\]]*"
+    r"|\s*(?:(?:all(?:\s+of)?(?:\s+the)?|the)\s+)?(?:[\w'\u2019/-]+\s+){0,2}?dates(?:\s+of\s+the"
+    r"(?:\s+(?!(?:is|are|was|were)\b)[\w'\u2019/-]+){1,4})?\s+(?:are|were)\s+(?:(?:listed|shown"
+    r"|set\s+(?:out|forth)|given|summarized|described)\s+)?(?:below|above|here|herein|in\s+(?:the\s+)?"
+    r"(?:table|chart|list|paragraphs?|exhibit|attachment|appendix)(?:\s+(?:below|above|[A-Z\d]{1,3}))?)"
+    r"[\s.]*",
+    re.IGNORECASE,
+)
 _APPROXIMATELY = re.compile(r"\b(?:approximat|estimate)", re.IGNORECASE)
 # "The dates and times of the calls are listed below.": where some records' times stand, no more
 _WHERE_LISTED = re.compile(
@@ -706,8 +782,11 @@ def _phone_set_to(sentence: str, lead: str) -> str | None:
 
 
 def _of_its_times(sentence: str) -> str | None:
-    """The words that speak of the document's times, None when the sentence does not."""
+    """The words that speak of the document's times, or of its dates alone, None when the
+    sentence does not."""
     times = _ITS_TIMES.search(sentence) or _ACTS_ON_TIMES.search(sentence)
+    if times is None and not _DATES_OF_NO_CLOCK.fullmatch(sentence):
+        times = _DATES_ALONE.search(sentence)
     return times.group().strip(" ,;:(") if times is not None else None
 
 

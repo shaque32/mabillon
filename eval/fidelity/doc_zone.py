@@ -59,7 +59,7 @@ _NAME = (
 _TIMES = r"(?:dates?\s*(?:and|/|&)\s*times|times|time\s?stamps)"
 _ALL = re.compile(
     r"[\s(]*(?:unless\s+[^,]+,\s+)?(?:(?:I|your\s+affiant)\s+(?:have\s+)?converted\s+)?"
-    rf"(?:all|the)\s+{_TIMES}(?:\s+(?:stated|listed|given|referenced|set\s+forth))?"
+    rf"(?:(?:all|the)\s+{_TIMES}|all\s+(?:of\s+the\s+)?dates)(?:\s+(?:stated|listed|given|referenced|set\s+forth))?"
     r"(?:\s+(?:in|throughout)\s+this\s+\w+|\s+herein)?(?:\s+(?:are|were))?"
     r"(?:\s+(?:given|stated|listed|shown|expressed|converted))?(?:\s+(?:in|to))?"
     rf"\s+(?P<a>{_NAME})(?:\s*\(\s*(?P<b>{_NAME})\s*\))?(?:,?\s+unless\s+[^,.]+)?"
@@ -681,6 +681,183 @@ def _of_its_times(s: str) -> bool:
     return False
 
 
+# Dates alone: "All dates are the server's." Of all of them, or this document's, anything said
+# counts; of others only what speaks of a clock.
+_RECORDS = set(
+    """call calls message messages text texts chat chats record records entry entries event events
+    email emails post posts log logs communication communications contact contacts voicemail
+    voicemails""".split()
+)
+_HELD_IN = set(
+    """report reports extraction extractions log logs record records table tables chart charts
+    exhibit exhibits list lists spreadsheet spreadsheets phone phones device devices""".split()
+)
+_KEEPERS = set(
+    """server phone telephone cellphone device handset carrier provider company network software
+    tool system computer tower extraction sender recipient app platform""".split()
+)
+_NOT_ABOUT = _ONLY_WHEN | {"on", "for"}
+_ROUGHLY = re.compile(r"approximat(?:e|ed|ions?)|estimat(?:es?|ed|ions?)|rough")
+_MONTHS = "january february march april may june july august september october november december"
+_YEARS = rf"(?:(?:{_MONTHS.replace(' ', '|')}) (?:of )?)?(?:19|20)\d\d"
+_PART = r"(?:months?|days?|years?|mm?|dd?|yy(?:yy)?)"
+_GIVEN_AS = "|".join(sorted(_GIVEN - {"set", "referred"})) + "|set (?:forth|out)|referred to"
+_NO_CLOCK = re.compile(
+    r"(?:(?:please )?note (?:that )?|(?:unless|for) [\w ]+ , )*"
+    r"(?:(?:all (?:of )?(?:(?:the|these|those|such) )?|every |each |the )"
+    r"(?:(?:other|such|relevant|listed|stated"
+    rf"|{'|'.join(sorted(_RECORDS))}) )?)?dates?"
+    rf"(?: (?:{_GIVEN_AS}))?(?: (?:herein|(?:in|throughout|within|of) this \w+|here|below|above"
+    r"|throughout))?"
+    r" (?:refer|[a-z]+)(?: (?:written|to|in|within|from|between|during|of|for|the|a|calendar|years?"
+    rf"|{_GIVEN_AS})){{0,5}} (?:{_YEARS}(?: (?:,|and|or|to|through|-|\u2013) {_YEARS})*"
+    rf"|{_PART}(?: (?:[/,.-] )?{_PART}){{1,2}}(?: (?:format|order|form))?|inclusive"
+    r"|(?:us|u \. s \.|american|european|iso) (?:date )?(?:format|order))"
+    r"(?: ,)?(?: unless(?: otherwise)? \w+(?: otherwise)?)?[ .;)\]]*"
+)
+_DATES_LISTED = re.compile(
+    r"(?:(?:all (?:of )?(?:the )?|the ))?(?:[\w'\u2019]+ ){0,2}?dates"
+    r"(?: of the(?: (?!(?:is|are|was|were)\b)[\w'\u2019]+){1,4})? (?:are|were)"
+    r" (?:(?:listed|shown|set (?:out|forth)|given|summarized|described) )?(?:below|above|here"
+    r"|herein|in (?:the )?(?:table|chart|list|paragraphs?|exhibit|attachment|appendix)"
+    r"(?: (?:below|above|[a-z\d]{1,3}))?)[ .]*"
+)
+
+
+def _past_records(w: list[str], k: int) -> Iterable[int]:
+    """Where "of the calls", "stated" or "in the report" can end after "dates", or after "dates
+    and amounts"."""
+    seen, todo = set(), [(k, 0)]
+    for _ in range(2):
+        j = k + (w[k : k + 1] == [","])
+        j += w[j : j + 1] in (["and"], ["or"], ["&"])
+        if j == k:
+            break
+        k = j + (w[j : j + 1] == ["the"]) + 1
+        todo.append((k, 0))
+    while todo:
+        k, n = todo.pop()
+        if k in seen:
+            continue
+        seen.add(k)
+        yield k
+        if n == 3 or k >= len(w):
+            continue
+        if w[k] in _GIVEN | _SEEN | _ALONE - {"alike"}:
+            todo.append((k + 1 + (w[k : k + 2] in (["referred", "to"], ["set", "forth"])), n + 1))
+        if w[k] in {"in", "of", "within", "throughout"} and w[k + 1 : k + 2] == ["this"]:
+            if w[k + 2 : k + 3] and w[k + 2] in _DOCUMENTS:
+                todo.append((k + 3, n + 1))
+        kinds = _RECORDS if w[k] in {"of", "for"} else _HELD_IN if w[k] in _OF else set()
+        todo += [(j + 1, n + 1) for j in range(k + 1, min(k + 7, len(w))) if w[j] in kinds]
+
+
+def _kept_by(led: list[str]) -> bool:
+    """ "as", "per", "those of", "given as displayed by": what is before a keeper's own word."""
+    if led[-2:] in (["those", "of"], ["that", "of"]):
+        return True
+    seen = [x for x in led[-1:] if x in {"by", "on", "in"}]
+    led = led[: len(led) - len(seen)]
+    if led and led[-1] in _GIVEN | _SEEN:
+        return led[-2:-1] == ["as"]
+    return led[-1:] == ["as"] or led[-1:] == ["per"] and not seen
+
+
+def _speaks_of_a_clock(w: list[str], k: int) -> bool:
+    """ "approximate", "local to Chicago", "the server's", "those of the carrier" from here on."""
+    for _ in range(2):
+        if k < len(w) and (
+            w[k] in {"all", "each", "both", "also", "only", "just", "merely"} or w[k].endswith("ly")
+        ):
+            k += 1
+    here = w[k:]
+    if not here:
+        return False
+    if _ROUGHLY.fullmatch(here[here[0] in {"a", "an"} and len(here) > 1]):
+        return True
+    if here[0] == "local":
+        return not here[1:] or here[1] in {"to", "and", ".", ",", ";", ")"}
+    if here[0] in {"converted", "adjusted", "shifted", "translated"}:
+        return True
+    led = _GIVEN | _SEEN | set("written taken in on to as from using those that of per by".split())
+    for i, x in enumerate(here[:9]):
+        bare = re.sub(r"['\u2019]s$", "", x)
+        if bare not in _KEEPERS:
+            continue
+        j = next(
+            (j for j in range(i - 1, -1, -1) if here[j] in {"the", "its", "their", "each"}), -1
+        )
+        if j < 0 or i - j > 3 or j > 5 or any(y not in led for y in here[:j]):
+            continue
+        if here[j] == "the" and _kept_by(here[:j]):
+            return True
+        after = here[i + 1] if here[i + 1 :] else "."
+        if bare != x and j < 4:
+            if after in {".", ",", ";", ")", "own", "local", "clock", "time", "zone", "setting"}:
+                return True
+    return False
+
+
+def _of_its_dates(s: str) -> bool:
+    """Whether the sentence is about the document's dates, with no word of its times."""
+    w = re.findall(r"[\w'\u2019]+|[^\w\s]", s.lower())
+    while w and w[0] in {"(", "["}:
+        w = w[1:]
+    whole = " ".join(w)
+    if _NO_CLOCK.fullmatch(whole) or _DATES_LISTED.fullmatch(whole):
+        return False
+    for k, x in enumerate(w):
+        if x not in {"date", "dates"}:
+            continue
+        i = k - (k > 0 and w[k - 1] in _RECORDS | {"other", "such", "relevant", "listed", "stated"})
+        i -= i > 0 and w[i - 1] in {"the", "these", "those"}
+        i -= i > 1 and w[i - 1] == "of"
+        every = i > 0 and w[i - 1] in {"all", "every", "each"}
+        first = i - 1 if every else k - (k > 0 and w[k - 1] in _RECORDS)
+        if not every and first and w[first - 1] in _WHICH - {"no"}:
+            first -= 1
+        about = not (first and w[first - 1] in _NOT_ABOUT)
+        if w[k - 1 : k + 2] == ["a", "date", "is"] and w[k + 2 : k + 3] and w[k + 2] in _GIVEN:
+            return True
+        ends = list(_past_what_they_are(w, k + 1))
+        if every and about and any(j < len(w) and w[j] in _IS for j in ends):
+            return True
+        if x == "dates":
+            own = k > 0 and w[k - 1] == "the" or w[k - 2 : k] == ["the", "other"]
+            j = k + 1
+            if w[j : j + 1] == ["that"]:
+                j += 1
+            if w[j : j + 1] and w[j] in _GIVEN:
+                j += 1 + (w[j : j + 2] in (["referred", "to"], ["set", "forth"], ["set", "out"]))
+            elif w[j : j + 1] and w[j] in {"i", "we"} and w[j + 1 : j + 2]:
+                j += 2 * (w[j + 1] in {"give", "state", "list", "use", "cite"})
+            if w[j : j + 1] and w[j] in _ALONE - {"alike"}:
+                j += 1
+            elif w[j + 1 : j + 2] == ["this"] and w[j] in _OF and w[j + 2 : j + 3]:
+                j += 3 * (w[j + 2] in _DOCUMENTS)
+            plainly = j > k + 1 and w[k + 1] not in {"here", "below", "above", "throughout"}
+            if (k == 0 or own and about and plainly) and w[j : j + 1] and w[j] in _IS:
+                return True
+        if about:
+            for j in _past_records(w, k + 1):
+                j += j < len(w) and w[j] in _IS | {":", "="}
+                if _speaks_of_a_clock(w, j):
+                    return True
+        # what was done to them
+        done = w[max(0, (i - 1 if every else first) - 1) : i - 1 if every else first]
+        if done and (every or x == "dates" and first < k and w[first] == "the"):
+            who = [y for y in w[max(0, k - 9) : k] if y in {"i", "we", "affiant"}]
+            if re.match(r"convert|adjust|translat|shift|normali[sz]|standardi[sz]", done[0]):
+                if every or who:
+                    return True
+            if who and re.match(r"chang|correct", done[0]):
+                return True
+            if _GIVE.fullmatch(done[0]) and not re.match(r"govern|control|appl", done[0]):
+                if w[k + 1 : k + 2] and w[k + 1] in {"as", "exactly", "just"}:
+                    return True
+    return False
+
+
 class _Set:
     """One sentence, word by word: does it set a phone, or its clock, to anything?"""
 
@@ -1005,7 +1182,7 @@ def gives_a_zone(s: str, lead: str = "") -> bool:
         one = " ".join(s.split())
         if _LISTED.fullmatch(one) or phone_set_to(s, lead):
             return False
-        return _Set(one).a_clock() or _of_its_times(one)
+        return _Set(one).a_clock() or _of_its_times(one) or _of_its_dates(one)
     rest, last = "", 0
     for z in zones:
         rest, last = f"{rest}{s[last : z.a]}@", z.b
@@ -1107,7 +1284,9 @@ def of_sentences(sentences: Iterable[str]) -> tuple[str | None, str]:
             found |= {zone_called(x) for x in (m["a"], m["b"]) if x}
             why = why or (TWO if len(found) > 1 else "")
         elif gives_a_zone(s, before):
-            if re.search(r"\b(?:approximat|estimate)", s, re.I) and _of_its_times(s):
+            if re.search(r"\b(?:approximat|estimate)", s, re.I) and (
+                _of_its_times(s) or _of_its_dates(s)
+            ):
                 return None, APPROXIMATE
             why = why or OTHER_WORDS
     return (None, why) if why or not found else (next(iter(found)), "")
