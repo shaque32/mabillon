@@ -2382,19 +2382,29 @@ def fold_text(text: str) -> str:
     return _SPACES.sub(" ", text.translate(_TYPOGRAPHIC))
 
 
+def _fold_places(body: str) -> list[int]:
+    """Where each character of fold_text(body) stands in the body. A character the fold drops ends
+    no run of spaces."""
+    at: list[int] = []
+    space = False
+    for i, ch in enumerate(body):
+        if not ch.translate(_TYPOGRAPHIC):
+            continue
+        run, space = space, ch.isspace()
+        if not (run and space):
+            at.append(i)
+    return at
+
+
 def _find_folded(want: str, body: str, folded: str) -> Iterator[tuple[int, int]]:
     """Every place the folded quote sits in the folded body (find_quotes), cutting nothing short
     of the body as stored."""
 
-    at: list[int] = []  # where each character of the fold stands in the body
+    at: list[int] = []
 
     def cuts(start: int, end: int) -> bool:
         if not at:
-            space = False
-            for i, ch in enumerate(body):
-                run, space = space, ch.isspace()
-                if ch.translate(_TYPOGRAPHIC) and not (run and space):
-                    at.append(i)
+            at.extend(_fold_places(body))
         return cuts_short(body, at[start], at[end - 1] + 1)
 
     return find_quotes(want, folded, cuts)

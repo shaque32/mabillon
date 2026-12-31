@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import shutil
 import sqlite3
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from core.audit.checks._common import holds_quote, sentence_aligned
+from core.audit.checks._common import _fold_places, fold_text, holds_quote, sentence_aligned
 from core.audit.quotes import find_quote, verify_quote
 from core.bundle import verify as bundle
 from core.claims.limits import lost_limits
@@ -172,6 +173,28 @@ def test_a_later_whole_place_is_found_past_one_that_is_cut() -> None:
     body = "need 2.5  or need 2"
     assert find_quote("need 2", body) == (13, 19)
     assert holds_quote("need 2", body)  # the fold closes the two spaces before it
+
+
+@pytest.mark.parametrize(
+    ("quote", "body"),
+    [
+        ("meet me at 5", "ok \ufe0f meet me at 5:30"),
+        ("meet me at 5", "ok\t\ufe0e\nmeet me at 5:30"),
+        ("I can", "ok \ufe0f I can't"),
+        ("x at 5", "x \ufe0f at 5:30"),
+        ("bring two", "ok \ufe0e bring two hundred"),
+    ],
+)
+def test_a_style_mark_beside_a_space_hides_no_cut(quote: str, body: str) -> None:
+    assert not holds_quote(quote, body) and not sentence_aligned(quote, body)
+
+
+def test_every_character_of_the_fold_has_its_place_in_the_body() -> None:
+    draw = random.Random(5)  # noqa: S311
+    for _ in range(20_000):
+        body = "".join(draw.choices("ab25 \t\n.:'\u2019\u2764\ufe0f\ufe0f\ufe0e", k=12))
+        places = _fold_places(body)
+        assert "".join(fold_text(body[i]) for i in places) == fold_text(body)
 
 
 MARKS = ["can't", "can\u2019t", "can\u2018t", "can\u201bt", "can\u02bct", "can\u2032t"]
