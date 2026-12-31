@@ -148,7 +148,7 @@ class Statements:
                 self.near(f"{claim} {name}", json.loads(params), searched, detail, json.loads(ids))
                 continue
             self.check(f"{claim} {name}", detail or "", searched or "", json.loads(ids or "[]"))
-            self.zone(f"{claim} {name}", json.loads(params), detail or "", outcome)
+            self.zone(f"{claim} {name}", json.loads(params), detail or "", outcome, claim)
         self.not_tested()
 
     def not_tested(self) -> None:
@@ -177,7 +177,13 @@ class Statements:
                 bad = untrue(self.c, texts.get(claim, ""), logged)
                 self.bad += [(f"{claim} not tested", x) for x in bad]
 
-    def zone(self, where: str, params: dict, detail: str, outcome: str) -> None:
+    def _beside(self, claim: str, raw: str) -> bool:
+        """Whether the claim writes a zone right after these words, each time it has them."""
+        row = self.c.execute("SELECT text FROM claims WHERE id = ?", (claim,)).fetchone()
+        after = (row[0] or "").split(raw)[1:] if row and raw else []
+        return bool(after) and all(WRITTEN.match(x.lstrip(" \t\n([,")) for x in after)
+
+    def zone(self, where: str, params: dict, detail: str, outcome: str, claim: str = "") -> None:
         """A result not used because another time zone would change it: the zone is the one its
         window is read in and a phone's file states, no words of the claim write one, the answers
         were as it says when the audit began, and its window holds other records in the other
@@ -195,7 +201,8 @@ class Statements:
         bad += [] if m["zone"] == w["tz"] else [f"its window is read in {w['tz']}"]
         bad += [] if mine else ["no phone waits for an answer about this zone"]
         bad += ["the other result is the same one"] * (m["was"] == m["would"])
-        if WRITTEN.search(str(w.get("raw") or "")):
+        said = str(w.get("raw") or "")
+        if WRITTEN.search(said) or self._beside(claim, said):
             bad.append(f"the claim writes its own zone: {w['raw']!r}")
         if (m["said"] or "") != z.said(mine, z.at_audit):
             bad.append(f"the answers were {z.said(mine, z.at_audit) or 'not given'}")

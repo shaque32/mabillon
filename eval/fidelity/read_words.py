@@ -276,7 +276,11 @@ class PageReader:
         """Each stated time beside its records, worked out again."""
         if self._timeline is None:
             self._timeline = CaseTimeline(
-                self.facts, self.words, self.quotes.counts, self.words.settings["tolerance_min"]
+                self.facts,
+                self.words,
+                self.quotes.counts,
+                self.words.settings["tolerance_min"],
+                self.zones,
             )
         return self._timeline
 

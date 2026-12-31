@@ -162,7 +162,7 @@ READ = re.compile(
             # the Timeline and Gaps: Counts.timeline, Counts.gaps
             rf"Exported values for these {N} records",
             rf": {N} found\b",
-            rf"The phones hold {N} records? within {N} min of it",
+            rf"The phones (?:compared )?hold {N} records? within {N} min of it",
             rf"^\W*{N} more(?:, further from the stated time)?\W*$",
             rf"{N} records? in this series have no usable time",
             rf"holds {N} records? of any app",

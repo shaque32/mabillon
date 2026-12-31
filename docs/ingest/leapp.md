@@ -467,6 +467,14 @@ another zone before that span still gets the one zone, and a weekday or local-ti
 an earlier record may be read in the wrong zone; the expert can set the zone. The coverage record keeps every zone seen,
 with its record count, tables and first and last time (`leapp.device.zones_seen`), and the item
 says the zone places every record, including any from times the phone did not record its zone.
+Since 0.4.7 `leapp.device.zone_stretches` lists when the phone recorded that zone: the first and
+last time of each run of dated zone records at most a day apart, records dated before 2000 (a clock
+not set yet) left out. The phone-zone hold (`core/audit/zone_hold.py` 1.1.0) reads them: a claim's
+window is covered, and does not wait for the examiner's answer, only when a record stands at most a
+day before it starts, one at most a day after it ends, and no part of it longer than 25 hours has
+none. A phone the examiner answered "No" or "I don't know" for is never covered. An import made
+before 0.4.7 keeps only each zone's first and last record, so more of its windows wait until the
+file is imported again.
 
 Samsung's zone change log (0.3.3). When none of those tables recorded any zone value, an ALEAPP
 output's `samsung_wellbeing_timezone` ("Samsung Digital Wellbeing - Timezone Changes", ALEAPP's

@@ -11,11 +11,12 @@ sentence puts the record before or after the stated time ("after that call PETRO
 the check tests that order instead of closeness.
 
 Comparison. A stated time without a zone is read in the record's phone's own zone (the
-importer's devices.timezone), never in the offset a report printed. A record inside the stated
-time, or within the case's tolerance of it, matches; otherwise the difference is shown. Where the
-report printed a different offset than the phone's zone, the check also says whether the stated
-time agrees with the printed clock instead: that is how a report's display setting turns into a
-wrong time in a government document.
+importer's devices.timezone), never in the offset a report printed. A phone the examiner said was
+in another zone is not compared. A record
+inside the stated time, or within the case's tolerance of it, matches; otherwise the difference
+is shown. Where the report printed a different offset than the phone's zone, the check also says
+whether the stated time agrees with the printed clock instead: that is how a report's display
+setting turns into a wrong time in a government document.
 
 A statement with no tied record shows the records the phones hold around it. Nothing here
 says a record is or is not the one the document means; the expert decides that.
@@ -35,9 +36,10 @@ from core.identity.aliases import KEY_MARK as ALIAS_MARK
 from core.identity.aliases import key as alias_key
 from core.identity.aliases import stored as stored_aliases
 from core.ingest.govdoc import whole_paragraphs
-from core.timeline.records import CaseRecords, Record, zone
+from core.timeline.records import CaseRecords, Phone, Record, zone
 from core.timeline.settings import Settings
 from core.timeline.stated import StatedTime, quotes
+from core.zones import stretches_cover
 
 MAX_SHOWN = 4  # records shown per quote or number, nearest first
 MAX_NEARBY = 6
@@ -298,6 +300,8 @@ class TimelineRow:
     # phones that recorded more than one zone or a change, by label (cited, as `zoneless`):
     # they state zones, so `zoneless_note` would not be true of them (fidelity thread on #336)
     zone_changed: tuple[str, ...] = ()
+    # what else is known of the phones' zones, by label: (Phone.zone_state, labels), for zone_note
+    zone_states: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def __post_init__(self) -> None:
         # The segments are the text the renderer prints: any drift from `summary` or `notes`
@@ -327,6 +331,32 @@ def zoneless_note(labels: tuple[str, ...], cite: Callable[[str], str]) -> str:
         f"{', '.join(cite(x) for x in labels)} {'does' if one else 'do'} not state "
         f"{'its' if one else 'their'} time zone, so {'its' if one else 'their'} records are not "
         "compared here."
+    )
+
+
+def zone_note(state: str, labels: tuple[str, ...], cite: Callable[[str], str]) -> str:
+    """The note for phones with one Phone.zone_state, each label passed through `cite`."""
+    one = len(labels) == 1
+    who, its = ", ".join(cite(x) for x in labels), "its" if one else "their"
+    if state == "denied":
+        head = (
+            f"The answer about {who} was that the phone was in another time zone than its file"
+            " states"
+            if one
+            else f"The answers about {who} were that the phones were in another time zone than"
+            " their files state"
+        )
+        return f"{head}, so {its} records are not compared here."
+    if state == "unread":
+        return (
+            f"{who} {'states' if one else 'state'} {its} time zone in words Mabillon does not"
+            f" read, so {its} records are not compared here."
+        )
+    files, kept = ("file", "the phone kept it") if one else ("files", "the phones kept them")
+    return (
+        f"Only the {files} of {who} {'states its time zone' if one else 'state their time zones'},"
+        f" and nobody has confirmed {kept} on this date, so this comparison may be in the wrong"
+        " zone."
     )
 
 
@@ -372,7 +402,7 @@ def _naive_distance(t: datetime, st: StatedTime) -> float:
 
 
 def compare(st: StatedTime, rec: Record, tol_s: float, relation: Relation = "at") -> Compared:
-    tz = st.zone or rec.tz
+    tz = st.zone or rec.placing
     if rec.ts_utc is None:
         return Compared(rec, "no_time", None, tz)
     if tz is None or zone(tz) is None:
@@ -671,7 +701,7 @@ def _counts(data: CaseRecords, st: StatedTime) -> list[tuple[str, str, int]]:
     for tz in {st.zone} if st.zone else data.zones():
         start, end = window_utc(st, tz)
         for r in data.between(start, end):
-            if (st.zone or r.tz) != tz or (end is not None and r.ts_utc == end):
+            if (st.zone or r.placing) != tz or (end is not None and r.ts_utc == end):
                 continue  # another phone's zone, or exactly at the exclusive end
             k = (data.phone(r.source_id).name, "Calls" if r.kind == "call" else r.app)
             tally[k] = tally.get(k, 0) + 1
@@ -700,11 +730,15 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
         notes.append("One end of this range is open; only the stated end is compared.")
     # a phone whose own zone is missing or unusable: name it (comparing the number of distinct
     # zones with the number of phones said this of two phones that share one zone)
-    unplaced = [p for p in data.phones.values() if not p.tz or zone(p.tz) is None]
-    zoneless = tuple(p.label for p in unplaced if not p.changed_zone)
+    unplaced = [p for p in data.phones.values() if not p.placing or zone(p.placing) is None]
+    zoneless = tuple(p.label for p in unplaced if not p.changed_zone and not p.zone_state)
     zone_changed = tuple(p.label for p in unplaced if p.changed_zone)
     if st.zone is not None:  # the stated zone is used; the phones' own zones do not matter
         zoneless = zone_changed = ()
+    states = [] if st.zone is not None else [
+        (state, tuple(p.label for p in unplaced if p.zone_state == state))
+        for state in ("denied", "unread")
+    ]  # fmt: skip
 
     key = _sort_key(st, data)
     tol = f"{s.tolerance_min} min"
@@ -859,10 +893,14 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
     if status == "not_tied":
         if st.kind == "moment":
             nearby, nearby_total = _around(data, st, tol_s)
-            summary += (
-                f" The phones hold {nearby_total} record{'s' if nearby_total != 1 else ''} "
-                f"within {tol} of it."
-            )
+            # a phone with no zone to read the time in was not searched: no count speaks for it
+            left_out = len(unplaced) if st.zone is None else 0
+            if left_out < len(data.phones):
+                phones = "phones compared" if left_out else "phones"
+                summary += (
+                    f" The {phones} hold {nearby_total} record{'s' if nearby_total != 1 else ''} "
+                    f"within {tol} of it."
+                )
         else:
             counts = _counts(data, st)
     # the notes so far are the tool's own; each keeps its place beside the printed-time ones
@@ -872,10 +910,27 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
             if c.printed_note and c.printed_note not in notes:
                 notes.append(c.printed_note)
                 note_parts.append(c.printed_parts)
+    if st.zone is None:  # said only where a record of such a phone was compared
+        used = {c.record.source_id for lk in links for c in lk.shown if c.delta_s is not None}
+        used |= {c.record.source_id for c in nearby}
+        open_ = tuple(
+            p.label
+            for p in data.phones.values()
+            if p.source_id in used and p.zone_state == "open" and not _own_records_cover(p, st)
+        )
+        states.append(("open", open_))
     return TimelineRow(
         st, status, summary, zone_label, key, tuple(links), tuple(nearby), nearby_total,
         tuple(counts), tuple(notes), tuple(note_parts), zoneless, parts, zone_changed,
+        tuple((state, labels) for state, labels in states if labels),
     )  # fmt: skip
+
+
+def _own_records_cover(p: Phone, st: StatedTime) -> bool:
+    """Whether the phone's own dated zone records cover the stated time (as for the phone-zone
+    hold): then more than its file's one word stands for the zone."""
+    start, end = window_utc(st, p.placing or "UTC")
+    return start is not None and end is not None and stretches_cover(p.covered, start, end)
 
 
 def _timed(lk: Link) -> bool:

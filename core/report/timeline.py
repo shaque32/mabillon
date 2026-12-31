@@ -30,6 +30,7 @@ from core.timeline.check import (
     joined,
     timeline,
     window_utc,
+    zone_note,
     zoneless_note,
 )
 from core.timeline.gaps import MIN_EXPECTED, Gap, Strip, find_gaps, strips
@@ -244,6 +245,8 @@ def timeline_rows(rows: list[TimelineRow], data: CaseRecords) -> str:
             notes += f"<li>{zoneless_note(row.zoneless, q)}</li>"
         if row.zone_changed:  # cited, as above
             notes += f"<li>{changed_zone_note(row.zone_changed, q)}</li>"
+        for state, labels in row.zone_states:
+            notes += f"<li>{zone_note(state, labels, q)}</li>"
         flag = " class='flag'" if row.status in FLAGGED else ""
         out.append(
             f"<li{flag} id='{e(st.id)}'><div><div class='meta'>{e(st.location)} · document"
@@ -486,6 +489,14 @@ def report_section(conn: sqlite3.Connection, s: Settings) -> str:
         )  # fmt: skip
         + "</p>"
     )
+    denied = [p for p in views.data.phones.values() if p.zone_state == "denied"]
+    if denied and views.rows:
+        one = len(denied) == 1
+        out.append(
+            f"<p>{', '.join(q(p.label) for p in denied)} {'was' if one else 'were'} in another "
+            f"time zone than stated, by the examiner's answer, so {'its' if one else 'their'} "
+            "quiet stretches are not matched to dates in the document.</p>"
+        )
     if wide:
         out += [gap_card(g, views.data, "") for g in wide]
     else:

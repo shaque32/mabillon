@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from eval.fidelity.case_facts import CALLS, LONG_MONTHS, Fact
 from eval.fidelity.case_people import counted, listed
 from eval.fidelity.case_quotes import CaseQuotes
-from eval.fidelity.case_timeline import far, moved
+from eval.fidelity.case_timeline import far, moved, unread
 from eval.fidelity.check_counts import AT_LEAST, Stretch
 from eval.fidelity.doc_times import Said, times_in, years_of
 from eval.fidelity.page_tree import Node
@@ -148,7 +148,7 @@ class Gaps:
     def kind(self, g: Stretch) -> str:
         if self.claims(g) or any(to_a_week(s) for s in self.stated(g)):
             return "named"
-        return "other" if self.zone(g.source) else "unmatched"
+        return "other" if self.r.timeline.placed.get(g.source) else "unmatched"
 
     # ---- what else there is
 
@@ -707,23 +707,38 @@ def _no_time(v: Gaps) -> list[str]:
 
 
 def _no_zone(v: Gaps) -> list[str]:
-    """The phones whose times are in UTC, and why."""
-    lost: dict[bool, list[str]] = {}
+    """The phones whose times are in UTC, and those not matched to the document's dates, and
+    why."""
+    lost: dict[tuple[str, str], list[str]] = {}
     for s in v.phones:
-        if v.zone(s) is None:
-            lost.setdefault(moved(v.r.words.coverage.get(s, {})), []).append(s)
+        if v.r.zones.denied(s):
+            lost.setdefault(("denied", ""), []).append(s)
+        elif v.zone(s) is None:
+            said = unread(v.f, s)
+            why = ("unread", said) if said else ("none", "")
+            lost.setdefault(
+                ("moved", "") if moved(v.r.words.coverage.get(s, {})) else why, []
+            ).append(s)
     out = []
-    for changed, files in lost.items():
+    for (why, words), files in lost.items():
         one = len(files) == 1
         its = "its" if one else "their"
-        said = "recorded more than one time zone or a change of zone"
-        if not changed:
-            said = f"{'does' if one else 'do'} not state the phone's time zone"
-        said += f", so {its} times are in UTC"
-        if v.docs:
-            said += f" and {its} gaps are not matched to dates in the document"
+        said = {
+            "moved": "recorded more than one time zone or a change of zone",
+            "none": f"{'does' if one else 'do'} not state the phone's time zone",
+            "unread": f"{'gives' if one else 'give'} a time zone Mabillon cannot read ({words})",
+            "denied": f"{'was' if one else 'were'} in another time zone than stated, by your"
+            " answer",
+        }[why]
+        unmatched = f"{its} gaps are not matched to dates in the document"
+        if why == "denied":
+            if not v.docs:
+                continue
+            said += f", so {unmatched}"
+        else:
+            said += f", so {its} times are in UTC" + (f" and {unmatched}" if v.docs else "")
         line = f"{listed(v.f.file(s) for s in files)} {said}."
-        if not changed:
+        if why in ("none", "unread"):
             line += f" You can give the time zone{'' if one else 's'} on Set up and run."
         out.append(line)
     return out

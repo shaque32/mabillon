@@ -10,8 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
+from collections.abc import Sequence
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 _WORDS = json.loads(Path(__file__).with_suffix(".json").read_text(encoding="utf-8"))
 SKIPPED: dict[str, str] = _WORDS["skipped"]
@@ -28,6 +32,17 @@ REASONS = {
     "model type not recognised": (
         "Mabillon does not know this record type, so its records were not read"
     ),
+}
+# the zones a report on Windows names in its own words, and the place each stands for
+SHOWN_AS = {
+    "eastern time (us & canada)": "America/New_York",
+    "central time (us & canada)": "America/Chicago",
+    "mountain time (us & canada)": "America/Denver",
+    "arizona": "America/Phoenix",
+    "pacific time (us & canada)": "America/Los_Angeles",
+    "alaska": "America/Anchorage",
+    "hawaii": "Pacific/Honolulu",
+    "coordinated universal time": "UTC",
 }
 NO_LINE = "(a line this tracer cannot read: {})"
 
@@ -140,10 +155,52 @@ def see(places: list[str]) -> str:
     return f" (see {', '.join(places[:5])}{', ...' if len(places) > 5 else ''})"
 
 
-def lines(p: dict, mms: bool = True) -> list[str]:
+def zone_words(c: sqlite3.Connection, source: str) -> list[str]:
+    """The words the file gives for its phone's zone, where they name none that can be read."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'devices'").fetchone():
+        return []
+    rows = c.execute("SELECT timezone FROM devices WHERE source_id = ? ORDER BY id", (source,))
+    return [said for (said,) in rows if said and not _names_a_zone(said)]
+
+
+def _names_a_zone(said: str) -> bool:
+    """A zone's own name, or one of the two forms a Cellebrite report writes: "(UTC-05:00)
+    New_York (America)" and "(UTC-05:00) Eastern Time (US & Canada)", at an offset that zone
+    keeps."""
+    said = " ".join(said.split())
+    m = re.fullmatch(r"\((?:UTC|GMT)(?:([+-])(\d\d?):(\d\d))?\) ?(.+)", said)
+    if m is None:
+        return _offsets(said) is not None
+    place = re.fullmatch(r"(\S+) \((\S+)\)", m[4])
+    off = timedelta(hours=int(m[2] or 0), minutes=int(m[3] or 0)) * (-1 if m[1] == "-" else 1)
+    name = f"{place[2]}/{place[1]}" if place else SHOWN_AS.get(m[4].casefold(), "")
+    return off in (_offsets(name) or ())
+
+
+def _offsets(name: str) -> set[timedelta | None] | None:
+    """The offsets of a zone in January and in July; None for no zone's name."""
+    try:
+        z = ZoneInfo(name)
+    except (ValueError, OSError, KeyError):  # KeyError: no such zone; OSError: "America"
+        return None
+    return {datetime(2026, month, 1, 12, tzinfo=z).utcoffset() for month in (1, 7)}
+
+
+def lines(p: dict, mms: bool = True, zone: Sequence[str] = ()) -> list[str]:
     """Every line on what one import left out or could not read, in the report's order. `mms`:
-    whether the build names MMS among the services it reads (since #364)."""
-    out: list[str] = []
+    whether the build names MMS among the services it reads (since #364). `zone`: zone_words."""
+    out = [
+        f'The file states the phone\'s time zone as "{x}", which Mabillon does not read. A claim'
+        " with a time window is not tested until the phone's zone is set on the case screen (or"
+        " with mabillon set-device-zone)."
+        for x in zone
+    ]
+    if several := p.get("device_zones_stated"):
+        out.append(
+            f"The file states more than one time zone for the phone: {', '.join(several)}. No one"
+            " zone was set, so a claim with a time window is not tested, and no zone can be given"
+            " for this phone on the case screen."
+        )
     tables = [t for t in p.get("tables") or [] if isinstance(t, dict)]
     left = [x for x in p.get("not_imported") or [] if isinstance(x, dict)]
     leapp = p.get("importer") == "leapp"
@@ -247,14 +304,14 @@ def _table(t: dict, xml: bool, tool: str, container: str) -> list[str]:
     return out
 
 
-def headline(p: dict) -> str:
+def headline(p: dict, zone: Sequence[str] = ()) -> str:
     """How much of the file the import read, and how many lines follow to review."""
     tables = [t for t in p.get("tables") or [] if isinstance(t, dict)]
     got, read = (sum(int(t.get(k) or 0) for t in tables) for k in ("rows_imported", "rows_read"))
     row, table = ("record", "record type") if p.get("layout") == "xml" else ("row", "table")
     left = len(p.get("not_imported") or [])
     unread = p.get("format_support") == "unverified"
-    items = len(lines(p)) + unread
+    items = len(lines(p, zone=zone)) + unread
     how = f"all {many(read, row)}" if got == read != 1 else f"{many(got, row)} of {many(read, row)}"
     return (
         f"{'Unverified format. ' if unread else ''}Imported {how} read from"

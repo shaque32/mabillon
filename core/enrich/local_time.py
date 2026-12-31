@@ -9,9 +9,9 @@ from __future__ import annotations
 import re
 import sqlite3
 from datetime import UTC, datetime
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
-from core.zones import device_zones, resolve_zone
+from core.zones import device_zones, resolve_zone, zone_info
 
 
 def parse_utc(value: str | None) -> datetime | None:
@@ -45,12 +45,7 @@ def device_zone(conn: sqlite3.Connection, device_id: str | None) -> ZoneInfo | N
     if device_id is None:
         return None
     tz = device_zones(conn).get(device_id)
-    if not tz:
-        return None
-    try:
-        return ZoneInfo(resolve_zone(tz))
-    except (ZoneInfoNotFoundError, ValueError):
-        return None
+    return zone_info(resolve_zone(tz))
 
 
 def format_local(utc: datetime | None, zone: ZoneInfo | None, raw: str | None) -> str:
