@@ -86,3 +86,27 @@ def test_whoever_a_part_names_beside_a_call_is_one_of_its_sides():
     assert SIDE in p.refused(f"{first} {last}", *asked)
     asked = part(first, "shown", ana), part(last, "shown", ana)
     assert SIDE not in p.refused(f"{first} {last}", *asked)
+
+
+@pytest.mark.parametrize(("between", "reply", "right"), [
+    ("", "yes ill pay", True),
+    ("are you home?", "yes ill pay", False),  # it answers another question
+    ("", "call me later", False),  # it answers none
+])  # fmt: skip
+def test_a_yes_stands_with_the_question_right_before_it(between, reply, right):
+    p = Phone()
+    asked = p.message("03-04 10:00", "70 for the lamp?", out=True)
+    if between:
+        p.message("03-04 10:01", between, out=True)
+    said = p.message("03-04 10:02", reply)
+    claim = "NOOR replied that the sum was 70."
+    got = p.refused(claim, part(claim, "shown", (asked, "70 for the lamp?"), (said, reply)))
+    assert (got == "") is right, got
+
+
+def test_a_part_that_runs_over_two_sentences_is_judged_sentence_by_sentence():
+    p = Phone()
+    a, b = p.call("03-04 10:00", 120), p.call("03-06 15:00", 300)
+    claim = "A call was placed on March 4, 2026. A call was placed on March {}, 2026."
+    assert p.refused(claim.format(6), part(claim.format(6), "shown", a, b)) == ""
+    assert p.refused(claim.format(5), part(claim.format(5), "shown", a, b))

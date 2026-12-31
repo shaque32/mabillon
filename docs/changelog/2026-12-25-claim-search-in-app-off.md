@@ -198,15 +198,16 @@
   to get the wrong ones through, agents got 34 of 100 past the code alone in the first set and 22 in
   the second. So the code alone does not stop every wrong answer.
   Three things changed after those runs: a rule on the claim's days came out, because it only cost
-  right answers; the rule on one event no longer reads a sentence with two days or times; and digits
-  joined by hyphens ("439-895") are compared whole. The recorded answers of both sets replayed on
-  the final code: still 0 of 200 wrong ones shown, 60 and 67 right ones, 10 and 25 for the agents
+  right answers; the rule on one event no longer refuses two days or times, a time told by another
+  record ("a minute before the call"), a part that runs over two sentences, or a yes with the
+  question right before it, which older right examples in the tests need; and digits joined by hyphens ("439-895") are compared whole. The recorded answers of both sets replayed on
+  the final code: still 0 of 200 wrong ones shown, 60 and 68 right ones, 10 and 25 for the agents
   with the key.
-  Stored answers, no model run: of the 2,327, 20 end otherwise and 14 of 1,411 right ones are lost
-  (E0163, E0298, E0156, E0234, F0189, C0003, C0191, C0463, C0100, case4-C28, case5-C28, case5-C30,
-  case6-C28, case6-C30), so 1,397 of 1,768 answerable claims are right, 79.0%, where it was 79.8%.
-  On blind run 3 alone it is 227 of 320, 70.9%, under its bar of 75%, and 228 before.
-  Of the 880 none changes.
+  Stored answers, no model run: of the 2,327, 19 end otherwise and 13 of 1,411 right ones are lost
+  (E0163, E0298, E0156, E0234, C0003, C0191, C0463, C0100, case4-C28, case5-C28, case5-C30,
+  case6-C28, case6-C30), so 1,398 of 1,768 answerable claims are right, 79.1%, where it was 79.8%.
+  On blind run 3 alone it is 228 of 320, 71.3%, as before, under its bar of 75%.
+  880 stored claims with their quotes put in other quote marks: the same outcome, all of them.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.

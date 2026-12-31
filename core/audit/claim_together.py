@@ -23,7 +23,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from core.audit import claim_answer as ca
-from core.audit import claim_sentences, claim_times
+from core.audit import claim_said, claim_sentences, claim_times
 from core.audit.claim_one import _SET
 from core.audit.claim_who import _ACTS, EITHER, fits
 
@@ -36,6 +36,11 @@ _SECOND = re.compile(  # a second message or call beside the one told of
     r"\b(?:respon[ds]\w*|react\w*|reaction|return\w*|exchang\w*|again|another|conversations?"
     r"|correspond\w*|back|in turn|whereas|both|saved|stored|contacts?|meant|later|earlier"
     r"|follow\w*|preced\w*|previous\w*|next|apart|first|last|then)\b",
+    re.I,
+)
+_BESIDE = re.compile(  # and one that a time or a length is told by: "a minute before the call"
+    r"\b(?:seconds?|minutes?|hours?|days?|weeks?) (?:before|after\w*|prior)\b"
+    r"|\bthan\b[^.;]*\b(?:calls?|texts?|messages?)\b|\bthe repl(?:y|ies)\b",
     re.I,
 )
 _OF_A_FILE = re.compile(  # what no one record can bear
@@ -100,7 +105,7 @@ def _of_two_records(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> st
     ends = [m.end() for m in claim_sentences._END.finditer(ca._blank(claim))
             if not re.search(r"\b[ap]\.m\.\W*$", claim[: m.end()], re.I)]  # fmt: skip
     for a, b in zip([0, *ends], [*ends, len(claim)], strict=True):
-        here = [p for p in parts if (s := check._span(claim, p))[0] < b and a < s[1]]
+        here = [q for p in parts if (q := _within(check, claim, p, a, b))]
         cited: dict[str, CitedRecord] = {}
         for c in (c for p in here for c in p.records):
             if c.id not in cited or len(c.quote) > len(cited[c.id].quote):
@@ -114,7 +119,8 @@ def _of_two_records(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> st
 
         def copies(i: str, rows: dict[str, Any] = rows) -> list[str]:
             return [o for o in rows if o == i or rows[i] and rows[o]
-                    and check.search.same_event(rows[i], rows[o])]  # fmt: skip
+                    and (check.search.same_event(rows[i], rows[o])
+                         or _answers(check, rows[i], rows[o]))]  # fmt: skip
 
         if not bare and any(len(copies(i)) == len(cited) for i in cited):
             continue
@@ -128,6 +134,31 @@ def _of_two_records(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> st
     return ""
 
 
+def _answers(check: AnswerCheck, r: Any, asked: Any) -> bool:
+    """Whether a message is a yes or no to the question right before it in its chat: "yes ill pay"
+    says a sum only with "70 for the lamp?"."""
+    if not r.group or r.group != asked.group or r.sides[0] == asked.sides[0]:
+        return False
+    if not (r.ts and asked.ts and asked.ts <= r.ts and "?" in asked.text):
+        return False
+    if not (claim_said._STARTS_YES.search(r.text) or claim_said._STARTS_NO.search(r.text)):
+        return False
+    between = check.search.over(asked.ts, r.ts)
+    return {x.id for x in between if x.group == r.group} <= {r.id, asked.id}
+
+
+def _within(check: AnswerCheck, claim: str, p: Part, a: int, b: int) -> Part | None:
+    """What a part says of one sentence: a part may run over two of them."""
+    c, d = check._span(claim, p)
+    lo, hi = max(a, c), min(b, d)
+    if lo >= hi or not (words := claim[lo:hi]).strip():
+        return None
+    if words == p.words:
+        return p
+    check._places[words] = lo
+    return p.model_copy(update={"words": words})
+
+
 def _more_than_one(check: AnswerCheck, claim: str, plain: str, a: int, b: int) -> bool:
     """Whether a sentence tells of more than one message or call, or may."""
     said = _THE_ONE.sub(lambda m: " " * len(m[0]), plain[a:b])
@@ -138,7 +169,7 @@ def _more_than_one(check: AnswerCheck, claim: str, plain: str, a: int, b: int) -
     long = [x for x in claim_times.amounts(said) if x.use == "length"]
     days = ca._DAY.findall(written)
     several = max(map(len, (acts, quotes, clocks, long, days))) > 1
-    return several or bool(_SET.search(said) or _SECOND.search(said))
+    return several or any(rx.search(said) for rx in (_SET, _SECOND, _BESIDE))
 
 
 def _bears(
