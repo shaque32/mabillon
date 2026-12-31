@@ -2,7 +2,8 @@
 once for all its times ("All times in this affidavit are in Eastern Time (ET)").
 
 Part of the citation tracer (doc_times.py uses it); imports nothing from core/ or ui/. Only a few
-plain sentences are read. Another sentence that names a zone for "times" is not read, and a form
+plain sentences are read. Any other sentence that names a zone away from a clock time, or is about
+the document's times, is not read (`gives_a_zone`), and a form
 the page reads and this does not comes out as a difference, which fails the run.
 """
 
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 _FIXED = {
     "UTC": "UTC", "GMT": "UTC", "EST": "Etc/GMT+5", "EDT": "Etc/GMT+4", "CST": "Etc/GMT+6",
@@ -49,190 +51,579 @@ ODD = re.compile(
     r"(?:\s+[A-Z][a-z]+)?\s+time\b)"
 )
 _NAME = rf"(?:(?:Coordinated\s+Universal|Greenwich\s+Mean)(?=\s+time\b)|{ZONE})\b(?:\s+time\b)?"
-_TIMES = r"(?:dates?\s+and\s+times|times|time\s?stamps)"
+_TIMES = r"(?:dates?\s*(?:and|/|&)\s*times|times|time\s?stamps)"
 _ALL = re.compile(
     r"[\s(]*(?:unless\s+[^,]+,\s+)?(?:(?:I|your\s+affiant)\s+(?:have\s+)?converted\s+)?"
     rf"(?:all|the)\s+{_TIMES}(?:\s+(?:stated|listed|given|referenced|set\s+forth))?"
     r"(?:\s+(?:in|throughout)\s+this\s+\w+|\s+herein)?(?:\s+(?:are|were))?"
     r"(?:\s+(?:given|stated|listed|shown|expressed|converted))?(?:\s+(?:in|to))?"
-    rf"\s+(?P<a>{_NAME})(?:\s*\(\s*(?P<b>{_NAME})\s*\))?(?:,?\s+unless\s+[^,.]+)?[\s.)]*",
+    rf"\s+(?P<a>{_NAME})(?:\s*\(\s*(?P<b>{_NAME})\s*\))?(?:,?\s+unless\s+[^,.]+)?"
+    r"(?:,\s+the\s+time\s+the\s+phones?(?:\s+themselves|\s+itself)?\s+(?:kept|used))?[\s.)]*",
     re.I,
 )
-# a zone named anywhere in a sentence
-_SURE = re.compile(
-    r"\b(?:UTC|GMT)(?:\s*[-+\u2212]\s*\d{1,2}(?::?\d\d)?)?|\b(?:AK[SD]T|HST|[ECMP][SD]T)\b"
-    rf"|\b{_R}(?:\s+(?:Standard|Daylight))?\s+[Tt]ime\b"
-    r"|\b(?:Coordinated Universal|Greenwich Mean) Time\b"
-    r"|\b(?:America|Asia|Australia|Europe|Pacific|US)/[A-Z]\w+"
-    r"|\b(?:Zulu|BST|IST|CET|CEST|EET|EEST|MSK|JST|KST|AEST|AEDT|NZST|NZDT|AST|ADT)\b"
+# What is no plain sentence (the overseer's rule of 2026-12-31): a zone, an offset or a time zone
+# named away from a clock time, or a sentence about the document's times, leaves them unread. Only
+# a phone set to a zone, a place that lies in one and a name that holds a zone's word do not.
+OTHER_WORDS = "the document writes about its times or a time zone in words Mabillon does not read"
+TWO = "the document states two time zones for its times"
+APPROXIMATE = "the document says that its times are approximate"
+_W = re.compile(r"[+\-\u2212\u00b1]?\d+(?::\d+)*|(?:[A-Za-z]\.\s?){2,3}|[A-Za-z]+|[^\w\s]")
+_CAPS = set(
+    """UCT ACDT ACST ADDT ADT AEDT AEST AHDT AHST AKDT AKST AST AWDT AWST BDT BRT BST CDT CEST CET
+    CST CHST EDT EEST EET EST GDT GST HDT HKST HKT HST ICT IDT IST JST KDT KST MDT MEST MMT MSD MSK
+    MST NDDT NDT NST NZDT NZST PDT PHT PKST PKT PST SAST SST WAST WAT WIB WITA YDT YST TZ""".split()
 )
-_PAIR = re.compile(r"\b[ECMP]T\b")
-_LONE = re.compile(rf"\b{_R}\b(?!\s+(?:Standard|Daylight|[Tt]ime))")
-_PLACE = re.compile(r"\b(?:[A-Z][a-z]+\s+)?[A-Z][a-z]+\s+[Tt]ime\b")
-# capitals before "time" that are no place: a sentence's first word, a column's name, an app
+_MAYBE = set("Z UT ET CT MT PT EAT CAT CAST MET SGT WET WEST WIT".split())  # also names, words
+_FOUR = set("eastern central mountain pacific".split())
+_LANDS = _FOUR | set(
+    """european british india indian china japan korea atlantic newfoundland alaska alaskan hawaii
+    hawaiian aleutian arizona arabian gulf moscow israel mexico philippine samoa australian
+    greenwich""".split()
+)
+_KINDS = set("standard daylight summer winter".split())
+_AREAS = set(
+    """Africa America Antarctica Arctic Asia Atlantic Australia Brazil Canada Chile Etc Europe
+    Indian Mexico Pacific US""".split()
+)
+# capitals before "time" that are no place: a sentence's first word, a column, an app, a day
 _NO_PLACE = set(
     """my our your his her its their from at in on for to by with of if as since until during while
     after before some one another much many long such clock local phone device the this that real
-    first last same each every any all no what when start end sent received created modified read
-    delivered call message event date meeting entry record total elapsed talk response arrival
-    departure travel network connect server face screen prime show spare full part run air
-    game""".split()
+    first last same each every any all no what when a an and or but so then more most start end sent
+    received created modified read delivered call message event date meeting entry record total
+    elapsed talk response arrival departure travel network connect server face screen prime show
+    spare full part run air game approximate extraction report seizure text activity monday tuesday
+    wednesday thursday friday saturday sunday january february march april may june july august
+    september october november december""".split()
 )
-_SMALL = set(
-    """zone unless except and or but so if than then not rather instead as because since which
-    that when where while throughout herein here only always also too for in on at by to from with
-    before after is was are were applies applied the a an this each every any all no i we it
-    they""".split()
+_NUM = set(
+    """an one two three four five six seven eight nine ten eleven twelve several some""".split()
+)
+# words a zone's name can stand before; after any other, "Time" is part of a longer name
+_GOES_ON = set(
+    """zone unless except and or but so if than then not rather instead as because since which that
+    when where while throughout herein here only always also too for in on at by to from with
+    between during over until before
+    after is was are were will has have applies applied governs the a an this each every any all no
+    we it they clock clocks offset offsets""".split()
+)
+_STOPS = set(
+    """zone unless except and or but if than then not rather instead as because since when where
+    while throughout herein here only always for in on at by""".split()
 )
 _LEADS = set(
-    """in to into from as are is was were on using use used uses mean means follow follows
-    assume always only all time times
-    stamp stamps the zone""".split()
+    """in into as are is was were be on using use used uses mean means meant follow follows assume
+    assumes always only all time times stamp stamps zone zones clock clocks show shows keep keeps
+    kept by than not behind local us u.s. label suffix labeled labelled stamped marked tagged denote
+    denotes say says read reads : = ( [""".split()
 )
-_TIME = re.compile(r"(?:times?|timestamps?|stamps?|timezones?|zones?|dates|hours?|clocks?)$")
-_OFTEN = set(
-    """many several multiple numerous few two three four five six seven eight nine ten some long
-    short little much more enough spare spent real full part per an from in on of""".split()
+_ABOUT_TIME = re.compile(
+    r"times?|(?:time)?stamps?|dates|hours?|clocks?|(?:time)?zones?|offsets?"
+    r"|(?:convert|convers|adjust|chang|translat|shift|normali[sz]|standardi[sz]|switch|refer)\w*"
 )
-_ONCE = set("first second third last next same one that half past".split())
-_AT = set(
-    "all the this which what any no a an certain different various other present relevant".split()
+_USED = set("the used applied given meant shown assumed kept selected chosen".split())
+_THEN = set(
+    """applies governs controls time times timestamp timestamps clock clocks zone zones hours
+    throughout suffix stamp label""".split()
 )
 _GIVEN = set(
-    """stated listed given referenced described shown reported used mentioned noted cited contained
-    provided included expressed appearing presented herein""".split()
+    """stated listed given referenced referred described shown set reported used mentioned noted
+    cited contained provided included expressed appearing presented""".split()
 )
-_WHOLE = re.compile(
-    r"\b(?:throughout|herein|(?:in|of|for) this (?:affidavit|report|document|complaint|statement)"
-    r"|this (?:affidavit|report|document|complaint|statement) uses?|I use"
-    r"|unless (?:otherwise )?(?:noted|stated|indicated|specified|marked))\b",
+_IS = set(
+    """is are was were be been has have had should must may can will would do does reflect reflects
+    follow follows use uses come comes came correspond corresponds match matches refer refers remain
+    remains stay stays keep keeps appear appears mean means represent represents run runs show shows
+    depend depends assume assumes derive derives""".split()
+)
+_KEPT_IN = set(
+    """stamp stamps entries references values fields columns data notations readings""".split()
+)
+_OF = set("in on of for from under within throughout with beside next by".split())
+_ALONE = set("herein here below above throughout alike".split())
+_I_GIVE = set(
+    """give gave given state stated list listed mention mentioned cite cited use used quote quoted
+    note noted report reported""".split()
+)
+_ONLY_WHEN = set("at during between until by of".split())  # "at all times", "between the times"
+_WHICH = set("the these those such my our any other its their all both no every each".split())
+_CONVERT = re.compile(
+    r"(?:convert|adjust|chang|translat|shift|mov|offset|correct|normali[sz]|standardi[sz])\w*"
+)
+_GIVE = re.compile(
+    r"(?:express|giv|gave|stat|list|report|present|show|display|record|cit)\w*|governs?|controls?"
+    r"|(?:apply|applies|applied)"
+)
+_DOCUMENTS = set(
+    """affidavit document report complaint application declaration statement warrant memorandum
+    narrative indictment filing motion summary""".split()
+)
+_JOINS = set("that and but so because since as where note , ; : ( \u2013 \u2014".split())
+# "The dates and times of the calls are listed below.": where they stand, no more
+_LISTED = re.compile(
+    r" ?the (?:[\w'\u2019/-]+ ){0,2}?times"
+    r"(?: of the(?: (?!(?:is|are|was|were)\b)[\w'\u2019/-]+){1,4})?"
+    r" (?:are|were) (?:(?:listed|shown|set (?:out|forth)|given|summarized|described) )?"
+    r"(?:below|above"
+    r"|here|herein|in (?:the )?(?:table|chart|list|paragraphs?|exhibit|attachment|appendix)"
+    r"(?: (?:below|above|[A-Z\d]{1,3}(?: (?:to|through|and) \d{1,3})?))?)[ .]*",
     re.I,
 )
-_IN = set("in to into as on from use used uses using is are was were".split())
-_PHONE = re.compile(
-    r"\b(?:phone|device|handset|tablet|computer|laptop)"
-    r" (?:is|was|were|are|used|uses|kept|keeps|stayed|remained|had)\b",
-    re.I,
-)
-_RECORD = set(
-    """event events call calls message messages text texts communication communications record
-    records entry entries log logs acts conduct chat chats timeline chart table
-    list""".split()
+_DEVICE = r"(?:(?:(?:cell(?:ular)?|mobile|smart|tele) ?)?phone|device|handset|tablet)"
+_NOT_WHOSE = set(
+    """my our your examiner examiners analyst analysts agent agents affiant affiants officer
+    officers detective detectives forensic forensics extraction review lab laboratory software
+    report each every all any no""".split()
 )
 _PHONE_SET = re.compile(
-    r"\s*(?:\w+ ){0,3}(?:phone|device|handset|tablet|computer|laptop)(?:'s|\u2019s)?"
-    r"(?: clock| time(?: zone)?)? (?:is|was|were) (?:set to |in )?(?:the )?"
-    r"@(?: time)?(?: zone)?[\s.]*",
+    rf"[ (\[]*(?P<whose>(?:[\w'\u2019-]+ ){{0,3}}?){_DEVICE}(?:['\u2019]s)?"
+    r"(?: (?:internal )?(?:clock|time"
+    r"(?: zone)?|zone))? (?:is|was|were|had been) (?:set (?:to|in|on) |kept (?:in|on) |in )?"
+    r"(?:the )?@(?: time)?(?: zone)?[ .;)\]]*",
     re.I,
 )
-_DAY = r"(?:\s*,?\s*(?:on )?[A-Z][a-z]+ \d{1,2}(?:, \d{4})?\s*,?)?"
-_CLOCK = re.compile(rf"(?:[ap]\.?\s?m\.?|noon|midnight|\d:\d\d){_DAY}\s*,?\s*[(\[]?\s*$", re.I)
+_STATES = (
+    "(?:Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia"
+    "|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts"
+    "|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New (?:Hampshire|Jersey"
+    "|Mexico|York)|(?:North|South) (?:Carolina|Dakota)|Ohio|Oklahoma|Oregon|Pennsylvania"
+    "|Rhode Island|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia"
+    "|Wisconsin|Wyoming)"
+)
+_TOWNS = "|".join(c.title() for c in _CITIES)
+_LIES_IN = re.compile(
+    r" ?(?:[A-Z]+ (?:is|was|lives|lived|resides|resided|flew|drove|travell?ed|moved|went)"
+    r" (?:in|to) )?"
+    rf"(?:(?:[A-Z][a-z]+ ){{0,2}}[A-Z][a-z]+, {_STATES}|{_STATES}|{_TOWNS}),?"
+    r"(?: which)? (?:is|lies)"
+    r" (?:located )?(?:with)?in the @(?: zone)?[ .]*"
+)
+_DAY = (
+    r"(?:(?:on )?(?:(?:[A-Z][a-z]+day,? )?[A-Z][a-z]{2,8}\.? \d{1,2}(?:,? \d{4})?"
+    r"|\d{1,2}/\d{1,2}/\d{2,4}))?"
+)
+_CLOCK = re.compile(
+    r"(?<![a-z])(?:[ap]\.? ?m\.?|noon|midnight|\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?"
+    r"|\d ?(?:hours|hrs\.?))"
+    rf"[ ,()\[\]/]*{_DAY}[ ,()\[\]/]*(?:in (?:the )?)?[ (\[]*$",
+    re.I,
+)
 
 
-def _words(text: str) -> list[str]:
-    return re.findall(r"[a-z]+|\d+|@|[^\w\s]", text.lower())
+@dataclass(frozen=True)
+class _Zone:
+    a: int
+    b: int
+    region: bool = False  # Eastern, Central, Mountain or Pacific and no more
 
 
-def _zones_away(s: str, lead: str = "") -> list[tuple[int, int, bool]]:
-    """Where the sentence names a zone away from a clock time, and whether the words can be
-    nothing else ("UTC", never "PT", "Eastern" alone or "Dallas time"). `lead` is the sentence
-    before."""
-    out = [(m.start(), m.end(), True) for m in _SURE.finditer(s)]
+def _candidates(s: str) -> list[tuple[int, int, str]]:
+    """Where the words name a zone, an offset or a time zone: from, to, and "sure", "maybe" (also
+    a name or a plain word), "place" (any capital word before "time") or "phone" (what a phone has
+    too: "time zone", "local time")."""
+    t = [(m[0], m.start(), m.end()) for m in _W.finditer(s)]
+    low = [w.lower().replace(" ", "") for w, _, _ in t]
 
-    def add(m: re.Match[str], at: int, ok: bool) -> None:
-        if ok and not any(a < m.end() and at < b for a, b, _ in out):
-            out.append((at, m.end(), False))
+    def at(k: int) -> str:
+        return low[k] if 0 <= k < len(low) else ""
 
-    for m in _PLACE.finditer(s):
-        names = m[0].split()[:-1]
-        at = m.start()
-        if names[0].lower() in _NO_PLACE:  # "At Dubai time"
-            at += len(m[0]) - len(m[0][len(names[0]) :].lstrip())
-            names = names[1:]
-        after = _words(s[m.end() :])[:1]
-        ends = not after or not after[0].isalnum() or after[0] in _SMALL
-        add(m, at, bool(names) and names[-1].lower() not in _NO_PLACE and ends)
-    for m in [*_PAIR.finditer(s), *_LONE.finditer(s)]:
-        before = [w for w in _words(s[: m.start()]) if w not in "([:,"]
-        used = r" (?:is|was) (?:used|applied|meant)\b"
-        opens = re.match(used, s[m.end() :]) or (
-            not before and re.match(r" (?:is|was) (?:the|given)\b", s[m.end() :])
+    def touch(k: int) -> bool:  # no space before the word
+        return 0 < k < len(t) and t[k - 1][2] == t[k][1]
+
+    def raw(k: int) -> str:
+        return t[k][0] if 0 <= k < len(t) else ""
+
+    out: list[tuple[int, int, str]] = []
+    i = 0
+    while i < len(t):
+        w, a, _ = t[i]
+        x, n, kind = low[i], 0, "sure"
+        before = s[a - 1 : a]
+        whole = not re.match(r"[\w'\u2019/]", before)
+        if whole and x in {"utc", "gmt", "utc.", "u.t.c.", "g.m.t."}:
+            n = 1
+            if re.fullmatch(r"[+\-\u2212\u00b1]?\d{1,4}(?::\d\d)?", at(i + 1)):
+                n = 2
+            elif at(i + 1) in {"+", "-", "\u2212", "\u00b1"} and at(i + 2)[:1].isdigit():
+                n = 3
+        elif whole and raw(i) in _AREAS and at(i + 1) == "/" and raw(i + 2)[:1].isupper():
+            n = 3
+            while touch(i + n) and re.fullmatch(r"[\w/+-]+", raw(i + n)):
+                n += 1
+        elif whole and re.fullmatch(r"[A-Z]\.\s?[SD]\.\s?T\.\s?", w):
+            n = 1
+        elif whole and re.fullmatch(r"[ECMP]\.\s?T\.\s?", w):
+            n, kind = 1, "maybe"
+        elif whole and (w.upper() in _CAPS and (w.isupper() or w == "ChST")):
+            n = 1
+            if raw(i + 1).isdigit() and touch(i + 1) and touch(i + 2):  # EST5EDT
+                n = 3
+        elif whole and x == "coordinated" and at(i + 1) == "universal":
+            n = 3 if at(i + 2) == "time" else 2
+        elif whole and x == "universal" and at(i + 1) == "time":
+            n = 2
+            if at(i + 2) == "coordinated":
+                n = 3
+            elif at(i + 2) == "," and at(i + 3) == "coordinated":
+                n = 4
+        elif whole and x == "zulu":
+            n = 1
+        elif whole and x == "greenwich" and at(i + 1) == "mean":
+            n = 3 if at(i + 2) == "time" else 2
+        elif whole and x in _LANDS and (k := _land(low, i)):
+            n = k
+        elif whole and x in {"standard", "daylight"} and at(i + 1) == "time":
+            n = 2
+        elif whole and x == "daylight" and at(i + 1) in {"saving", "savings"}:
+            n = 3 if at(i + 2) == "time" else 2
+        elif whole and x == "daylight" and at(i + 1) == "-" and at(i + 2) in {"saving", "savings"}:
+            n = 4 if at(i + 3) == "time" else 3
+        elif whole and x in {"timezone", "timezones"}:
+            n, kind = 1, "phone"
+        elif whole and x == "time" and at(i + 1) in {"zone", "zones"}:
+            n, kind = 2, "phone"
+        elif whole and x == "time" and at(i + 1) == "-" and at(i + 2) in {"zone", "zones"}:
+            n, kind = 3, "phone"
+        elif whole and x in {"the", "this", "that", "same"} and at(i + 1) == "zone":
+            n = 0 if at(i + 2) in {"where", "around", "near"} else 2
+        elif x == "the" and at(i - 1) in {"is", "as", "to", "means"} and at(i + 1) == "time":
+            n = 3 if at(i + 2) == "in" and re.match(r"[A-Z][a-z]", raw(i + 3)) else 0
+        elif whole and x == "zone" and at(i + 1) in {":", "="}:
+            n = 1
+        elif whole and x == "local" and at(i + 1) == "time":
+            if at(i + 2) in {"of", "in", "at", "for", "to"}:
+                n, kind = 3, "sure"
+            elif re.search(r"['\u2019]s\s$", s[:a]):
+                n, kind = 2, "phone"
+        elif whole and w == "D." or re.fullmatch(r"D\.C\.\s?", w):
+            n = 2 if at(i + 1) == "time" else 0
+        elif not re.match(r"[\w+\-\u2212:./]", before) and (k := _offset(s, a)):
+            out.append((a, k, "sure"))
+            while i < len(t) and t[i][1] < k:
+                i += 1
+            continue
+        if not n and whole:
+            if w in _MAYBE or x in _FOUR or x == "greenwich":
+                n, kind = 1, "maybe"
+            elif x == "summer" and at(i + 1) == "time":
+                n, kind = 2, "maybe"
+        # "Dallas time", "Mexico City time", "DALLAS TIME", "on Dallas's clock"
+        if (not n or kind == "maybe") and whole and x not in _NO_PLACE:
+            k = 2 if at(i + 2) == "time" and at(i + 1) not in _NO_PLACE else 1
+            names = [raw(j) for j in range(i, i + k)]
+            if at(i + k) == "time":
+                if raw(i + k) in {"time", "Time"}:
+                    if all(re.fullmatch(r"[A-Z][a-z]+", y) for y in names):
+                        n, kind = k + 1, "place"
+                elif all(re.fullmatch(r"[A-Z]{4,}", y) for y in names):
+                    n, kind = k + 1, "place"
+            own = re.match(r"(?:[A-Z][a-z]+ )?[A-Z][a-z]+['\u2019]s (?:time|clock)\b", s[a:])
+            if own and at(i - 1) in {"in", "on"}:
+                n, kind = len(_W.findall(own[0])), "sure"
+        if not n:
+            i += 1
+            continue
+        end = t[min(i + n, len(t)) - 1][2]
+        if s[a:end].endswith(" "):
+            end = a + len(s[a:end].rstrip())
+        out.append((a, end, kind))
+        i += n
+    return out
+
+
+def _land(low: list[str], i: int) -> int:
+    """How many words "Eastern [European] [Summer] Time" takes; 0 when no zone starts here."""
+    k = i + 1
+    if low[i] in _FOUR and low[k : k + 1] and low[k] in {
+        "european", "africa", "indonesia", "australia", "australian"
+    }:  # fmt: skip
+        k += 1
+    if low[i] == "hawaii" and low[k : k + 2] == ["-", "aleutian"]:
+        k += 2
+    kind = low[k : k + 1] and low[k] in _KINDS
+    k += bool(kind)
+    if low[k : k + 1] == ["time"]:
+        return k + 1 - i
+    return k - i if kind else 0
+
+
+def _offset(s: str, a: int) -> int:
+    """Where an offset that starts at `a` ends: "-0400", "offset", "minus five hours", "4 hours
+    behind"; 0 when none does."""
+    some = rf"(?:\d{{1,2}}|{'|'.join(_NUM)})(?:\s+and\s+a\s+half)?[\s-]+(?:hours?|hrs?\.?)"
+    m = re.compile(
+        r"[+\-\u2212\u00b1]\d\d:?\d\d(?![\w/-]|\s?-?\d)"
+        r"|offsets?(?!\s+(?:the|his|her|their|its|any|some)\b)\b"
+        rf"|(?:add|added|adding|subtract|subtracted|subtracting|plus|minus|less)\s+{some}\b"
+        rf"|(?:take|took|taken|taking)\s+{some}(?=\s+(?:off|from|away)\b)"
+        rf"|{some}\s+(?:ahead|behind|fast|slow|off|difference|(?:later|earlier)\s+than"
+        r"|(?:was|were)\s+(?:added|subtracted|deducted|taken))\b",
+        re.I,
+    ).match(s, a)
+    if not m and re.search(r"\bby\s$", s[:a], re.I):  # "fast by an hour"
+        m = re.compile(rf"{some}(?!\w)", re.I).match(s, a)
+    return m.end() if m else 0
+
+
+def _zones_away(s: str, lead: str = "") -> list[_Zone]:
+    """Every zone the sentence names away from a clock time. `lead` is the sentence before."""
+    out, beside = [], lead + s
+    for a, b, kind in _candidates(s):
+        at = len(lead) + a
+        if _CLOCK.search(re.sub(r"\s", " ", beside[:at])):
+            beside = beside[:at] + " " * (b - a) + beside[len(lead) + b :]
+            continue
+        words, after = s[a:b], s[b:]
+        next_word = (re.findall(r"^\s+([A-Za-z]+)", after) or [""])[0]
+        if re.search(r"(?:Time|TIME)$", words):
+            if kind == "place" and (
+                re.match(r"['\u2019]s", after)
+                or next_word
+                and next_word.lower() not in _GOES_ON
+                and not next_word.isupper()
+            ):
+                continue  # "the Relay Time calls"
+            named = re.match(r"[A-Z][a-z]", next_word) and next_word != "Zone"
+            if words.endswith("Time") and named and re.search(r"\b(?:the|at)\s+$", s[:a], re.I):
+                continue  # "the Eastern Time Lounge"
+        if kind == "phone" and re.search(rf"\b{_DEVICE}['\u2019]s (?:own )?$", s[:a], re.I):
+            continue
+        if kind == "maybe" and not _can_be_a_zone(s, a, b, next_word):
+            continue
+        out.append(_Zone(a, b, re.fullmatch(rf"{_R}(?:\s+time)?", words, re.I) is not None))
+    return out
+
+
+def _can_be_a_zone(s: str, a: int, b: int, after: str) -> bool:
+    """Whether "ET", "WEST" or "Eastern" stands where a zone can."""
+    z = s[a:b]
+    if re.match(r"[A-Z][a-z]", after) and after not in {"Time", "Standard", "Daylight"}:
+        return False  # "Mountain View"
+    if after.lower() in {"district", "part", "side", "region", "coast"}:
+        return False
+    ends = re.match(r"\s*(?:$|[.,;:)\]\-\u2013\u2014])", s[b:]) or after.lower() in _STOPS
+    if z.islower() and not ends:
+        return False  # "central booking"
+    named = re.search(r"\b([A-Z])[\w.'\u2019-]*\s+([A-Z])[\w.'\u2019-]*\s*[(\[]\s*$", s[:a])
+    if named and named[1] + named[2] == z:
+        return False  # "Marcus Tate (MT)"
+    alone = r"|\btime,\s$" if not s[b:].strip(" .)") else ""
+    if re.search(r"\btimes?\s*[/\u2013\u2014-]\s*$" + alone, s[:a], re.I):  # "Call Time / PT"
+        return True
+    before = [w.lower().replace(" ", "") for w in _W.findall(s[:a])]
+    while before[-2:-1] and before[-1] in {"(", "["} and before[-2] in _LEADS:
+        before.pop()
+    if before[-1:] == [","] and before[-2:-1] and before[-2] in _LEADS and before[-2] in ":=([":
+        return True
+    follow = [w.lower() for w in _W.findall(s[b:])][:3]
+    if before and (before[-1] in _LEADS or before[-2:] == ["ahead", "of"]):
+        return True
+    if follow and (
+        follow[0] in _THEN
+        or follow[0] in {"is", "was", "are", "were"}
+        and follow[1:2]
+        and follow[1] in _USED
+        or follow[:2] in (["will", "be"], ["has", "been"])
+        and follow[2:]
+        and follow[2] in _USED
+        or follow[:1]
+        and follow[0] in {"should", "must", "may", "can"}
+        and follow[1:2] == ["be"]
+        and follow[2:]
+        and follow[2].endswith("ed")
+    ):
+        return True
+    if before[-1:] == ["the"]:
+        return len(z) > 2 and bool(ends)
+    while before and before[-1] in {"(", "["}:
+        before.pop()
+    rest = re.findall(r"\w+", (s[:a] + s[b:]).lower())
+    to = before[-1:] and before[-1] in {"to", "from", "for", "with", "of"}
+    return bool(to) and any(_ABOUT_TIME.fullmatch(w) for w in rest)
+
+
+def _time_nouns(w: list[str]) -> Iterable[tuple[int, int, bool]]:
+    """Each word for times: where it starts and ends, and whether it is one time ("the time")."""
+    for k, x in enumerate(w):
+        two = w[k + 1] if k + 1 < len(w) else ""
+        if x == "times" and w[k - 1 : k] not in (["york"], ["angeles"], ["financial"], ["clock"]):
+            also = two in {"and", "/", "&", "or"} and w[k + 2 : k + 3] in (["date"], ["dates"])
+            yield k, k + (3 if also else 1), False
+        elif x == "timings":
+            yield k, k + 1, False
+        elif x in {"timestamp", "timestamps"}:
+            yield k, k + 1, x == "timestamp"
+        elif x == "time" and two == "-" and w[k + 2 : k + 3] and w[k + 2] in _KEPT_IN:
+            yield k, k + 3, w[k + 2] == "stamp"
+        elif x == "time" and two in _KEPT_IN:
+            yield k, k + 2, two == "stamp"
+        elif x in {"clock", "clocks"} and two in {"times", "readings", "used"}:
+            yield k, k + 2, False
+        elif x == "hours" and two in _GIVEN:
+            yield k, k + 1, False
+        elif x in {"time", "hour"}:
+            yield k, k + (3 if w[k + 1 : k + 3] in (["and", "date"], ["/", "date"]) else 1), True
+
+
+def _past_what_they_are(w: list[str], k: int) -> Iterable[int]:
+    """Every place the words after "times" can end their own description: "stated", "in this
+    affidavit", "of the calls", "I give below"."""
+    seen, todo = set(), [(k, 0)]
+    while todo:
+        k, n = todo.pop()
+        if k in seen:
+            continue
+        seen.add(k)
+        yield k
+        if n == 3 or k >= len(w):
+            continue
+        if w[k] == "," and "," in w[k + 1 : k + 16]:  # "the times, which I took from it, are"
+            todo.append((w.index(",", k + 1) + 1, n + 1))
+        if w[k] in _GIVEN | _ALONE:
+            todo.append((k + 1 + (w[k : k + 2] in (["referred", "to"], ["set", "forth"])), n + 1))
+            if w[k : k + 2] == ["set", "out"]:
+                todo.append((k + 2, n + 1))
+        j = k + (w[k] in {"that", "which"})
+        if w[j : j + 1] and w[j] in {"i", "we"}:
+            j += 1 + (w[j + 1 : j + 2] == ["have"])
+            if w[j : j + 1] and w[j] in _I_GIVE:
+                todo.append((j + 1, n + 1))
+        if w[k] in {"that", "which"}:  # "that appear in the tables"
+            todo += [(i, n + 1) for i in range(k + 2, min(k + 10, len(w)))]
+        if w[k] in _OF:
+            for j in range(k + 1, min(k + 7, len(w))):
+                if w[j] in _IS or not re.match(r"[\w/]", w[j]):
+                    break
+                todo.append((j + 1, n + 1))
+
+
+def _is_verb(w: list[str], k: int, colon: bool = True) -> bool:
+    """A verb here, or a colon or bracket that no clock time follows."""
+    if w[k : k + 1] and w[k] in _IS:
+        return True
+    return colon and w[k : k + 1] and w[k] in {":", "=", "("} and not re.match(
+        r"[\d(]", "".join(w[k + 1 : k + 2])
+    )  # fmt: skip
+
+
+def _of_its_times(s: str) -> bool:
+    """Whether the sentence is about the document's times: they are what it speaks of ("all times
+    are ...", "times: ...", "each time stated is ..."), or what was converted or listed."""
+    w = re.findall(r"[\w'\u2019]+|[^\w\s]", s.lower())
+    while w and w[0] in {"(", "["}:
+        w = w[1:]
+    for k, end, one in _time_nouns(w):
+        first = k
+        if (
+            w[k - 2 : k - 1]
+            and w[k - 2] in {"date", "dates", "day", "days"}
+            and w[k - 1] in {"and", "/", "&", "or"}
+        ):
+            first = k - 2
+        after = list(_past_what_they_are(w, end))
+        listed = any(
+            j < len(w) and w[j] in {":", "=", "("} and re.match(r"[\d(]", "".join(w[j + 1 : j + 2]))
+            for j in after
         )
-        named = re.match(r"\s+(?:[A-Z][a-z]|district|part|side|region|coast)", s[m.end() :])
-        led = bool(before) and before[-1] in _LEADS or bool(re.search(r"[(\[]\s*$", s[: m.start()]))
-        add(m, m.start(), (led or bool(opens)) and not named)
-    return sorted(z for z in out if not _CLOCK.search(lead + s[: z[0]]))
-
-
-def _of_times(words: list[str]) -> bool:
-    """Whether the sentence speaks of times: not of how often, how long or when."""
-    for i, w in enumerate(words):
-        if not _TIME.match(w):
-            continue
-        if (
-            words[i + 1 : i + 2]
-            and words[i + 1] in _GIVEN
-            or words[i + 1 : i + 3] == ["in", "this"]
-        ):
-            return True
-        before = words[:i]
-        if w.startswith("zone") and before and before[-1] in {"@", "time"}:
-            if before[-1] == "@" or before[-2:-1] == ["@"]:
-                continue  # the zone's own word
-        if before and (before[-1] in _OFTEN or before[-1].isdigit()):
-            continue
-        if (
-            before
-            and before[-1] in _ONCE
-            and w in {"time", "hour"}
-            and "zone" not in words[i + 1 : i + 2]
-        ):
-            continue
-        if before[-2:-1] and before[-2] in {"by", "during", "until", "since", "around"}:
-            if before[-1] in {"the", "this"}:
+        # the words before it, back to "all", "the" or the start of a clause
+        back = first
+        while back > 0 and first - back < 3 and w[back - 1] not in _WHICH | _JOINS | _IS | {"a"}:
+            if not re.match(r"\w", w[back - 1]):
+                break
+            back -= 1
+        lead = w[back - 1] if back else ""
+        at = back - 1
+        while at > 0 and w[at] in _WHICH | {"of"} and (w[at - 1] in _WHICH or w[at - 1] == "of"):
+            at -= 1
+        when = at > 0 and w[at - 1] in _ONLY_WHEN
+        if not one:
+            opens = back == 0 or lead in _JOINS
+            if (opens or lead in _WHICH and not when) and any(_is_verb(w, j) for j in after):
+                return True
+            if lead == "all" and not when and first - back < 2 and not listed:
+                if not (w[back] in _NUM or w[back].isdigit()):
+                    return True
+            if first == 0 and not listed and w[end : end + 1] != ["square"]:
+                return True
+        elif not when and (lead in {"every", "each", "any", "no"} and first - back < 3):
+            if any(_is_verb(w, j, colon=False) for j in after):
+                return True
+        elif first and w[first - 1] in {"the", "a", "any"} and not when:
+            j = end + (w[end : end + 1] != [] and w[end] in _GIVEN)
+            if j > end and any(_is_verb(w, i, colon=False) for i in after if i >= j):
+                return True
+            for_all = w[j : j + 1] and w[j] in {"of", "for", "on", "beside"}
+            for_all = (
+                for_all and w[j + 1 : j + 2] and w[j + 1] in {"a", "an", "each", "every", "any"}
+            )
+            here = w[j + 1 : j + 2] == ["this"] and w[j + 2 : j + 3] and w[j + 2] in _DOCUMENTS
+            if (for_all or here or w[j : j + 1] == ["herein"]) and any(
+                x in _IS for x in w[j : j + 14]
+            ):
+                return True
+        if one and w[end : end + 1] and w[end] in {"is", "was"} and w[end + 1 : end + 2]:
+            if w[end + 1] in _GIVEN and not (first and w[first - 1] in _ONLY_WHEN):
+                return True
+        # what was done to them
+        every = (
+            lead in {"every", "each", "any"} or first and w[first - 1] in {"every", "each", "any"}
+        )
+        for x in range(max(0, first - 5), first):
+            between = w[x + 1 : first]
+            if any(not re.match(r"\w", y) for y in between):
                 continue
-        while before and before[-1] in _AT:
-            before = before[:-1]
-        if not (before and before[-1] == "at"):
-            return True
+            if _CONVERT.fullmatch(w[x]) and len(between) < 4 and (not one or every):
+                return True
+            if not _GIVE.fullmatch(w[x]) or not between:
+                continue
+            if between[0] in {"all", "every", "each", "any"}:
+                return True
+            governs = re.match(r"govern|control|appl", w[x])
+            if between == ["the"] and not one:
+                if governs or w[end : end + 1] and w[end] in {"as", "in", "exactly", "just"}:
+                    return True
+            if (
+                governs
+                and not one
+                and between in (["to", "the"], ["all", "the"], ["to", "all", "the"])
+            ):
+                return True
     return False
 
 
 def gives_a_zone(s: str, lead: str = "") -> bool:
-    """Whether a sentence that is not one of the plain ones gives the document's times a zone."""
+    """Whether a sentence that is not one of the plain ones leaves the document's times unread."""
     zones = _zones_away(s, lead)
     if not zones:
-        return False
+        one = " ".join(s.split())
+        return not _LISTED.fullmatch(one) and _of_its_times(one)
     rest, last = "", 0
-    for a, b, _ in zones:
-        rest, last = f"{rest}{s[last:a]}@", max(b, last)
-    rest += s[last:]
-    if _PHONE_SET.fullmatch(" ".join(rest.split())):
-        return False
-    if _of_times(_words(rest)) or _WHOLE.search(rest):
-        return True
-    plain = {w for w in _words(rest) if w.isalpha()}
-    if plain and not plain - set("all shown listed given in as the".split()):
-        return True  # "All UTC."
-    records = bool(_RECORD & set(_words(rest)))
-    for a, b, sure in zones:  # "They are in UTC."
-        before = [w for w in _words(s[:a]) if w not in "(["]
-        the = before[-1:] == ["the"]
-        before = before[:-1] if the else before
-        moved = before[-2:-1] and before[-2] in {"set", "moved", "switched", "changed"}
-        if moved or _PHONE.search(s[:a]):
-            continue
-        if sure and records:
-            return True
-        if not before or before[-1] not in _IN:
-            continue
-        person = b - a == 2 and before[-1] in {"to", "from"}  # "messages to PT"
-        person = person and not re.search(r"\b(?:convert|adjust)", s, re.I)
-        if not sure and (person or not records):
-            continue
-        if records or not (the and re.match(r"\s+(?:time\s+)?zone\b", s[b:])):
-            return True
-    return False
+    for z in zones:
+        rest, last = f"{rest}{s[last : z.a]}@", z.b
+    rest = " ".join((rest + s[last:]).split())
+    if m := _PHONE_SET.fullmatch(rest):
+        whose = {re.sub(r"['\u2019]s$", "", w) for w in m["whose"].lower().split()}
+        return bool(whose & _NOT_WHOSE)
+    return not (len(zones) == 1 and zones[0].region and _LIES_IN.fullmatch(rest))
+
+
+def plain(text: str) -> str:
+    """The text with quoted words blank: a message's, not the document's. A zone alone in quotation
+    marks ('Coordinated Universal Time ("UTC")') is the document's."""
+
+    def own(m: re.Match[str]) -> str:
+        said = m[0][1:-1]
+        found = [z for z in _candidates(said) if z[2] != "place" or " " in said]
+        alone = len(found) == 1 and not said[: found[0][0]].strip(" .,")
+        return f" {said} " if alone and not said[found[0][1] :].strip(" .,") else " " * len(m[0])
+
+    text = re.sub(
+        r"(?<=[(\[])(\s*(?:hereinafter|hereafter|or)\s*)(?=[\"\u201c])",
+        lambda m: " " * len(m[0]),
+        text,
+        flags=re.I,
+    )
+    return re.sub(r"\"[^\"]*\"|\u201c[^\u201d]*\u201d", own, text)
 
 
 def odd_beside(text: str, zone_at: int, end: int) -> bool:
@@ -250,16 +641,20 @@ def zone_called(words: str) -> str:
     return _ZONES[re.sub(r"\s+TIME$", "", " ".join(words.upper().split()))]
 
 
-def of_sentences(sentences: Iterable[str]) -> tuple[str | None, bool]:
-    """The one zone these sentences give every time, and whether they give one that is not read:
-    in other words, or two that differ. Quoted words are blank."""
+def of_sentences(sentences: Iterable[str]) -> tuple[str | None, str]:
+    """The one zone these sentences give every time, and why it is not read, if it is not: they
+    call the times approximate, say it in other words, or give two that differ. Quoted words are
+    blank."""
     found: set[str] = set()
-    lead = ""
+    lead = why = ""
     for s in sentences:
         # "9:07 p.m. EDT." can be broken into two sentences after "p.m."
         lead, before = s if s.endswith(" ") else f"{s} ", lead
         if m := _ALL.fullmatch(s):
             found |= {zone_called(x) for x in (m["a"], m["b"]) if x}
+            why = why or (TWO if len(found) > 1 else "")
         elif gives_a_zone(s, before):
-            return None, True
-    return (next(iter(found)), False) if len(found) == 1 else (None, bool(found))
+            if re.search(r"\b(?:approximat|estimate)", s, re.I) and _of_its_times(s):
+                return None, APPROXIMATE
+            why = why or OTHER_WORDS
+    return (None, why) if why or not found else (next(iter(found)), "")

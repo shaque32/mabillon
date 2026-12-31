@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from eval.fidelity.case_facts import LONG_MONTHS
 from eval.fidelity.case_words import CaseWords, Paragraph
-from eval.fidelity.doc_zone import ZONE, odd_beside, of_sentences, zone_called
+from eval.fidelity.doc_zone import APPROXIMATE, ZONE, odd_beside, of_sentences, plain, zone_called
 
 ABOUT = timedelta(minutes=8)  # "approximate; it is read as 8 minutes either side"
 DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
@@ -138,30 +138,25 @@ def read_times(words: CaseWords) -> list[Said]:
     return out
 
 
-def document_zones(words: CaseWords) -> dict[str, tuple[str | None, bool]]:
-    """Each document: the zone it states for all its times, and whether it states one the page
-    says is not read."""
+def document_zones(words: CaseWords) -> dict[str, tuple[str | None, str]]:
+    """Each document: the zone it states for all its times, and why the page says its times are
+    not read."""
     texts: dict[str, dict[int, str]] = defaultdict(dict)
     for p in words.paragraphs.values():
         texts[p.doc][p.number] = p.whole
     return {
-        doc: of_sentences(
-            _QUOTES.sub(lambda m: " " * len(m[0]), t)[a:b]
-            for t in wholes.values()
-            for a, b in sentences(t)
-        )
+        doc: of_sentences(plain(t)[a:b] for t in wholes.values() for a, b in sentences(t))
         for doc, wholes in texts.items()
     }
 
 
-def in_zone(said: list[Said], stated: tuple[str | None, bool]) -> list[Said]:
+def in_zone(said: list[Said], stated: tuple[str | None, str]) -> list[Said]:
     """Times with no zone beside them, in the one their document states for all its times."""
-    zone, unread = stated
-    if unread:
-        why = "the document states a time zone for its times in words Mabillon does not read"
+    zone, why = stated
+    if why:
         return [
             replace(s, kind="unread", start=None, end=None, why=why)
-            if s.compared and not s.zone
+            if s.compared and (not s.zone or why == APPROXIMATE)
             else s
             for s in said
         ]

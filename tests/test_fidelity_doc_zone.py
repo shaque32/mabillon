@@ -17,8 +17,9 @@ from eval import run_pipeline
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.doc_times import times_in
 from eval.fidelity.doc_zone import of_sentences
+from eval.fidelity.doc_zone import plain as unquoted
 from tests.test_fidelity_reader import fake_components
-from tests.zone_sentences import GIVES_A_ZONE, GIVES_NONE, IN_ONE_NUMBER
+from tests.zone_sentences import GIVES_A_ZONE, GIVES_NONE, IN_ONE_NUMBER, REFUSED_ALL_THE_SAME
 from tests.zone_sentences import ZONES as ZONE_NAMES
 from ui.app import App, Request
 
@@ -66,7 +67,7 @@ def test_a_zone_for_all_times_is_read_by_both_sides(text):
     _both_sides(text)
 
 
-@pytest.mark.parametrize("texts", [GIVES_A_ZONE, GIVES_NONE, IN_ONE_NUMBER])
+@pytest.mark.parametrize("texts", [GIVES_A_ZONE, GIVES_NONE, REFUSED_ALL_THE_SAME, IN_ONE_NUMBER])
 def test_the_two_readers_agree_on_every_sentence_of_the_class(texts):
     for text in texts:
         for z in ZONE_NAMES if "{}" in text else [""]:
@@ -76,11 +77,11 @@ def test_the_two_readers_agree_on_every_sentence_of_the_class(texts):
 def _both_sides(text: str) -> None:
     try:
         one = document_zone.settle(document_zone.statements(text))
-        tool = (_ZONES[one.zone.removesuffix(" time")] if one and one.zone else None, False)
-    except document_zone.Unread:
-        tool = (None, True)
-    plain = document_zone.unquoted(text)
-    assert of_sentences(plain[a:b] for a, b in sentences(text)) == tool, text
+        tool = (_ZONES[one.zone.removesuffix(" time")] if one and one.zone else None, "")
+    except document_zone.Unread as e:
+        tool = (None, e.note)
+    words = unquoted(text)
+    assert of_sentences(words[a:b] for a, b in sentences(text)) == tool, text
 
 
 _PLACE = re.compile(
@@ -139,8 +140,13 @@ def plain(tmp_path_factory) -> Counter:
         ),
         (
             UNREAD,
-            "states a time zone for its times in words Mabillon does not read",
+            "writes about its times or a time zone in words Mabillon does not read",
             "states no time zone for its times",
+        ),
+        (
+            "All dates and times are approximate.",
+            "says that its times are approximate",
+            "says that its times are exact",
         ),
     ],
 )

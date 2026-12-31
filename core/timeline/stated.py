@@ -635,9 +635,6 @@ def read_paragraph(
 
 
 _UNREAD_ZONE = "the time zone beside it is one Mabillon does not read"
-_UNREAD_DOCUMENT_ZONE = (
-    "the document states a time zone for its times in words Mabillon does not read"
-)
 
 
 def _unread_beside(text: str, t: _Time) -> bool:
@@ -653,13 +650,17 @@ def _unread_beside(text: str, t: _Time) -> bool:
 
 
 def in_the_documents_zone(st: StatedTime, said: list[document_zone.Statement]) -> StatedTime:
-    """A stated time with no zone beside it, in the one its document states for all its times."""
-    if st.zone is not None or not st.compared or not said:
+    """A stated time with no zone beside it, in the one its document states for all its times. A
+    document that calls its times approximate has none compared, a zone beside them or not."""
+    if not st.compared or not said:
+        return st
+    about = any(s.approximate for s in said)
+    if st.zone is not None and not about:
         return st
     try:
         one = document_zone.settle(said)
-    except document_zone.Unread:
-        return replace(st, kind="unread", start=None, end=None, note=_UNREAD_DOCUMENT_ZONE)
+    except document_zone.Unread as e:
+        return replace(st, kind="unread", start=None, end=None, note=e.note)
     if one is None or one.zone is None:
         return st
     zone = _ZONES[one.zone.removesuffix(" time")]

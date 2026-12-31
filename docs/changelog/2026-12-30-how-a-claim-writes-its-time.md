@@ -6,11 +6,17 @@
   testability 0.6.0 and report 0.60.1.
   1. I5: a document that says "All times in this affidavit are in UTC" had its claims read in the
      phone's zone. The zone is now read, from a closed list of names and a few plain sentence
-     forms. Any other sentence that names a zone away from a clock time and speaks of time in any
-     number ("every time", "the time of each event", "Time zone: UTC"), of the whole document ("UTC
-     throughout") or of what is in that zone ("they are in UTC"), or two that disagree, means its
-     timed claims are not tested, and the reason quotes the sentence. Not such a sentence: one that
-     says how often or how long ("many times"), what a phone was set to, or where a place is. The
+     forms. Any other sentence that names a zone, an offset or a time zone away from a clock time,
+     whatever else it says ("UTC applies", "Cellebrite was set to UTC", "All times are +00:00"), and
+     any other sentence whose subject is the document's times, whether or not it names a zone ("All
+     times are the server's"), means the document's timed claims are not tested, and the reason
+     quotes the sentence. So do two sentences that disagree. Let through is a closed list only: a
+     phone or device set to a zone (never software, a report or the examiner's own), a place that
+     lies in one, a zone's word inside a name ("Eastern District"), and a sentence that says no more
+     than where the times are listed. Abbreviations are those the time zone database has used since
+     1970, "Z" and "UT". Those that are also initials, a rank or a word (ET, CT, MT, PT, Z, UT, SGT,
+     WEST, MET, EAT, CAT, CAST, WET, WIT) and a region's word alone ("Eastern") count only where a
+     zone can stand. The
      Timeline, and the Gaps page's dates of claims, follow the same rule.
   2. I4: "9:07 p.m. Eastern", "9:07 p.m. on March 9, 2026, Pacific" and "9:07 p.m. New York time"
      were read in the phone's zone. The zone is now read where it is on the list and is the
@@ -49,16 +55,21 @@
      table's zone, so it is not read as the document's; "Signal/Telegram" and "the Face Time calls" are no zones; a
      claim's own "EDT" counts though the model copied less of the claim; the Timeline reads only
      the zone right beside a time; "never" is tested whatever the document says of its times.
-  11. Fixed after the Claude duet's review of e5a64ae7: the net for unread zone sentences was a list
-     of phrases and passed over the singular ("Every time in this affidavit is in UTC"), so a true
-     claim could be Contradicted. It is the rule in item 1 now. Of 44 sentences written for this, 35
-     were passed over before and none now. Of 25 more, written after the rule, it missed 2, since
-     closed. The tracer's own reader agrees on all of them. No sentence of the 13 practice cases is
-     read another way.
+  11. Fixed after the Claude duet's reviews of e5a64ae7 and 6f09b187: the net for unread zone
+     sentences fired only on words it knew, and twice passed over sentences ("Every time in this
+     affidavit is in UTC", then "All times are in Z" and "The software was set to UTC"), so a true
+     claim could be Contradicted. The overseer had the rule turned round: item 1 now stops
+     everything that is not on the closed list. Of 50 sentences written before the new code, it
+     missed 3 at first and 1 now. Of 183 written afterwards to break it, it missed 43 at first and
+     2 now. Every abbreviation of the zone database is read or refused. The tracer's own reader
+     agrees on all of these but one, which it refuses and the tool reads. No sentence of the 13
+     practice cases is read another way.
+     The reason quotes the sentence and says whether it is unread, names a second zone or calls the
+     times approximate; a plain form with "approximate and" is no longer read as exact times.
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
 - Where: PR #419, not merged
-- Verified: 370 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
+- Verified: 737 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
   them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
   verdict moves, with the phone-zone question answered or not; two claims not tested before give
@@ -70,8 +81,14 @@
 - Open: a count at "midnight" now stays open when the two midnights of that day give different
   counts, even if one fits the claim. A range in a US zone the document states may still wait for
   the examiner's answer about the phone's zone, though the answer cannot change it. "At 21:07"
-  with no zone is not read as a range. A document sentence that gives its times a zone in words
-  outside the rule in item 1 can still be passed over. A count or an absence "after 9 p.m. on June
+  with no zone is not read as a range. A document sentence can still be passed over
+  when it is about the calls or the log, not the times, and gives the zone in words that name none
+  ("9 p.m. means 9 p.m. in Raleigh", "The log is on New York hours"), when its zone stands beside a
+  clock time ("Read 9:07 as 9:07 UTC wherever it appears"), or uses "ET", "PT" or "Eastern" alone in
+  an odd place. A document that says "All dates
+  and times are approximate" has none of its timed claims tested, a zone beside the time or not:
+  each waits for the examiner, and its reason says that the document calls its times approximate.
+  Reading that one sentence as "about" on each clock time is for the launch, after v6. A count or an absence "after 9 p.m. on June
   2" ends at that day's midnight, as on main.
   "In September and October 2026" is not read as one range (another fix's find).
 - Affects: capabilities (more ways to write a time are read; fewer wrong Contradicted), customer-facing
