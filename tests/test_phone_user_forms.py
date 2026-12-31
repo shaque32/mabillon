@@ -481,6 +481,21 @@ def test_a_withdrawn_user_named_again_a_little_differently_is_asked_about(app, c
     assert _users(conn) == {ONE: (person, "Dan Petrov")} and _whose(conn) == ["Dan Petrov"]
 
 
+@pytest.mark.parametrize("same", [True, False])
+def test_a_withdrawn_users_own_name_goes_with_them_once_it_is_put_right(app, conn, same):  # noqa: F811
+    """The question was asked for a name a little different, and the name is put right with the
+    answer: it is the withdrawn user's own."""
+    person = _petrov(app, conn)
+    page = _send(app, step(app, "owners"), 0, "/stipulation/withdraw")
+    page = _send(app, page, **{f"person.{ONE}": "Dan Petrov"})
+    answer = person if same else "new"
+    page = _send(app, page, **{f"person.{ONE}": "Daniel Petrov", f"who.{ONE}": answer})
+    assert said(page).startswith("Saved.")
+    ((now, name),) = _users(conn).values()
+    assert name == "Daniel Petrov" and (now == person) is same
+    assert _whose(conn) == ["Daniel Petrov"]
+
+
 # ---------------------------------------------------------------- a page left open
 
 

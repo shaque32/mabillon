@@ -207,6 +207,25 @@ def test_the_command_line_tells_a_name_put_right_from_somebody_else(app, conn, c
     assert [name for _id, name in _users(conn).values()] == ["Marcus Reyes"]
 
 
+def test_the_command_line_takes_an_answer_it_did_not_ask_for(app, conn, capsys):  # noqa: F811
+    """A withdrawn user's name is theirs, so nothing is asked. Who says all the same who it is, or
+    that it is another person of that name, is taken at their word."""
+    person = _petrov(app, conn)
+    _send(app, step(app, "owners"), 0, "/stipulation/withdraw")
+    capsys.readouterr()
+    assert _stipulate(app, "Daniel Petrov", ONE, "--same-as", person) == 0
+    assert _users(conn) == {ONE: (person, "Daniel Petrov")}
+    _send(app, step(app, "owners"), 0, "/stipulation/withdraw")
+    assert _stipulate(app, "Daniel Petrov", ONE, "--another-person") == 0
+    assert capsys.readouterr().err == ""
+    second, name = _users(conn)[ONE]
+    assert second != person and name == "Daniel Petrov"
+    whose = "SELECT person_id FROM identity_links WHERE status = 'confirmed'"
+    assert conn.execute(whose).fetchall() == [(person,)]
+    log = _page(app, "/log")
+    assert f"Daniel Petrov used {LABEL[ONE]}. Another person than Daniel Petrov." in log
+
+
 def test_the_command_line_names_an_earlier_user_by_their_phone(app, conn, capsys):  # noqa: F811
     person = _petrov(app, conn)
     assert _stipulate(app, "Marcus Reyes", ONE, "--another-person") == 0

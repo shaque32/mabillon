@@ -702,6 +702,37 @@ def test_the_answer_that_somebody_else_used_it_counts_for_the_same_name_too(conn
     assert q.answer(phone_users.ANOTHER, [person, other]).apart_from == (person, other)
 
 
+@pytest.mark.parametrize("between", ["", "Marcus Reyes"])
+def test_an_answer_nobody_asked_for_is_about_whom_the_name_tells(conn, between):
+    """Petrov is withdrawn, or somebody else was named in his place and withdrawn. His name typed
+    for the phone again is his, so nobody is asked about. An answer given all the same, on the
+    command line or once a name was put right, is about him: he is not left out of it."""
+    petrov = _named(conn, PHONE1, "Daniel Petrov")
+    if not between:  # else he left the case, and only the log has him
+        _confirmed(conn, petrov)
+    else:
+        _named(conn, PHONE1, between)
+    _withdraw(conn, PHONE1)
+    q, new = phone_users.question(conn, PHONE1, "Daniel Petrov"), phone_users.ANOTHER
+    assert not q.open and not q.people
+    for shown in ([], [petrov]):
+        assert q.answer(petrov, shown) == phone_users.Answer("Daniel Petrov", None)
+        assert q.answer(new, shown) == phone_users.Answer("Daniel Petrov", None, (petrov,))
+    assert q.answer("person:nobody", []) is None
+    second = _named(conn, PHONE1, "Daniel Petrov", apart_from=q.answer(new, []).apart_from)
+    assert second != petrov
+    assert _whose(conn) == ([("Daniel Petrov", "confirmed")] if not between else [])
+    _withdraw(conn, PHONE1)
+    assert _named(conn, PHONE1, "Daniel Petrov") == second  # the last one named so
+    assert not _replayed(conn)
+
+
+def test_an_answer_for_a_phone_nobody_was_named_for_is_about_nobody(conn):
+    q = phone_users.question(conn, PHONE1, "Daniel Petrov")
+    assert q.answer(phone_users.ANOTHER, []) == phone_users.Answer("Daniel Petrov", None)
+    assert q.answer(phone_users.first_id(PHONE1), []) is None  # nobody the case has
+
+
 def test_another_person_of_the_same_name_is_another_person(conn):
     """The examiner says so: somebody else used this phone, who has the same name."""
     first = _named(conn, PHONE1, "Marcus Reyes")
@@ -713,7 +744,7 @@ def test_another_person_of_the_same_name_is_another_person(conn):
     assert not _replayed(conn)
 
 
-@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("seed", range(13))  # in the last one two of one name use one phone
 def test_an_examiner_who_knows_everybody_never_makes_two_people_of_one(conn, seed):
     """Four people, two of one name, are named for three phones in any order, each time as the
     question asks. The case never holds one of them twice, and never two of them as one."""
@@ -737,21 +768,21 @@ def test_an_examiner_who_knows_everybody_never_makes_two_people_of_one(conn, see
         q = phone_users.question(conn, device, name)
         shown = [k.person_id for k in q.people]
         read_as = phone_users.id_for(conn, device, name)
+        mine = [pid for pid in shown if who[pid] == x]
+        assert len(mine) <= 1
+        chosen = (mine[0] if mine else phone_users.ANOTHER) if shown else ""
         if not shown and who.get(read_as, x) != x:
-            # two people of one name on one phone, one after the other, read as one: only while
-            # that one is no other phone's user
+            # two people of one name on one phone, one after the other, read as one where nobody
+            # says otherwise: only while that one is no other phone's user
             assert not conn.execute(
                 "SELECT 1 FROM stipulations WHERE person_id = ? AND subject_id != ?"
                 " AND status = 'confirmed'",
                 (read_as, device),
             ).fetchone()
-            continue
-        mine = [pid for pid in shown if who[pid] == x]
-        assert len(mine) <= 1
-        chosen = (mine[0] if mine else phone_users.ANOTHER) if shown else ""
+            chosen = phone_users.ANOTHER  # as the command line takes it
         said = q.answer(chosen, shown)
         pid = _named(conn, device, said.name, person_id=said.person_id, apart_from=said.apart_from)
-        if pid in who and pid in shown:
+        if pid in who and (pid in shown or not shown):
             assert who[pid] == x
         who[pid] = x
         if rnd.random() < 0.3:

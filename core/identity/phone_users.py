@@ -154,6 +154,28 @@ def _used(conn: sqlite3.Connection) -> dict[str, list[str]]:
     return out
 
 
+def _called(conn: sqlite3.Connection) -> dict[str, str]:
+    """Everybody the case or its log names, by id."""
+    return names_given(conn) | dict(conn.execute("SELECT id, name FROM persons"))
+
+
+def _told(
+    conn: sqlite3.Connection, device_id: str, name: str, called: Mapping[str, str]
+) -> tuple[str, ...]:
+    """Whom statements about this phone named so, the last one first, but nobody who is another
+    phone's user now."""
+    elsewhere = {p for p, devices in _used(conn).items() if device_id not in devices}
+    said = [
+        s.person_id
+        for s in statements(conn)
+        if s.device_id == device_id and not s.of_a_removed_file
+    ]
+    each = dict.fromkeys((user_of(conn, device_id), *reversed(said)))
+    return tuple(
+        p for p in each if p in called and p not in elsewhere and same_name(called[p], name)
+    )
+
+
 def id_for(
     conn: sqlite3.Connection, device_id: str, name: str, apart_from: Collection[str] = ()
 ) -> str:
@@ -161,17 +183,9 @@ def id_for(
     the case already has: their own, if a statement about this phone gave them that name before
     and they are no other phone's user now, else one that never stood for anybody. apart_from:
     people the examiner said it is not."""
-    called = names_given(conn) | dict(conn.execute("SELECT id, name FROM persons"))
-    elsewhere = {p for p, devices in _used(conn).items() if device_id not in devices}
-    said = [
-        s.person_id
-        for s in statements(conn)
-        if s.device_id == device_id and not s.of_a_removed_file
-    ]
-    apart = {*apart_from, *elsewhere}
-    for person in (user_of(conn, device_id), *reversed(said)):
-        if person in called and person not in apart and same_name(called[person], name):
-            return person
+    called = _called(conn)
+    if before := [p for p in _told(conn, device_id, name, called) if p not in apart_from]:
+        return before[0]
     first = first_id(device_id)
     return first if first not in called else new_id(name, called)
 
@@ -208,21 +222,25 @@ class Question:
     name: str
     people: tuple[Known, ...]  # whom it could mean, the phone's own user first
     open: bool  # only the examiner can tell; False when the name tells
+    told: tuple[str, ...] = ()  # where nobody is asked about: whom the name tells (_told)
 
     def answer(self, chosen: str, shown: Collection[str]) -> Answer | None:
         """What to record for the examiner's answer: a person's id, ANOTHER, or "" for none. None
         while the question stands. An answer counts once everybody the name could mean was
         `shown`. The phone's own user takes the name as it was typed, and somebody from
-        elsewhere in the case keeps theirs."""
+        elsewhere in the case keeps theirs. Where the name tells and nobody is asked about, an
+        answer given all the same is about those it tells of."""
         if not chosen:
             return None if self.open else Answer(self.name, None)
+        if chosen in self.told:
+            return Answer(self.name, None, self.told[: self.told.index(chosen)])
         who = next((k for k in self.people if k.person_id == chosen), None)
         if not self.open and who is not None and who.here:  # the name they have already
             return Answer(self.name, chosen)
         if not {k.person_id for k in self.people} <= set(shown):
             return None
         if chosen == ANOTHER:
-            return Answer(self.name, None, tuple(shown))
+            return Answer(self.name, None, tuple(dict.fromkeys((*shown, *self.told))))
         return Answer(self.name if who.here else who.name, chosen) if who is not None else None
 
 
@@ -243,7 +261,8 @@ def question(conn: sqlite3.Connection, device_id: str, name: str) -> Question:
             here[user] = "rejected"
     own = next((p for p, status in here.items() if status == "confirmed"), None)
     others = {p for p, _name, _other in aliases.meant_by(conn, name)} - {own}
-    if others == {id_for(conn, device_id, name)}:
+    told = _told(conn, device_id, name, _called(conn))
+    if others == set(told[:1]):
         others = set()
     could = ([own] if own is not None else []) + sorted(others, key=lambda p: (p not in here, p))
     before = _before(conn, [p for p in could if p not in used and p not in here])
@@ -254,6 +273,7 @@ def question(conn: sqlite3.Connection, device_id: str, name: str) -> Question:
             for p in could
         ),
         bool(others) if own is None else not same_name(names[own], name),
+        told if own is None and not others else (),
     )
 
 
