@@ -114,6 +114,7 @@ from core.contracts import (
     EvidenceItem,
     Fidelity,
     PartAction,
+    PartFinding,
     PartSearch,
     ProvenanceTier,
     ReviewerKind,
@@ -788,12 +789,20 @@ def parts_table(conn: sqlite3.Connection, decision: VerdictDecision) -> str:
             f"{e(r.tier.value)}</div>"
             for r in p.records
         ) + "".join(f"<div>{_searched(s)}</div>" for s in p.searches)
-        finding = "differs" if decision.verdict is Verdict.CONTRADICTED else "shown"
         ruled = rules._ruling(p)[0]
+        # by the decision on the part, never by the verdict, which an override may have changed
+        finding = (ruled.finding if ruled else None) or p.finding
+        if finding is PartFinding.CONFIRM:
+            finding = PartFinding.SHOWN  # it was cited, so what it waited for is confirmed
+        if own := parts_of_claim.named_record(conn, decision, ruled):
+            shown += (
+                f"<div>named by the expert: {record_line(conn, own)} "
+                f"<span class='mono'>{e(own)}</span></div>"
+            )
         by_expert = ruled is not None and ruled.reviewer_kind is ReviewerKind.EXPERT
         tier = ProvenanceTier.CONFIRMED if by_expert else ProvenanceTier.COUNSEL_REVIEWED
         rows.append(
-            f"<tr><td>{q(p.words)}</td><td>{finding}<br>{tier.value}</td>"
+            f"<tr><td>{q(p.words)}</td><td>{finding.value}<br>{tier.value}</td>"
             f"<td>{shown or 'no record'}</td><td>{_part_step(p)}</td></tr>"
         )
     if not rows:

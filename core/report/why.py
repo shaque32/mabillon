@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 
 from core.audit.assumptions import CLAIM_ONLY_TEMPLATES
+from core.audit.invariants import FORBIDDEN_WORDS
 from core.contracts import (
     Assumption,
     AssumptionKind,
@@ -69,6 +70,7 @@ _PART_WAITS = re.compile(
     re.S,
 )
 _SEARCHED = re.compile(r"(\d+ found by the search )(.*)", re.S)
+_OWN_FINDING = "an expert's own finding"
 _EXPERT_SAID = " The expert's reason: \""
 PARTS_WAIT = (
     "The claim search read this claim part by part, and some parts wait for an expert's decision. "
@@ -141,6 +143,28 @@ def date_reason(reason: str) -> str | None:
 Href = Callable[[str, str | None, Stance | None], str | None]
 
 
+_FOUND_NEXT = re.compile(r"; (?=\d+ found by the search |confirmed in the case by )")
+_IN_QUOTES = re.compile(r"(?<!\w)(['\"])(.+?)\1(?!\w)", re.S)
+
+
+def _rests_on(basis: str) -> list[str]:
+    """What a part rests on, item by item: records first, then searches. The words a search
+    looked for may hold a semicolon themselves."""
+    head, *rest = _FOUND_NEXT.split(basis)
+    return [head, *rest] if _SEARCHED.fullmatch(head) else [*head.split("; "), *rest]
+
+
+def _with_cited(show: Callable[[str], str], text: str) -> str:
+    """`text` by `show`, and as cited every quoted word in it that Mabillon never prints itself:
+    why code refuses an answer (rule 5) may quote a record."""
+    out, at = [], 0
+    for m in _IN_QUOTES.finditer(text):
+        if FORBIDDEN_WORDS.search(m[2]):
+            out += [show(text[at : m.start()]), e(m[1]), q(_unrepr(m[2], m[1])), e(m[1])]
+            at = m.end()
+    return "".join([*out, show(text[at:])])
+
+
 def reason_html(show: Callable[[str], str], reason: str) -> str:
     """A stored reason as HTML by `show` (Names.html or Names.cite). What it holds of others'
     words that no quotation marks set apart is marked as theirs: the reason an expert typed
@@ -153,10 +177,10 @@ def reason_html(show: Callable[[str], str], reason: str) -> str:
         return f"{show(reason[:at])}{e(_EXPERT_SAID)}{said(words)}{e(chr(34))}"
     m = _PART_RESTS.match(reason)
     if m is None:
-        return show(reason)
+        return _with_cited(show, reason)
     basis = "; ".join(
         f"{show(x[1])}{q(x[2])}" if (x := _SEARCHED.fullmatch(one)) else show(one)
-        for one in m[3].split("; ")
+        for one in _rests_on(m[3])
     )
     return f"{show(reason[: m.start(3)])}{basis}{show(reason[m.end(3) :])}"
 
@@ -705,7 +729,7 @@ class _Writer:
         if m:
             on: list[str] = []
             ids: list[str] = []
-            for one in m[3].split("; "):
+            for one in _rests_on(m[3]):
                 found = _SEARCHED.fullmatch(one)
                 if found:
                     n = int(one.split()[0])
@@ -716,7 +740,8 @@ class _Writer:
                     on.append(self.names.html(one))
             if ids:
                 on.insert(0, self.records(ids, most=5, stance=Stance.SUPPORTS))
-            rests = f" rests on {'; '.join(on)}" if on else " rests on no record"
+            none = "the expert's own word" if m[4] == _OWN_FINDING else "no record"
+            rests = f" rests on {'; '.join(on) or e(none)}"
             return f"\u201c{q(_unrepr(m[2], m[1]))}\u201d{rests}. {e(_sentence(m[4]))}"
         text = reason.partition(": ")[2]
         return reason_html(self.names.html, f"Rule 5: {text[:1].upper()}{text[1:]}").partition(

@@ -86,7 +86,10 @@ def zones_unknown(
     if names_a_time(conn, words):
         read += [(did, at, at) for did, at in records if did]
     own = _written(claim)
-    stated = {did for did, tz in conn.execute("SELECT id, timezone FROM devices") if tz}
+    # a zone in words Mabillon cannot read ("(UTC-05:00) Indiana (East)") is none: an expert gives
+    # the phone's zone
+    phones = conn.execute("SELECT id, timezone FROM devices")
+    stated = {did for did, tz in phones if zones.stated_zone(tz)}
     settled = hold.kept | (zones.given_zones(conn).keys() - stated)
     waits = set()
     for did, start, end in read:

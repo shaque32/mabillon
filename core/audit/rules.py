@@ -228,8 +228,9 @@ Rule 5. The parts of the claim (rules 0.12.0, Arsh, 2026-12-29). The claim searc
         - some part rests on an observed record or such a search, and not on an expert's word alone;
         - rules 2d and 3g do not hold the number the claim states against it;
         - nothing stands against the claim on any assumption: no failed check, no contradicting or
-          complicating item that is not dismissed (all that blocks under rule 3d), and no person
-          whose ownership of a phone is unconfirmed.
+          complicating item that is not dismissed (all that blocks under rule 3d, and a label that
+          rule 3d' sets aside: that holds for code checks, not for parts), and no person whose
+          ownership of a phone is unconfirmed.
         The basis is confirmed when an expert decided every part, else counsel_reviewed, which
         never shows as confirmed. The decision cites the parts (cited_part_ids).
     (c) Otherwise UNPROVEN, and the reasons name each part and each condition that holds it back.
@@ -300,6 +301,7 @@ accepted a record its count does not name, is UNPROVEN again, as under 0.10.0.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -408,10 +410,17 @@ _WHOSE = (
     r"belong(?:s|ed|ing)? to(?! (?:one|the same|a single) (?:account|number|contact|user id)\b)"
     r"|operate[sd]?|control(?:s|led)?|used by|on behalf of|at the direction of"
 )
+# A word in capitals, in any alphabet ("GARCÍA", "ПЕТРОВ"), a script that has none included, and as
+# names write them ("McDONALD", "WEIß"); and initials ("A.B."). Read in the text after NFC.
+_SMALL = "".join(c for c in map(chr, range(0x10000)) if c.islower() and c != "ß")
+_CAP = rf"(?:(?![{_SMALL}])[^\W\d_])"
+CAPITALS = rf"{_CAP}(?:[{_SMALL}]{{1,2}}{_CAP}(?={_CAP}))?(?:{_CAP}|\d)*"
+INITIALS = rf"{_CAP}\.(?:{_CAP}\.)+"
 # These stand nowhere else: the checker does not ask these questions.
 _WHO_IS = re.compile(  # "is SUBJECT-1", "was the HAULER", "the same person", "goes by"
     r"\b(?i:is|was|are|were)(?i: also| actually| really| in fact| both| known as)*"
-    r" (?:(?i:the) )?(?!(?:SMS|MMS|RCS|UTC)\b)[A-Z][A-Z0-9]+\b(?!['’]s|[ -][a-z])"
+    r" (?:(?i:the) )?(?!(?:SMS|MMS|RCS|UTC)\b|U\.S\.)"
+    rf"(?:{CAPITALS}(?<=\w\w)\b(?!['’]s|[ -][{_SMALL}])|{INITIALS})"
     r"|\b(?i:the same (?:person|man|woman|individual|user)|(?:goes|went|known) (?:by|as))\b"
 )
 _NEGATIVE = re.compile(
@@ -1159,7 +1168,9 @@ def _read_parts(
         for w in x.waits:
             gap(f"Rule 5c: {said} is still to confirm: {w}.")
         out.missing += [(g, False) for g in out.gaps[before:]]
-        if m := re.search(rf"\b(?:{_WHOSE})\b", x.own, re.I) or _WHO_IS.search(x.own):
+        if m := re.search(rf"\b(?:{_WHOSE})\b", x.own, re.I) or _WHO_IS.search(
+            unicodedata.normalize("NFC", x.own)
+        ):
             gap(
                 f"Rule 5c: {said} says who somebody is, whose an account is or who controlled it "
                 f"({m[0]!r}). No decision on a part confirms that."
@@ -1503,6 +1514,7 @@ def decide_verdict(
             )
     tested = len(blockers)  # rule 5b: the blockers after these stand against the claim
     notes: list[str] = []
+    aside: list[str] = []  # rule 5b: so do the labels that rule 3d' sets aside for code checks
     # rule 1c: an unconfirmed near miss is listed for the expert; a wrong weekday blocks
     for f in core:
         for c in f.near_checks:
@@ -1570,6 +1582,12 @@ def decide_verdict(
                 "does not block support by code checks; an expert can review it."
                 for e in f.complicating
             ]
+            aside += [
+                f"Rule 3d: {e.record_id} complicates '{f.assumption.text}' and is not dismissed. "
+                "The time check answers that label only for support by code checks. The claim "
+                "waits while the label stands; an expert who finds it wrong dismisses it."
+                for e in f.complicating
+            ]
             continue
         blockers += [
             f"Rule 3d: {e.record_id} complicates '{f.assumption.text}' and is not dismissed."
@@ -1588,7 +1606,7 @@ def decide_verdict(
     if blockers and all_shown:
         standing = [f.disputed for f in core if f.disputed]
         standing += [_uncovered_reason(f) for f in core if f.unconfirmed_people]
-        standing += blockers[tested:]
+        standing += blockers[tested:] + aside
         if not standing:  # rule 5b
             by_expert = all(x.by_expert for x in read.parts)
             reasons.append(

@@ -3136,6 +3136,11 @@ def _claim_part(
             "conclusion or an argument, no phone record could show it.</p>"
         )
     out += _part_waits(conn, p.read)
+    if p.outdated and not x.stopped:
+        out.append(
+            "<p><strong>This part needs a new decision.</strong> One was made before something it "
+            "rests on, or waits for, changed in the case. That one no longer counts.</p>"
+        )
     out += _part_decided(p)
     if not x.stopped:
         out.append(_part_forms(page, st, x, p, back, anchor))

@@ -8,9 +8,10 @@ carrying a verdict until an expert ties the name to an account or a phone.
 
 What counts as a name here: a person of the case (name, surname, an alias an expert recorded), a
 name an expert gave a number or an account, a term the document defines in quotes and
-parentheses, and any word the claim writes in capitals. It leaves out what the case records as a
-phone or an event, apps, common abbreviations, and terms that end in a word for a thing ("SEARCH",
-"KEDZIE YARD"). An unknown word in capitals counts as a person: that only holds a verdict back.
+parentheses, and any word the claim writes in capitals, in any alphabet. It leaves out what the case
+records as a phone or an event, apps, common abbreviations, and terms that end in a word for a thing
+("SEARCH", "KEDZIE YARD"). An unknown word in capitals counts as a person: that only holds a verdict
+back.
 A name in ordinary letters that the case does not know ("Toby") is not seen here.
 """
 
@@ -18,9 +19,11 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Collection
 
 from core.audit import case_events
+from core.audit.rules import CAPITALS, INITIALS
 from core.identity import aliases
 from core.review import account_names, device_names
 
@@ -33,7 +36,9 @@ _DEFINES = re.compile(
     r"[\"“][^\"“”().!?]{1,60}[\"”][\s,]*)+\)",
     re.I,
 )
-_CAPITALS = re.compile(r"(?<![\w@#.-])[A-Z][A-Z0-9]*(?:[-'’#][A-Z0-9]+)*(?![\w@])")
+_CAPITALS = re.compile(
+    rf"(?<![\w@#.-])(?:{INITIALS}|{CAPITALS}(?:[-'’#](?:{CAPITALS}|\d+))*)(?![\w@])"
+)
 _NUMBERED = re.compile(  # "Individual-1", "Witness 2", "Person A"
     r"\b(?:subject|individual|person|victim|witness|target|defendant|source|suspect|informant"
     r"|co-?conspirator|agent|officer|buyer|seller|minor|associate|customer|male|female)"
@@ -46,7 +51,8 @@ _UNNAMED = re.compile(  # a person the document keeps unnamed
     r"|individual|person|man|woman|male|female|buyer|seller|caller))\b",
     re.I,
 )
-_ID = re.compile(r"(?=[A-Z]*\d)[A-Z0-9]{6,}")
+# an account's id ("HE4RT9WW"); a word with a number after it is a role ("HAULER1", "DEALER2")
+_ID = re.compile(r"(?=[A-Z]*\d)(?![A-Z]+\d{1,3}[A-Z]?$)[A-Z0-9]{6,}")
 _NOT_PEOPLE = frozenset(
     "id ids sms mms rcs utc gmt est edt cst cdt mst mdt pst pdt et ct mt pt am pm gps pin url usb"
     " sim imei vin ip us usa tv pdf jpg png gif ok and or the of".split()
@@ -73,13 +79,14 @@ def _defined(conn: sqlite3.Connection) -> set[str]:
 
 def _is_thing(term: str) -> bool:
     last = aliases.key(term).split()[-1:]
-    return bool(last) and last[0] in _THINGS
+    return bool(last) and last[0].rstrip("0123456789") in _THINGS  # "PHONE1"
 
 
 def named(conn: sqlite3.Connection, words: str) -> list[tuple[str, str | None, str | None]]:
     """(the name as written, person id, identifier) for each name a part's own words give, in
     order: a person of the case, a number or account an expert named, or neither. What stands in
     double quotes is the record's, unless it is a term in parentheses."""
+    words = unicodedata.normalize("NFC", words)  # as aliases.spans counts its places
     own = _QUOTED.sub(lambda m: '"' * len(m[0]), words)
     for d in _DEFINES.finditer(words):  # (the "BUYER") names the BUYER
         own = own[: d.start()] + re.sub(r"[\"“”]", " ", d[0]) + own[d.end() :]
@@ -127,7 +134,7 @@ def named(conn: sqlite3.Connection, words: str) -> list[tuple[str, str | None, s
     for s, e in runs:
         if aliases.key(own[s:e]) in apps:  # "LINE"
             continue
-        left = [w for w in own[s:e].split() if w.casefold() not in _NOT_PEOPLE]
+        left = [w for w in own[s:e].split() if w.casefold().replace(".", "") not in _NOT_PEOPLE]
         # "HE4RT9WW" is an account's id, not a name
         if not _is_thing(own[s:e]) and not all(_ID.fullmatch(w) for w in left):
             spans.append((s, e, None, None))

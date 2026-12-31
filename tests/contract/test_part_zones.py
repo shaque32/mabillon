@@ -121,6 +121,17 @@ def test_whose_zone_counts(conn):
     assert waits(conn, "on March 12, 2026", on=every) == ("dev:none", "dev:utc")
 
 
+@pytest.mark.parametrize("raw", ["(UTC-05:00) Indiana (East)", "America"])
+def test_a_zone_in_words_nobody_can_read_is_none_until_the_expert_gives_one(conn, raw):
+    conn.execute("UPDATE devices SET timezone = ? WHERE id = 'dev:none'", (raw,))
+    assert waits(conn, "at 9:04 p.m.", on=("dev:none",)) == ("dev:none",)
+    actions.set_device_zone(conn, "dev:none", LA, EXAMINER)
+    assert waits(conn, "at 9:04 p.m.", on=("dev:none",)) == ()
+    # once the file states one, what the expert gave settles nothing
+    conn.execute("UPDATE devices SET timezone = 'America/Chicago' WHERE id = 'dev:none'")
+    assert waits(conn, "at 9:04 p.m.", on=("dev:none",)) == ("dev:none",)
+
+
 def test_a_kept_answer_for_a_zone_the_file_no_longer_states_settles_nothing(conn):
     actions.answer_zone_question(conn, "dev:file", KEPT, EXAMINER)
     conn.execute("UPDATE devices SET timezone = 'America/Chicago' WHERE id = 'dev:file'")

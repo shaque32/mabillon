@@ -306,6 +306,44 @@ def test_an_open_label_blocks_beside_an_accepted_record_off_the_count(op, stray,
         assert f"Rule 3d: {MSG} complicates" in why(d)
 
 
+@pytest.mark.parametrize("by", YES)
+@pytest.mark.parametrize(
+    ("label", "want"), [(S.OPEN, UNPROVEN), (S.AI_ACCEPTED, UNPROVEN), (S.DISMISSED, SUPPORTED)]
+)
+def test_a_label_set_aside_for_code_checks_still_stands_against_accepted_parts(by, label, want):
+    """No core identity row, so code checks cannot carry the claim and its parts have to. Rule 3d'
+    answers the label for code checks alone."""
+    text = "A call was made at 9:04 p.m."
+    when = asm(1, K.TIME)
+    item = ev(7, when, Stance.COMPLICATES, label)
+    on = chk(when, name="record_time").model_copy(update={"record_ids": (MSG,)})
+    parts = [part(text, by=by, text=text)]
+    d = decide(parts, [when], [item], [on], cl=claim(text))
+    assert d.verdict is want
+    if want is UNPROVEN:
+        assert f"this stands against it: Rule 3d: {item.record_id} complicates" in why(d)
+    else:
+        assert d.cited_part_ids == (parts[0].id,)
+    # without the parts nothing changes: the claim lacks its sender
+    assert decide((), [when], [item], [on], cl=claim(text)).verdict is UNPROVEN
+
+
+@pytest.mark.parametrize(
+    "who",
+    ["GARCÍA", "MUN\u0303OZ", "ПЕТРОВ", "McDONALD", "WEIß", "张伟", "A.B.", "the SUBJECT-1"],
+)
+def test_who_somebody_is_stays_open_in_any_alphabet(who):
+    text = f"The user of the account is {who}."
+    d = decide([part(text, text=text)], cl=claim(text))
+    assert d.verdict is UNPROVEN and "says who somebody is" in why(d)
+
+
+@pytest.mark.parametrize("what", ["SMS", "U.S. mail", "PETROV's", "a phone", "in Ávila"])
+def test_what_says_who_nobody_is(what):
+    text = f"It was {what}."
+    assert "says who somebody is" not in why(decide([part(text, text=text)], cl=claim(text)))
+
+
 @pytest.mark.parametrize("stray", [S.ACCEPTED, S.COUNSEL_ACCEPTED])
 def test_no_accepted_part_sets_that_label_aside(stray):
     text = "PETROV sent a message on March 12."

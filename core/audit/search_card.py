@@ -30,6 +30,12 @@ class ShownPart:
     read: ClaimPart  # as the rules read it now
     decided: PartDecision | None  # the decision that stands on exactly this part
 
+    @property
+    def outdated(self) -> bool:
+        """Whether the part was decided, and what it rests on or waits for changed since: that
+        decision no longer counts, and none was made on the part as it is now."""
+        return self.decided is None and rules._ruling(self.read)[1] > 0
+
 
 # What rules.py says when only the link between the parts' records is missing (rule 5a, 5b). The
 # card asks its one question then, and at no other time (tests/test_parts_of_claim.py pins both).
@@ -114,8 +120,10 @@ def moves_verdict(
     decision: tuple[PartDecision, Mapping[str, Any]] | None = None,
     same_event: SameEvent | None = None,
 ) -> bool:
-    """Whether the verdict on screen would be another one with this decision too. False while an
-    expert's override stands on it: that has the last word until they re-run the verdicts."""
+    """Whether the verdict on screen would be another one with this decision too, or would rest on
+    other parts or another reason where it rests on parts: it cites them and prints who decided
+    them. False while an expert's override stands on it: that has the last word until they re-run
+    the verdicts."""
     from core import pipeline
     from core.review import redecide
 
@@ -131,7 +139,11 @@ def moves_verdict(
     was = pipeline.load_verdict(conn, claim_id, run["run_id"])
     if now is None or was is None or was.override_note is not None:
         return False
-    return (now.verdict, now.supported_basis) != (was.verdict, was.supported_basis)
+    if (now.verdict, now.supported_basis) != (was.verdict, was.supported_basis):
+        return True
+    return bool(was.cited_part_ids) and (
+        (now.cited_part_ids, now.reasons) != (was.cited_part_ids, was.reasons)
+    )
 
 
 def files_searched(conn: sqlite3.Connection) -> tuple[tuple[str, str], ...]:

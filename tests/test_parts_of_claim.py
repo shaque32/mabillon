@@ -4,6 +4,7 @@ what a bundle checks again. On synthetic case01 and small cases made up here; no
 
 from __future__ import annotations
 
+import html as html_
 import json
 import re
 import sqlite3
@@ -11,6 +12,7 @@ import zipfile
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import pytest
 
@@ -21,13 +23,16 @@ from core.audit import rules, search_card
 from core.audit.invariants import InvariantViolation, check_report_text
 from core.bundle.verify import FAIL, NOTE, PASS, failed, verify_bundle
 from core.contracts import (
+    AssumptionKind,
     Claim,
     ClaimStatus,
     ClaimType,
     PartAction,
     PartFinding,
+    Stance,
     SupportedBasis,
     Verdict,
+    assumption_id,
 )
 from core.report.html import render_report
 from core.review import audit_log, status
@@ -41,7 +46,21 @@ from core.review.actions import (
 from core.review.redecide import redecide
 from eval import run_pipeline as rp
 from tests.deciding import drawn_now
-from tests.test_claim_search import EXAMINER, MSG, _export, _forge, _kept, _log, _run, part
+from tests.test_claim_search import (
+    ASK,
+    EXAMINER,
+    GOOD,
+    MSG,
+    PROMPT,
+    RuntimeFake,
+    _components,
+    _export,
+    _forge,
+    _kept,
+    _log,
+    _run,
+    part,
+)
 from tests.test_claim_search_checks import OTTO
 from tests.test_claim_search_named import Pair
 from tests.test_record_page import _Reader
@@ -234,6 +253,69 @@ def test_an_override_may_go_back_to_what_the_parts_gave(conn):
     # a claim whose verdict rests on no part still needs supporting evidence
     with pytest.raises(ReviewError, match="supporting evidence you accepted"):
         override_verdict(conn, "C10", Verdict.SUPPORTED, EXAMINER, "I think so.")
+
+
+def _good(prompt: str) -> str:
+    if "[REFUSED START]" in prompt or "[data " not in prompt:
+        return "{}"
+    return json.dumps(ASK if "round 1 " in prompt else GOOD)
+
+
+@pytest.fixture(scope="module")
+def labelled(tmp_path_factory):  # noqa: ANN001, ANN201
+    """C05 audited with its time row alone, naming nobody, on which the model said "complicates" of
+    the record the time check computed (rule 3d'); and C10, contradicted."""
+    conn = rp.build_case("case01", tmp_path_factory.mktemp("label") / "case01.db")
+    _kept(conn)
+    comps = _components(conn, on=False)
+    build, label = comps.assumptions.build, comps.labeler.label
+
+    class Times:
+        def build(self, claim):  # noqa: ANN001, ANN202
+            if claim.id != "C05":
+                return build(claim)
+            (a,) = [a for a in build(claim) if a.kind is AssumptionKind.TIME]
+            params = a.params.model_copy(update={"person_ids": ()})
+            made = assumption_id(claim.id, a.template_id, params)
+            return [a.model_copy(update={"id": made, "params": params})]
+
+    class Doubts:
+        def label(self, a, cand):  # noqa: ANN001, ANN202
+            said = label(a, cand)
+            if a.claim_id != "C05" or cand.record_id != MSG:
+                return said
+            return said.model_copy(update={"stance": Stance.COMPLICATES, "quote": "need 2 more"})
+
+    comps.assumptions, comps.labeler = Times(), Doubts()
+    comps.claim_search = cs.create(conn, model=RuntimeFake(respond=_good), template=PROMPT)
+    pipeline.run_audit(conn, comps, claim_ids=["C05", "C10"])
+    yield conn
+    conn.close()
+
+
+def test_a_label_on_a_checked_time_holds_the_claim_and_never_stops_the_re_run(labelled, tmp_path):
+    conn = _copy(labelled, tmp_path)
+    accept_all(conn)  # the preview behind each decision decides the claim too
+    redecide(conn, EXAMINER)
+    v = verdict(conn)
+    assert v.verdict is Verdict.UNPROVEN
+    (line,) = [r for r in v.reasons if "this stands against it" in r]
+    assert MSG in line and "an expert who finds it wrong dismisses it" in line
+    assert verdict(conn, "C10").verdict is Verdict.CONTRADICTED  # every verdict is there
+    check_report_text(render_report(conn))
+    # the claim page leads to the label, and dismissing it there lets the claim stand
+    get, post = _app(conn, tmp_path)
+    page = get("/claim", id="C05")
+    assert "this stands against it" in page
+    links = {html_.unescape(x) for x in re.findall(r"href='(/evidence\?[^'#]*)", page)}
+    asked = [dict(parse_qsl(x.partition("?")[2])) for x in links]
+    label = next(x for x in asked if f"|{MSG}|" in x["id"])
+    form = _forms(get("/evidence", **label), "/evidence/decide")[0]
+    post("/evidence/decide", **form | {"answer1": "dismissed", "reason": "It is the same time."})
+    post("/redecide")
+    page = get("/claim", id="C05")
+    assert "Supported (expert-confirmed)" in page
+    conn.close()
 
 
 # ---------------------------------------------------------------- the one question
@@ -543,6 +625,45 @@ def test_the_report_lists_each_part_with_its_record_and_who_decided_it(conn):
     assert MSG in table and f'<span class="said">{WHY}</span>' in table and "confirmed" in table
 
 
+def test_the_report_gives_a_parts_own_finding_and_the_record_the_expert_named(conn):
+    accept_all(conn)
+    redecide(conn, EXAMINER)
+    override_verdict(conn, "C05", Verdict.CONTRADICTED, EXAMINER, "My own reading of it.")
+    html = render_report(conn)
+    table = html.split("The parts of the claim this verdict rests on", 1)[1].split("</table>")[0]
+    # an override changes the verdict, not what was found on a part
+    assert table.count("<td>shown<br>") == 3 and "<td>differs<br>" not in table
+    assert "named by the expert: " in table and "no record" not in table
+    assert "rests on the expert's own word" in html_.unescape(html)
+
+
+def test_a_decision_taken_back_on_a_part_the_verdict_cites_makes_it_out_of_date(conn):
+    decide(conn, 1, OWN, "It was sent the day after.", says=PartFinding.DIFFERS)
+    decide(conn, 3, OWN, "The words are not the same.", says=PartFinding.DIFFERS)
+    redecide(conn, EXAMINER)
+    assert len(verdict(conn).cited_part_ids) == 2
+    assert not status.claim_state(conn, "C05").stale
+    assert decide(conn, 3, REOPEN) is True  # still contradicted, by the other part alone
+    assert status.claim_state(conn, "C05").stale
+    redecide(conn, EXAMINER)
+    assert len(verdict(conn).cited_part_ids) == 1
+    assert not status.claim_state(conn, "C05").stale
+
+
+def test_a_part_that_changed_after_its_decision_asks_for_a_new_one(conn, tmp_path):
+    asks = "This part needs a new decision."
+    decide(conn, 3, ACCEPT)
+    (was,) = _log(conn, cs.ACCEPT_ACTION)
+    # as an Accept of the first part before what it waits for changed: its id was another one then
+    was |= {"part_id": "part:C05|" + "0" * 64, "words": card(conn).parts[0].part.words}
+    audit_log.append(conn, datetime.now(UTC), EXAMINER, cs.ACCEPT_ACTION, was)
+    conn.commit()
+    get, _ = _app(conn, tmp_path)
+    assert get("/claim", id="C05").count(asks) == 1
+    decide(conn, 1, ACCEPT)
+    assert not any(p.outdated for p in card(conn).parts)
+
+
 def test_a_searchs_words_and_an_experts_reason_never_read_as_mabillons():
     from core.report.fmt import e
     from core.report.why import reason_html
@@ -552,6 +673,9 @@ def test_a_searchs_words_and_an_experts_reason_never_read_as_mabillons():
         '"He is guilty."',
         "Rule 5b: 'a': rests on msg:1; 3 found by the search messages (text deleted) (accepted by "
         "an expert).",
+        "Rule 5b: 'a': rests on msg:1; 3 found by the search messages (text he; was deleted); 1 "
+        "found by the search calls (no filter) (accepted by an expert).",
+        "Rule 5: the claim search's answer does not count: 'a': the record says 'it was deleted'.",
     ):
         check_report_text(reason_html(e, reason))
         with pytest.raises(InvariantViolation):

@@ -51,6 +51,7 @@ from core.contracts import (
     ProvenanceTier,
     ReviewerKind,
     SameEvent,
+    VerdictDecision,
     canonical_json,
     claim_part_id,
     text_sha256,
@@ -558,6 +559,18 @@ def given(conn: sqlite3.Connection, run_id: str) -> dict[str, tuple[ClaimPart, .
     return {
         str(p["claim_id"]): from_entry(p, logs.get(p["claim_id"], Logged())) for _, p in entries
     }
+
+
+def named_record(
+    conn: sqlite3.Connection, decision: VerdictDecision, ruled: PartDecision | None
+) -> str | None:
+    """The record an expert named under their own finding on a part, for the report. The rules rest
+    such a part on the expert's word and are not given it."""
+    if ruled is None or ruled.action is not PartAction.OVERRULE:
+        return None
+    log = logged(conn, {"run_id": decision.pipeline_run_id}).get(decision.claim_id, Logged())
+    rid = next((x.get("on_record") for d, x in log.decisions if d == ruled), None)
+    return str(rid) if rid else None
 
 
 def tally(conn: sqlite3.Connection, run_id: str) -> dict[str, int]:

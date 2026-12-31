@@ -81,6 +81,13 @@ def untied(conn, words, tied=(LANG, VOSS), accounts=(A_LANG, A_VOSS)):
         ("Individual-2 and Witness 3 called LANG", ("Individual-2", "Witness 3")),
         ("a confidential source texted LANG", ("confidential source",)),
         ("CW-1 and the BUYER spoke to CW-1", ("CW-1", "BUYER")),
+        ("HAULER1 wrote to VOSS", ("HAULER1",)),  # a role with a number after it
+        ("DEALER2 and SUBJECT1A called LANG", ("DEALER2", "SUBJECT1A")),
+        ("GARCÍA texted LANG", ("GARCÍA",)),  # capitals in any alphabet
+        ("MUN\u0303OZ-DÍAZ texted LANG", ("MUÑOZ-DÍAZ",)),  # its accents written apart
+        ("ПЕТРОВ and 张伟 texted LANG", ("ПЕТРОВ", "张伟")),
+        ("McDONALD and WEIß texted LANG", ("McDONALD", "WEIß")),
+        ("A.B. texted LANG", ("A.B.",)),
     ],
 )  # fmt: skip
 def test_a_role_nobody_tied_is_an_untied_person(conn, words, want):
@@ -99,6 +106,11 @@ def test_a_role_nobody_tied_is_an_untied_person(conn, words, want):
         "the other KEDZIE YARD phone",
         'the message "CW-1 IS A RAT"',  # the record's words, not the claim's
         "user ID UWMUX2P3",
+        "user ID HE4RT9WW",
+        "PHONE1 and DEVICE2",  # things with a number after them
+        "at 9 P.M. in the U.S.",
+        "an iOS phone",
+        '"GARCÍA" was in the message',
         "buyer.fence@example.com wrote",
         "a langoustine for voss",
     ],

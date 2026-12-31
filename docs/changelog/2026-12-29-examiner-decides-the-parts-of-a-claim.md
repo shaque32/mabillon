@@ -48,6 +48,17 @@
     rules write a part as Python does, so words with both an apostrophe and a quotation mark came
     out with a backslash. Found by the citation checker on a practice phone, 2026-12-31
     (`core/report/names.py`). The stored reasons and the signed rules are unchanged.
+  - Four faults in the text signed on 2026-12-29, found by our own review and corrected before any
+    release (rules stay 0.12.0): a model's "complicates" label that rule 3d' sets aside for code
+    checks now stands against a claim carried by its parts, where rule 5b said Supported, the
+    invariants refused it and the re-run of every verdict stopped; a role with a number after it
+    ("HAULER1") and a name in capitals with an accent, in another alphabet, "McDONALD" or initials
+    is asked about like any other; and a phone whose file writes its zone in words Mabillon cannot
+    read is settled once an expert gives the zone.
+  - The report takes a part's finding from the decision on it, not from the verdict, which an
+    override may have changed, and names the record an expert put under their own finding. A
+    decision taken back on a part the verdict cites marks the claim "Not current", also when the
+    verdict stays the same. A part whose decision no longer counts says that it needs a new one.
 - Where: PR #377 (its second part)
 - Verified: `tests/contract/test_rules_0120.py`, `tests/contract/test_rules_0120_break.py`,
   `tests/contract/test_part_people.py`, `tests/contract/test_part_zones.py` and
@@ -63,11 +74,15 @@
   refused 3 of 51 right ones. With the lists, made with those answers in hand, 73 of the 160 pass
   and no more right ones are refused. So code alone stops about half of such answers at best: the
   person who reads the message beside each part is the check that counts.
-- Open: no real model has run the claim search in the app, and no unseen claim has tested it with an
-  examiner's decisions. Outside the app an examiner who accepted every proposal on the practice
-  claims got 0 wrong of 587 but one disclosed claim, whose key rests on a log outside the phone
-  (development data, no claim to customers). The setup page must name the claim search before any
-  case turns it on. Confirming an identity link after the audit still marks every claim "Not
+- Open: adding a person to the case after a part was accepted changes what the part waits for, so it
+  has to be decided again; the page says so. The checker leaves "$250" open beside "250 pls". A name
+  in ordinary letters that the case does not know ("Toby") is not asked about. The rules' stored
+  reason says "rests on no record" of a part an expert settled by their own word, also where they
+  named a record. No real model has run the claim search in the app, and no unseen claim has tested
+  it with an examiner's decisions. Outside the app an examiner who accepted every proposal on the
+  practice claims got 0 wrong of 587 but one disclosed claim, whose key rests on a log outside the
+  phone (development data, no claim to customers). The setup page must name the claim search before
+  any case turns it on. Confirming an identity link after the audit still marks every claim "Not
   current" until a full audit.
 - Affects: capabilities (none while the claim search is off)
 - Status doc: pending: section 3, row 11 and the table of outcomes, "rules 0.8.1" becomes "rules
