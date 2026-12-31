@@ -7,9 +7,13 @@ synthetic."""
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import sqlite3
+import subprocess
+import sys
 from datetime import UTC, date, datetime
 from html import unescape
 from pathlib import Path
@@ -622,3 +626,40 @@ def test_a_not_of_the_next_sentence_is_no_limit_of_the_claim() -> None:
     paragraph = "On March 5, 2026, SMITH met JONES in Tenn. SMITH did not text PETROV that day."
     claim = "SMITH met JONES in Tennessee on March 5, 2026."
     assert not lost_limits(claim, paragraph, "event", paragraph[:42])
+
+
+_KIDDO = (
+    'In the Skype message "We can try. Not sure when the kiddo is getting home.", "the kiddo" '
+    "refers to SUBJECT-2's child."
+)
+_THERE = (
+    'SUBJECT-1 texted SUBJECT-2, "Yeah. Might be a few minutes late, though. Want to meet me '
+    'there?", "there" meant the monthly meeting.'
+)
+_HALF = 'SUBJECT-2 wrote that "the kiddo" was "getting home".'
+
+
+def test_what_a_claims_quotes_leave_out_is_the_same_in_every_run() -> None:
+    """The quotes were taken out of the message one by one, in the order of a set, so the same
+    claim was left out of "Accept all" in one run and not in the next."""
+    code = (
+        "import json, sys; from core.claims.limits import lost_limits\n"
+        "print(json.dumps([[x.words for x in lost_limits(c, p, 'content_meaning') if x.kind =="
+        " 'quote'] for c, p in json.loads(sys.argv[1])]))"
+    )
+    pairs = json.dumps([(_KIDDO, _KIDDO), (_THERE, _THERE), (_HALF, _KIDDO)])
+    said = {
+        subprocess.run(  # noqa: S603 - this Python, on text of this test
+            [sys.executable, "-c", code, pairs],
+            env={**os.environ, "PYTHONHASHSEED": str(seed)},
+            cwd=Path(__file__).parent.parent,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for seed in range(6)
+    }
+    # the claim that quotes the whole message leaves nothing out; the one that quotes two pieces
+    # leaves out "Not sure"
+    whole = "We can try. Not sure when the kiddo is getting home."
+    assert [json.loads(x) for x in said] == [[[], [], [whole]]]
