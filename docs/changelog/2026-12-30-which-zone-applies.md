@@ -48,13 +48,16 @@
   (`eval/zone_hold_signed.py`) agrees on every result of 400 made-up logs.
 - Open: a real AXIOM export, and a UFDR of two extractions, have not been seen; both shapes are made
   up from the formats' descriptions. An Excel or PDF report that states two zones is not covered
-  here. The Timeline still shows a stated night between two dates as before.
+  here. The Timeline still shows a stated night between two dates as before. A phone whose zone text
+  is "America" still stops an audit until the examiner gives a zone, as on main (item 4). A UFDR that
+  states one zone under `DeviceInfoTimeZone` and another under `TimeZone` is read by the first name
+  alone; no such file has been seen.
 - Affects: capabilities (more results wait for the examiner's answer; a phone whose zone words are
   not read can be used), customer-facing claims (none changed)
 - Status doc: pending: in "Phone time zone", replace the sentence on a LEAPP phone whose zone
   records span the window with "a LEAPP phone's own zone records cover a claim's window only when
-  one stands within a day of each end and no day of the window lacks one"; add "a file that states
-  two zones for a phone sets none and lists both" and "a zone in words Mabillon does not read can be
+  one stands within a day of each end and no more than 25 hours of the window in a row lack one"; add
+  "a file that states two zones for a phone sets none and lists both" and "a zone in words Mabillon does not read can be
   given by the examiner"; add to the Timeline row "a phone the examiner said was in another zone is
   not compared"; set report 0.60.0, zone hold 1.1.0, leapp 0.4.7, ufdr 0.5.6, axiom 0.4.6, citation
   tracer 0.16.0.
