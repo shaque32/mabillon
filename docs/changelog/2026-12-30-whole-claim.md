@@ -46,7 +46,7 @@
   moved. Two claims are newly not tested, for the words "jr.parts.nyc" and "Lars". Claims
   checked by code alone went from 162 to 160. On the practice phones imported again by this code
   (iOS 17, Android 14, Android 13, iOS 15; 406 stored claims), no verdict changed. Three rounds of fresh sessions tried to break it; every
-  wrong verdict in plain wording they found has a test. Eval (model-free, cloud container,
+  wrong verdict in plain wording they found has a test; what later reviews found and is not fixed is under Open. Eval (model-free, cloud container,
   2026-12-30): case01 accuracy 1.00 with review and 0.55 without, case02 0.90 (aggregate only),
   case03 0.71, case04 0.54, case05 0.52, case06 0.50 on the signed sheets with no expert; 0 false
   supported in all. The same as before this change.
@@ -54,9 +54,20 @@
   not tested though a reader could settle them: "one message", "a single message", "a
   second call", "REYES or DIAZ", "3/12/26", "in March of 2026", "local time", and a day with no year
   where its paragraph states another year (above), or names its one year only as "the 2026
-  seizure". Other ways to write a year may exist, for example "FY.25", "Sep25", "CR-25-1234" or "two
-  summers ago": beside one, the day
-  is still read in the year the paragraph states, and the page shows the full date searched. Contrived wordings that can still be read wrongly: "with
+  seizure".
+  A number that is no year can do the same, in a paragraph with one year: "Unit 2025", "PO Box 2025",
+  "ext. 2025", "ID 2025", "star 2019", "Detective #1925", "Highway 1925", "Interstate 2025", "20-25
+  people".
+  Other ways to write another year still get through. Beside one, code reads the day in the year the
+  paragraph states, so the claim can be Supported or Contradicted from the wrong year; the page shows
+  the full date searched. The kinds known: digits of another script ("٢٠٢٥"); roman numerals in small
+  letters or with dots ("mmxxv", "M.M.X.X.V."); hyphens throughout ("two-thousand-twenty-five"); FY
+  and quarters with a dot, a space or "of", and other prefixes ("FY.25", "F.Y. 25", "Q3.25", "Q4 of
+  25", "SY25", "YE25", "FFY25"); a month and a year run together or reversed ("Sep25", "SEP 25",
+  "25SEP", "05302025", "12/25"); other apostrophe marks ("′25", "ʼ25"); case and docket numbers
+  ("CR-25-1234", "25cr123", "Docket 25-1234"); months, seasons and periods told from another date
+  ("last March", "the previous summer", "twelve months earlier", "two summers ago").
+  Contrived wordings that can still be read wrongly: "with
   each other" of messages in a group, "wrote (quote) with PETROV", and "between March 10 and March 12"
   for a record on one of those two days (read as inside).
 - Affects: capabilities (fewer wrong "supported" and wrong "contradicted"; some claims are now not
