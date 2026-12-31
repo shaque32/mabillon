@@ -41,6 +41,16 @@ _THE_ONE_TOLD = re.compile(  # "The earlier text from 0188 gave the code": one t
     r"^\W*the (?:earlier|later|latter|former) (?:text|sms|message|call)\b",
     re.I,
 )
+_SAYING = re.compile(  # what one text is said to say, twice over
+    r"\b(?:asking|saying|telling|writing|stating|offering|giving|requesting|informing|warning"
+    r"|instructing|agreeing|promising)\b",
+    re.I,
+)
+_IN_ONE = re.compile(
+    r"\bin (?:one|a single|the same|that same|a|the) (?:single )?(?:message|text|sms)\b"
+    r"(?! message| conv| thread| chat)",
+    re.I,
+)
 _SECOND = re.compile(  # a second message or call beside the one told of
     r"\b(?:respon[ds]\w*|react\w*|reaction|return\w*|exchang\w*|again|another|conversations?"
     r"|correspond\w*|back|in turn|whereas|both|saved|stored|contacts?|meant|later|earlier"
@@ -282,7 +292,13 @@ def _of_two_records(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> st
 
         if not bare and any(len(copies(i)) == len(cited) for i in cited):
             continue
-        if _THE_ONE_TOLD.search(plain[a:b]) or not any(
+        # "asking where QUILL was and asking for $300", each half on a text of its own
+        halves = len(_SAYING.findall(plain[a:b])) > 1 and not any(
+            all({c.id for c in p.records} & set(copies(i)) for p in here if p.records)
+            and len(here) > 1
+            for i in cited
+        )
+        if halves or _THE_ONE_TOLD.search(plain[a:b]) or not any(
                 _bears(check, claim, here, [cited[o] for o in copies(i)])
                    for i in cited if rows[i]):  # fmt: skip
             return (
@@ -343,6 +359,13 @@ def _more_than_one(check: AnswerCheck, claim: str, plain: str, a: int, b: int) -
     """Whether a sentence tells of more than one message or call, or may."""
     said = _THE_ONE.sub(lambda m: " " * len(m[0]), plain[a:b])
     acts = [v for v in check.who.reading(claim).verbs if v.kind in _ACTS and a <= v.start < b]
+    if _IN_ONE.search(said) and not re.search(r"\b(?:an)?other\b", said, re.I):
+        return False
+    # "texted X, asking for $300": what a text is said to say is no act beside its sending
+    sent = [v.start for v in acts if v.kind in ("send", "write") and not v.word.endswith("ing")]
+    said_so = [v for v in acts if v.kind in ("tell", "write") and v.word.endswith("ing")]
+    if sent:
+        acts = [v for v in acts if v not in said_so or v.start < sent[0]]
     quotes = [q for q in ca._QUOTED.finditer(claim, a, b) if not check._a_name(claim, q)]
     written = ca._blank(claim)[a:b]  # hours and days are read in the claim's own capitals
     clocks = list(ca._CLOCK.finditer(ca._undated(written)))

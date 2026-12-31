@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
   part by part, what they show (`core/audit/claim_search.py` 0.7.0, on
-  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.13.2). It runs after the
+  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.13.3). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -238,6 +238,16 @@
   numbers on 100 messages and 35 ways to name a period (`tests/test_claim_told.py`,
   `test_claim_search_narrowed.py`, `test_claim_together.py`). Checker 0.13.2. Replayed: none of the 2,327 ends another way than after the
   sixth review; both sets of 200 as there (0 wrong ones, 60 and 68 right, 5 and 21 with the key).
+  Eighth review, 2026-12-31: five kinds passed. Refused now, each with a test and its right twin
+  (`tests/test_claim_ordinary.py`): a number taken out of the words that say what it is ("needed 7"
+  on "need 10 have 7", "5 grams" on "5-10 grams", "four or five" on "bring 4"); a named time that no
+  check read ("the second half of March", "Christmas Day 2025", "over the weekend", "10:00 CET"),
+  now compared with the record or open (`core/audit/claim_ordinary.py`); one text that rests on two
+  records ("At 10:00 a.m. ADEYEMI texted QUILL asking for $300", the $300 in a text of 6 p.m.); a
+  month or feast where a name stands ("June texted QUILL"), "Max" on "max it", and "Diaz Jr." where
+  no name on a side has it; and a count of all that somebody did whose own phone is not in the case
+  ("ADEYEMI made two calls": this phone shows only those with its user). Checker 0.13.3. Replayed:
+  none of the 2,327 ends another way; both sets of 200 as before (0 wrong, 60 and 68 right).
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -269,14 +279,16 @@
   message of November 2; "$300" can pass on "300 fr", "AA batteries" on "AAA", and a mark such as
   "A-" on "B+"; "a zip" on "two zips", "a few dollars" on "a few hundred", "five five two one" on
   "five five one two", "miles away" on "5 mins away", "all week" on "mon and wed", "3:15 a.m." on
-  "3:15", "within three days of March 15" read as the three days after it. No list here is whole: each review that wrote wordings against the code
-  found others.
+  "3:15", "within three days of March 15" read as the three days after it.
+  "Mrs. Diaz" passes on a record tied to Marco Diaz, since no record holds a title. No list
+  here is whole: each review that wrote wordings against the code found others.
   Still open, right ones that are held back: a count split in two ("six by A and five by B"); an
   hour or weekday the message itself speaks of ("a ride on Monday"); "not", "last" and "came first"
   beside a record; a count with no days in its sentence in some wordings; "18 calls in total", "the
   first half of March" and most counts over "early March"; "a VIN ending in 4352", "a card ending in
-  4242"; "6/10" for a day; a number right after a short word that is no unit ("can 300 work", "pay jim
-  300"); "Interstate 95" on "i95", "six foot two", "17 years old" on "shes 17", "three times" on "we
+  4242"; "NOOR sent three messages" where only the other phone is here; "Easter" and other feasts
+  with no fixed day; "6/10" for a day; a number right after a short word that is no unit ("can 300
+  work", "pay jim 300"); "Interstate 95" on "i95", "six foot two", "17 years old" on "shes 17", "three times" on "we
   went 3 times", "5512" on "five five one two"; counts "up to" or "from" a day "onward"; one text told beside another that "also did"; names and days in a message in other letters.
 - Affects: privacy text (the signed rows on what a claim search would send); nothing else while off,
   and capabilities once turned on

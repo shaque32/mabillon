@@ -197,6 +197,8 @@ def test_a_reason_names_a_part_by_the_answers_own_words():
         ("to bring $1", "bring $1,500"),
         ("to bring $1", "bring $1.5k"),
         ("to bring $136", "bring $136.16"),
+        ("to meet at 5", "come at 5:30 not 5"),
+        ("to meet at 5", "meet me at 5-6"),
     ],
 )
 def test_a_number_that_is_only_a_piece_of_the_messages_is_not_shown(said, body):
@@ -209,11 +211,10 @@ def test_a_number_that_is_only_a_piece_of_the_messages_is_not_shown(said, body):
     [
         ("to meet at 5", "meet me at 5"),
         ("to meet at 5", "meet me at 5:00"),
-        ("to meet at 5", "come at 5:30 not 5"),
         ("to meet at about 5", "meet me at 5:03"),
         ("to meet after 5", "meet me at 5:30"),
         ("to meet at 5:30", "meet me at 5:30"),
-        ("to meet at 5", "meet me at 5-6"),
+        ("to meet at 5-6", "meet me at 5-6"),
         ("to bring 2 lamps", "bring 2 lamps"),
         ("to bring about 2 lamps", "bring 2.5 lamps"),
         ("to bring 30 lamps", "5:30 bring 30 lamps"),

@@ -421,9 +421,9 @@ def test_a_day_that_ends_a_count_does_not_bound_it():
     p = Phone()
     ids = [p.message(f"03-0{d} 10:00", f"note {d}") for d in (3, 5, 7)]
     s = used(p, "messages", **{"from": NOOR})
-    ends = "NOOR sent three messages, the last on March 7, 2026."
+    ends = "NOOR sent QUILL three messages, the last on March 7, 2026."
     assert p.refused(ends, part(ends, "shown", (ids[2], "note 7"), searches=[s])) == ""
-    on = "NOOR sent three messages on March 7, 2026."
+    on = "NOOR sent QUILL three messages on March 7, 2026."
     assert "the claim counts 'three messages', and 1 of" in p.refused(
         on, part(on, "shown", (ids[2], "note 7"), searches=[s])
     )
@@ -540,7 +540,7 @@ def test_a_right_count_on_a_day_written_without_its_year_is_let_through():
     p = Phone()
     ids = [p.message(f"03-04 1{h}:00", f"note {h}") for h in range(3)]
     s = used(p, "messages", **{"from": NOOR, "after": "2026-03-04", "before": "2026-03-04"})
-    claim = "NOOR sent three messages on March 4."
+    claim = "NOOR sent QUILL three messages on March 4."
     assert p.refused(claim, part(claim, "shown", (ids[0], "note 0"), searches=[s])) == ""
 
 
@@ -548,7 +548,7 @@ def test_a_count_other_than_the_one_found_is_not_shown():
     p = Phone()
     first, *_ = [p.message(f"03-04 1{h}:00", f"note {h}") for h in range(3)]
     s = used(p, "messages", **{"from": NOOR, "after": "2026-03-04", "before": "2026-03-04"})
-    three, five = (f"NOOR sent {n} messages on March 4, 2026." for n in ("three", "five"))
+    three, five = (f"NOOR sent QUILL {n} messages on March 4, 2026." for n in ("three", "five"))
     assert p.refused(three, part(three, "shown", (first, "note 0"), searches=[s])) == ""
     assert p.refused(five, part(five, "shown", (first, "note 0"), searches=[s])) != ""
 

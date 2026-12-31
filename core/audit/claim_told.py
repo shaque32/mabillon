@@ -472,7 +472,98 @@ def _region(
     for m in _PAIR.finditer(said):
         if len(pairs) > 1 and (number(m["a"]), number(m["b"])) not in pairs:
             return m[0]
-    return _of_another(said, whole)
+    return _joined_to(said, values) or _of_another(said, whole) or _taken_out(said, whole)
+
+
+_JOINED = re.compile(  # "four or five"
+    rf"(?<![\w.,:/$-])(?P<a>\d{{1,9}}|{NUMBER}),? (?:or|and|nor)"
+    rf" (?P<b>\d{{1,9}}|{NUMBER})\b(?![:.,/]\d|%)",
+    re.I,
+)
+_VERBS = {
+    w: stem
+    for stem, forms in {
+        "have": "have has had having got get gets getting holding holds held", "need": "need needs"
+        " needed needing nd", "want": "want wants wanted wanting wnt", "owe": "owe owes owed owing",
+        "pay": "pay pays paid paying", "send": "send sends sent sending", "give": "give gives gave"
+        " giving given", "bring": "bring brings brought bringing", "take": "take takes took taking",
+        "sell": "sell sells sold selling", "buy": "buy buys bought buying", "cost": "cost costs"
+        " costing", "lose": "lose loses lost losing", "keep": "keep keeps kept keeping",
+        "spend": "spend spends spent spending", "lend": "lend lends lent lending",
+        "make": "make makes made making", "charge": "charge charges charged charging",
+    }.items()
+    for w in forms.split()
+}  # fmt: skip
+_SO_MANY = re.compile(  # "have 7", "owes him $200", "had all ten"
+    rf"\b(?P<v>{'|'.join(_VERBS)}) (?:(?:u|you|me|him|her|them|us|like|only|about|just|the|all"
+    rf"|another|exactly|over|at least|(?-i:[A-Z]{{2,}})) )*[$€£]?"
+    rf"(?P<n>\d[\d,]*(?:\.\d+)?k?|{NUMBER})\b(?!:\d|%)", re.I
+)  # fmt: skip
+_OUT_OF = re.compile(
+    r"(?<![\w.,:/$-])(?P<n>\d+) (?:out )?of (?:(?:the|my|those|these|ur|your|his|her|them) )?"
+    r"(?P<all>\d+)\b(?![:/]\d)",
+    re.I,
+)
+_FROM_TO = re.compile(
+    r"(?<![\w.,:/-])[$€£]?(?P<a>\d{1,5}) ?(?:-|–|to) ?[$€£]?(?P<b>\d{1,5})\b(?![:/-]\d)", re.I
+)
+_NOT_THIS = re.compile(
+    r"\b(?:not|isnt|isn't|aint|wasnt|instead of|rather than) (?:a |the )?[$€£]?(?P<n>\d[\d,]*)\b"
+    r"(?![:/]\d)",
+    re.I,
+)
+_DENIED = re.compile(r"\b(?:not|no|never|instead|rather|\w+n't|than|against|refus\w+)\b", re.I)
+
+
+def _joined_to(said: str, values: Collection[float]) -> str:
+    for m in _JOINED.finditer(said):
+        if re.search(rf"\b(?:{'|'.join(_MONTHS)})[a-z]*\.? $", said[: m.start()], re.I):
+            continue
+        if {float(number(m["a"])), float(number(m["b"]))} - set(values) - {1.0}:
+            return m[0]
+    return ""
+
+
+def _amount(word: str) -> float:
+    return next((n for n, _ in _tokens(word) if n is not None), 0.0)
+
+
+def _taken_out(said: str, whole: str) -> str:
+    """A number the message gives, taken out of the words that say what it is: "needed 7" of "need
+    10 have 7", "had 10" of "got 7 of the 10", "5 grams" of "5-10 grams", "$300" of "not 300"."""
+    said, whole = (claim_figures.whole(t) for t in (said, whole))
+    mine = [(n, i) for i, (n, _) in enumerate(_tokens(said)) if n is not None]
+    values = [n for n, _ in _tokens(whole) if n is not None]
+    told: dict[str, set[float]] = {}
+    for m in _SO_MANY.finditer(whole):
+        told.setdefault(_VERBS[m["v"].casefold()], set()).add(_amount(m["n"]))
+    for m in _SO_MANY.finditer(said):
+        n = _amount(m["n"])
+        there = told.get(_VERBS[m["v"].casefold()])
+        if there and n not in there and n in values:
+            return m[0]
+    here = {n for n, _ in mine}
+    for m in _OUT_OF.finditer(whole):
+        n, total = float(m["n"]), float(m["all"])
+        if total in here and n not in here and values.count(total) == 1 and n < total:
+            if not re.search(rf"\b(?:of|out of|total|in all)\b[^.;]*\b{m['all']}\b", said, re.I):
+                return m["all"]
+    for m in _FROM_TO.finditer(whole):
+        a, b = float(m["a"]), float(m["b"])
+        if not a < b or len({a, b} & here) != 1 or values.count(a) + values.count(b) > 2:
+            continue
+        if a in here and re.search(r"\b(?:at least|or more|minimum|starting|from)\b", said, re.I):
+            continue
+        if b in here and re.search(
+            r"\b(?:at most|up to|no more than|maximum|as (?:much|many) as)\b", said, re.I
+        ):
+            continue
+        return m["a"] if a in here else m["b"]
+    for m in _NOT_THIS.finditer(whole):
+        n = _amount(m["n"])
+        if n in here and values.count(n) == 1 and not _DENIED.search(said):
+            return m["n"]
+    return ""
 
 
 _OF_THEM = re.compile(rf"\b(?:(?P<both>both)|(?P<n>{NUMBER})) of (?:them|us|the (?:men|women))\b",

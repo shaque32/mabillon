@@ -262,7 +262,9 @@ def test_a_day_written_before_its_month_needs_no_year():
     p = Phone()
     ids = [p.message(when, "hi") for when in ("03-18 23:32", "03-19 00:05")]
     days = {"after": "2026-03-18 23:30", "before": "2026-03-19 00:40"}
-    claim = "Between 2330 hours on {} March and 0040 hours on 19 March 2026, NOOR sent two texts."
+    claim = (
+        "Between 2330 hours on {} March and 0040 hours on 19 March 2026, NOOR sent QUILL two texts."
+    )
     for first, said in (("18", ""), ("19", "the claim counts 'two texts'")):
         c = claim.format(first)
         s = used(p, "messages", **{"from": NOOR, **days})

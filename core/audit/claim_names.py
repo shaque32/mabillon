@@ -18,7 +18,7 @@ _WORDS = frozenset(
     " papa bud guy man boss chief captain stroke carter ford day trip chance skip buck bud colt"
     " drake dash rocky ransom storm trace penny patience victor wade ward page gay dick randy tad"
     " tuck bob don win lance pierce tanner porter cook butler parker hall wood woods bush banks"
-    " rivers waters fields hill hills church swift strong short small little rush speed".split()
+    " max rivers waters fields hill hills church swift strong short small little rush speed".split()
 )
 _NEXT = frozenset(  # what follows a person who is spoken of
     "was is has had said says will would can could got gets wants wanted came comes went left"

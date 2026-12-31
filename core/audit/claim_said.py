@@ -627,6 +627,9 @@ class Said:
                 or re.match(rf"{_TITLE} ", m[0], re.I)
                 or re.search(r"(?:Special|Task Force) $|/$", text[: m.start()])
                 or re.match(r"/[A-Z]\b", text[m.end() :])  # "R/O"
+                or re.match(r"\. [A-Z ]", text[m.end() :])  # "M. Diaz", of a side
+                and len(m[0]) == 1
+                and any(w[0] == words[0] for w in sides if w)
                 or re.fullmatch(r"[A-Z]{3}", m[0])  # "300 CAD"
                 and re.search(r"\d $", text[: m.start()])
             ):

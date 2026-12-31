@@ -116,7 +116,7 @@ def test_letters_a_pattern_takes_for_plain_ones_do_not_raise():
         assert (got == "") is ok and (ok or "no record it rests on is dated" in got)
     s = used(p, "messages", **{"from": NOOR})
     for n, ok in (("one", True), ("f\u0131ve", False), ("s\u0130x", False)):
-        claim = f"NOOR sent {n} messages."
+        claim = f"NOOR sent QUILL {n} messages."
         got = p.refused(claim, part(claim, "shown", (m, "9pm"), searches=[s]))
         assert (got == "") is ok and (ok or "the claim counts" in got)
 
