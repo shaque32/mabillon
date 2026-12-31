@@ -20,7 +20,7 @@
   or false is refused; the text "no" counted as a yes. The validation scorer refuses pass 1 as its
   own repeat: compared with itself, a run always passes bar 6. No bar's threshold and no mark
   changes.
-- Where: PR #418
+- Where: main (#418, merged 2026-12-31)
 - Verified: 2026-12-31, on main 28a7be22 (#410 and #412 in) with this change, cloud container
   (4 cores, 15 GB), $0:
   all 37 planted faults are caught and the clean cases pass. tests/test_import_whole.py plants 35
@@ -48,7 +48,4 @@
   has two records under one id, so that rule is tested on made-up packages alone. Not a scored
   run.
 - Affects: none (evaluation only)
-- Status doc: pending: in the version list, import check becomes 1.4.6 (all an import
-  stores compared but its `NOT_COMPARED` list, not only the sample), the validation scorer 1.10.0 (refuses pass 1 as its own repeat),
-  and where section 7 names the claim extraction check, add "1.1.1: a run that lacks a document
-  passes no fresh bar".
+- Status doc: applied 2026-12-31

@@ -32,7 +32,7 @@
   said; the request letter still lists the line as not located. On Quoted messages, a document's
   quote with a label ("Petrov: 500 to the lot") whose words are only in a message with another
   number says so. Of a record that writes two texts, each is read for its own numbers.
-- Where: PR #401
+- Where: main (#401, merged 2026-12-30)
 - Verified: `tests/test_page_faults.py` (73 cut numbers, 70 whole ones, 17 for numbers with a
   space, 16 long numbers without their first groups in 4 places each, 3 without their last, 10 cuts
   that stay refused, 3 for words said twice, 16 for a list's number, 12 for a number right in front
@@ -93,7 +93,4 @@
   middle dot for a decimal point ("2·5 kilos") and a currency in letters typed against the number
   ("Rs.500").
 - Affects: capabilities, performance, customer-facing claims (fewer lines count as found; none is new)
-- Status doc: pending: "Report version": 0.56.0 (#401), under an exhibit's line that is not found,
-  the messages that hold the same words with other symbols or numbers are shown. The Context
-  Restore entry: matcher 1.2.0 (#401), a quote that cuts a number of the message short, or a line
-  that some message holds whole but for a number, is not found
+- Status doc: applied 2026-12-31

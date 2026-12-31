@@ -15,7 +15,7 @@
     the words that may stand beside a date, a month or a call length and leave it as it is. Any other
     word there and code does not read it: the claim stays Unproven, and the reason names the word. The model's
     own time range is held to the same rule.
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: `tests/test_touching_words.py`. The second reader's scripts that found the faults: no
   such claim is decided. Free replay (no model call, cloud container, 2026-12-25): 663 claims, no
   verdict changes, and 181 signed claims, the same. These claims shaped the change, so this is
@@ -26,5 +26,4 @@
   its date stays Unproven, on purpose.
 - Affects: capabilities (fewer claims are tested, and some wrong answers are gone); no privacy or
   performance change; no customer-facing claim change.
-- Status doc: pending: section 2, filler 35 "a date or a call length is read only when the words beside
-  it leave it as it is; two separate days are never read as one range".
+- Status doc: applied 2026-12-31

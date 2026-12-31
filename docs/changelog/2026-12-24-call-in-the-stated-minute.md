@@ -13,7 +13,7 @@
   another spelling of a number, one line that may be named twice, no recorded length, a direction
   that is not read. The rule is the one Arsh signed on 2026-12-24 (rules draft 3, written against
   caller 1.0.1); the last three check versions added two kinds of held calls, and they count too.
-- Where: branch (not merged)
+- Where: main (#391, merged 2026-12-29)
 - Verified: tests/checks/test_stated_minute.py. Random logs: 20,000 small logs in 4 seeds against a
   separate reading of the raw rows, 0 different. Replay of 663 development claims: the caller check
   now passes on 2 claims (both signed Supported) and names a near miss on 4 (all signed
@@ -24,4 +24,4 @@
   other way never decides alone. A pass still needs an expert's or counsel's accepted support when
   the claim rests on whose phone it is (rule 3c'').
 - Affects: capabilities (a check result, and a near miss that needs an expert)
-- Status doc: pending: checks caller 1.2.0 and nearest_record 1.1.0
+- Status doc: applied 2026-12-31

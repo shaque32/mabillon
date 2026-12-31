@@ -96,7 +96,7 @@
   tracer 0.8.2, quote check 1.2.1, sender check 1.4.4, time check 1.6.7, weekday check 1.2.5, count
   check 1.6.6, caller check 1.2.4, absence check 1.4.3, nearest_record 1.1.2, exhibit matcher 1.1.1,
   retriever 0.4.2, report 0.54.0.
-- Where: PR #398
+- Where: main (#398, merged 2026-12-29)
 - Verified: 2026-12-25 on #394 at 12323e4d and again 2026-12-29 on main at 6b7ae2b6, cloud container. tests/test_written_twice.py reads each case
   (a UFDR by the importer, ufdr-check and the import check's rules; Excel and AXIOM by their importers).
   27,500 random UFDR messages and calls that write fields up to three times: the three readers agree on
@@ -130,10 +130,4 @@
 - Affects: capabilities (such a record no longer supports or contradicts a claim about its direction,
   sender, time or length on one of two values). Verdict rules, privacy, performance and
   customer-facing claims none.
-- Status doc: pending: importer lines `cellebrite` 0.5.3 -> 0.5.4, `ufdr` 0.5.3 -> 0.5.4, `axiom` 0.4.3 ->
-  0.4.4 (a field written twice with two values is never settled by the first); quote check 1.2.0 -> 1.2.1 (no
-  quote takes in the bar between two texts of one record), exhibit matcher 1.1.0 -> 1.1.1, sender check
-  1.4.3 -> 1.4.4, time check 1.6.6 -> 1.6.7, weekday check 1.2.4 -> 1.2.5 (open on a record that holds two
-  texts); count check 1.6.5 -> 1.6.6 and nearest_record 1.1.1 -> 1.1.2 (the same record), absence check 1.4.2 ->
-  1.4.3 (a call of two lengths above 0 was answered), report 0.53.0 -> 0.54.0 (says when a cited record holds
-  two texts). A call that names several people on one side stores the first and holds "no contact" and counts open for the others. A record stored with no side for what it writes twice holds them, and the caller check, open for any two people it names.
+- Status doc: applied 2026-12-31

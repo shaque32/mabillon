@@ -48,7 +48,7 @@
   claim page and the report say that a raised number stands in a sentence and may be a footnote's
   mark. A footnote whose raised number counts on from the one above it is a footnote of its own even
   if its mark is on another page.
-- Where: PR #396, in place of #384
+- Where: main (#396, in place of #384, merged 2026-12-29)
 - Verified: 75 reader tests by the reader's author and 2 for the proposal; 27 more by the agent that
   attacked it (`tests/test_govdoc_attack.py`), 25 of which fail on the author's version, and 5 for
   the "Not covered" list. The comparison below is by that agent, not by the author. It then fixed
@@ -90,20 +90,4 @@
   govdoc-pdf/5 keeps its stored paragraphs, and importing it again is refused if they differ.
 - Affects: capabilities (claims proposed from an affidavit, what the claim page and the report say
   beside a paragraph, the "Not covered" list)
-- Status doc: pending: (1) in the header's version line, change "affidavit reader govdoc-pdf/5 since
-  #365, re-read at `d382116`" to "affidavit reader govdoc-pdf/6 since #384", and after "0.45.2 since
-  #370, re-read at `906655e`" add "; 0.54.1 since #384". (2) In "Report version", change the number on
-  main to "0.54.1 on main" and add "0.54.1 a paragraph that opens mid-sentence, may be the rest of
-  the one on the page before, or holds a raised number that may be a footnote's mark, says so
-  (#384)". (3) In the component versions, change
-  "`govdoc-pdf/5` (`core/ingest/govdoc.py`, #300, #365)" to "`govdoc-pdf/6`
-  (`core/ingest/govdoc.py`, #300, #365, #384)". (4) In the limits, after "The affidavit reader keeps
-  a paragraph whole across page breaks, footnote marks, footnote blocks and pleading line numbers
-  (govdoc-pdf/5, #300;" change govdoc-pdf/5 to govdoc-pdf/6 and add "#384 reads marks written as
-  superscript characters, and keeps a sentence it finds cut from the claim model, with a note on the
-  claim page and the sentence in the 'Not covered' list; a page break between two sentences of one
-  paragraph is joined only where paragraphs open with an indent; else it is not, and only after a
-  numbered paragraph is that noted; and a paragraph that no
-  number, indent, space or short line sets apart is read into the one above;". (5) In the list
-  of merged changes, add "affidavit reader govdoc-pdf/6, footnote marks written as superscript
-  characters and cut sentences (#384)".
+- Status doc: applied 2026-12-31

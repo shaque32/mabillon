@@ -19,7 +19,7 @@
     that is not.
   - A scoped bundle always ships a dismissed record that a claim's count includes, because the
     verdict rests on it. The report (0.51.0) says which records are at issue.
-- Where: branch (not merged)
+- Where: main (#391, merged 2026-12-29)
 - Verified: tests/test_rules_count_number.py (every review of one to four records, for "exactly",
   "at least" and "at most" 0 to 5, on a count that passed, failed or stayed open; case01 and case04
   from the examiner's decision to the report and to a bundle that verifies). 30,000 random phone
@@ -37,5 +37,4 @@
   time. The claim is then Supported by the checks, the verdict it gets with nobody reviewing (30 of
   28,800 review choices tried). The next rules version is to correct it.
 - Affects: capabilities (a verdict path), performance (a few more model calls)
-- Status doc: pending: rules 0.11.0 with rules 2d and 3g; report 0.51.0; a claim whose only failed
-  core check is its count is sent to the stance model
+- Status doc: applied 2026-12-31

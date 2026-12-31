@@ -27,7 +27,7 @@
     ...". They may hold no other date and no other quote.
   - "Called for less than a minute" was Contradicted by a call logged at 0 seconds. It stays
     open.
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: `tests/test_own_date_and_length.py`, `tests/test_assumption_filler.py`,
   `tests/checks/test_unit.py`. Two independent reviews wrote several hundred sentences each to
   break it, end to end on made-up logs; what they found wrong is fixed and tested, and neither
@@ -47,8 +47,4 @@
   guards run with this rule off (`any_date_or_length`), so each guard still holds alone.
 - Affects: capabilities (fewer claims are tested, and some wrong answers are gone); no privacy or
   performance change; no customer-facing claim change.
-- Status doc: pending: section 2, filler 39 "a date and a call's length are read only when the
-  whole claim is one of the plain sentences the code writes out and names only people, phones,
-  accounts and apps of the case, and a length only between the call's two parties; otherwise the
-  claim stays Unproven", and time check 1.6.6 "a call logged at 0 seconds never contradicts a
-  claim that gives only a longest length".
+- Status doc: applied 2026-12-31
