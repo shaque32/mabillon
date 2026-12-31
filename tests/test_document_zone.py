@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, available_timezones
 
 import pytest
 
@@ -23,7 +23,19 @@ from core.timeline.stated import read_document
 from tests.fake_model import FakeModel
 from tests.test_about_a_day import MESSAGE, QUOTE, _checks, _message, build
 from tests.test_affidavit_wording import claim, proposal
-from tests.zone_sentences import GIVES_A_ZONE, GIVES_NONE, IN_ONE_NUMBER, ZONES
+from tests.zone_sentences import (
+    FRESH_NONE,
+    FRESH_ZONE,
+    GIVES_A_ZONE,
+    GIVES_NONE,
+    IN_ONE_NUMBER,
+    PHONE_SET_ANOTHER_LISTED,
+    PHONE_SET_ELSEWHERE,
+    PHONE_SET_IN_NEW_YORK,
+    REFUSED_ALL_THE_SAME,
+    SET_TO_NO_ZONE,
+    ZONES,
+)
 from ui.gaps_rows import _dated_claims
 
 PASS, FAIL = CheckOutcome.PASS, CheckOutcome.FAIL
@@ -87,21 +99,19 @@ def _zone(*texts: str) -> str | None:
         ("The time zone used in this report is Central Time.", "central time"),
         ("All times are EST.", "est"),
         ("(All times UTC.)", "utc"),
+        ("Times herein: Mountain.", "mountain time"),
+        ("ALL DATES/TIMES UTC", "utc"),
+        ("ALL TIMES EASTERN", "eastern time"),
         # no statement of the document's times
         ("At 9:07 p.m. EST, DIAZ called REYES.", None),
         ("DIAZ called three times in Eastern Queens.", None),
         ("The New York Times reported the times of the calls.", None),
-        ("DIAZ spent some Chicago time with REYES.", None),
         ("DIAZ wrote that night from 14 Chicago Avenue many times.", None),
         ('REYES wrote, "all times are UTC".', None),
         # words with a slash or a capital that name no zone
         ("The dates and times of the Signal/Telegram messages are listed below.", None),
-        ("The timestamps come from the Samsung/Android extraction.", None),
-        ("The dates and times of the Face Time calls came from Apple.", None),
-        ("The times in Prime Time Pizza's records are listed here.", None),
         ("The messages were recorded in Mountain View.", None),
         ("At all other times DIAZ was at home.", None),
-        ("The time listed for each call is approximate.", None),
     ],
 )
 def test_a_document_that_states_the_zone_of_its_times(sentence, zone):
@@ -148,7 +158,9 @@ def test_no_sentence_that_gives_the_times_a_zone_is_passed_over(sentence):
         for s in read_document(_case("On June 2, 2026, at 9:07 p.m., DIAZ called.", sentence))
         if s.paragraph_id == "p0"
     ]
-    assert st.kind == "unread" and "in words Mabillon does not read" in st.note
+    about = "approximate" in sentence
+    assert st.kind == "unread"
+    assert st.note == (document_zone.APPROXIMATE if about else document_zone.NOT_READ)
 
 
 @pytest.mark.parametrize("sentence", IN_ONE_NUMBER)
@@ -158,9 +170,64 @@ def test_every_zone_in_the_singular_is_refused(sentence):
             print(_zone(sentence.format(z)), z)
 
 
-@pytest.mark.parametrize("sentence", GIVES_NONE)
+@pytest.mark.parametrize("sentence", REFUSED_ALL_THE_SAME)
+def test_what_is_not_on_the_closed_list_is_refused(sentence):
+    """The cost of the rule: a claim is left untested, never judged in the wrong zone."""
+    with pytest.raises(document_zone.Unread):
+        _zone(sentence)
+
+
+def _abbreviations() -> set[str]:
+    """Every abbreviation the time zone database has used since 1970, "-05" (Bogota) too."""
+    out = {"Z", "UT"}
+    for name in available_timezones():
+        zone = ZoneInfo(name)
+        out |= {
+            datetime(y, m, 15, 12, tzinfo=zone).tzname()
+            for y in range(1970, 2038, 1)
+            for m in (1, 7)
+        }
+    return out
+
+
+def test_every_abbreviation_of_the_zone_database_is_read_or_refused():
+    names = _abbreviations()
+    assert {"SAST", "WIB", "WEST", "ChST", "NZDT", "EDT"} <= names
+    assert {"-05", "+0530"} <= names
+    for z in sorted(names | {"EST5EDT", "MST7MDT", "WAST", "ICT", "COT", "VET", "ART"}):
+        forms = ["All times in this affidavit are in {}.", "The phone was set to {}."]
+        # after other words "-05" is any number, and COT any three letters
+        if z[-1:].isalpha() and z not in {"COT", "VET", "ART"}:
+            forms += ["The log is in {}.", "{} is used."]
+        for form in forms:
+            found = document_zone.statements(form.format(z))
+            assert found, form.format(z)
+
+
+def test_a_zone_that_ends_the_paragraph_before_is_beside_its_time():
+    """A paragraph can break after "p.m." and leave "EDT." to the next (v5's affidavit)."""
+    conn = _case("On June 2, 2026, DIAZ called REYES at 3:03 p.m.", "EDT.", "REYES called back.")
+    assert document_zone.of_paragraph(conn, "p0") is None
+    assert document_zone.by_document(conn) == {}
+    conn = _case("On June 2, 2026, at 3:03 p.m., DIAZ called REYES.", "EDT.")
+    with pytest.raises(document_zone.Unread):
+        document_zone.of_paragraph(conn, "p0")
+
+
+@pytest.mark.parametrize(
+    "whose",
+    ["The examiner's phone", "My device", "The forensic tablet", "Each phone", "The laptop"],
+)
+def test_only_a_seized_phone_can_be_set_to_a_zone(whose):
+    with pytest.raises(document_zone.Unread):
+        _zone(f"{whose} was set to UTC.")
+    assert _zone("DIAZ's phone was set to UTC.") is None
+
+
+@pytest.mark.parametrize("sentence", GIVES_NONE + SET_TO_NO_ZONE + FRESH_NONE)
 def test_a_zone_or_a_time_word_alone_gives_the_document_no_zone(sentence):
-    assert document_zone.statements(sentence) == []
+    assert _zone(sentence) is None
+    assert [s for s in document_zone.statements(sentence) if not s.phone_set] == []
 
 
 def test_two_zones_in_one_document_are_not_read():
@@ -192,6 +259,129 @@ def test_a_true_claim_from_a_document_that_keeps_utc_passes():
     assert made[0].params.window.tz == "UTC"
 
 
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Every time in this affidavit is in UTC.",
+        "All times in this affidavit are in Z.",
+        "All times are +00:00.",
+        "TZ: UTC.",
+        "Cellebrite Physical Analyzer was set to UTC.",
+        "For consistency, UTC is used.",
+        "All times are in America.",
+        "All times are in the local time of Raleigh.",
+        "The times are the server's.",
+    ],
+)
+def test_a_true_claim_is_never_contradicted_when_the_zone_is_not_read(sentence):
+    """The message is at 21:07 UTC, as the document says in words code does not read. Read in the
+    phone's zone, the claim would fail."""
+    text = _said("On June 2, 2026, at 9:07 p.m.")
+    conn = _case(text, sentence)
+    _message(conn, "msg:1", "2026-06-02T21:07:10Z")
+    made, why = _run(conn, text, "On June 2, 2026, at 9:07 p.m.")
+    assert not made and "which code does not read" in why
+
+
+def test_a_phone_the_document_says_was_set_to_another_zone():
+    """The case records New York for the phone and the document says UTC: at 21:07 UTC a true
+    claim failed (duet's review of 35c33a06). The Timeline and the reason say which it is."""
+    text = _said("On June 2, 2026, at 9:07 p.m.")
+    for said in (
+        "The phone was set to UTC.",
+        "The phone's time zone was UTC.",
+        "The device was set to GMT.",
+        "REYES's phone was set to UTC.",
+        "DIAZ's phone was set to Pacific Time.",
+        "The target phone was set to Eastern Standard Time.",  # an hour off in June
+        "The phone was set to Zulu.",
+        "The phone was set to EST/PDT.",
+    ):
+        conn = _case(text, said)
+        _message(conn, "msg:1", "2026-06-02T21:07:10Z")
+        made, why = _run(conn, text, "On June 2, 2026, at 9:07 p.m.")
+        assert not made and said.rstrip(".") in why, said
+        (st,) = [s for s in read_document(conn) if s.paragraph_id == "p0"]
+        assert st.kind == "unread", said
+    conn = _case(text, "The phone was set to UTC.")
+    (st,) = [s for s in read_document(conn) if s.paragraph_id == "p0"]
+    assert st.note == document_zone.PHONE_SET
+
+
+@pytest.mark.parametrize("said", PHONE_SET_ELSEWHERE + PHONE_SET_ANOTHER_LISTED)
+def test_no_word_a_phone_is_set_to_has_to_be_known(said):
+    """The sentence's shape is enough (duet's review of e766d817): the message stands where the
+    document's words put it, five hours off the phone's own clock, and a true claim is not
+    contradicted."""
+    text = _said("On June 2, 2026, at 9:07 p.m.")
+    for dated, words in ((text, "On June 2, 2026, at 9:07 p.m."), (_said("On June 2, 2026"),) * 2):
+        conn = _case(dated, said)
+        _message(conn, "msg:1", "2026-06-03T04:30:00Z")
+        made, why = _run(conn, dated, words.split(", Marcus")[0])
+        assert not made and "the document says" in why, why
+        (st,) = [s for s in read_document(conn) if s.paragraph_id == "p0"]
+        assert st.kind == "unread"
+
+
+@pytest.mark.parametrize("said", PHONE_SET_IN_NEW_YORK + SET_TO_NO_ZONE)
+def test_a_phone_set_to_its_own_clock_or_to_no_zone_stops_no_claim(said):
+    text = _said("On June 2, 2026, at 9:07 p.m.")
+    conn = _case(text, said)
+    _message(conn, "msg:1", "2026-06-03T01:07:10Z")
+    made, why = _run(conn, text, "On June 2, 2026, at 9:07 p.m.")
+    assert [r.outcome for r in _checks(conn, made)][:1] == [PASS], why
+
+
+@pytest.mark.parametrize("sentence", FRESH_ZONE)
+def test_no_fresh_sentence_on_a_phones_clock_is_passed_over(sentence):
+    assert document_zone.statements(sentence)
+
+
+def test_a_city_a_phone_was_only_in_is_not_its_clock():
+    for said in ("The phone was in Chicago.", "DIAZ's phone was found in Los Angeles."):
+        assert document_zone.statements(said) == []
+    (st,) = document_zone.statements("The phone was set to Chicago.")
+    assert (st.phone_set, st.zone) == (True, "central time")
+
+
+@pytest.mark.parametrize(
+    ("said", "zone", "lead", "ts"),
+    [
+        ("The phone was set to Eastern Time.", "America/New_York", "", "2026-06-03T01:07:10Z"),
+        ("The phone was set to EDT.", "America/New_York", "", "2026-06-03T01:07:10Z"),
+        ("The phone was set to UTC.", "Etc/UTC", "", "2026-06-02T21:07:10Z"),
+        # the claim writes its own zone
+        ("The phone was set to UTC.", "America/New_York", " EDT", "2026-06-03T01:07:10Z"),
+    ],
+)
+def test_a_phone_set_to_its_recorded_zone_stops_no_claim(said, zone, lead, ts):
+    lead = f"On June 2, 2026, at 9:07 p.m.{lead}"
+    conn = _case(_said(lead), said, zone=zone)
+    _message(conn, "msg:1", ts)
+    made, why = _run(conn, _said(lead), lead)
+    assert [r.outcome for r in _checks(conn, made)][:1] == [PASS], why
+    (st,) = [s for s in read_document(conn) if s.paragraph_id == "p0"]
+    assert st.compared
+
+
+def test_the_zone_of_all_the_documents_times_comes_before_a_phones():
+    text = _said("On June 2, 2026, at 9:07 p.m.")
+    conn = _case(text, "The phone was set to Eastern Time.", "All times are in UTC.")
+    _message(conn, "msg:1", "2026-06-02T21:07:10Z")
+    made, why = _run(conn, text, "On June 2, 2026, at 9:07 p.m.")
+    assert [r.outcome for r in _checks(conn, made)][:1] == [PASS], why
+
+
+def test_an_open_date_asks_what_the_phone_was_set_to():
+    text = "Item 1 never communicated with Marcus Reyes on Viber before June 5, 2026."
+    conn = _case(text, "The phone was set to UTC.")
+    _message(conn, "msg:1", "2026-06-02T21:07:10Z")
+    f = LocalAssumptionFiller(FakeModel("{}"), conn)
+    phone = conn.execute("SELECT id FROM devices").fetchone()[0]
+    with pytest.raises(Reject, match="The phone was set to UTC"):
+        f._open_range(claim(text).model_copy(update={"paragraph_id": "p0"}), [phone])
+
+
 def test_with_no_statement_the_claim_is_read_in_the_phones_zone():
     text = _said("On June 2, 2026, at 9:07 p.m.")
     conn = _case(text, "DIAZ called REYES several times.")
@@ -209,6 +399,28 @@ def test_a_dated_claim_is_not_tested_when_the_documents_zone_is_not_read(sentenc
     _message(conn, "msg:1", "2026-06-03T01:07:10Z")
     made, why = _run(conn, text, "On June 2, 2026, at 9:07 p.m.")
     assert not made and "which code does not read" in why
+
+
+@pytest.mark.parametrize("zone", ["", " EDT"])
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "All dates and times are approximate.",
+        "All times are approximate and in Eastern Time.",
+        "The times stated in this affidavit are estimates.",
+    ],
+)
+def test_no_time_is_tested_in_a_document_that_calls_its_times_approximate(sentence, zone):
+    """ "At 9:07 p.m." is then "about 9:07 p.m.": a message at 9:12 must not contradict it, nor
+    where the claim writes its own zone. The reason says so and speaks of no zone."""
+    lead = f"On June 2, 2026, at 9:07 p.m.{zone}"
+    conn = _case(_said(lead), "All times are in Z.", sentence)
+    _message(conn, "msg:1", "2026-06-03T01:12:10Z")
+    made, why = _run(conn, _said(lead), lead)
+    assert not made and "the document says that its times are approximate" in why
+    assert "zone" not in why and sentence.rstrip(".") in why
+    (st,) = [s for s in read_document(conn) if s.paragraph_id == "p0"]
+    assert st.kind == "unread" and st.note == "the document says that its times are approximate"
 
 
 def test_the_timeline_reads_the_documents_zone_too():

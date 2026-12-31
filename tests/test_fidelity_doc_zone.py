@@ -16,9 +16,21 @@ from core.timeline.stated import _ZONES, read_paragraph, sentences
 from eval import run_pipeline
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.doc_times import times_in
-from eval.fidelity.doc_zone import of_sentences
+from eval.fidelity.doc_zone import of_sentences, phones_in
+from eval.fidelity.doc_zone import plain as unquoted
 from tests.test_fidelity_reader import fake_components
-from tests.zone_sentences import GIVES_A_ZONE, GIVES_NONE, IN_ONE_NUMBER
+from tests.zone_sentences import (
+    FRESH_NONE,
+    FRESH_ZONE,
+    GIVES_A_ZONE,
+    GIVES_NONE,
+    IN_ONE_NUMBER,
+    PHONE_SET_ANOTHER_LISTED,
+    PHONE_SET_ELSEWHERE,
+    PHONE_SET_IN_NEW_YORK,
+    REFUSED_ALL_THE_SAME,
+    SET_TO_NO_ZONE,
+)
 from tests.zone_sentences import ZONES as ZONE_NAMES
 from ui.app import App, Request
 
@@ -66,21 +78,53 @@ def test_a_zone_for_all_times_is_read_by_both_sides(text):
     _both_sides(text)
 
 
-@pytest.mark.parametrize("texts", [GIVES_A_ZONE, GIVES_NONE, IN_ONE_NUMBER])
+@pytest.mark.parametrize("texts", [GIVES_A_ZONE, GIVES_NONE, REFUSED_ALL_THE_SAME, IN_ONE_NUMBER])
 def test_the_two_readers_agree_on_every_sentence_of_the_class(texts):
     for text in texts:
         for z in ZONE_NAMES if "{}" in text else [""]:
             _both_sides(text.format(z))
 
 
+@pytest.mark.parametrize("whose", ["The phone", "DIAZ's phone's clock", "My phone", "The laptop"])
+def test_the_two_readers_agree_on_what_a_phone_was_set_to(whose):
+    for z in (*ZONE_NAMES, "Chicago", "New York", "Raleigh", "-05", "COT", "silent", "English"):
+        _both_set(f"{whose} was set to {z}.")
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        PHONE_SET_ELSEWHERE,
+        PHONE_SET_ANOTHER_LISTED,
+        PHONE_SET_IN_NEW_YORK,
+        SET_TO_NO_ZONE,
+        FRESH_ZONE,
+        FRESH_NONE,
+    ],
+)
+def test_the_two_readers_agree_on_every_shape_of_a_phones_setting(texts):
+    for text in texts:
+        _both_set(text)
+
+
+def _both_set(text: str) -> None:
+    _both_sides(text)
+    tool = {
+        _ZONES[s.zone.removesuffix(" time")]
+        for s in document_zone.statements(text)
+        if s.phone_set and s.zone
+    }
+    assert phones_in([unquoted(text)]) == tool, text
+
+
 def _both_sides(text: str) -> None:
     try:
         one = document_zone.settle(document_zone.statements(text))
-        tool = (_ZONES[one.zone.removesuffix(" time")] if one and one.zone else None, False)
-    except document_zone.Unread:
-        tool = (None, True)
-    plain = document_zone.unquoted(text)
-    assert of_sentences(plain[a:b] for a, b in sentences(text)) == tool, text
+        tool = (_ZONES[one.zone.removesuffix(" time")] if one and one.zone else None, "")
+    except document_zone.Unread as e:
+        tool = (None, e.note)
+    words = unquoted(text)
+    assert of_sentences(words[a:b] for a, b in sentences(text)) == tool, text
 
 
 _PLACE = re.compile(
@@ -139,8 +183,18 @@ def plain(tmp_path_factory) -> Counter:
         ),
         (
             UNREAD,
-            "states a time zone for its times in words Mabillon does not read",
+            "writes about its times or a time zone in words Mabillon does not read",
             "states no time zone for its times",
+        ),
+        (
+            "The phone was set to UTC.",
+            "says a phone was set to another time zone than the one Mabillon reads it in",
+            "says a phone was set to the time zone Mabillon reads it in",
+        ),
+        (
+            "All dates and times are approximate.",
+            "says that its times are approximate",
+            "says that its times are exact",
         ),
     ],
 )

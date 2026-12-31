@@ -12431,6 +12431,8 @@ class LocalAssumptionFiller:
             for t in (start, end):
                 if t is not None and doc_zone is not None:  # the phone keeps the document's zone
                     self._read_zone(doc_zone, t, t + timedelta(minutes=1), device_ids)
+                elif t is not None:
+                    self._refuse_another_clock(claim.paragraph_id, (t,), tz)
             lo = start.replace(tzinfo=zone).astimezone(UTC) if start else first_utc
             hi = (
                 end.replace(tzinfo=zone).astimezone(UTC) - timedelta(microseconds=1)
@@ -12715,7 +12717,10 @@ class LocalAssumptionFiller:
         approximate end can widen past a time the clocks skip or repeat."""
         if zone is None:
             zone = self._named_zone(text, start, end, device_ids) or self._document_zone(said_in)
+        self._refuse_approximate(said_in)
         tz = self._read_zone(zone, start, end, device_ids)
+        if zone is None:
+            self._refuse_another_clock(said_in, (start, end - timedelta(minutes=1)), tz)
         fixed = WRITTEN_ZONES[" ".join(zone.split()).casefold()] if zone else None
         want = fixed if isinstance(fixed, timedelta) else None
         for t in stated:
@@ -12865,8 +12870,29 @@ class LocalAssumptionFiller:
         try:
             said = document_zone.of_paragraph(self.conn, paragraph_id)
         except document_zone.Unread as e:
-            raise Reject(f"the document states a time zone for its times, and {e}") from None
+            raise Reject(str(e)) from None
         return said.zone if said is not None else None
+
+    def _refuse_approximate(self, paragraph_id: str) -> None:
+        """A document that says its times are approximate makes "at 9:07 p.m." mean "about 9:07
+        p.m.", which no check reads yet: no time of its claims is tested, one with its own zone
+        beside it neither (overseer, 2026-12-31)."""
+        try:
+            document_zone.of_paragraph(self.conn, paragraph_id)
+        except document_zone.Unread as e:
+            if e.note == document_zone.APPROXIMATE:
+                raise Reject(str(e)) from None
+
+    def _refuse_another_clock(self, paragraph_id: str, at: tuple[datetime, ...], tz: str) -> None:
+        """A time with no zone is read in the phone's, `tz`: not where the document says a phone
+        was set to a zone with another clock at that time ("The phone was set to UTC.")."""
+        for s in document_zone.phones_set(self.conn, paragraph_id):
+            for t in at:
+                if zone_offset(s.zone or "", t) not in _offsets(t, tz).values():
+                    raise Reject(
+                        f"the document says \u201c{document_zone.short(s.sentence)}\u201d, but"
+                        f" Mabillon reads the phone in {tz}"
+                    )
 
     def _phone_zone(self, device_ids: list[str]) -> str:
         rows = [(d, tz) for d, tz in device_zones(self.conn).items()
