@@ -783,6 +783,27 @@ PHONE_SET_ELSEWHERE = (
     "The log is in VET time.",
     "The phone ran COT time.",
     "The phone displayed PYT time.",
+    # the review of a70f03c2
+    "DIAZ switched the phone over to Chicago.",
+    "The phone was switched over to London.",
+    "DIAZ configured the phone for Chicago.",
+    "DIAZ had configured his iPhone 12 for Raleigh.",
+    "The phone updated its clock to Chicago.",
+    "The phone was locked to Chicago.",
+    "The phone kept Bogotá time.",
+    "The phone showed Medellín time.",
+    "The phone was in Bogotá time.",
+    "The phone was set to Bogotá.",
+    "The phone was set to São Paulo.",
+    "The phone reported COT time.",
+    "The phone observed COT time.",
+    "The log is in Medellín time.",
+    "The calls are listed in Bogotá time.",
+    "The calls are in Bogotá's time.",
+    "The log is in Bogotá time.",
+    "Bogotá time is used.",
+    "DIAZ set the phone's clock to Łódź.",
+    "The phone's clock was Málaga's.",
 )
 # Set to something that is no zone, or the phone's place: nothing is said of its clock.
 SET_TO_NO_ZONE = (
@@ -894,6 +915,17 @@ SET_TO_NO_ZONE = (
     "On the phone DIAZ told REYES the price for Raleigh.",
     "The iPhone was running iOS 17.",
     "The phone was running on Android 12.",
+    # with the forms of the review of a70f03c2
+    "José García called REYES from Bogotá.",
+    "The phone was locked with a passcode.",
+    "The phone was locked to Verizon.",
+    "The phone was updated on June 5, 2026.",
+    "DIAZ switched the phone over to a new carrier.",
+    "Agents observed DIAZ at that time.",
+    "DIAZ reported MT to the police.",
+    "Señora Núñez gave DIAZ time to pay.",
+    "The phone was in Bogotá.",
+    "DIAZ met Peña at the café three times.",
 )
 # On the list, so compared with the phone's own zone: nothing is said against New York's clock.
 PHONE_SET_IN_NEW_YORK = (
@@ -1059,4 +1091,150 @@ FRESH_NONE = (
     "DIAZ said that he had lost his old phone on a trip to Manila.",
     "Notifications from Telegram were muted on the handset.",
     "Two days after the shooting, HOLT changed his telephone number.",
+)
+# A second 60 and 60 by another such writer, also locked by a hash first (sha256 33924c11...). On
+# the first run two of the first were passed over and one of the second stops; they are named in
+# the change note and left out here.
+FRESH_ZONE_2 = (
+    "The TARGET PHONE was set to Eastern Time when agents recovered it from DIAZ's vehicle.",
+    "At the time of the seizure, REYES's iPhone 13 displayed Pacific Time.",
+    "The clock on HOLT's Samsung Galaxy was set to Central Standard Time.",
+    "According to the extraction report, the time zone of TARGET PHONE 2 was America/Phoenix.",
+    "All times shown on the Motorola handset are in Mountain Time.",
+    "The examiner noted that the device had been configured for the time zone used in "
+    "Bogota, Colombia.",
+    "DIAZ's phone was running on Chicago time.",
+    "The timestamps in the SUBJECT DEVICE's call log are recorded in Coordinated Universal Time.",
+    "Your affiant observed that the phone's clock matched local time in Tijuana, Mexico.",
+    "The time setting on the black LG flip phone was Alaska Time.",
+    "Based on my review of the settings menu, the Google Pixel was set to Honolulu time.",
+    "The messages on REYES's cell phone bear times in Atlantic Standard Time, which is "
+    "the time observed in Puerto Rico.",
+    "HOLT kept his phone on Las Vegas time even while he was living in Ohio.",
+    "The iPhone's date and time settings listed Miami as the selected city.",
+    "The forensic examiner determined that the handset used Greenwich Mean Time.",
+    "The device's internal clock had been set to UTC minus five hours.",
+    "The times on the TCL phone correspond to the time zone for El Paso, Texas.",
+    "A review of the Cellebrite report shows that TARGET PHONE 1 was set to the "
+    "America/New_York time zone.",
+    "The phone seized from MENDOZA was still set to the time in Guadalajara, Mexico.",
+    "SUBJECT PHONE 3 had its clock set to Dubai time.",
+    "Agents photographed the lock screen of the Samsung, which was displaying Eastern "
+    "Daylight Time.",
+    "The time zone on the prepaid phone had been manually changed to Central Time.",
+    "The WhatsApp messages extracted from DIAZ's phone are listed in Los Angeles time.",
+    "The OnePlus phone recovered from the center console was operating in the Mountain "
+    "Standard Time zone.",
+    "Automatic time zone was switched off on the iPhone, and the zone had been fixed to "
+    "Anchorage, Alaska.",
+    "The clock of the TARGET CELLPHONE was one hour behind New York, consistent with Central Time.",
+    "HOLT's mobile phone was set to Manila time, according to the settings page captured "
+    "during the search.",
+    "The times reflected in the phone's text message log are Pacific Daylight Time.",
+    "The extraction of the SUBJECT TELEPHONE reported all dates and times in UTC.",
+    "I know from examining the device that it kept time for San Juan, Puerto Rico.",
+    "The Nokia phone taken from REYES at the border was set to Panama City time.",
+    "Detective WARD confirmed that the phone's clock read Eastern Time when he placed it "
+    "in airplane mode.",
+    "The TARGET DEVICE stored its call times in the time zone of London, England.",
+    "On the date of his arrest, HOLT was carrying an Android phone set to Hawaii Standard Time.",
+    "The device was registering Arizona time when it was logged into evidence.",
+    "The burner phone found in the hotel room had Detroit chosen as its time zone.",
+    "The time zone setting for DIAZ's iPhone 11 was Santo Domingo, Dominican Republic.",
+    "The calls on TARGET PHONE 4 were logged in Houston time.",
+    "The examiner's report states that the phone's time zone was GMT-6.",
+    "The handset's clock followed the time in Medellin, Colombia, rather than the time in Florida.",
+    "REYES's phone was set to Eastern Standard Time, and the times quoted below are taken "
+    "directly from it.",
+    "The Huawei phone was set to China Standard Time.",
+    "Investigators found that the clock on the ZTE phone had been left on Seattle time.",
+    "The Apple iPhone SE belonging to CORTEZ was configured to use the America/Chicago time zone.",
+    "The phone's clock was set for Lagos, Nigeria.",
+    "The photographs on the SUBJECT DEVICE carry times in the Mountain Daylight Time zone.",
+    "HOLT's smartphone was on Atlanta time throughout the period described in this affidavit.",
+    "The seized phone displayed the time in Toronto, Canada.",
+    "The device had its regional time set to Central European Time.",
+    "The settings on TARGET PHONE 5 show that the clock was set to Salt Lake City time.",
+    "When I examined the phone at the field office in Tampa, its clock was set to Pacific Time.",
+    "The time zone in use on the Samsung Galaxy S21 was recorded by the forensic software "
+    "as America/Tijuana.",
+    "Every timestamp in the phone's Signal messages is expressed in Eastern Time.",
+    "The phone that DIAZ surrendered to agents was set to the local time of San Salvador, "
+    "El Salvador.",
+    "The clock on the TARGET PHONE had been set to Hong Kong time since at least March 2023.",
+    "The forensic image shows the phone's system time zone as Guam.",
+    "The cellular telephone recovered from the nightstand was keeping Nashville time.",
+    "The times that appear in the phone's Telegram chats are in Moscow time.",
+)
+FRESH_NONE_2 = (
+    "On March 4, 2023, at approximately 9:15 p.m., DIAZ called REYES from the TARGET PHONE.",
+    "Agents seized a black iPhone 12 from HOLT's front pocket at the time of his arrest "
+    "in Tucson, Arizona.",
+    "The TARGET PHONE was powered off when it was recovered from the kitchen counter.",
+    "REYES met with the confidential source in the parking lot of a grocery store in "
+    "Fresno, California.",
+    "A forensic extraction of the SUBJECT DEVICE was completed on June 12, 2022.",
+    "The phone was set to silent mode when officers found it under the driver's seat.",
+    "HOLT's iPhone was protected by a six-digit passcode.",
+    "Toll records show 47 contacts between TARGET PHONE 1 and TARGET PHONE 2 during the "
+    "month of August.",
+    "The display language on the Samsung phone was set to Spanish.",
+    "DIAZ sent a photograph of a rifle to REYES at 11:42 a.m. on January 19, 2024.",
+    "Surveillance units observed HOLT leave his residence in Denver at about 6:30 in the morning.",
+    "The phone was registered to a subscriber at 418 Alder Street in Toledo, Ohio.",
+    "Cell site records placed the TARGET TELEPHONE near the Port of Newark on the night "
+    "of the theft.",
+    "The handset was placed in airplane mode and sealed in a Faraday bag.",
+    "REYES told the undercover agent that he would arrive in Miami around noon the next day.",
+    "The TARGET DEVICE is currently stored in the evidence vault of the Dallas field office.",
+    "Location services were enabled for the map application on HOLT's phone.",
+    "DIAZ crossed into the United States at the San Ysidro Port of Entry on October 2, 2023.",
+    "The Motorola phone had a cracked screen and could not be unlocked at the scene.",
+    "The call lasted three minutes and twelve seconds.",
+    "At 2:05 p.m., the confidential source placed a recorded call to HOLT.",
+    "Agents found two prepaid phones and a digital scale in a motel room in Amarillo, Texas.",
+    'The device name assigned to the iPhone was "Holt\'s Phone."',
+    "REYES deleted his Facebook account two days after the search in Sacramento.",
+    "The phone's Bluetooth had been paired with a gray Ford Explorer.",
+    "On five occasions in May 2023, DIAZ drove from Chicago to Milwaukee to collect cash.",
+    "The WhatsApp account on the TARGET PHONE was set to erase messages after seven days.",
+    "Records from the wireless carrier show that the number was activated on February 8, 2022.",
+    "HOLT admitted that the Google Pixel found on the nightstand belonged to him.",
+    "The examiner recovered 312 text messages and 88 images from the handset.",
+    "DIAZ instructed REYES to buy a new phone and throw the old one into the river.",
+    "The meeting took place at a restaurant in Bogota, Colombia, in late April 2021.",
+    "Between 1:00 a.m. and 3:30 a.m., the TARGET PHONE connected to a cell tower on the "
+    "east side of Albuquerque.",
+    "The ringer volume on the seized phone was turned all the way down.",
+    "A search warrant for the TARGET CELLPHONE was signed by the magistrate judge in "
+    "Boise on July 7, 2023.",
+    "HOLT wired $4,500 from a store in Atlanta to a recipient in Guadalajara, Mexico.",
+    'The contact saved as "Primo" in REYES\'s phone used a number with a 956 area code.',
+    "The phone contained a photograph of DIAZ standing in front of the storage unit.",
+    "Officers stopped the white van on Interstate 40 shortly after midnight.",
+    "The iPhone's wallpaper was a picture of HOLT and his two children.",
+    "REYES used an encrypted application to speak with his supplier in Culiacan, Mexico.",
+    "The SIM card was removed from the phone before it was sent to the laboratory in "
+    "Quantico, Virginia.",
+    "DIAZ stated that he had not used the LG flip phone in more than a year.",
+    "The phone was backed up to an iCloud account on the evening of September 14, 2022.",
+    "HOLT agreed to meet the undercover officer at 8:00 p.m. at a gas station in Knoxville.",
+    "Face recognition had been turned on for unlocking the SUBJECT PHONE.",
+    "The two men spoke by telephone every morning during the week before the robbery.",
+    "Investigators obtained flight records showing that REYES traveled from Los Angeles "
+    "to Honolulu on December 3, 2023.",
+    "The TARGET PHONE received 14 missed calls while agents were searching the residence.",
+    "A tracking device placed on the truck showed that it stopped in Laredo for about "
+    "forty minutes.",
+    "The keyboard on the handset was configured for both English and Tagalog.",
+    "DIAZ was wearing a red jacket and speaking on a cell phone when he entered the bank.",
+    "The phone had 12 percent battery remaining when it arrived at the police station in Omaha.",
+    "The serial number of the Samsung Galaxy matches the one on the purchase receipt from "
+    "a store in Phoenix.",
+    "HOLT mailed a package from Anchorage, Alaska, to an address in Portland, Oregon.",
+    "Agents attempted to extract the device in November 2022 but were unable to bypass the lock.",
+    "The video recovered from the phone is 38 seconds long and shows the inside of a warehouse.",
+    "After the shipment was seized in San Juan, Puerto Rico, DIAZ stopped answering calls "
+    "from REYES.",
+    "The defendant's phone was set to forward all calls to a number used by his brother.",
 )

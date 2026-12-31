@@ -26,18 +26,20 @@
   6. A curated report's records that the larger file holds under another app name are no longer
      called left out (I38). Two messages from two senders, on two apps, or sent to other people are
      never copies of one, so a quote found in both is no longer placed on both (I39).
-- Where: PR #416 (draft), built on #401's final head b60a6f5e
-- Verified: Intel Xeon @ 2.10GHz, 4 cores, Linux, Python 3.12.3, 2026-12-30, no AI call, on 59a666fc
-  unless another commit is named. Each fix has a test that failed without it. The whole test suite
-  but the held-out case's own files: 26,465 passed, 6 skipped, 1 expected failure (two of them read
-  this note, and passed once it was put right). Joined with the other eight fixes of the same day,
-  184 test files pass. `make eval` gives the same numbers as #401: case01 1.00 after review, 0
-  false supported in every case. 663 stored practice claims and 181 signed ones: no verdict moved
-  against #401. 33,968 claims decided on random phone logs, against a second and separate reading of
-  them: none wrong. 63,875 random claims about contacts saved with another number (b0c9da87): none
-  wrong. The demo's 896 pages: same verdicts. A case with each kind of decision, exported 64 times:
-  each passes `verify-bundle`. A first case walked through the app in a browser: all 10 steps. CI,
-  macOS and Windows have not run yet.
+- Where: PR #416, joined with #413's head a6d91f67 (which holds #411, #419 and main a9d43164)
+- Verified: Intel Xeon @ 2.10GHz, 4 cores, Linux, Python 3.12.3, no AI call. Each fix has a test
+  that failed without it. On the joined code (fc112d2b, 2026-12-31): the 183 test files the change
+  touches, 25,180 passed, 1 expected failure. `make eval` gives the same numbers as before: case01
+  1.00 after review, 0 false supported in every case. 663 stored practice claims and 181 signed
+  ones: no verdict moved against #413's 96dda925. 33,968 claims decided on random phone logs,
+  against a second and separate reading of them: none wrong. The demo's 896 pages: same verdicts. A
+  case with each kind of decision, exported 64 times: each passes `verify-bundle`. #419's last
+  commit, in files this change does not touch, came in after that. Before the join, on 59a666fc
+  (2026-12-30): the whole test suite but the held-out case's own files, 26,465 passed, 6 skipped, 1
+  expected failure (two of them read this note, and passed once it was put right); 63,875 random
+  claims about contacts saved with another number (b0c9da87), none wrong; a first case walked
+  through the app in a browser, all 10 steps. macOS and Windows are left to this PR's checks on
+  GitHub, which had not run when this was written.
 - Open: after such a change the examiner runs a full audit, which uses the stored AI answers again
   where the records and words are the same. What was accepted about a phone's former user supports
   nothing about the next one, so those records are asked about again (in the demo, C03, C07 and C12

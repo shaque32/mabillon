@@ -11,7 +11,7 @@
     whole month or year with its year written.
   - Code alone never supports such a claim. A core event no check reads stands beside the absence, so a
     record between the two sides contradicts the claim and finding none waits for an examiner.
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: tests/test_fill_no_contact.py, tests/test_fill_absence.py. 600 random logs of calls and
   texts (missing sides, senders, receivers and times, doubled rows): the check fails exactly when a
   record names both sides in the time stated, and passes only when none does or may. Free replay (no
@@ -22,5 +22,4 @@
   the last two wait for contracts 0.11.0 and policy P3.
 - Affects: capabilities (these absences can be contradicted); no privacy or performance change; no
   customer-facing claim change.
-- Status doc: pending: section 2, filler 32 "no contact of any kind between a phone and one other party
-  is read from a closed list of sentences; a record contradicts it, finding none leaves it unproven".
+- Status doc: applied 2026-12-31

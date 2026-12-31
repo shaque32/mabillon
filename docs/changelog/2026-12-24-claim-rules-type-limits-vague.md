@@ -29,7 +29,7 @@
   account is an anchor only with a date. "Accept all" leaves (2) and (3) for one-by-one decisions,
   as it does an unwritten name. Several marks on one claim show as a list, and a claim that names no
   record now says so in its own row.
-- Where: PR #396, in place of #383
+- Where: main (#396, in place of #383, merged 2026-12-29)
 - Verified: tests/test_claim_safe_type.py, test_claim_type_events.py, test_claim_type_back.py,
   test_claim_deleted_count.py, test_claim_limits.py, test_claim_guard.py, test_claims_left_out.py,
   test_start_case.py, test_screen_log_words.py. Counted on the stored, graded proposals (no model
@@ -70,19 +70,4 @@
   missing words change it without one of the listed words. The share of vague proposals itself is
   unchanged; that is the prompt's job.
 - Affects: capabilities
-- Status doc: pending: in "Report version", change the number on main to "0.54.1 on main" and add
-  "0.54.1 a claim whose type the examiner set back after the audit says so"; in "Other versions
-  (main)", change "claim proposal guard 1.1.0
-  (`core/claims/guard.py`, #301)" to "claim proposal guard 1.2.0 (`core/claims/guard.py`), claim
-  type rules 1.2.0 (`core/claims/safe_type.py`)"; in the "4. Claims" row, replace the sentence
-  starting "\"Accept all\" leaves" with "Code moves a communication, timing or count proposal that
-  rests on something outside the phone's records to a type checks alone cannot support, logged
-  and shown, and the examiner can set the model's type back in one logged step
-  (`core/claims/safe_type.py`). \"Accept all\" leaves for one-by-one decisions a proposal
-  that does not say which record it means (`core/claims/guard.py`), leaves out or changes a limit
-  of its paragraph (`core/claims/limits.py`), or writes a name its paragraph does not"; in "Claim
-  proposal.", replace "Since #301, \"Accept all\" leaves communication and timing proposals with no
-  quote, clock time, telephone number, account or file name for one-by-one decisions
-  (`core/claims/guard.py`)" with "\"Accept all\" leaves proposals that do not say which record they
-  mean, or that drop a limit of their paragraph, for one-by-one decisions
-  (`core/claims/guard.py` 1.2.0, `core/claims/limits.py`)".
+- Status doc: applied 2026-12-31

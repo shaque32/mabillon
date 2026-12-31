@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -210,6 +211,9 @@ _BEFORE_ZONE = re.compile(
     r"|\btimes?\s*[/\u2013\u2014-])\s*[:(\[]*\s*$",
     re.IGNORECASE,
 )
+# "The phone reported COT time."
+_LETTERS_TIME = re.compile(r"[A-Z]{2,5}\s+time")
+_KEEPS = re.compile(r"\b(?:report|observ|follow|track|match|record|reflect)\w*\s+$", re.IGNORECASE)
 _TO_ZONE = re.compile(r"\b(?:to|from|for|with|of)\s+[(\[]?\s*$", re.IGNORECASE)
 _THE = re.compile(r"\bthe\s+$", re.IGNORECASE)
 # "to PT" may be a person: a zone only where the sentence speaks of time or of converting
@@ -302,7 +306,7 @@ _SET = (
     r"(?:(?:set|setting)(?:\s+up)?|configured?|programmed|synchroni[sz]ed|synced"
     r"|default(?:s|ed|ing)?)"
 )
-_CHANGED = r"(?:changed?|changing|switch(?:ed)?|adjust(?:ed)?|reset)"
+_CHANGED = r"(?:changed?|changing|switch(?:ed)?|adjust(?:ed)?|reset|updated?|locked)"
 _BY = r"(?:\s*,?\s+by\s+[\w'\u2019-]+,?)?"  # "set by DIAZ to"
 _MODE = (
     r"(?:(?:silent|silence|vibrate|vibration|mute|muted|ring|loud|sleep|airplane|flight|focus|private"
@@ -350,10 +354,10 @@ _SETS_A_CLOCK = re.compile(
     rf"|\b{_CLOCK_NOUN}{_ON_PHONE})"
     rf"|\b(?:{_DEVICE}\s+{_TIME_WORD}|{_TIME_WORD}{_ON_PHONE})(?:\s+{_DOES}\b|\s*[:=])"
     rf"|\b(?:regions?|times?|clocks?)\s+settings?\b"
-    rf"|\b(?:{_SET}|{_CHANGED}|kept|left|put)\s+(?:[\w'\u2019-]+\s+){{0,3}}?{_TIME_WORD}{_ON_PHONE}\s+(?:back\s+)?"
+    rf"|\b(?:{_SET}|{_CHANGED}|kept|left|put)\s+(?:[\w'\u2019-]+\s+){{0,3}}?{_TIME_WORD}{_ON_PHONE}\s+(?:(?:back|over)\s+)?"
     r"(?:to|on|in|at|for|from|as)\b"
-    rf"|\b{_DEVICE}{_SO_FAR}\s+(?P<a>{_SET}){_BY}\s+(?:back\s+)?(?:to|as)\b(?!\s+{_NO_ZONE})"
-    rf"|\b{_DEVICE}{_SO_FAR}\s+(?P<b>(?:{_SET}|ran|kept)\s+(?:on|for|at|with)|{_SET}\s+in|{_CHANGED}{_BY}\s+to)\s+{_CAPITAL}"
+    rf"|\b{_DEVICE}{_SO_FAR}\s+(?P<a>{_SET}){_BY}\s+(?:(?:back|over)\s+)?(?:to|as)\b(?!\s+{_NO_ZONE})"
+    rf"|\b{_DEVICE}{_SO_FAR}\s+(?P<b>(?:{_SET}|ran|kept)\s+(?:on|for|at|with)|{_SET}\s+in|{_CHANGED}{_BY}\s+(?:(?:back|over)\s+)?to)\s+{_CAPITAL}"
     rf"|\b{_DEVICE}{_SO_FAR}\s+{_SET}\s+{_HOURS}"
     # "The phone was left on Chicago.", never "on Oak Street" or "on Reyes's person"
     rf"|\b{_DEVICE}{_SO_FAR}\s+(?:is|was|were|been|left|running|operating|ran|runs)\s+(?:still\s+)?on\s+{_CAPITAL}"
@@ -363,11 +367,12 @@ _SETS_A_CLOCK = re.compile(
     rf"|\b(?:{_DEVICE}{_ITS}?\s+settings?|settings?{_ON_PHONE})(?:\s+[\w'\u2019-]+){{0,6}}?\s+{_CAPITAL}"
     rf"|\b{_DEVICE}{_SO_FAR}\s+(?:kept|keeps|showed|shows|displayed|displays|used|uses|followed|on|in)\s+"
     rf"(?:the\s+(?:time|clock)\s+(?:of|in)\s+{_CAPITAL}(?!'|\u2019)|{_CAPITAL}(?:'s|\u2019s)\s+(?:time|clock|zone)\b)"
-    rf"|\b{_SET}\s+(?:[\w'\u2019-]+\s+){{0,4}}?{_DEVICE}\s+(?:back\s+)?(?:to|as)\b(?!\s+{_NO_ZONE})"
-    rf"|\b{_CHANGED}\s+(?:[\w'\u2019-]+\s+){{0,4}}?{_DEVICE}\s+(?:back\s+)?(?:to|from)\s+{_CAPITAL}"
+    rf"|\b{_SET}\s+(?:[\w'\u2019-]+\s+){{0,4}}?{_DEVICE}\s+(?:(?:back|over)\s+)?(?:to|as)\b(?!\s+{_NO_ZONE})"
+    rf"|\b{_SET}\s+(?:[\w'\u2019-]+\s+){{0,4}}?{_DEVICE}\s+for\s+{_CAPITAL}"
+    rf"|\b{_CHANGED}\s+(?:[\w'\u2019-]+\s+){{0,4}}?{_DEVICE}\s+(?:(?:back|over)\s+)?(?:to|from)\s+{_CAPITAL}"
     rf"|\b(?:{_SET}|{_CHANGED})\s+(?:(?:the|its|his|her|their)\s+(?:clock|time|region)|it|them)\s+"
-    rf"(?:back\s+)?(?:to|on)\s+{_CAPITAL}"
-    rf"|\b(?P<c>{_SET}{_BY}\s+(?:back\s+)?to|configured\s+for)\s+{_CAPITAL}"
+    rf"(?:(?:back|over)\s+)?(?:to|on)\s+{_CAPITAL}"
+    rf"|\b(?P<c>{_SET}{_BY}\s+(?:(?:back|over)\s+)?to|configured\s+for)\s+{_CAPITAL}"
     rf"|\b(?:clocks?|regions?|tz|locale)\s*[:=]\s*{_CAPITAL}|\b(?:clocks?|regions?|tz|locale)\s+(?!towers?\b)(?:[\w'\u2019-]+\s+){{0,2}}?{_DOES}(?:\s+set)?(?:\s+(?:to|on|in|at|as))?\s+{_CAPITAL}",
     re.IGNORECASE,
 )
@@ -560,8 +565,28 @@ _PLACES = {
 _LETTERS = frozenset(f"{x.lower()}t" for x in _REGIONS)
 
 
+_LETTERS_OF_THEIR_OWN = {"\u00f8": "o", "\u00d8": "O", "\u0142": "l", "\u0141": "L", "\u0111": "d",
+                         "\u0110": "D", "\u0131": "i"}  # fmt: skip
+
+
+def _plain_letters(text: str) -> str:
+    """The text with each accented letter as its plain one ("Bogot\u00e1" as "Bogota"), so that a
+    place is a capital word whatever its language. No offset moves."""
+    if text.isascii():
+        return text
+    out: list[str] = []
+    for c in text:
+        if unicodedata.combining(c):  # an accent of its own, after its letter
+            out.append(out[-1].lower() if out and out[-1].isalpha() else " ")
+            continue
+        base = _LETTERS_OF_THEIR_OWN.get(c) or unicodedata.normalize("NFD", c)[0]
+        out.append(base if base.isascii() and base.isalpha() else c)
+    return "".join(out)
+
+
 def unquoted(text: str) -> str:
-    """The text with quoted words blanked, a quoted short name kept, offsets unchanged."""
+    """The text with quoted words blanked, a quoted short name kept, an accented letter as its plain
+    one, offsets unchanged."""
 
     def keep(m: re.Match[str]) -> str:
         return (
@@ -575,7 +600,7 @@ def unquoted(text: str) -> str:
         alone = _NAMES_ZONE.fullmatch(said[1:-1].strip(" .,"))
         return f" {said[1:-1]} " if alone else " " * len(said)
 
-    return _QUOTED.sub(blank, _SHORT_NAME.sub(keep, text))
+    return _QUOTED.sub(blank, _SHORT_NAME.sub(keep, _plain_letters(text)))
 
 
 def _away(sentence: str, lead: str = "") -> list[re.Match[str]]:
@@ -621,6 +646,8 @@ def _stands_as_a_zone(sentence: str, m: re.Match[str]) -> bool:
     if of is not None and "".join(of.groups()) == z:  # "Marcus Tate (MT)"
         return False
     heading = before.casefold().endswith("time, ") and not sentence[b:].strip(" .)")
+    if _LETTERS_TIME.fullmatch(z) and _KEEPS.search(before):
+        return True
     if heading or _BEFORE_ZONE.search(before) or _AFTER_ZONE.match(sentence, b):
         return True
     if _THE.search(before):  # "the Eastern clock", "converted to the Eastern."

@@ -6,7 +6,7 @@
   stored text, as the pages, a rules-only run and verify-bundle do.
   Adding a file with a new app sets it off: every claim's prompt lists the apps, so the model is
   asked again and may answer in another way.
-- Where: PR #404
+- Where: main (#404, merged 2026-12-30)
 - Verified: `tests/test_second_audit_export.py`, both orders, three export scopes. On the stored v5
   runs (2026-12-05), 5 of the 166 assumptions both passes share had another note, in 4 of 75 claims.
 - Open: a case that already holds such a verdict needs one more audit before it can be exported. The

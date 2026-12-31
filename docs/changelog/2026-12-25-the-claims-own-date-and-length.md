@@ -21,7 +21,7 @@
   - "Just over ten seconds" contradicted a call of 13 seconds. The room beside a short length is
     now at least 10 seconds.
   - "On June 2 and until his arrest", "June 2 as well as June 5" were read as June 2 alone.
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: `tests/test_own_date_and_length.py`. Random sentences against made-up logs: 30,000
   with a date and 2,500 with a length, none wrong; the same date script
   gave 203 wrong of 600 before this change. Free replay (no model call, cloud container,
@@ -32,5 +32,4 @@
   its author thought of.
 - Affects: capabilities (fewer claims are tested, and some wrong answers are gone); no privacy or
   performance change; no customer-facing claim change.
-- Status doc: pending: section 2, filler 37 "a date is read as the day of the act, and a length as
-  the call's, only when the claim's words tie them together; otherwise the claim stays Unproven".
+- Status doc: applied 2026-12-31

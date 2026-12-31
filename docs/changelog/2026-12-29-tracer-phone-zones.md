@@ -13,7 +13,7 @@
   - the stored detail of a held result: its result must be inconclusive, its zones the phone's own
     and others, its answers those given before the audit, and at least one of the other zones must
     really move the window the check read. A page that leaves any of these out is a mismatch.
-- Where: PR #403, with the phone-zone question
+- Where: main (#403, merged 2026-12-30)
 - Verified: 2026-12-30, on c4bc82cd (the tracer's phone rule as merged), cloud container, $0: 0
   mismatches on the 959 pages of the three public development phones audited again with the
   question unanswered (v5 311, Android 13 298, iOS 15 350; every stored row and verdict equals
@@ -25,4 +25,4 @@
 - Open: a claim whose audit is older than an answer shows as "Not current", which the tracer does
   not read; only the report's limitations are read there.
 - Affects: none (evaluation only)
-- Status doc: pending: in the version list, the citation tracer's version becomes 0.8.4.
+- Status doc: applied 2026-12-31
