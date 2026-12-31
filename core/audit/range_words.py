@@ -180,7 +180,10 @@ def held(
         # "first made contact between March 10 and March 12": nothing came before the first of them
         first = min(m.first for m in days)
         if end == first and not any(m.role in ("before", "after", "open") for m in days):
-            return Held([sp for m in days for sp in (m.span, m.opener) if sp is not None])
+            return Held(
+                [sp for m in days for sp in (m.span, m.opener) if sp is not None],
+                no_year=[m.span for m in days if m.no_year],
+            )
         return Held(unread=[m.span for m in days])
     if until:
         days = [replace(m, role="before") if m.role == "at" else m for m in days]
@@ -258,7 +261,7 @@ def loose(text: str, window: TimeWindow, read: Reader, words: Span) -> Held | No
             spans.append(w.span())
     for span, _ in read.times(text):
         spans += _zone_after(text, replace(days[0], span=span), tz, read)
-    return Held([words, *spans])
+    return Held([words, *spans], no_year=[m.span for m in days if m.no_year])
 
 
 def _accounts(

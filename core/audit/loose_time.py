@@ -129,6 +129,11 @@ _HEDGED_RE = re.compile(
 # the second time of "between approximately 9:00 and 10:00 p.m." is as rough as the first
 _AND_TIME_RE = re.compile(rf"\s*and\s*(?P<t>{_CLOCK})", re.IGNORECASE)
 _BETWEEN_RE = re.compile(r"\bbetween\s+$", re.IGNORECASE)
+# each time of day a range writes: "between 9 and 9:05 p.m." has two
+_WRITTEN_RE = re.compile(
+    rf"{_CLOCK}|\b\d{{1,2}}(?::\d{{2}})?(?=\s*(?:and|to|until|through|-|\u2013)\s*{_ABOUT}{_CLOCK})",
+    re.IGNORECASE,
+)
 _HOUR_RE = re.compile(r"(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?\s?m)?", re.IGNORECASE)
 
 
@@ -232,21 +237,29 @@ def _minutes(clock: str) -> tuple[int, int] | None:
     return hour * 60 + minute, 1440 if hour > 12 else 720
 
 
+def _off(end: datetime, read_as: tuple[int, int]) -> int:
+    """How many minutes this time of day lies from the end of a range, the nearest time round."""
+    off = (read_as[0] - end.hour * 60 - end.minute) % read_as[1]
+    return off - read_as[1] if off > read_as[1] / 2 else off
+
+
 def about(window: TimeWindow) -> tuple[str, TimeWindow, TimeWindow] | None:
     """The words that call an end of the range approximate, and the range with each such end moved
-    `ABOUT` out from the time written and `ABOUT` in from it. None where no words do, or where
+    `ABOUT` out from the time written and `ABOUT` in from it. An end takes the time written nearest
+    to it: "between 9:00 and about 9:10 p.m." is exact at 9:00. None where no words do, or where
     neither end stands by such a time. The narrow one ends before it starts for one time alone."""
     zone, said = ZoneInfo(window.tz), []
     first, final = [window.start_utc, window.start_utc], [window.end_utc, window.end_utc]
+    written = [t for m in _WRITTEN_RE.finditer(window.raw) if (t := _minutes(m.group(0)))]
     for words, clock in _hedged(window.raw):
         read_as = _minutes(clock)
         if read_as is None:
             continue
         for ends, end in ((first, window.start_utc), (final, window.end_utc)):
             local = end.astimezone(zone)
-            off = (read_as[0] - local.hour * 60 - local.minute) % read_as[1]
-            off -= read_as[1] if off > read_as[1] / 2 else 0
-            if abs(off) > NEAR / timedelta(minutes=1):
+            off = _off(local, read_as)
+            nearest = min((abs(_off(local, t)) for t in written), default=abs(off))
+            if abs(off) > NEAR / timedelta(minutes=1) or nearest < abs(off):
                 continue
             at = end.replace(second=0, microsecond=0) + timedelta(minutes=off)
             step = ABOUT if ends is first else -ABOUT

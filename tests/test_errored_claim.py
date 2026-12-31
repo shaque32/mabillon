@@ -7,8 +7,8 @@ import sqlite3
 import pytest
 
 from core import pipeline
-from core.audit._llm_json import ModelUnavailable
-from core.contracts import Verdict
+from core.audit._llm_json import CallRecorder, ModelUnavailable
+from core.contracts import ModelCallOutcome, Verdict
 from core.support import errors
 from tests.test_pipeline import _clock, built_case, comps, conn  # noqa: F401
 
@@ -76,7 +76,22 @@ def test_a_claim_that_raises_ends_not_tested_and_the_others_get_their_verdicts(
     assert status == "completed"
 
 
-def test_what_a_failed_claim_had_written_is_taken_back(conn, monkeypatch) -> None:  # noqa: F811
+class _Asks:
+    """A part that asks a model once for each claim it reads, as the assumption filler does."""
+
+    def __init__(self, inner, run_id: str):
+        self.inner, self.run_id, self.recorder = inner, run_id, CallRecorder(clock=_clock)
+
+    def build(self, claim, *args, **kw):
+        self.recorder.record(self.run_id, (claim.id,), "a prompt", "{}", ModelCallOutcome.OK)
+        return self.inner.build(claim, *args, **kw)
+
+
+@pytest.mark.parametrize("where", ["reading the claim", "the rule"])
+def test_what_a_failed_claim_had_written_is_taken_back_but_its_model_calls_stay(
+    conn,  # noqa: F811
+    where: str,
+) -> None:
     """The rule step comes last, after the claim's rows are written."""
     c = comps()
     rule, seen = c.rule, []
@@ -87,16 +102,24 @@ def test_what_a_failed_claim_had_written_is_taken_back(conn, monkeypatch) -> Non
             raise TypeError
         return rule(claim, assumptions, *args, **kw)
 
-    c.rule = once
+    run = comps().model_runs[0].model_copy(update={"id": "mr:asks"})
+    if where == "the rule":
+        c.rule = once
+    else:
+        c.assumptions = _Fails(c.assumptions, "C01", TypeError(), "build")
+    c.assumptions = _Asks(c.assumptions, run.id)
+    c.model_runs, c.recorders = (*c.model_runs, run), (c.assumptions,)
     result = pipeline.run_audit(conn, c, clock=_clock, claim_ids=["C01"])
     assert result.not_tested["C01"].startswith(pipeline.ERRORED)
     assert conn.execute("SELECT COUNT(*) FROM evidence_items").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM check_results").fetchone()[0] == 0
     assert result.stored_items == 0
-    calls = conn.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0]
+    (asked,) = c.assumptions.recorder.calls
+    kept = "SELECT id, prompt FROM model_calls WHERE model_run_id = 'mr:asks'"
+    assert [tuple(x) for x in conn.execute(kept)] == [(asked.id, "a prompt")]
     full = pipeline.run_audit(conn, comps(), clock=_clock, claim_ids=["C01"])
     assert full.stored_items > 0
-    assert conn.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] >= calls
+    assert [tuple(x) for x in conn.execute(kept)] == [(asked.id, "a prompt")]
 
 
 def test_a_model_that_stops_answering_still_stops_the_run(conn) -> None:  # noqa: F811

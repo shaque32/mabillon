@@ -41,10 +41,10 @@ _COLORS = (
     "|dark|light"
 )
 _PLACE = "county|park|city|avenue|ave|street|st|road|rd|police|parish|township|high|school"
-# A number that is not itself a date ("Report 2025-05-30", "Report 30MAY25")
+# A number that is not itself a date ("Report 2025-05-30", "Exhibit 2025/5/3", "Report 30MAY25")
 _NUMBER = (
-    r"(?!\d{4}-\d\d-\d\d(?!\d)|\d{1,2}[./-]\d{1,2}[./-]\d"
-    rf"|\d{{1,2}}[\s-]*{_MONTH}|(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d))"
+    r"(?!\d{4}(?:[./-]\d{1,2}[./-]\d{1,2}|/\d{1,2})(?!\d)|\d{1,2}[./-]\d{1,2}[./-]\d"
+    rf"|(?:\d{{1,2}}|\d{{4}},?)[\s-]*{_MONTH}|(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d))"
     r"\d[\w-]*"
 )
 # In each, the words before the group `b` lead to the year, and `b` (or the whole) is blanked.

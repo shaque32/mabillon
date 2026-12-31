@@ -302,7 +302,9 @@ OTHER_YEAR = [
     "FY25-26", "mid-2025", "2025\u5e74", "\uff12\uff10\uff12\uff15", "twenty twenty-five",
     "in two thousand twenty-five", "MMXXV", "2:25-mj-00042", "25-cr-00123", "Case No. 2025-CR-1",
     "a report of 2025", "Report 2025-05-30", "Report 5/30/25", "Report 30MAY25",
-    "Report 20250530", "the 2025 Ford County seizure", "5'11\" tall, FY25", *UNNUMBERED,
+    "Report 20250530", "Report 2025/05/30", "Report 2025.05.30", "Exhibit 2025/5/3",
+    "Badge 2025.5.3", "Exhibit 2025/05", "Report 2025 May 30", "the 2025 Ford County seizure",
+    "5'11\" tall, FY25", *UNNUMBERED,
 ]  # fmt: skip
 
 
@@ -355,6 +357,72 @@ def test_one_year_is_still_read_beside_it(written: str):
     row = {"window": NO_YEAR, "para": para, "quoted_text": QUOTE}
     got, why = ask(case(DAY, None), text, ClaimType.TIMING, "record_time", **row)
     assert got is YES, why
+
+
+@pytest.mark.parametrize(
+    ("said", "start", "end"),
+    [
+        ("Shortly after 9 p.m. on June 2", f"{DAY}T21:00", f"{DAY}T21:15"),
+        ("Shortly before 9 p.m. on June 2", f"{DAY}T20:45", f"{DAY}T21:00"),
+        ("At midnight on June 2", f"{DAY}T00:00", f"{DAY}T00:01"),
+        ("On the night of June 2, at 1:30 a.m.", f"{DAY}T01:30", f"{DAY}T01:31"),
+        ("At about 9 p.m. on June 2", f"{DAY}T21:00", f"{DAY}T21:01"),
+        ("On or about June 2", f"{DAY}T00:00", "2026-06-03T00:00"),
+        ("Between May 30 and June 2", "2026-05-30T00:00", "2026-06-03T00:00"),
+        ("Before June 2", "2026-01-01T00:00", f"{DAY}T00:00"),
+    ],
+)
+@pytest.mark.parametrize("two", [True, False])
+def test_a_loose_time_on_a_day_with_no_year_is_read_in_the_one_year(said, start, end, two: bool):
+    """The message was sent on June 12, so the claim is wrong in the year it states."""
+    conn = case(DAY, None)
+    conn.execute("UPDATE messages SET ts_utc = '2026-06-12T21:05:00Z'")
+    para = f"{'The investigation began in 2025. ' if two else ''}The records were seized in 2026."
+    row = {"window": (said, start, end), "para": para, "quoted_text": QUOTE}
+    text = f"{said}, Marcus Reyes sent DIAZ {Q}."
+    got, why = ask(conn, text, ClaimType.TIMING, "record_time", **row)
+    # a record days off "on or about" a day is the expert's, whatever the year (`about_a_day`)
+    assert got is (OPEN if two or said.startswith("On or about") else NO), why
+    assert (NOT_READ in why and "June 2" in why) is two, why
+
+
+def test_a_first_contact_between_two_days_with_no_year_names_them_as_such():
+    utc = {"tz": "UTC", "raw": "x"}
+    start, end = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 6, 1, tzinfo=UTC)
+    window = TimeWindow(start_utc=start, end_utc=end, **utc)
+    for text, no_year in (
+        ("DIAZ first made contact between June 1 and June 3.", True),
+        ("DIAZ first made contact between June 1, 2026 and June 3, 2026.", False),
+    ):
+        got = range_words.held(text, window, _DATE_TIMES, until=True)
+        assert got.used and bool(got.no_year) is no_year
+
+
+@pytest.mark.parametrize(
+    ("said", "end", "at", "verdict"),
+    [
+        # each "about" is its own end's: 9 to 30 minutes off it is open, further is wrong
+        ("Between approximately 9:00 and 9:05 p.m.", "21:05", "20:32", OPEN),
+        ("Between approximately 9:00 and 9:05 p.m.", "21:05", "20:25", NO),
+        ("Between approximately 9:00 and 9:05 p.m.", "21:05", "21:33", OPEN),
+        ("Between approximately 9:00 and 9:05 p.m.", "21:05", "21:40", NO),
+        ("Between approximately 9 and 9:05 p.m.", "21:06", "20:32", OPEN),
+        ("Between 9:00 and about 9:10 p.m.", "21:10", "20:45", NO),
+        ("Between 9:00 and about 9:10 p.m.", "21:10", "21:35", OPEN),
+        ("Between 9:00 and 9:10 p.m.", "21:10", "20:45", NO),
+        ("At about 9:00 p.m.", "21:01", "20:32", OPEN),
+        ("At about 9:00 p.m.", "21:01", "21:29", OPEN),
+        ("Between approximately 9:00 and 9:05 p.m.", "21:05", "21:02", YES),
+    ],
+)
+def test_an_about_belongs_to_its_own_end(said: str, end: str, at: str, verdict: Verdict):
+    conn = case(DAY, None)
+    conn.execute("UPDATE messages SET ts_utc = ?", (f"{DAY}T{at}:00Z",))
+    words = f"{said} on June 2, 2026"
+    row = {"window": (words, f"{DAY}T21:00", f"{DAY}T{end}"), "quoted_text": QUOTE}
+    text = f"{words}, Marcus Reyes sent DIAZ {Q}."
+    got, why = ask(conn, text, ClaimType.TIMING, "record_time", **row)
+    assert got is verdict, why
 
 
 def test_a_date_written_year_first_gives_its_year():
