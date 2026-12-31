@@ -8,9 +8,9 @@
      without one. Records dated before 2000 are dropped, and a phone answered "No" or "I don't
      know" is never covered. This also closes what the review of #407 found: one zone record
      dated 1970 or 2099 let results of years without a record stand. This only moves results to
-     waiting. The import keeps when the phone recorded its zone (`zone_stretches`). A case imported before leapp 0.4.7 knows only the first
-     and last record of each zone and table, so more of its results wait until the file is
-     imported again.
+     waiting. The import keeps when the phone recorded its zone (`zone_stretches`). A case
+     imported before leapp 0.4.7 knows only the first and last record of each zone and table, so
+     more of its results wait until the file is imported again.
   2. W28: a claim that writes its own zone right after its time never waits, also when the words
      the model copied leave the zone out. Where the claim holds those words more than once, it
      still waits unless a zone follows each of them.
