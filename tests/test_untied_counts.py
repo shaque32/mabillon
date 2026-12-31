@@ -15,8 +15,11 @@ import pytest
 from core.audit.assumption_filler import LocalAssumptionFiller
 from core.audit.assumptions import TemplateAssumptionBuilder
 from core.audit.checks import run_checks
+from core.audit.checks._common import apart_from_shared, case_data, reads_kept
+from core.audit.checks._elsewhere import untied_rows
 from core.audit.rules import decide_verdict
 from core.contracts import (
+    AssumptionParams,
     CheckResult,
     ClaimType,
     EvidenceItem,
@@ -27,10 +30,11 @@ from core.contracts import (
     Verdict,
 )
 from core.pipeline import counted_records, load_stipulations
-from eval.fidelity.check_statements import SENTENCE, Statements
+from eval.fidelity.check_statements import SENTENCE, Statements, _held
 from tests.checks.helpers import check, stipulate, window
 from tests.fake_model import FakeModel
 from tests.test_affidavit_wording import claim, proposal
+from tests.test_loose_time import _window
 from tests.test_people_accounts_calls import (
     DIAZ,
     FAIL,
@@ -160,6 +164,41 @@ def test_a_message_between_two_such_numbers_may_be_the_twos() -> None:
     assert count(third, "le", 1).outcome is PASS
 
 
+@pytest.mark.parametrize("third", [False, True])
+def test_a_known_receiver_beside_two_such_numbers_takes_nothing_away(third: bool) -> None:
+    """A group message from one number nobody is tied to, to another and to a known third person
+    (CodeRabbit on #423)."""
+    known = "+13475550155"
+    msgs = (*texts((HIS, MINE), (SPARE, FIFTH)), (LATER[0], known, *LATER[2:]))
+    conn = held(msgs, links={known: (ORLOV,)} if third else {})
+    conn.execute(
+        "INSERT INTO message_recipients (message_id, account_id) VALUES ('msg:p1:2', ?)",
+        (f"a:p1:Viber:{known}",),
+    )
+    assert count(conn, "le", 1).outcome is OPEN
+    assert "msg:p1:2" in count(conn, "le", 1).record_ids
+    tied = held(msgs, links={known: (ORLOV,), FIFTH: (ORLOV,)})
+    assert count(tied, "le", 1).outcome is PASS
+
+
+def test_a_doubtful_link_is_read_as_no_link_while_reads_are_kept() -> None:
+    """The case is read again without a link on a name two people may share; the rows kept from
+    the first read are not that read's (CodeRabbit on #423)."""
+    conn = held(texts((HIS, MINE), (SPARE, FIFTH)), links={SPARE: (ORLOV,)})
+    given = dict(person_ids=[DIAZ, REYES], device_ids=["dev:p1"], channels=["Viber"], window=DAY)
+    p = AssumptionParams(expected_count=1, count_op="le", **given)
+    with reads_kept(conn):
+        data = case_data(conn)
+        ids = tuple(
+            {a.id for a in data.accounts.values() if a.identifier == n} for n in (MINE, HIS)
+        )
+        first = untied_rows(data, p, ids, ["p1"], ["Viber"], DAY, calls=False)
+        spare = next(a.key for a in data.accounts.values() if a.identifier == SPARE)
+        rest, _ = apart_from_shared(data, set(), {spare})
+        again = untied_rows(rest, p, ids, ["p1"], ["Viber"], DAY, calls=False)
+    assert ([r.id for r in first], [r.id for r in again]) == ([], ["msg:p1:2"])
+
+
 def test_a_message_with_no_usable_time_may_be_in_the_window() -> None:
     undated = (*texts((SPARE, MINE))[0][:3], None, "no time", "Viber")
     r = count(held((undated, BOTH[1])), "le", 1)
@@ -269,8 +308,48 @@ def test_a_call_whose_phone_side_is_blank_is_read_as_that_phones() -> None:
     stipulate(mine, DIAZ, NAMES[DIAZ], "dev:p1")
     assert call_count(mine, "le", 1).outcome is OPEN
     assert "call:p1:1" in call_count(mine, "le", 1).record_ids
-    other = case((), calls, links={HIS: (REYES,), MINE: (ORLOV,), FIFTH: (DIAZ,)}, owner=ORLOV)
-    assert "call:p1:1" not in call_count(other, "le", 1).record_ids
+    his = ("call:p1:9", FIFTH, MINE, "2026-06-04T12:00:00Z", 60, "Viber")  # another day
+    links = {HIS: (REYES,), MINE: (ORLOV,), FIFTH: (DIAZ,)}
+    r = call_count(case((), (*calls, his), links=links, owner=ORLOV), "le", 1)
+    assert r.detail.startswith("Counted 0 calls") and "call:p1:1" not in r.record_ids
+
+
+def test_a_call_between_their_confirmed_accounts_on_another_app_is_never_dropped() -> None:
+    """Ids nobody is tied to hold the count; once both are confirmed the call still does (CodeRabbit
+    on #423). It settles nothing for a claim that names another app."""
+    calls = (
+        ("call:p1:1", HIS, MINE, "2026-06-02T13:00:00Z", 60),
+        ("call:p1:2", "700100", "700200", "2026-06-02T14:00:00Z", 60, "Telegram", "incoming"),
+    )
+    on = {"channels": ["call", "unknown"]}
+    conn = held(calls=calls, links={"700100": (REYES,), "700200": (DIAZ,)})
+    for op, n in (("le", 1), ("eq", 1)):
+        r = call_count(conn, op, n, **on)
+        assert r.outcome is OPEN and set(r.record_ids) == {"call:p1:1", "call:p1:2"}
+        assert "1 calls between them are on another app than the phone's own call log" in r.detail
+        assert "No confirmed link" not in r.detail
+    assert call_count(conn, "ge", 1, **on).outcome is PASS
+    assert call_count(conn, "le", 1, **on, called_by=[DIAZ]).outcome is PASS  # Reyes placed it
+    assert "call:p1:2" not in call_count(conn, "le", 0, channels=["call", "WhatsApp"]).record_ids
+    for owner in (None, DIAZ):  # the phone's own side left out
+        blank = ("call:p1:2", "700100", None, "2026-06-02T14:00:00Z", 60, "Telegram", "incoming")
+        conn = case((), (calls[0], blank), links=LINKS | {"700100": (REYES,)}, owner=owner)
+        r = call_count(conn, "le", 1, **on)
+        assert r.outcome is OPEN and "call:p1:2" in r.record_ids
+        assert "is with ." not in r.detail
+
+
+@pytest.mark.parametrize(("kind", "outcome"), [("voice", PASS), ("video", OPEN), (None, OPEN)])
+def test_a_sideless_call_of_another_kind_holds_nothing(kind: str | None, outcome: Any) -> None:
+    calls = (
+        ("call:p1:1", HIS, MINE, "2026-06-02T13:00:00Z", 60),
+        ("call:p1:2", None, None, "2026-06-02T14:00:00Z", 60, "Viber", "incoming"),
+    )
+    conn = held(calls=calls)
+    kinds = [("call:p1:1", "video"), *([("call:p1:2", kind)] if kind else [])]
+    conn.executemany("INSERT INTO call_kinds VALUES (?, ?, 'x')", kinds)
+    r = call_count(conn, "le", 1, channels=["call", "unknown"], call_kinds=["video"])
+    assert r.outcome is outcome, r.detail
 
 
 # ------------------------------------------------------------------ no contact
@@ -385,7 +464,8 @@ def test_the_tracer_reads_the_line_and_finds_what_is_untrue_in_it(tmp_path: Path
 
     r = count(conn, "le", 1)
     assert bad(r.detail, r) == [] and s.read[kind] == 1
-    assert "1 message is with viber" in r.detail and SENTENCE.search(r.detail.split("one 1")[-1])
+    assert "1 message is with viber" in r.detail
+    assert [m["n3"] for m in SENTENCE.finditer(r.detail)] == [None, "1"]
     for true, untrue in (
         ("1 message is with", "2 messages are with"),
         (SPARE, HIS),
@@ -409,4 +489,191 @@ def test_the_tracer_reads_the_line_and_finds_what_is_untrue_in_it(tmp_path: Path
     assert bad(r.detail, r) == []
     assert bad(r.detail.replace("Counted 1", "Counted 2"), r)
     assert bad(most.detail, most) == []
+    # every number a count gives is of the counted records alone
+    many.execute("UPDATE messages SET deleted_flag = 1 WHERE id LIKE 'msg:p1:_%'")
+    many.commit()
+    with sqlite3.connect(tmp_path / "deleted.db") as to:
+        many.backup(to)
     s.close()
+    s = Statements(tmp_path / "deleted.db")
+    r = count(many, "eq", 1)
+    assert "1 of them carry the source's deletion flag" in r.detail and bad(r.detail, r) == []
+    assert bad(r.detail.replace("1 of them carry", "2 of them carry"), r)
+    s.close()
+
+
+@pytest.mark.parametrize(
+    ("named", "stored", "held"),
+    [
+        ("tel +19195550103", "sms +1 (919) 555-0103", True),
+        ("tel +19195550103", "imessage +19195550103", True),
+        ("tel +19195550103", "viber +19195550103", False),
+        ("telegram spare", "viber spare", False),
+        ("viber spare", "viber spare", True),
+        ("skype live:.cid.1a", "skype 8:live:.cid.1a", True),
+        ("tel j.smith@icloud.com", "imessage jsmith@icloud.com", False),
+        ("native messages +19195550103", "native messages +19195550103", True),
+        ("snapchat alex (shown by name only)", "snapchat alex", True),
+    ],
+)
+def test_the_tracer_tells_one_app_s_account_from_another_s(
+    named: str, stored: str, held: bool
+) -> None:
+    assert _held(named, {stored}) is held
+
+
+def test_the_tracer_reads_the_line_on_calls_on_another_app(tmp_path: Path) -> None:
+    calls = (
+        ("call:p1:1", HIS, MINE, "2026-06-02T13:00:00Z", 60),
+        ("call:p1:2", "700100", "700200", "2026-06-02T14:00:00Z", 60, "Telegram", "incoming"),
+    )
+    conn = held(calls=calls, links={"700100": (REYES,), "700200": (DIAZ,)})
+    conn.commit()
+    with sqlite3.connect(tmp_path / "case.db") as to:
+        conn.backup(to)
+    s = Statements(tmp_path / "case.db")
+    r = call_count(conn, "eq", 1, channels=["call", "unknown"])
+    s.check("C1 x", r.detail, r.searched, list(r.record_ids))
+    assert s.bad == [] and s.read["calls between them on another app"] == 1
+    s.check("C1 x", r.detail.replace("read: call:p1:2", "read: call:p1:1"), "", list(r.record_ids))
+    assert any("in the phone's own call log" in x for _, x in s.bad)
+    s.close()
+
+
+# ------------------------------------------------------------------ messages that name no side
+
+
+def in_chat(conn: sqlite3.Connection, *rids: str) -> sqlite3.Connection:
+    """Puts these messages in a chat of their own."""
+    conn.execute("INSERT INTO threads VALUES ('t:other', 'p1', 'x', NULL, 'Viber', NULL)")
+    marks = ",".join("?" * len(rids))
+    conn.execute(f"UPDATE messages SET thread_id = 't:other' WHERE id IN ({marks})", rids)
+    return conn
+
+
+# Reyes to Diaz, one from such a number, and the phone's own three in that number's chat, stored
+# with no sender and no receiver as LEAPP's chat imports store them
+SILENT = texts((HIS, MINE), (SPARE, None), *[(None, None)] * 3)
+CHAT = tuple(f"msg:p1:{i}" for i in range(2, 6))
+NO_SIDE = "3 messages in a chat with viber +13475550144 store no sender and no receiver"
+
+
+def silent(links: Any = None, msgs: Any = SILENT, chat: tuple[str, ...] = CHAT) -> Any:
+    return in_chat(held(msgs, links=links), *chat)
+
+
+@pytest.mark.parametrize(("op", "n"), [("le", 2), ("le", 4), ("eq", 1)])
+def test_the_phones_own_messages_in_such_a_chat_may_be_with_that_number(op: str, n: int) -> None:
+    r = count(silent(), op, n)
+    assert r.outcome is OPEN
+    assert "1 message is with viber" in r.detail and NO_SIDE in r.detail
+    assert set(r.record_ids) == {f"msg:p1:{i}" for i in range(1, 6)}
+    assert count(silent(), "le", 5).outcome is PASS
+
+
+def test_messages_with_no_side_in_the_chat_of_a_third_person_hold_nothing() -> None:
+    assert count(silent({SPARE: (ORLOV,)}), "eq", 1).outcome is PASS
+    assert count(silent({SPARE: (REYES,)}), "le", 2).outcome is OPEN
+    apart = silent()
+    apart.execute(
+        "INSERT INTO identity_links VALUES ('l:no', ?, ?, 'rejected', 'inferred', 't',"
+        " 'expert:test', '2026-12-01T00:00:00Z')",
+        (f"a:p1:Viber:{SPARE}", REYES),
+    )
+    assert count(apart, "eq", 1).outcome is PASS
+
+
+@pytest.mark.parametrize(
+    ("way", "by", "outcome"),
+    [
+        ("outgoing", REYES, PASS),  # Diaz's phone wrote them, so none is from Reyes
+        ("outgoing", DIAZ, OPEN),
+        ("incoming", REYES, OPEN),
+        ("incoming", DIAZ, PASS),
+        ("unknown", REYES, OPEN),
+        ("unknown", DIAZ, OPEN),
+    ],
+)
+def test_the_side_that_may_have_sent_such_a_message(way: str, by: str, outcome: Any) -> None:
+    msgs = texts((HIS, MINE), (MINE, HIS), (None, None), (SPARE, None))
+    conn = silent(msgs=msgs, chat=("msg:p1:3", "msg:p1:4"))
+    conn.execute("UPDATE messages SET direction = ? WHERE id = 'msg:p1:3'", (way,))
+    conn.execute("UPDATE messages SET ts_utc = '2026-06-04T12:00:00Z' WHERE id = 'msg:p1:4'")
+    assert count(conn, "le", 1, sent_by=[by]).outcome is outcome
+
+
+def test_a_whole_claim_waits_for_such_a_chat() -> None:
+    """The number wrote on another day; only the phone's own message there is in the window."""
+    msgs = texts((HIS, MINE), (None, None))
+    other = (("msg:p1:3", SPARE, None, "2026-06-04T12:00:00Z", "x", "Viber"),)
+    conn = silent(msgs=(*msgs, *other), chat=("msg:p1:2", "msg:p1:3"))
+    assert audit(conn, "at most", 1)[0] is Verdict.UNPROVEN
+    r = absent(silent(msgs=(LATER, *msgs[1:], *other), chat=("msg:p1:2", "msg:p1:3")))
+    assert r.outcome is OPEN and "Found none" not in r.detail
+    assert "1 message in a chat with viber +13475550144 stores no sender" in r.detail
+    assert "msg:p1:2" in r.record_ids
+
+
+def test_the_tracer_reads_the_line_on_messages_that_name_no_side(tmp_path: Path) -> None:
+    kind = "records with no side in a chat with an account nobody is tied to"
+    msgs = texts((HIS, MINE), (SPARE, None), *[(None, None)] * 12)
+    many = silent(msgs=msgs, chat=tuple(f"msg:p1:{i}" for i in range(2, 15)))
+    for name, conn, op, cited in (
+        ("few", silent(), "le", 5), ("all", many, "eq", 14), ("ten", many, "le", 12),
+    ):  # fmt: skip
+        r = count(conn, op, 1)
+        assert len(r.record_ids) == cited
+        conn.commit()
+        with sqlite3.connect(tmp_path / f"{name}.db") as to:
+            conn.backup(to)
+        s = Statements(tmp_path / f"{name}.db")
+        s.check("C1 x", r.detail, r.searched, list(r.record_ids))
+        assert s.bad == [] and s.read[kind] == 1, name
+        for true, untrue in (
+            (f"in a chat with viber {SPARE}", f"in a chat with viber {HIS}"),
+            ("receiver. No confirmed link", "receiver. No link"),
+            ("the two: msg:p1:1", "the two: msg:p1:9"),
+            ("msg:p1:4, ", "msg:p1:2, "),
+            ("Counted 1", "Counted 2"),
+        ):
+            s.bad = []
+            s.check("C1 x", r.detail.replace(true, untrue), r.searched, list(r.record_ids))
+            assert true not in r.detail or s.bad, untrue
+        s.close()
+
+
+# ------------------------------------------------------------------ a vague time
+
+
+MIDNIGHT = _window("At midnight on June 2, 2026", "2026-06-02T00:00", "2026-06-02T00:01")
+STARTS, ENDS = "2026-06-02T04:00:10Z", "2026-06-03T04:00:10Z"  # the two midnights it can mean
+
+
+def at_midnight(*rows: tuple[str, str]) -> sqlite3.Connection:
+    """Messages to Diaz at one midnight or the other, each (from, when)."""
+    return held(
+        tuple((f"msg:p1:{i}", frm, MINE, at, f"words {i}", "Viber")
+              for i, (frm, at) in enumerate(rows, 1))
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("op", ["le", "eq"])
+def test_such_a_number_at_the_other_midnight_never_makes_a_count_fail(op: str) -> None:
+    conn = at_midnight((HIS, STARTS), (HIS, STARTS), (HIS, ENDS), (SPARE, ENDS))
+    r = count(conn, op, 1, window=MIDNIGHT)
+    assert r.outcome is OPEN and "can mean another time" in r.detail
+    conn = at_midnight((HIS, STARTS), (HIS, STARTS), (HIS, ENDS), (HIS, ENDS))
+    assert count(conn, op, 1, window=MIDNIGHT).outcome is FAIL
+
+
+def test_such_a_number_at_the_other_midnight_never_makes_an_absence_fail() -> None:
+    r = absent(at_midnight((HIS, STARTS), (SPARE, ENDS)), window=MIDNIGHT)
+    assert r.outcome is OPEN and "can mean another time" in r.detail
+
+
+@pytest.mark.parametrize("op", ["le", "eq"])
+def test_such_a_number_at_the_other_midnight_holds_a_pass_open(op: str) -> None:
+    conn = at_midnight((HIS, STARTS), (HIS, ENDS), (SPARE, ENDS))
+    assert count(conn, op, 1, window=MIDNIGHT).outcome is OPEN
+    # fewer at the other midnight takes nothing away
+    assert count(at_midnight((HIS, STARTS)), op, 1, window=MIDNIGHT).outcome is PASS
