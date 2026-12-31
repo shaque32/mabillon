@@ -21,7 +21,7 @@
      call with a party's own number did.
   Versions: count 1.6.14, absence 1.4.11, report 0.65.1, citation tracer 0.21.1 (it reads the new
   line without the tool's code).
-- Where: branch `claude/project-thread-muc5n6`, not merged
+- Where: PR #423
 - Verified: 2026-12-31, cloud container, no model run. Replay of 663 stored claims and 181 signed
   ones, and two public practice phones imported afresh (150 and 106 claims): no verdict moves.
   2,000 made-up logs, each count compared with every reading of who used the untied numbers: 162
