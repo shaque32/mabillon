@@ -25,7 +25,9 @@ from tests.test_about_a_day import MESSAGE, QUOTE, _checks, _message, build
 from tests.test_affidavit_wording import claim, proposal
 from tests.zone_sentences import (
     FRESH_NONE,
+    FRESH_NONE_2,
     FRESH_ZONE,
+    FRESH_ZONE_2,
     GIVES_A_ZONE,
     GIVES_NONE,
     IN_ONE_NUMBER,
@@ -224,7 +226,7 @@ def test_only_a_seized_phone_can_be_set_to_a_zone(whose):
     assert _zone("DIAZ's phone was set to UTC.") is None
 
 
-@pytest.mark.parametrize("sentence", GIVES_NONE + SET_TO_NO_ZONE + FRESH_NONE)
+@pytest.mark.parametrize("sentence", GIVES_NONE + SET_TO_NO_ZONE + FRESH_NONE + FRESH_NONE_2)
 def test_a_zone_or_a_time_word_alone_gives_the_document_no_zone(sentence):
     assert _zone(sentence) is None
     assert [s for s in document_zone.statements(sentence) if not s.phone_set] == []
@@ -332,7 +334,7 @@ def test_a_phone_set_to_its_own_clock_or_to_no_zone_stops_no_claim(said):
     assert [r.outcome for r in _checks(conn, made)][:1] == [PASS], why
 
 
-@pytest.mark.parametrize("sentence", FRESH_ZONE)
+@pytest.mark.parametrize("sentence", FRESH_ZONE + FRESH_ZONE_2)
 def test_no_fresh_sentence_on_a_phones_clock_is_passed_over(sentence):
     assert document_zone.statements(sentence)
 
