@@ -45,7 +45,8 @@
   to break it, twice; every wrong verdict they found has a test.
 - Open: for after v6, none seen to give a wrong verdict: when one account of a phone has two confirmed
   users, the phone's other accounts lose their tie too; an app call that came in on the other side's
-  second number is read as placed by its caller, where the call log's own is not; a quote that is
+  second number is read as placed by its caller, where the call log's own is not, so such a claim can
+  be supported where the same row in the call log leaves it unproven; a quote that is
   only a skin tone or keycap mark is found inside an emoji.
   A claim about a phone whose own number has two confirmed users stays unproven. A message the
   owner sent the other way round still holds the time check's fail. "At most" and "no contact" can
