@@ -16,9 +16,9 @@ from datetime import date, datetime
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from core.audit import claim_against, claim_days, claim_figures, claim_names
+from core.audit import claim_against, claim_days, claim_figures, claim_names, claim_undone
 from core.audit import claim_answer as ca
-from core.audit.claim_content import figures_in
+from core.audit.claim_content import amounts_in, figures_in, number_changed, numbers_of
 from core.audit.claim_counts import NUMBER, number
 from core.audit.claim_who import (
     _CALENDAR,
@@ -198,6 +198,41 @@ def _denied_words(text: str) -> set[str]:
     """What stands after each "not", up to the end of its clause."""
     return {w for c in _clauses(text) for m in _NO.finditer(c.text)
             for w in _content(c.text[m.end() :])}  # fmt: skip
+
+
+_HALF_DAY = re.compile(r"(?<=\d) ?([ap])\.? ?m\b\.?", re.I)
+_BARE = frozenset("a an the me us please pls plz just".split())
+_WHEN_ELSE = re.compile(r"(?:today|tomorrow|tmrw|tonight|sharp|then|\w+day|pm|am)$", re.I)
+_OPEN_ASK = re.compile(r"\?|\b(?:or|if|maybe|unless|let|not|instead)\b", re.I)
+
+
+def _asks_the_same(said: str, texts: Sequence[str]) -> bool:
+    """Whether "to meet at 5" is what one message asks, "meet me at 5 pm": the same words in the
+    same order up to the one number it gives, opening a clause, and no other number beside it."""
+
+    def words(text: str) -> list[str]:
+        out = re.findall(r"[^\W_]+(?:'[a-z]+)?|\0", text.casefold())
+        return [w for w in out if w not in _BARE]
+
+    def read(text: str) -> tuple[str, list[tuple[float, str]]]:
+        """The text with each number as one mark, and the numbers."""
+        text = _HALF_DAY.sub(lambda m: f" {m[1].lower()}m", _plain(text))
+        found = amounts_in(re.sub(r"(?<=\d):00\b(?!:)", "", text))
+        return found[0], found[1]
+
+    own, figures = read(re.sub(r"^\W*to ", "", said))
+    wanted = words(own)
+    if len(texts) != 1 or len(figures) != 1 or len(wanted) < 2 or _WEIGHS.search(own):
+        return False
+    text, held = read(texts[0])
+    if held != figures or any(x.search(text) for x in (_NO, _OPEN_ASK, _WEIGHS)):
+        return False
+    for clause in re.split(r"[.!,;\n]+|\b(?:and|then|ok|okay|so)\b", text):
+        got = words(clause)
+        after = got[len(wanted) :]
+        if got[: len(wanted)] == wanted and all(map(_WHEN_ELSE.match, after)):
+            return True
+    return False
 
 
 class _Report(NamedTuple):
@@ -451,10 +486,11 @@ class Said:
             named = [r.text for r in near if r.group] + said
             foreign = any(map(_foreign, said))
             why = (
+                # the lists are of English words: a short message may only look foreign
                 self._numbers(claim, t, said)
                 or self._names(t.text, texts, named)
                 or self._days(t, named)
-                or ""
+                or ("" if t.quotes else claim_undone.problem(t, [_plain(x) for x in said]))
                 if foreign  # a name or a day in other letters is its own only by an alias
                 else (
                     self._numbers(claim, t, said)
@@ -492,7 +528,8 @@ class Said:
             figures = {
                 float(number(m["n"])) for m in _NUMBER.finditer(ca._flat(t.text)) if m[0] != "one"
             }
-            if (
+            alike = _asks_the_same if t.asked else claim_undone.says_the_same_number
+            if (t.quotes or not alike(t.text, texts)) and (
                 t.quotes
                 or _WEIGHS.search(t.text)
                 or _denied_words(t.text) != _denied_words(whole)
@@ -546,6 +583,10 @@ class Said:
     # ------------------------------------------------------------------ numbers
 
     def _numbers(self, claim: str, t: _Report, said: list[str]) -> str:
+        for m in ca._CLOCK.finditer(t.text):  # "at 5 p.m." for "after 5"
+            for hour in numbers_of(t.text):
+                if m.start() == len(hour[2]) and (other := number_changed(hour, said)):
+                    return f"{m[0]!r}: the message it cites says {other!r} there"
         run = " ".join(re.sub(r"[\W_]+", "", x.casefold()) for x in said)
         held = set().union(*map(figures_in, said))
         text = claim_figures.whole(self.search.without_names(t.text))

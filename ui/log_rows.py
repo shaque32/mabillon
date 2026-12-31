@@ -517,7 +517,7 @@ class Rows:
         )
         return _Told(
             self.one(run).words + _quiet(kept_ if kept else ""),
-            self.inside(s, lambda x: self.claim(x) if x in kept else "All claims"),
+            self.inside(s, lambda x: self.claim(x) if W.claim_of(x.p) else "All claims"),
             run.actor,
         )
 

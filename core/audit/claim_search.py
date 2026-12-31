@@ -64,7 +64,7 @@ from core.audit._llm_json import (
     required_placeholders,
     run_json_call,
 )
-from core.audit._local_model import LocalModel, load_config, load_model, open_job_run
+from core.audit._local_model import LocalModel, open_job_run
 from core.audit.claim_answer import AnswerCheck, ClaimAnswer
 from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation
 from core.audit.record_search import FILTERS, RecordSearch, SearchError
@@ -896,6 +896,10 @@ class _WithRoom:
         return self._model.generate_json(prompt, schema, params or self.params)
 
 
+class LocalCase(ValueError):
+    """The case runs on the local model, where this step does not run."""
+
+
 def create(
     conn: sqlite3.Connection,
     *,
@@ -904,12 +908,15 @@ def create(
     cloud: Any = None,
     cloud_model: Any = None,
 ) -> ClaimSearch:
-    """The step on the case's model, with its own model run: the local model, or with `cloud`
-    (or a stand-in `cloud_model`) the cloud model of a case that opted in."""
+    """The step on the cloud model of a case that opted in (`cloud`, or a stand-in `cloud_model`),
+    with its own model run. A case on the local model is refused and that model is never loaded:
+    its window has no room for the prompt (docs/SECURITY_PRIVACY.md says the step does not run
+    there). `model` is a stand-in for tests, handled as a local one would be."""
+    if cloud is None and cloud_model is None and model is None:
+        raise LocalCase("the claim search runs only in a case that opted in to cloud AI")
     text = template if template is not None else load_prompt(PROMPT_FILE)
     window: int | None = None
     if cloud is None and cloud_model is None:
-        model = model or load_model(load_config())
         params = getattr(model, "params", None)
         if dataclasses.is_dataclass(params) and hasattr(params, "n_ctx"):
             window = params.n_ctx - LOCAL_ANSWER_TOKENS

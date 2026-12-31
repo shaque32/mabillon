@@ -26,10 +26,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from pydantic import ValidationError
 
 from core import db
 from core.audit.invariants import FORBIDDEN_WORDS
@@ -38,9 +40,13 @@ from core.contracts import (
     ClaimType,
     EvidenceStatus,
     IdentityLinkStatus,
+    PartAction,
+    PartDecision,
+    PartFinding,
     ProvenanceTier,
     ReviewDecision,
     ReviewerKind,
+    SameEvent,
     Stance,
     StipulationKind,
     StipulationStatus,
@@ -51,6 +57,9 @@ from core.contracts import (
     stipulation_id,
 )
 from core.review import as_shown, audit_log
+
+if TYPE_CHECKING:
+    from core.audit.search_card import Shown, ShownPart
 
 Clock = Callable[[], datetime]
 
@@ -84,11 +93,16 @@ def _deciding(conn: sqlite3.Connection) -> Iterator[None]:
 
 
 def _refuse_an_old_page(
-    conn: sqlite3.Connection, claim_id: str, seen: str | None, evidence_id: str | None = None
+    conn: sqlite3.Connection,
+    claim_id: str,
+    seen: str | None,
+    evidence_id: str | None = None,
+    part: ShownPart | None = None,
+    question: Shown | None = None,
 ) -> None:
     """Nothing is decided from a page that showed another claim, verdict or decision than there is
-    now. seen: what the page showed of the verdict, or of one record (core/review/as_shown.py);
-    None when no page asked."""
+    now. seen: what the page showed of the verdict, of one record, or of one part or the question
+    of the claim search's card (core/review/as_shown.py); None when no page asked."""
     from core.review.status import claim_state  # it imports this package
 
     if seen is None:
@@ -97,6 +111,10 @@ def _refuse_an_old_page(
     now = as_shown.of_verdict(st) if st else None
     if st and evidence_id is not None:
         now, what = as_shown.of_item(conn, st, evidence_id), "a decision on this record"
+    elif st and part is not None:
+        now, what = as_shown.of_part(st, part), "the decision on this part"
+    elif st and question is not None:
+        now, what = as_shown.of_question(st, question), "the answer to this question"
     if now != seen:
         raise ReviewError(
             f"the claim, its verdict or {what} changed after the page opened. Read it as it stands"
@@ -239,48 +257,155 @@ def decide_repair(
 def decide_claim_part(
     conn: sqlite3.Connection,
     claim_id: str,
-    part_sha256: str,
-    accept: bool,
+    part_id: str,
+    action: PartAction,
+    actor: str,
+    reason: str = "",
+    *,
+    says: PartFinding | None = None,
+    on_record: str | None = None,
+    clock: Clock | None = None,
+    seen: str | None = None,
+) -> bool:
+    """Decide one part of what the claim search (core/audit/claim_search.py) proposed for a claim,
+    from the claim page's card. The decision is on that part as shown (`part_id`,
+    contracts.claim_part_id), so a changed answer, search or record needs a new one, and a page
+    left open across either decides nothing. Rule 5 of core/audit/rules.py reads it at the next
+    verdict re-run.
+
+    ACCEPT and REJECT are on the proposed finding, and REOPEN takes the expert's last decision
+    back. OVERRULE needs `says`, what the expert says the part is, and their reason in their own
+    words; `on_record` is the record on the card that it rests on. None of them confirms whose an
+    account is or what zone a phone was in: those have their own steps. seen: the page's
+    as_shown.of_part, when a page asked.
+
+    Returns whether the decision gives the claim another verdict. The entry says so too
+    (`moves_verdict`): the claim is then marked as not current until the verdicts are re-run."""
+    from core.audit import claim_search, parts_of_claim, search_card
+
+    _expert(actor)
+    with _deciding(conn):
+        run = _finished_run(conn)
+        shown = search_card.shown(conn, run, claim_id)
+        part = next((p for p in shown.parts if p.read.id == part_id), None) if shown else None
+        if shown is None or part is None:
+            raise ReviewError(
+                f"no such part in the claim search on screen for {claim_id}; reload the claim"
+            )
+        if shown.stopped:
+            raise ReviewError(f"the claim search's answer no longer counts: {shown.stopped[0]}")
+        _refuse_an_old_page(conn, claim_id, seen, part=part)
+        if action is PartAction.REOPEN and part.decided is None:
+            raise ReviewError("you have no decision on this part to take back")
+        cited = {r.id for p in shown.parts for r in p.part.records}
+        if on_record and (action is not PartAction.OVERRULE or on_record not in cited):
+            raise ReviewError("name a record the card shows for this claim")
+        now = _now(clock)
+        try:
+            decided = PartDecision(
+                part_id=part_id,
+                reviewer_kind=ReviewerKind.EXPERT,
+                reviewer=actor,
+                action=action,
+                finding=says,
+                reason=reason.strip(),
+                decided_at_utc=now,
+            )
+        except ValidationError as err:
+            why = err.errors()[0]["msg"].removeprefix("Value error, ")
+            raise ReviewError(f"not recorded: {why}") from None
+        payload = {
+            "claim_id": claim_id,
+            "run_id": shown.run_id,
+            "part": part.n,
+            "part_id": part_id,
+            "part_sha256": part.sha256,
+            "words": part.part.words,
+            "finding": part.part.finding,
+            "record_ids": [r.id for r in part.part.records],
+            **({"says": says.value} if says else {}),
+            **({"on_record": on_record} if on_record else {}),
+            "reason": reason.strip(),
+            "via": "claim page",
+        }
+        moves = search_card.moves_verdict(conn, run, claim_id, (decided, payload))
+        audit_log.append(
+            conn,
+            now,
+            actor,
+            claim_search.ACCEPT_ACTION
+            if action is PartAction.ACCEPT
+            else claim_search.REJECT_ACTION
+            if action is PartAction.REJECT
+            else parts_of_claim.OVERRULE_ACTION
+            if action is PartAction.OVERRULE
+            else parts_of_claim.REOPEN_ACTION,
+            {**payload, "moves_verdict": moves},
+        )
+    return moves
+
+
+def _finished_run(conn: sqlite3.Connection) -> dict:
+    """The audit on screen, which a decision on the claim search needs finished."""
+    from core import pipeline
+
+    run = pipeline.view_run(conn)
+    if run is None or run != pipeline.last_run(conn):
+        raise ReviewError("the latest audit has not finished; resume it before deciding this")
+    return run
+
+
+def answer_same_event(
+    conn: sqlite3.Connection,
+    claim_id: str,
+    part_ids: Sequence[str],
+    same: bool,
     actor: str,
     reason: str = "",
     clock: Clock | None = None,
-) -> None:
-    """Accept or reject one part of what the claim search (core/audit/claim_search.py) proposed
-    for a claim, from the claim page's card. The decision is on that part as shown: its words,
-    finding, quotes, searches and the records it cites (`part_sha256`), so a changed answer or
-    record needs a new one, and a page left open across either decides nothing. It is logged and
-    does not change the verdict: nothing in core/audit/rules.py reads it."""
-    from core import pipeline
-    from core.audit import claim_search, search_card
+    *,
+    seen: str | None = None,
+) -> bool:
+    """An expert's answer to rule 5's one question, "Are these records about the same event?", for
+    exactly the parts the card shows. A later answer replaces it. seen: the page's
+    as_shown.of_question, when a page asked. Returns whether it gives the claim another verdict."""
+    from core.audit import parts_of_claim, search_card
 
     _expert(actor)
-    shown = search_card.shown(conn, pipeline.view_run(conn), claim_id)
-    part = next((p for p in shown.parts if p.sha256 == part_sha256), None) if shown else None
-    if shown is None or part is None:
-        raise ReviewError(f"no such part in the claim search on screen for {claim_id}")
-    if not part.current:
-        raise ReviewError(
-            f"{claim_id} or a record this part cites changed after the claim search; the next "
-            "claim search proposes again"
+    with _deciding(conn):
+        run = _finished_run(conn)
+        shown = search_card.shown(conn, run, claim_id)
+        if shown is None or sorted(part_ids) != sorted(p.read.id for p in shown.parts):
+            raise ReviewError("the parts of this claim changed after the page you read; reload it")
+        if not shown.asks_same_event:
+            raise ReviewError("this claim has no such question open; reload it")
+        _refuse_an_old_page(conn, claim_id, seen, question=shown)
+        now = _now(clock)
+        answer = SameEvent(
+            claim_id=claim_id,
+            part_ids=tuple(sorted(part_ids)),
+            same=same,
+            reviewer=actor,
+            reason=reason.strip(),
+            decided_at_utc=now,
         )
-    with conn:
+        moves = search_card.moves_verdict(conn, run, claim_id, same_event=answer)
         audit_log.append(
             conn,
-            _now(clock),
+            now,
             actor,
-            claim_search.ACCEPT_ACTION if accept else claim_search.REJECT_ACTION,
+            parts_of_claim.SAME_EVENT_ACTION,
             {
                 "claim_id": claim_id,
                 "run_id": shown.run_id,
-                "part": part.n,
-                "part_sha256": part_sha256,
-                "finding": part.part.finding,
-                "record_ids": [r.id for r in part.part.records],
+                "part_ids": sorted(part_ids),
+                "same": same,
                 "reason": reason.strip(),
-                "changes_verdict": False,
                 "via": "claim page",
+                "moves_verdict": moves,
             },
         )
+    return moves
 
 
 def confirm_agent_fail(
@@ -504,6 +629,21 @@ def _rules_checked(conn: sqlite3.Connection, vid: str) -> bool:
     return any(str(r).startswith(CHECKED_REASON) for r in json.loads(reasons_json))
 
 
+PARTS_REASON = "Rule 5b: every part of the claim is shown by what it rests on"
+
+
+def _rules_by_parts(conn: sqlite3.Connection, vid: str) -> bool:
+    """The rules supported this verdict by the parts of the claim an expert decided (rule 5b,
+    rules 0.12.0): its stored reasons, which an override never changes, say so."""
+    (reasons_json,) = conn.execute(
+        "SELECT reasons_json FROM verdicts WHERE id = ?", (vid,)
+    ).fetchone()
+    return any(
+        str(r).startswith(PARTS_REASON) and str(r).endswith("(expert-confirmed).")
+        for r in json.loads(reasons_json)
+    )
+
+
 def _accepted_support(conn: sqlite3.Connection, claim_id: str, vid: str) -> tuple[str, ...]:
     """The claim's supporting items an expert accepted, in the run whose verdict `vid` is: on a
     core assumption, on an observed record, latest decision 'accepted' (only decide_evidence
@@ -546,9 +686,10 @@ def override_verdict(
     has accepted at least one supporting item on an observed record of a core assumption, and
     the verdict then cites those items, logged with the override so a bundle replays it. Before
     this, an override to Supported on a verdict citing nothing was stored and then could not be
-    read, which took down every page of the case. The one exception is a verdict the rules
-    supported by code checks alone (rule 3c', rules 0.5.0): Supported there keeps the checked
-    basis and its cited checks, since the rules' own support needs no reviewer."""
+    read, which took down every page of the case. Two exceptions, both back to what the rules
+    gave: a verdict they supported by code checks alone (rule 3c', rules 0.5.0) keeps the checked
+    basis and its cited checks, since that support needs no reviewer, and one they supported by
+    the parts of the claim an expert decided (rule 5b, rules 0.12.0) keeps those."""
     from core import pipeline  # core.pipeline imports this package
 
     _expert(actor)
@@ -564,6 +705,8 @@ def override_verdict(
             # no evidence, and a confirmed basis must cite evidence, so it keeps the checked basis.
             # The label still says expert override.
             basis: str | None = SupportedBasis.CHECKED.value
+        elif verdict == Verdict.SUPPORTED and _rules_by_parts(conn, vid):
+            basis = SupportedBasis.CONFIRMED.value
         elif verdict == Verdict.SUPPORTED:
             support = _accepted_support(conn, claim_id, vid)
             if not support:

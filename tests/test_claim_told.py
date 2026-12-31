@@ -434,8 +434,8 @@ SAID: dict[str, tuple[str, list[str]]] = {
         ["asking for $40 in total", "asking for $40 for all of them"],
     ),
     "40 for all": ("asking for $40", ["asking for $40 each", "asking for $40 apiece"]),
-    "no more than 300": (
-        "naming a limit of $300",
+    "no more than 300": (  # "a limit of $300" is held back: "no more" is a word it leaves out
+        "",
         ["asking for at least $300", "asking for more than $300"],
     ),
     "at least 300": (
@@ -530,8 +530,8 @@ SAID: dict[str, tuple[str, list[str]]] = {
             "offering two ounces for $100",
         ],
     ),
-    "1 for 60 or 2 for 100": (
-        "offering two for $100",
+    "1 for 60 or 2 for 100": (  # and so is one half of an offer of two
+        "",
         ["offering one for $100", "offering two for $60"],
     ),
     "the case is 24cr00118": (

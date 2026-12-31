@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING, BinaryIO
 from urllib.parse import parse_qs, quote, urlsplit
 
 from core import db, encryption, pipeline
-from core.audit import zone_hold
+from core.audit import search_card, zone_hold
 from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_report_text
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
@@ -67,6 +67,8 @@ from core.contracts import (
     EvidenceStatus,
     ExcerptSplit,
     IdentityLinkStatus,
+    PartAction,
+    PartFinding,
     Verdict,
 )
 from core.db import CaseFileMissing, CaseLocked, connect_existing
@@ -201,6 +203,7 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/testability/confirm": ("audit",),
     "/near-miss/answer": ("audit",),
     "/claim-search/decide": ("audit",),
+    "/claim-search/same-event": ("audit",),
     "/claims/propose": ("audit", "propose", "model_check"),
     "/model/check": ("audit", "propose", "model_check"),
     "/audit/start": ("audit", "propose", "model_check"),
@@ -1250,6 +1253,7 @@ class App:
             "/near-miss/answer": lambda: self._answer_near_miss(conn, f),  # type: ignore[arg-type]
             "/testability/confirm": lambda: self._confirm_agent_fail(conn, f),  # type: ignore[arg-type]
             "/claim-search/decide": lambda: self._decide_claim_part(conn, f),  # type: ignore[arg-type]
+            "/claim-search/same-event": lambda: self._answer_same_event(conn, f),  # type: ignore[arg-type]
             "/model/check": lambda: self._check_model(),
             "/audit/start": lambda: self._start_audit(conn, f),  # type: ignore[arg-type]
             "/audit/stop": lambda: self._stop_audit(),
@@ -1495,19 +1499,59 @@ class App:
         )
 
     def _decide_claim_part(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        """The claim page's card: accept or reject one part the claim search proposed."""
+        """The claim page's card: the expert's decision on one part the claim search proposed
+        (rule 5, rules 0.12.0). The verdicts are re-run when it gives the claim another one."""
         choice = f.get("decision", "")
-        if choice not in ("accept", "reject"):
-            raise ReviewError("accept or reject this part")
-        actions.decide_claim_part(
+        if choice not in {a.value for a in PartAction}:
+            raise ReviewError("accept, reject or decide this part yourself")
+        action = PartAction(choice)
+        own = action is PartAction.OVERRULE
+        moves = actions.decide_claim_part(
             conn,
             f.get("claim", ""),
             f.get("part", ""),
-            choice == "accept",
+            action,
             self.actor,
             f.get("reason", ""),
+            says=PartFinding(f["says"]) if own and f.get("says") else None,
+            on_record=(f.get("on_record") or None) if own else None,
+            seen=f.get("seen", ""),
         )
-        return f"Recorded: {choice}ed. This does not change the verdict."
+        done = {
+            PartAction.ACCEPT: "Recorded: accepted",
+            PartAction.REJECT: "Recorded: rejected",
+            PartAction.REOPEN: "Taken back",
+        }.get(action, "Recorded: your own finding")
+        return self._after_part(conn, f.get("claim", ""), done, moves)
+
+    def _answer_same_event(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """Rule 5's one question about records that nothing links."""
+        if f.get("same") not in ("yes", "no"):
+            raise ReviewError("answer yes or no")
+        claim = f.get("claim", "")
+        moves = actions.answer_same_event(
+            conn,
+            claim,
+            [f"part:{claim}|{x}" for x in f.get("parts", "").split()],
+            f["same"] == "yes",
+            self.actor,
+            f.get("reason", ""),
+            seen=f.get("seen", ""),
+        )
+        return self._after_part(conn, claim, "Answer recorded", moves)
+
+    def _after_part(self, conn: sqlite3.Connection, claim: str, done: str, moves: bool) -> str:
+        if moves:
+            try:
+                return f"{done}. {self._redecide(conn)}"
+            except audit_log.ChainBroken:
+                raise  # _post closes the case
+            except Exception as err:  # noqa: BLE001 - the decision is recorded either way
+                return f"{done}. The verdicts were not re-run: {err}."
+        left = search_card.shown(conn, pipeline.view_run(conn), claim)
+        n = left.undecided if left else 0
+        waits = f" {n} part{'' if n == 1 else 's'} of this claim left to decide." if n else ""
+        return f"{done}. The verdict stays as it is.{waits}"
 
     def _confirm_agent_fail(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Rules 0.4.0's step: confirm a failed check on an assumption the testability agent

@@ -23,7 +23,7 @@ HOW_MANY = asm(4, K.COMPLETENESS, people=(PETROV,))
 
 
 def test_version():
-    assert rules.RULE_VERSION == "0.11.0"
+    assert rules.RULE_VERSION == "0.12.0"
 
 
 def test_no_rule_3c_prime_sentence_where_rule_3c_double_prime_held_the_checks_back():
@@ -37,7 +37,7 @@ def test_no_rule_3c_prime_sentence_where_rule_3c_double_prime_held_the_checks_ba
     # a claim the checks do not carry, with no stipulation, still gets the sentence
     d = decide([WHO, TIME], (), [chk(TIME)], [], COMMUNICATION)
     assert d.verdict is Verdict.UNPROVEN
-    assert any("Rule 3c': code checks alone do not cover" in r for r in d.reasons), d.reasons
+    assert any("Rule 3c': code checks alone do not carry" in r for r in d.reasons), d.reasons
 
 
 @pytest.mark.parametrize(

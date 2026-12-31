@@ -51,7 +51,7 @@ from core.audit import (
     claim_who,
 )
 from core.audit.claim_calls import CallWords, of_calls_alone, of_each
-from core.audit.claim_content import Content, code_held, code_not_held, figure_not_held
+from core.audit.claim_content import Changed, Content, code_held, code_not_held, figure_not_held
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
 from core.audit.claim_phones import other_phone
@@ -60,7 +60,7 @@ from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
 
-VERSION = "0.13.5"
+VERSION = "0.14.0"
 
 
 class _Strict(BaseModel):
@@ -1499,7 +1499,8 @@ class AnswerCheck:
             why += [went] if went else self._grounds(claim, shown) + reach.problems(bare)
             why += self._details(claim, shown, {c.id for c in some}, beside)
         self._opened = opened
-        if not why and self._close(claim, p, rows, beside):
+        own = p if same is None else p.model_copy(update={"words": same})  # no hour it reports
+        if not why and self._close(claim, own, rows, beside):
             return ["the records it cites fit this part as the claim states it: it does not differ"]
         if text and all(x.startswith(_NO_TEXT) for x in why):
             return [f"{_NO_TEXT}, so whether it is one is open and never differs"]
@@ -2009,6 +2010,7 @@ class AnswerCheck:
                 not texts,
                 {len({r.id for r in texts}), len({self.counter.on_day(r) for r in texts})},
                 bare[end:],
+                [r.text for r in texts],
             )  # fmt: skip
             if texts and not figure:
                 terms = {
@@ -2035,7 +2037,9 @@ class AnswerCheck:
                     {len({r.id for r in texts}), len({self.counter.on_day(r) for r in texts})},
                     [self.search.line(r.id) for r in rows],
                 )
-            why = figure and f"the figure {figure!r} stands in no message it cites"
+            why = figure and f"the figure {str(figure)!r} stands in no message it cites"
+            if isinstance(figure, Changed):
+                why = f"{str(figure)!r}: the message it cites says {figure.there!r} there"
         if not why and texts == rows and re.search(r"\bcode|\bPIN\b", said):
             names = [n for r in texts if r.sides[0]
                      for n in self.search.printed(r.sides[0], r.device_id)]  # fmt: skip

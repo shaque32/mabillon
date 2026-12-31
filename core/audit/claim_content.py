@@ -120,6 +120,17 @@ def figures_in(text: str) -> set[float]:
 _GROUPS = re.compile(r"(?<![\w$€£.,-])(?:\d{3,}(?:-\d{3,})+|\d{2,}(?:-\d{2,}){2,})(?![\w-]|[.,]\d)")
 
 
+def amounts_in(text: str) -> tuple[str, list[tuple[float, str]]]:
+    """A text with each number as one "\0", and those numbers, each with its currency sign."""
+    found: list[tuple[float, str]] = []
+
+    def take(m: re.Match[str]) -> str:
+        found.append((_value(m), (m["cur"] or "").strip()))
+        return " \0 "
+
+    return _FIGURE.sub(take, claim_figures.whole(text)), found
+
+
 # a mark that joins a figure to the rest of its number: the "5" of "5:30", the "2" of "2.5"
 _JOINED = re.compile(r"[.,:/\u2044'’](?=\d)|\s\d+[/\u2044]\d")
 _UNIT = re.compile(r"[ -]?(?P<u>hour|hr|minute|min|day|week|month|year|second|sec)", re.I)
@@ -191,6 +202,168 @@ def _only_a_piece(
     unit = _UNIT.match(after)
     near = _HEDGE.search(before)
     return bool(unit and not near and any(u == unit["u"].casefold()[:1] for _, u in mine))
+
+
+# a word that a text puts on a number, and that makes it say something else than the number alone
+_A_FIGURE = rf"(?<!\w)(?:[$€£] ?)?(?:\d[\d,.:]*k?|{NUMBER})"
+_SENSES_BEFORE = {
+    "before": r"before|prior to|(?<!no )(?<!not )earlier than",
+    "by": r"by|(?:no|not) later than",
+    "until": r"until|till?|'til",
+    "after": r"after|past|(?<!no )(?<!not )later than",
+    "from": r"from|since|starting(?: at)?|as of",
+    "about": r"about|around|approx(?:imately|\.)?|roughly|circa|~|some|like",
+    "almost": r"almost|nearly|just under|close to",
+    "least": r"at least|(?:no|not) (?:less|fewer) than|(?:a )?min(?:imum)?(?: of)?",
+    "most": r"at most|up to|(?:no|not) more than|(?:a )?max(?:imum)?(?: of)?",
+    "over": r"over|(?<!no )(?<!not )more than|above",
+    "under": r"(?<!just )under|(?<!no )(?<!not )(?:less|fewer) than|below",
+    "not": r"not|never",
+}
+_SENSES_AFTER = {
+    "about": r" ?ish\b| or so\b| give or take\b",
+    "least": r" ?\+(?!\w)| or (?:more|later|above|over)\b| (?:at (?:the )?least|minimum)\b",
+    "most": r" or (?:less|fewer|under|below)\b| (?:at (?:the )?most|max(?:imum)?|tops)\b",
+    "before": r" or (?:earlier|before)\b",
+}
+_BEFORE_IT = {
+    k: re.compile(rf"(?:^|(?<=[^\w'])) ?(?:{v})(?: (?:at|the|like))? ?$", re.I)
+    for k, v in _SENSES_BEFORE.items()
+}
+_AFTER_IT = {k: re.compile(v, re.I) for k, v in _SENSES_AFTER.items()}
+_NOON = r"(?: ?(?:a|p)\.?m\.?)?"
+_SPAN_BEFORE = re.compile(  # "5 or 6", "door 5 or door 6", "5-6", "from 5 to 6", "between 5 and 6"
+    rf"{_A_FIGURE}{_NOON}(?:(?: [a-z]+)? or (?:[a-z]+ )?| (?:to|til|till|until|through|thru) "
+    r"| ?[-–—/] ?)(?:[$€£] ?)?$"
+    rf"|\bbetween (?:{_A_FIGURE}{_NOON} and )?$",
+    re.I,
+)
+_SPAN_AFTER = re.compile(
+    rf"{_NOON}(?:(?: [a-z]+)? or (?:[a-z]+ )?| (?:to|til|till|until|through|thru) (?:at )?"
+    rf"| ?[-–—/] ?){_A_FIGURE}(?!\w)",
+    re.I,
+)
+# "5 lamps", "5 brass lamps": no price; "180 for the lamp" and "5 bucks" may be one
+_COUNTS_THINGS = re.compile(
+    r" (?:(?!(?:for|in|on|and|or|per|each|at|to|by|of|with|if|cash|firm|all|the|an?|but|from|till"
+    r"|until|then|now|ok|dollars|bucks|euros|pounds|quid)\b)[a-z]+ )??(?:people|men|women|guys"
+    r"|(?!(?:works|is|was|has|does|this|its|yes|plus|less|unless|as|us|thanks|always|says|gets"
+    r"|goes|covers|sounds|looks|seems|bucks|dollars|euros|pounds|obvs|vs|perhaps)\b)[a-z]{2,}s)\b",
+    re.I,
+)
+_MEASURED = re.compile(
+    r" ?-?(?P<u>hours?|hrs?|minutes?|mins?|days?|weeks?|months?|years?|seconds?|secs?|lbs?|pounds?"
+    r"|kgs?|kilos?|kilograms?|grams?|g|oz|ounces?|miles?|mi|km|feet|foot|ft|inch(?:es)?|yards?"
+    r"|gallons?|liters?|litres?|percent|%)(?!\w)",
+    re.I,
+)
+_ONE_UNIT = {
+    "hr": "hour", "min": "minute", "sec": "second", "lb": "pound", "kilo": "kg",
+    "kilogram": "kg", "gram": "g", "ounce": "oz", "mile": "mi", "foot": "ft", "feet": "ft",
+    "inche": "inch", "litre": "liter", "percent": "%",
+}  # fmt: skip
+
+
+# "wait 2 hours", and not the claim's own "2 hours later"
+_LENGTH_OF = re.compile(
+    r" (?:hours?|hrs?|minutes?|mins?|days?|weeks?|months?)\b"
+    r"(?! (?:later|after|before|earlier|apart|ago|prior|since|between|of)\b)",
+    re.I,
+)
+
+
+class Changed(str):
+    """A figure that a message holds with a word on it that makes it say something else."""
+
+    there: str
+
+    def __new__(cls, figure: str, there: str) -> Changed:
+        out = super().__new__(cls, figure)
+        out.there = there
+        return out
+
+
+def _unit_of(after: str) -> str:
+    m = _MEASURED.match(after)
+    u = m["u"].casefold().rstrip("s") if m else ""
+    return _ONE_UNIT.get(u, u)
+
+
+def _senses(before: str, after: str) -> set[str]:
+    """What a text says of the number between these words, beside the number itself."""
+    before, after = before[-60:], after[:60]
+    if _SPAN_BEFORE.search(before) or _SPAN_AFTER.match(after):
+        return {"span"}
+    out = {k for k, rx in _BEFORE_IT.items() if rx.search(before)}
+    out |= {k for k, rx in _AFTER_IT.items() if rx.match(after)}
+    return out
+
+
+_ENDS_THERE = re.compile(rf"(?!\w)|(?:[ap]m|ish)\b|{_MEASURED.pattern}", re.I)
+
+
+def _plainly(n: float) -> str:
+    return str(int(n)) if n == int(n) else str(n)
+
+
+def numbers_of(text: str) -> list[tuple[str, str, str, str]]:
+    """Each number of a text, "5", "1500" or "5:30", with its currency sign and the words on both
+    sides of it."""
+    text = re.sub(r"\b(?:https?://|www\.)\S+", " ", text)  # no word in a link is said of a number
+    text = re.sub(r"[^\S\n]+", " ", claim_figures.whole(text).replace("’", "'"))
+    out: list[tuple[str, str, str, str]] = []
+    past = 0
+    for m in _FIGURE.finditer(text):
+        if m.start() < past or not _ENDS_THERE.match(text, m.end()):
+            continue
+        if re.search(r"[^\W_]$", text[: m.start()]):
+            continue  # inside a word or a link
+        end, n = m.end(), _plainly(_value(m))
+        if t := re.match(r":(\d\d)(?!\d)", text[end:]):
+            end, n = end + t.end(), n if t[1] == "00" else f"{n}:{t[1]}"
+        past = end
+        out.append((n, (m["cur"] or "").strip(), text[: m.start()], text[end:]))
+    return out
+
+
+def number_changed(own: tuple[str, str, str, str], texts: Sequence[str]) -> str:
+    """How the messages change a number that the claim gives in its own words, or "": each time
+    they have it, a word on it says something else, "after 5", "5 or 6", which the claim leaves
+    out, or it counts something else, "5 lamps" for "$5"."""
+    n, cur, before, after = own
+    said, unit = _senses(before, after), _unit_of(after)
+    if "about" in said:
+        said.add("almost")
+    if "almost" in said:
+        said.add("about")
+    why, there = "", False
+    for text in texts:
+        for m, sign, left, right in numbers_of(text):
+            if m != n:
+                continue
+            there = True
+            other = _unit_of(right)
+            if re.match(r" quid\b", right):
+                sign = "£"
+            if "£" in (cur, sign) and "pound" in (unit, other):  # "40 pounds" is "£40"
+                sign, other = cur, unit
+            if _LENGTH_OF.match(after) and not other:
+                continue  # "within three minutes" is the claim's own, "come by after 3" no length
+            if _senses(left, right) - said:
+                tail = re.search(r"(?:\S+ ){0,2}\S*$", left)
+                head = re.match(r"\S*(?: \S+){0,2}", right)
+                near = (tail[0] if tail else "", sign, m, head[0] if head else "")
+                why = why or "".join(near)
+            elif cur and sign != cur and (sign or _COUNTS_THINGS.match(right) or other):
+                why = why or f"{sign}{m}{right[:20]}"
+            elif unit and other != unit:
+                why = why or f"{sign}{m}{right[:20]}"
+            else:
+                return ""
+    if not there and not re.match(r"st|nd|rd|th", after):  # "at 8" for "on 8th"
+        nth = re.compile(rf"(?<![\w.,]){re.escape(n)}(?:st|nd|rd|th)\b", re.I)
+        why = next((m[0] for x in texts if (m := nth.search(x))), "")
+    return why.strip()
 
 
 _CODE = re.compile(
@@ -307,10 +480,12 @@ def figure_not_held(
     calls: bool,
     many: Collection[int] = (),
     rest: str = "",
+    bodies: Sequence[str] = (),
 ) -> str:
     """The first figure of a part that no message it cites holds, or "". `said` is the part with
     its quotes, days, times, names, telephone numbers and counts blanked, `many` how many messages
-    it cites and on how many days they stand, `rest` what the claim says after it."""
+    it cites and on how many days they stand, `rest` what the claim says after it,
+    `bodies` the messages' own words."""
     said = _HEADING.sub(" ", claim_figures.whole(" ".join(said.split())))
     whole = [_GROUPS.sub(lambda m: m[0].replace("-", ""), t) for t in texts]
     held = set().union(*map(figures_in, (*texts, *whole)), set())
@@ -325,6 +500,7 @@ def figure_not_held(
     like = [f for t in texts for f in claim_figures.read(claim_figures.whole(t)) if f.units]
     for m in _FIGURE.finditer(said):
         n, before, after = _value(m), said[: m.start()], said[m.end() :]
+        own = (_plainly(n), (m["cur"] or "").strip(), before, after)
         if m["d"] in codes and (
             re.search(r"\b(?:from|to|by|short code) $", before, re.I)
             or re.match(r" (?:sent|texted|wrote|transmitted|messaged)\b", after)
@@ -339,6 +515,8 @@ def figure_not_held(
             and _only_a_piece(n, before, after, alone, pieces)
         ):  # fmt: skip
             return " ".join(m[0].split())
+        if _LENGTH_OF.match(after) and not calls and (other := number_changed(own, bodies)):
+            return Changed(" ".join(m[0].split()), other)
         if not m["cur"]:
             if m["d"] and _ENDS_IN.search(before):
                 if any(x.endswith(m["d"]) for t in (*texts, *lines) for x in _DIGITS.findall(t)):
@@ -369,6 +547,8 @@ def figure_not_held(
             if m["w"] and _at_the_hour(n, before, after, lines):
                 continue
             hour = n <= 24 and _AT_AN_HOUR.search(before) and not _OF_THINGS.match(after)
+            if hour and (other := number_changed(own, bodies)):
+                return Changed(" ".join(m[0].split()), other)
             if (
                 hour
                 and claim_figures.hedged(before, _AT_AN_HOUR)
@@ -383,11 +563,12 @@ def figure_not_held(
         near = max(1.0, n / 10) if claim_figures.hedged(before, _HEDGE) else 0
         if near and _NAMES_IT.search(before):  # "about extension 4421" is of that very one
             near = 0
-        own = measured.get(m.start())
-        if own and any(own.is_that(f) for f in like):
-            continue
-        if not any(abs(n - h) <= near for h in held):
+        here = measured.get(m.start())
+        alike = bool(here) and any(here.is_that(f) for f in like)
+        if not alike and not any(abs(n - h) <= near for h in held):
             return " ".join(m[0].split())
+        if not (n == 1 and m["w"]) and (other := number_changed(own, bodies)):
+            return Changed(" ".join(m[0].split()), other)
     for m in _ROUND.finditer(said):
         n, before, after = _round(m), said[: m.start()], said[m.end() :]
         if calls or _OF_TIME.match(after) or _AS_SAID.match(after):

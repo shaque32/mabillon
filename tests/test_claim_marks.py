@@ -228,3 +228,97 @@ def test_a_number_that_is_only_a_piece_of_the_messages_is_not_shown(said, body):
 )
 def test_a_number_that_stands_in_the_message_itself_is(said, body):
     assert _answer(f"On March 4, 2026, QUILL told NOOR {said}.", body, "shown") == ""
+
+
+@pytest.mark.parametrize(
+    ("said", "body"),
+    [
+        ("to meet at 5", "meet me at 5"),
+        ("to meet at 5", "ok, meet me at 5 p.m."),
+        ("to meet at 5", "meet me at 5:00 tomorrow"),
+        ("to meet at five", "meet me at 5"),
+        ("to meet at 5 p.m.", "meet me at 5pm"),
+        ("to bring 2 lamps", "bring me 2 lamps"),
+        ("to bring $5", "bring me $5"),
+        ("to bring 1,500", "bring me 1.5k"),
+    ],
+)
+def test_the_number_the_message_gives_is_no_difference(said, body):
+    why = _answer(f"On March 4, 2026, QUILL told NOOR {said}.", body, "differs")
+    assert "it does not differ" in why
+
+
+@pytest.mark.parametrize(
+    ("said", "body"),
+    [
+        ("to meet at 5", "meet me at 5:30"),
+        ("to meet at 5", "meet me at 6"),
+        ("to meet at 5", "meet me at 5 or 6"),
+        ("to meet at 5", "meet me after 5"),
+        ("to meet at 5", "dont meet me at 5"),
+        ("to meet at 5", "5 is too early, meet me later"),
+        ("to meet at 5", "meet me at the lot, 5 people are here"),
+        ("to meet at 5", "let me meet at 5"),
+        ("to meet at 5 p.m.", "meet me at 5 am"),
+        ("to meet SOLL at 5", "meet me at 5"),
+        ("to pay 40", "ill pay you 40"),
+        ("to pay 40", "they pay me 40"),
+        ("to pay $40", "pay me £40"),
+        ("to bring $5", "bring me 5 lamps"),
+        ("to wait 5 minutes", "wait 5 hours"),
+    ],
+)
+def test_and_what_differs_beside_the_number_still_does(said, body):
+    assert _answer(f"On March 4, 2026, QUILL told NOOR {said}.", body, "differs") == ""
+
+
+CHANGED = [
+    *(("to meet at 5", f"meet me {w} 5") for w in (
+        "before", "by", "after", "until", "till", "from", "since", "past", "around", "about",
+        "no later than", "not at", "over", "almost at", "between 4 and")),
+    ("to meet at 5", "meet at 5 or 6"),
+    ("to meet at 5", "meet at 5-6"),
+    ("to meet at 5", "meet at 5 to 7"),
+    ("to meet at 5", "meet at 5ish"),
+    ("to meet at 5", "come at 5:30 not 5"),
+    ("to meet at 5 p.m.", "meet after 5"),
+    ("to meet at 5:30", "meet by 5:30"),
+    ("to use door 6", "use door 6 or 9"),
+    ("to bring 5 lamps", "bring at least 5 lamps"),
+    ("to bring 5 lamps", "bring up to 5 lamps"),
+    ("to bring 5 lamps", "bring 5+ lamps"),
+    ("to wait 5 minutes", "wait at least 5 min"),
+    ("to wait 5 hours", "wait 5 minutes"),
+    ("to bring $5", "bring 5 lamps"),
+    ("to bring $5", "bring £5"),
+    ("to bring $1,800", "bring under $1800"),
+    ("to bring $5", "bring 5 brass lamps"),
+    ("to bring 5 lbs", "bring 5 kg"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("said", "body"), CHANGED)
+def test_a_number_with_a_word_on_it_is_not_the_bare_one(said, body):
+    claim = f"On March 4, 2026, QUILL told NOOR {said}."
+    assert "the message it cites says" in _answer(claim, body, "shown")
+
+
+@pytest.mark.parametrize(
+    ("said", "body"),
+    [
+        ("to meet after 5", "meet me after 5"),
+        ("to meet about 5", "meet me around 5"),
+        ("to meet by 5", "be there no later than 5"),
+        ("to meet at 5 or 6", "meet at 5-6"),
+        ("to meet between 5 and 6", "meet 5-6"),
+        ("to use door 6 or door 9", "use door 6 or 9"),
+        ("to meet at 5", "meet at 5, no later than 5"),
+        ("to bring $5", "bring 5 bucks"),
+        ("to bring 5 lbs", "bring 5 pounds"),
+        ("to bring 5 lamps", "bring 5 lamps by 6"),
+        ("to bring 200 lamps", "bring 200 lamps, not 300"),
+        ("to bring 5 lamps", "bring 5 lamps https://example.org/?q=5+to+6"),
+    ],
+)
+def test_a_word_of_the_same_sense_or_on_another_number_changes_nothing(said, body):
+    assert _answer(f"On March 4, 2026, QUILL told NOOR {said}.", body, "shown") == ""

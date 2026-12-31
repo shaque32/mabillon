@@ -919,6 +919,20 @@ class StoredVerdictInvalid(invariants.InvariantViolation):
     The screen offers a verdict re-run (core/review/redecide.py), which replaces it."""
 
 
+def cited_json(d: VerdictDecision) -> str:
+    """verdicts.cited_json: what the decision cites, by kind. The parts of the claim are named only
+    where a verdict rests on some (rule 5, 0.12.0), so every other row is as it was."""
+    parts = {"parts": list(d.cited_part_ids)} if d.cited_part_ids else {}
+    return canonical_json(
+        {
+            "evidence": list(d.cited_evidence_ids),
+            "checks": list(d.cited_check_ids),
+            "stipulations": list(d.cited_stipulation_ids),
+            **parts,
+        }
+    )
+
+
 def load_verdict(conn: sqlite3.Connection, claim_id: str, run_id: str) -> VerdictDecision | None:
     r = conn.execute(
         "SELECT id, claim_id, pipeline_run_id, verdict, supported_basis, rule_version,"
@@ -963,6 +977,7 @@ def _verdict_from_row(r: tuple, cited: dict) -> VerdictDecision:
         cited_evidence_ids=tuple(cited.get("evidence", ())),
         cited_check_ids=tuple(cited.get("checks", ())),
         cited_stipulation_ids=tuple(cited.get("stipulations", ())),
+        cited_part_ids=tuple(cited.get("parts", ())),
         decided_at_utc=_dt(r[9]),  # type: ignore[arg-type]
         confirmed_by=r[10],
         override_note=r[11],
@@ -1766,13 +1781,7 @@ class _Run:
                 decision.rule_version,
                 canonical_json(list(decision.reasons)),
                 canonical_json([cv.model_dump(mode="json") for cv in decision.coverage]),
-                canonical_json(
-                    {
-                        "evidence": list(decision.cited_evidence_ids),
-                        "checks": list(decision.cited_check_ids),
-                        "stipulations": list(decision.cited_stipulation_ids),
-                    }
-                ),
+                cited_json(decision),
                 iso(decision.decided_at_utc),
             ),
         )

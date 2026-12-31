@@ -311,7 +311,7 @@ def test_a_figure_is_read_whole(text: str, value: float, families: set[str]):
     assert f.value == value and {x for x, _ in f.units} == families
 
 
-def test_a_range_gives_both_its_ends_and_no_other():
+def test_a_range_is_neither_of_its_ends_alone():
     for said, fine in (("2-3 days", True), ("2 to 3 days", True), ("23 days", False),
                        ("5 days", False), ("3 days", False)):  # fmt: skip
         assert (_read("ready in 2-3 days", said, ", offering {}") == "") is fine, said

@@ -50,7 +50,7 @@ def failing(monkeypatch):
 
 def _verdicts(conn) -> list:  # noqa: ANN001
     out = verify_mod._Out()
-    verify_mod._verdicts(conn, pipeline.view_run(conn), out)
+    verify_mod._verdicts(conn, pipeline.view_run(conn), {}, out)
     return out.items
 
 

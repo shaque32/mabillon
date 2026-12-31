@@ -614,7 +614,14 @@ def _behind(
         each_way = {S.changed(x)[1] for x in new}
         what = each_way.pop() if len(each_way) == 1 else "words or type"
         out.append(f"{_which(new)} not current: {its} {what} changed after the last audit.")
-    old = [x for x in each if x.decided_after_run and not x.edited_after_run]
+    parts = [x for x in each if x.parts_unread and not x.edited_after_run]
+    if parts:
+        its = "its" if len(parts) == 1 else "their"
+        out.append(
+            f"{_which(parts)} not current: the last update did not read what was decided on"
+            f" {its} parts."
+        )
+    old = [x for x in each if x.decided_after_run and not (x.edited_after_run or x.parts_unread)]
     if old:
         its, it = ("its", "it") if len(old) == 1 else ("their", "them")
         items = [i for x in old for i in x.evidence if i.id in later]

@@ -170,6 +170,76 @@ Rule 3. SUPPORTED needs all of:
 
 Rule 4. Otherwise UNPROVEN, with a reason naming each core assumption left uncovered.
 
+Rule 5. The parts of the claim (rules 0.12.0, Arsh, 2026-12-29). The claim search copies the claim
+    into parts and proposes, for each, what the records show: shown, differs, confirm (shown once
+    one thing outside the records is confirmed in the case) or open. That is a model's proposal and
+    decides nothing. The caller passes the parts of the claim's latest answer with the decisions
+    on them (claim_parts). Passed empty, every claim decides as without this rule.
+    An answer shows and contradicts nothing unless it still stands: its parts together hold every
+    word of the claim as it is now, each once, and code's checks still pass on every part
+    (core/audit/claim_answer.py: quotes, searches run again, times, numbers).
+    Who decides. A decision belongs to one part exactly as the reviewer saw it: its id is the hash
+    of the claim's text, its words, finding, records and their content, searches and what they
+    returned. A part that changes is a new part, and nobody has decided it.
+        accept    an expert or counsel: the finding is right, on the records shown. Counsel's
+                  stands only where no expert decided.
+        reject    an expert: it is wrong. The part then has no finding.
+        overrule  an expert, who says what it really is (shown, differs or open) and writes why in
+                  their own words. No button does it: nobody can settle an open part by "yes".
+    One question, for an expert only: "Are these records about the same event?", once, of all the
+    parts as they stand. The reasons give the answer, and every overruling, as the expert's own.
+    The latest decision stands. The conditions marked * are not asked of a part an expert overruled:
+    it rests on the expert's word. The AI reviewer decides nothing here.
+    No decision here confirms whose an account is or a phone's time zone; those are separate steps.
+    So these are never shown: a part that says who somebody is, who an account belongs to, or who
+    used or controlled it; and, until an expert confirms it in the case, a part that waits: a
+    "confirm" part (held_by), a part that names a person or a role ("CW-1", "the BUYER") that nobody
+    has tied to a record it rests on (untied_people), and a part that rests on a time of day or a
+    day on a phone whose time zone is not settled (zones_unknown): nobody states it, or only the
+    phone's file does and no examiner has answered "Yes, it kept this zone" (the phone-zone rule,
+    signed 2026-12-25). "No, it was in another zone" and "I don't know" keep the part waiting.
+    Rules 5a and 5b are read only when rules 1 to 4 leave the claim UNPROVEN.
+    (a) CONTRADICTED when a part differs, accepted or overruled to that, and cites an observed
+        record, unless:
+        - the record may not be the claim's: an expert dismissed it from the claim's count, or
+          dismissed what said that it contradicts, or accepted it as support where only counsel
+          accepted the difference; or an expert rejected or found open another part that rests on
+          it; or, *, records show the other parts and none of them is this one, and no expert has
+          said that they are about the same event;
+        - any part of the claim waits: the record may be another person's, or of another hour;
+        - the claim's "not", "never" or "no" stands in another part: only the record of what the
+          claim denies contradicts it, not a detail that differs;
+        - * the part states a number, and no search found more than that. Fewer contradict nothing;
+        - the claim has a count check, and what it counted, less what an expert dismissed, is not
+          more than the claim says (rules 2d and 3g decide a number).
+    (b) SUPPORTED when every part is shown, and accepted by an expert or counsel, and:
+        - * each part rests on an observed record, or on a search whose answer the files can carry;
+          and on none that an expert dismissed as support, or that code says differs (rule 1c);
+        - * a part that says how many, none or first rests on such a search, and the search found
+          so: that number (repeats counted or not; at least that many for "at least"), or nothing
+          for a "no", having looked for no word the claim does not say. "Earliest" and "final"
+          count as a first. No search shows an "only", "alone", "every" or "always", a word that
+          denies in another way ("refused", "denied", "unpaid"), or a number code cannot read
+          ("dozens", "almost 20"): they rest on an expert's own word. At least one part of every
+          count or absence claim rests on such a search;
+        - * one record stands under every part, or an expert says that they are about the same
+          event. "On March 3" shown by one message and "he wrote 'bring two'" by another are each
+          shown, and the claim is not. No answer links a search that found nothing;
+        - some part rests on an observed record or such a search, and not on an expert's word alone;
+        - rules 2d and 3g do not hold the number the claim states against it;
+        - nothing stands against the claim on any assumption: no failed check, no contradicting or
+          complicating item that is not dismissed (all that blocks under rule 3d), and no person
+          whose ownership of a phone is unconfirmed.
+        The basis is confirmed when an expert decided every part, else counsel_reviewed, which
+        never shows as confirmed. The decision cites the parts (cited_part_ids).
+    (c) Otherwise UNPROVEN, and the reasons name each part and each condition that holds it back.
+    (d) What code settles stays: SUPPORTED by checks alone (rule 3c'), and CONTRADICTED by rules
+        1a to 1c, which an expert overrides, not a part. The reasons name a part a person decided
+        the other way. Support that rests on people's acceptances of the evidence (rule 3, confirmed
+        or counsel_reviewed) also needs an answer that stands with every part shown and accepted;
+        the other conditions of 5b are not asked of it. It is confirmed only when experts decided
+        every part and the evidence.
+
 Rules are versioned. Bump RULE_VERSION on every change; every VerdictDecision records it.
 0.2.2 (Arsh, 2026-10-15, PR #66) changes no rule above. It marks that time ranges are read
 differently (core/audit/assumption_filler.py): "after March 3" starts on March 4, and offsets
@@ -216,12 +286,22 @@ decides exactly as under 0.10.0. Any other decides as under 0.10.0, except that
       on an accepted record the count check does not name, or on records an expert dismissed;
     - a CONTRADICTED becomes UNPROVEN when it rested only on a count of too many records, and an
       expert dismissed the extra ones.
+0.12.0 (Arsh, 2026-12-29) adds rule 5. A call that passes no claim_parts decides exactly as under
+0.11.0, but for the one correction at the end of this entry. With parts, a claim that rules 1 to 4
+leave UNPROVEN is SUPPORTED or CONTRADICTED once an expert or counsel decides the parts as rule 5
+asks, and a claim that people's acceptances of evidence make SUPPORTED is UNPROVEN until every part
+of it is shown and accepted. No claim becomes SUPPORTED or CONTRADICTED on a part nobody decided. It
+also changes one sentence and no verdict: the rule 3c' line under rule 3c gave two reasons, and
+neither was true of a claim that rule 3e' holds back.
+A claim whose open 'complicates' label rule 3d' set aside, although an expert or counsel had
+accepted a record its count does not name, is UNPROVEN again, as under 0.10.0.
 """
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import MappingProxyType
@@ -234,10 +314,17 @@ from core.contracts import (
     CheckOutcome,
     CheckResult,
     Claim,
+    ClaimPart,
     ClaimType,
     EvidenceItem,
     EvidenceStatus,
+    PartAction,
+    PartDecision,
+    PartFinding,
+    PartSearch,
     ProvenanceTier,
+    ReviewerKind,
+    SameEvent,
     Stance,
     Stipulation,
     StipulationKind,
@@ -245,10 +332,11 @@ from core.contracts import (
     SupportedBasis,
     Verdict,
     VerdictDecision,
+    text_sha256,
     verdict_id,
 )
 
-RULE_VERSION = "0.11.0"
+RULE_VERSION = "0.12.0"
 
 _CITABLE_RECORD = frozenset({ProvenanceTier.OBSERVED, ProvenanceTier.DERIVED})
 _REVIEWED = frozenset({EvidenceStatus.AI_ACCEPTED, EvidenceStatus.ACCEPTED})
@@ -287,6 +375,94 @@ _REQUIRED_KIND = {
 }
 # rule 3(f): claim types an AI review may not carry on its own
 _NO_AI_COVERAGE = frozenset({ClaimType.IDENTITY, ClaimType.ROLE, ClaimType.CONTENT_MEANING})
+
+# rule 5 (0.12.0): word lists, read outside double quotes. Each can only hold a verdict back. A
+# change to one bumps RULE_VERSION and needs Arsh's sign-off.
+# From here to _WHOSE they are the checker's own (core/audit/claim_answer.py), written out because
+# this file is signed and that one is not: a test fails when the two differ.
+_QUOTED = re.compile(r"[\"“]([^\"“”]+)[\"”]")
+_ONES = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
+    " sixteen seventeen eighteen nineteen"
+).split()
+_TENS = {
+    t: 10 * n
+    for n, t in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)
+}
+_NUMBER = (
+    r"(?:\d{1,3}(?:,\d{3})+|\d+|(?:"
+    + "|".join((*_TENS, *_ONES[1:]))
+    + r")(?:[- ](?:"
+    + "|".join(_ONES[1:10])
+    + "))?)"
+)
+_COUNTED = re.compile(  # "three", "1,200", "twenty-one" of messages, calls, times
+    # not the number in "Item 3", and no second number between a count and what it counts
+    r"(?<!\bitem )(?<!\bexhibit )(?<!\bphone )(?<!\bdevice )(?<!\breport )(?<!\bline )(?<!\bcase )"
+    rf"(?<![\w,-])({_NUMBER})\s+(?:(?!\d)[\w-]+\s+){{0,3}}?"
+    r"(?:messages?|texts?|calls?|entries|voicemails?|pictures?"
+    r"|images?|links?|attempts?|times)\b",
+    re.I,
+)
+_WHOSE = (
+    r"belong(?:s|ed|ing)? to(?! (?:one|the same|a single) (?:account|number|contact|user id)\b)"
+    r"|operate[sd]?|control(?:s|led)?|used by|on behalf of|at the direction of"
+)
+# These stand nowhere else: the checker does not ask these questions.
+_WHO_IS = re.compile(  # "is SUBJECT-1", "was the HAULER", "the same person", "goes by"
+    r"\b(?i:is|was|are|were)(?i: also| actually| really| in fact| both| known as)*"
+    r" (?:(?i:the) )?(?!(?:SMS|MMS|RCS|UTC)\b)[A-Z][A-Z0-9]+\b(?!['’]s|[ -][a-z])"
+    r"|\b(?i:the same (?:person|man|woman|individual|user)|(?:goes|went|known) (?:by|as))\b"
+)
+_NEGATIVE = re.compile(
+    r"\b(?:no|not|never|none|nothing|nobody|neither|nor|without|cannot|failed to|stopped"
+    r"|ceased|ignored|unanswered)\b|n['’]t\b",
+    re.I,
+)
+# with a stated number: what a record alone cannot show, only a search
+_HOW_MANY = re.compile(
+    _NEGATIVE.pattern
+    + r"|\b(?:only|always|first|last|all|every|any|exactly|once|twice|several|dozens?)\b",
+    re.I,
+)
+# Other words that deny, or that say there is no other: no search finds them so. They only hold
+# support back (rule 5b).
+_DENIES = re.compile(
+    r"\b(?:(?:refus|declin|den[yi]|reject|avoid|fail|lack|neglect|omit)\w*|unable|silent|silence"
+    r"|yet to|in the negative|turn(?:s|ed|ing)? (?:\w+ ){0,3}?down"
+    r"|un(?!lock|load|pack|plug|wrap|fold|til|der|ite|less|it|cle|iv|ion)[a-z]{2,}(?:ed|en|id|nt))\b",
+    re.I,
+)
+_ALONE = re.compile(
+    r"\b(?:alone|sole(?:ly)?|exclusively|merely|single (?:\w+ )?(?:calls?|messages?|texts?)"
+    r"|(?:by|on) (?:him|her|them|it|his|their)(?:self|selves| own))\b",
+    re.I,
+)
+_AT_AN_END = re.compile(r"\b(?:earliest|latest|final)\b", re.I)
+# what stands before a number that more records than it do not break
+_OR_MORE = re.compile(
+    r"(?<!\bno )(?<!\bnot )\b(?:(at least)|more than|over) $"
+    r"|\b(no fewer than|not less than) $",
+    re.I,
+)
+# what makes a number another one: "almost 20", "fewer than 5", "3.5"
+_NOT_THAT_MANY = re.compile(
+    r"(?:(?<!\bno )(?<!\bnot )\b(?:(?:fewer|less) than|under|below|almost|nearly|close to) "
+    r"|\d[.,])$",
+    re.I,
+)
+_EXACTLY = {"once": 1, "twice": 2, "couple": 2, "pair": 2, "dozen": 12}
+_AT_LEAST = {"multiple": 2, "several": 3}
+_IN_WORDS = re.compile(  # with one in words code does not read, or of things no search counts
+    r"\b(?:once|twice|repeatedly)\b"
+    r"|\b(?:couple|pair|few|several|multiple|many|numerous|dozens?|hundreds?|thousands?)"
+    r"\b(?=(?:[- ][\w-]+){0,3}?[- ](?:messages|texts|calls|entries|voicemails|pictures|images|links"
+    r"|attempts|times|photos|photographs|videos|e-?mails)\b)"
+    rf"|(?<![\w-]){_NUMBER} (?:[\w-]+ ){{0,2}}?(?:photos|photographs|videos|e-?mails|occasions)\b",
+    re.I,
+)
+# what no search shows: that there is no other. Only an expert's own word does.
+_NO_OTHER = re.compile(r"\b(?:only|every|always)\b", re.I)
 
 
 class Counted(NamedTuple):
@@ -568,6 +744,524 @@ def _disputed_count(
     )
 
 
+# ---------------------------------------------------------------- rule 5: the parts of the claim
+
+
+@dataclass
+class _Part:
+    """One part of the claim as rule 5 reads it, with the decision that stands on it."""
+
+    part: ClaimPart
+    own: str  # its words, with what stands in double quotes blanked by quote marks
+    finding: PartFinding  # the claim search's, or the one an expert overruled it to
+    ruled: PartDecision | None  # the decision that stands on it
+    stale: int  # decisions made on another version of it
+
+    @property
+    def accepted(self) -> bool:
+        return self.ruled is not None and self.ruled.action is not PartAction.REJECT
+
+    @property
+    def rejected(self) -> bool:
+        return self.ruled is not None and self.ruled.action is PartAction.REJECT
+
+    @property
+    def by_expert(self) -> bool:
+        return self.ruled is not None and self.ruled.reviewer_kind is ReviewerKind.EXPERT
+
+    @property
+    def overruled(self) -> bool:
+        return self.ruled is not None and self.ruled.action is PartAction.OVERRULE
+
+    @property
+    def waits(self) -> list[str]:
+        """What an expert still has to confirm elsewhere in the case before it can be shown."""
+        p, out = self.part, []
+        if p.confirm and p.confirm.held_by is None:
+            out.append(
+                f"the case does not hold {p.confirm.value} for {p.confirm.subject} as an expert's "
+                "confirmed fact, and no decision on the part confirms it"
+            )
+        if p.zones_unknown:
+            out.append(
+                f"it names a time or a day, and the time zone of {', '.join(p.zones_unknown)} is "
+                "not settled: nobody states it, or only the phone's file does and no examiner has "
+                "said that the phone kept it"
+            )
+        if p.untied_people:
+            out.append(
+                f"it names {', '.join(p.untied_people)}, whom no expert has tied to a record it "
+                "rests on"
+            )
+        return out
+
+    @property
+    def cites(self) -> set[str]:
+        return {r.record_id for r in self.part.records}
+
+    @property
+    def observed(self) -> set[str]:
+        return {r.record_id for r in self.part.records if r.tier is ProvenanceTier.OBSERVED}
+
+    @property
+    def returned(self) -> set[str]:
+        return {i for s in self.part.searches for i in s.record_ids}
+
+    @property
+    def carried(self) -> bool:
+        """It rests on a search whose answer the files can carry."""
+        return any(s.can_carry for s in self.part.searches)
+
+    @property
+    def numbers(self) -> list[tuple[int | None, bool]]:
+        """The numbers of messages, calls or times it states, each with whether it is exact: "at
+        least 3" is (3, False), "more than 3" (4, False). "Item 1 recorded 13 messages" states 13,
+        and "Item 1 placed a call" states none. None: one that code cannot compare with a search
+        ("dozens of calls", "fewer than 5", "3 photos")."""
+        out: list[tuple[int | None, bool]] = []
+
+        def add(n: int | None, before: str) -> None:
+            more = _OR_MORE.search(before)
+            if n is None or _NOT_THAT_MANY.search(before):
+                out.append((None, True))
+            else:
+                out.append((n + bool(more and not (more[1] or more[2])), not more))
+
+        for m in _IN_WORDS.finditer(self.own):
+            word, before = m[0].casefold(), re.sub(r"\ba $", "", self.own[: m.start()], flags=re.I)
+            if word in _AT_LEAST:
+                out.append((_AT_LEAST[word], False))
+            else:
+                add(None if before.casefold().endswith("half ") else _EXACTLY.get(word), before)
+        for m in _COUNTED.finditer(self.own):
+            n = [x for x in re.finditer(rf"(?<![\w-]){_NUMBER}(?!\w)", m[0], re.I)][-1]
+            before, after = self.own[: m.start() + n.start()], m[0][n.end() :]
+            if re.search(r" (?:an?|the) ", after):
+                continue
+            add(_number(n[0]), before)
+        return out
+
+    @property
+    def how_many(self) -> bool:
+        return bool(self.numbers) or bool(_HOW_MANY.search(self.own))
+
+    @property
+    def needs_search(self) -> bool:
+        """Whether no record shows the part by itself, only a search or an expert's own word."""
+        return self.how_many or any(x.search(self.own) for x in (_DENIES, _ALONE, _AT_AN_END))
+
+    def says(self) -> str:
+        return repr(self.part.words)
+
+    def how(self) -> str:
+        if self.ruled is None:
+            return "a model's reading, not reviewed"
+        if self.overruled:
+            return "an expert's own finding"
+        return "accepted by an expert" if self.by_expert else "accepted by counsel, not an expert"
+
+
+@dataclass
+class _PartsRead:
+    """What rule 5 found in the parts of one claim's answer."""
+
+    parts: list[_Part] = field(default_factory=list)  # as they stand in the claim; empty: no answer
+    against: list[_Part] = field(default_factory=list)  # rule 5a: these contradict
+    # rule 5d: why a part is not both shown and accepted, and whether a person decided that
+    missing: list[tuple[str, bool]] = field(default_factory=list)
+    gaps: list[str] = field(default_factory=list)  # rule 5c: why 5b does not hold
+    notes: list[str] = field(default_factory=list)  # what an expert overruled or linked, and why
+
+
+def _number(word: str) -> int:
+    w = word.casefold()
+    if w[0].isdigit():
+        return int(w.replace(",", ""))
+    return sum(_TENS.get(x) or _ONES.index(x) for x in re.split(r"[- ]", w))
+
+
+def _ruling(p: ClaimPart) -> tuple[PartDecision | None, int]:
+    """Rule 5: the decision that stands on a part, and how many were made on another version."""
+    stands: PartDecision | None = None
+    stale = 0
+    for d in p.decisions:
+        if d.part_id != p.id:
+            stale += 1
+        elif d.reviewer_kind is ReviewerKind.EXPERT or (
+            d.reviewer_kind is ReviewerKind.COUNSEL
+            and d.action in (PartAction.ACCEPT, PartAction.REOPEN)
+            and not (stands and stands.reviewer_kind is ReviewerKind.EXPERT)
+        ):
+            stands = None if d.action is PartAction.REOPEN else d
+    return stands, stale
+
+
+def _places(text: str, parts: Sequence[ClaimPart]) -> list[tuple[int, str]] | None:
+    """Rule 5: for each part, where it stands in the claim and its words with what stands in
+    double quotes blanked; None unless the parts hold every word of the claim once."""
+    masked = _QUOTED.sub(lambda m: '"' * len(m[0]), text)
+    left, out = text, {}
+    for i in sorted(range(len(parts)), key=lambda i: (-len(parts[i].words), i)):
+        w = parts[i].words
+        if not re.search(r"\w", w):  # a mark alone says nothing
+            return None
+        for m in re.finditer(f"(?={re.escape(w)})", left):
+            s, e = m.start(), m.start() + len(w)
+            if not (
+                (s and text[s - 1].isalnum() and text[s].isalnum())
+                or (e < len(text) and text[e - 1].isalnum() and text[e].isalnum())
+            ):  # never inside a longer word
+                break
+        else:
+            return None
+        left = left[:s] + "\n" * len(w) + left[e:]
+        out[i] = (s, masked[s:e])
+    # an emoji or a sign left out is a word left out; the marks between words are not
+    if re.search(r"[^\s.,;:!?'\"“”‘’()\[\]–—/…-]", left):
+        return None
+    return [out[i] for i in range(len(parts))]
+
+
+def _linked(parts: Sequence[_Part]) -> bool:
+    """Rule 5b: whether one record stands under every part, or they rest on searches alone, and the
+    same one. A part that counts, or that cites no record, rests on what its searches returned."""
+    if not any(x.cites for x in parts):
+        return len({(s.search, s.filters) for x in parts for s in x.part.searches}) <= 1
+    under = [x.cites | (x.returned if x.numbers or not x.cites else set()) for x in parts]
+    return bool(set.intersection(*under))
+
+
+def _found_so(x: _Part, claim: str) -> bool:
+    """Rule 5b: whether a search the part rests on, whose answer the files can carry, gives what it
+    says of how many: its number, or nothing for a "no", when the search looked for no word that the
+    claim does not say."""
+
+    def nothing(s: PartSearch) -> bool:
+        sought = " ".join(v for k, v in s.filters if k == "text")
+        return s.found == 0 and all(
+            w in claim.casefold() for w in re.findall(r"\w+", sought.casefold())
+        )
+
+    if any(w.search(x.own) for w in (_NO_OTHER, _ALONE, _DENIES)):
+        return False
+    return any(
+        s.can_carry
+        and all(
+            n is not None and (s.least <= n <= s.found if exact else n <= s.least)
+            for n, exact in x.numbers
+        )
+        and (nothing(s) or not _NEGATIVE.search(x.own))
+        for s in x.part.searches
+    )
+
+
+def _dismissed_as(
+    evidence: list[EvidenceItem], stance: Stance, dismissed: frozenset[str]
+) -> set[str]:
+    """The records on which an expert dismissed an item of this stance on one assumption, and
+    accepted no other of it."""
+    mine = [e for e in evidence if e.stance is stance]
+    return {e.record_id for e in mine if e.id in dismissed} - {
+        e.record_id for e in mine if e.status is EvidenceStatus.ACCEPTED
+    }
+
+
+def _read_parts(
+    claim: Claim,
+    parts: Sequence[ClaimPart],
+    findings: list[_Finding],
+    checks: Mapping[str, list[CheckResult]],
+    evidence: Mapping[str, list[EvidenceItem]],
+    dismissed: frozenset[str],
+    counted: _CountedBy,
+    same_event: Sequence[SameEvent],
+) -> _PartsRead:
+    """Rule 5, apart from what rules 1 to 4 hold against the claim."""
+    out = _PartsRead()
+    void: list[str] = []
+    if any(p.claim_sha256 != text_sha256(claim.text) for p in parts):
+        void.append("the claim's text changed after it was read")
+    for p in parts:
+        void += [f"{p.words!r}: {x}" for x in p.problems]
+    places = _places(claim.text, parts)
+    if places is None:
+        void.append("its parts do not hold every word of the claim once, as written")
+    if void:
+        out.gaps = [f"Rule 5: the claim search's answer does not count: {x}." for x in void]
+        out.missing = [(g, False) for g in out.gaps]
+        return out
+
+    for (_, own), p in sorted(zip(places or (), parts, strict=True), key=lambda x: x[0][0]):
+        ruled, stale = _ruling(p)
+        finding = (ruled.finding if ruled else None) or p.finding
+        out.parts.append(_Part(p, own, finding, ruled, stale))
+    for x in out.parts:
+        if x.stale and x.ruled is None:
+            out.gaps.append(
+                f"Rule 5c: {x.says()}: a decision was made on an earlier version of this part. The "
+                "claim, the finding or a record changed since, so it does not count."
+            )
+        if x.ruled and x.ruled.action is PartAction.OVERRULE:
+            was, now = x.part.finding.value, x.finding.value
+            if was == now:
+                did = f"says on their own word that {x.says()} is {now}."
+            else:
+                did = (
+                    f"overruled the claim search on {x.says()}: it said {was}, the expert says "
+                    f"{now}."
+                )
+            who = _name(x.ruled.reviewer)
+            out.notes.append(f"Rule 5: an expert ({who}) {did}" + _reason(x.ruled.reason))
+
+    these = sorted(x.part.id for x in out.parts)
+    link = next(  # the expert's last answer about exactly these parts
+        (d for d in reversed(same_event) if d.claim_id == claim.id and sorted(d.part_ids) == these),
+        None,
+    )
+
+    # what an expert's dismissals say about the records (rules 3g and 5)
+    counts = [
+        (f, c)
+        for f in findings
+        if f.assumption.is_core
+        for c in _count_checks(f.assumption, checks.get(f.assumption.id, []))
+    ]
+    apart: set[str] = set()  # not of the claim's count
+    for f, _ in counts:
+        apart |= _dismissed_as(evidence[f.assumption.id], Stance.SUPPORTS, dismissed)
+    unlike: set[str] = set()  # does not contradict it
+    not_for: set[str] = set()  # does not show something the claim says
+    backed: set[str] = set()  # an expert accepted it as support
+    near: set[str] = set()  # rule 1c: code named how it differs from the claim
+    for f in findings:
+        ev = evidence[f.assumption.id]
+        unlike |= _dismissed_as(ev, Stance.CONTRADICTS, dismissed)
+        not_for |= _dismissed_as(ev, Stance.SUPPORTS, dismissed)
+        backed |= {
+            e.record_id
+            for e in ev
+            if e.stance is Stance.SUPPORTS and e.status is EvidenceStatus.ACCEPTED
+        }
+        near |= {i for c in f.near_checks for i in c.record_ids}
+
+    stated = {f.assumption.params.expected_count for f, _ in counts}
+
+    def of_count(x: _Part) -> bool:
+        """The part states how many. When no part can be told to, any may."""
+        return x.how_many or any(
+            _number(m[0]) in stated
+            for m in re.finditer(rf"(?<![\w:/-]){_NUMBER}(?![\w:/-])", x.own, re.I)
+        )
+
+    telling = [x for x in out.parts if of_count(x)] or out.parts
+
+    def more_than_stated(x: _Part) -> bool:
+        """Rule 5a: more records than the claim allows are left among those the count check
+        counted and the part rests on."""
+        for f, c in counts:
+            a = f.assumption.params
+            if c.outcome is not CheckOutcome.INCONCLUSIVE or a.count_op not in ("eq", "le"):
+                continue
+            known = counted.get(c.id, {})
+            left = (known.keys() & (x.cites | x.returned)) - apart
+            if _messages(left, known) > (a.expected_count or 0):
+                return True
+        return False
+
+    def why_not_against(x: _Part) -> str | None:
+        """Rule 5a: why a part that differs, and was accepted, does not contradict the claim."""
+        if not x.observed:
+            return "it cites no observed record"
+        ids = x.observed - apart - unlike - (set() if x.by_expert else backed)
+        if not ids:
+            return (
+                "an expert said otherwise of the record: dismissed it from the claim's count, "
+                "dismissed what said that it contradicts, or, against counsel, accepted it as "
+                "support"
+            )
+        if waits := [f"{y.says()} is still to confirm: {w}" for y in out.parts for w in y.waits]:
+            return f"{waits[0]}. The record may be another person's, or of another hour"
+        if any(
+            y.rejected or (y.overruled and y.finding is PartFinding.OPEN)
+            for y in out.parts
+            if (y.cites | y.returned) & ids
+        ):
+            return (
+                "an expert rejected a part that rests on the same record, or found it open, so the "
+                "claim may be about another record"
+            )
+        if not _NEGATIVE.search(x.own) and any(_NEGATIVE.search(y.own) for y in out.parts):
+            return (
+                "the claim's 'not' or 'no' stands in another part, so a detail that differs does "
+                "not contradict it"
+            )
+        if not x.overruled:
+            on = x.part.searches
+            rest = [
+                y.cites | y.returned
+                for y in out.parts
+                if y.finding in (PartFinding.SHOWN, PartFinding.CONFIRM) and y.cites | y.returned
+            ]
+            if (
+                rest
+                and not any(r & (x.cites | x.returned) for r in rest)
+                and not (link and link.same)
+                and not _HOW_MANY.search(x.own)  # any one record breaks a "no" or an "only"
+            ):
+                return (
+                    "the other parts are shown by other records, so the claim may be about one of "
+                    "those. It counts once an expert says that they are about the same event"
+                )
+            alike = [n for n, exact in x.numbers if exact and n != len(x.cites)]
+            if x.numbers and (
+                (None, True) in x.numbers
+                or not any(s.can_carry and s.least > (n or 0) for s in on for n in alike)
+            ):
+                return (
+                    "no search whose answer these files can carry found more than the number it "
+                    "states, and fewer contradict nothing: others may be missing"
+                )
+        if counts and x in telling and not more_than_stated(x):
+            return (
+                "how many there are is for the count check and what an expert said about the "
+                "records it counted (rules 2d and 3g), and they do not show more than the claim "
+                "says"
+            )
+        return None
+
+    for x in out.parts:
+        said, p = x.says(), x.part
+        gap = out.gaps.append
+        before = len(out.gaps)
+        if x.rejected:
+            gap(f"Rule 5c: {said}: an expert rejected the finding '{p.finding.value}'.")
+        elif x.finding is PartFinding.OPEN:
+            gap(f"Rule 5c: {said} is open: the records found do not settle it ({x.how()}).")
+        elif x.finding is PartFinding.DIFFERS:
+            if not x.accepted:
+                gap(
+                    f"Rule 5c: {said}: {', '.join(sorted(x.cites)) or 'nothing it cites'} differs "
+                    "from it. Contradiction found, confirm to finalize: it counts once an expert "
+                    "or counsel accepts it."
+                )
+            elif why := why_not_against(x):
+                gap(f"Rule 5c: {said} differs from the records it cites ({x.how()}), but {why}.")
+            else:
+                out.against.append(x)
+                gap(f"Rule 5c: {said} differs from the records it cites ({x.how()}).")
+        elif not x.accepted:  # shown, or confirm
+            gap(f"Rule 5c: {said}: no expert or counsel has decided it.")
+        if x.rejected or x.finding not in (PartFinding.SHOWN, PartFinding.CONFIRM):
+            # to reject "differs" or "open" is not to say that the part is not shown
+            no = x.accepted or p.finding in (PartFinding.SHOWN, PartFinding.CONFIRM)
+            out.missing += [(g, no) for g in out.gaps[before:]]
+            continue
+        for w in x.waits:
+            gap(f"Rule 5c: {said} is still to confirm: {w}.")
+        out.missing += [(g, False) for g in out.gaps[before:]]
+        if m := re.search(rf"\b(?:{_WHOSE})\b", x.own, re.I) or _WHO_IS.search(x.own):
+            gap(
+                f"Rule 5c: {said} says who somebody is, whose an account is or who controlled it "
+                f"({m[0]!r}). No decision on a part confirms that."
+            )
+        if x.overruled:
+            continue  # it rests on the expert's word
+        if not x.observed and not x.carried:
+            gap(
+                f"Rule 5c: {said} rests on no observed record and no search whose answer these "
+                "files can carry."
+            )
+        if gone := sorted((x.cites | (x.returned if x.needs_search else set())) & not_for):
+            gap(
+                f"Rule 5c: {said} rests on {', '.join(gone)}, which an expert dismissed as support "
+                "for the claim."
+            )
+        if x.needs_search and not _found_so(x, claim.text):
+            gap(
+                f"Rule 5c: {said} says how many, none, only or first, or denies something, and "
+                "rests on no search that gives that and whose answer these files can carry."
+            )
+        if x.cites & near:
+            gap(
+                f"Rule 5c: {said} rests on {', '.join(sorted(x.cites & near))}, and code's own "
+                "check names how that record differs from the claim (rule 1c)."
+            )
+    if not any(x.observed or x.carried for x in out.parts):
+        out.gaps.append(
+            "Rule 5c: no part of the claim rests on an observed record or on a search whose answer "
+            "these files can carry. An expert's word alone supports nothing."
+        )
+    proposed = [x for x in out.parts if not x.overruled]
+    if (
+        claim.claim_type in (ClaimType.COUNT, ClaimType.ABSENCE)
+        and proposed
+        and not any(x.carried or x.how_many for x in out.parts)
+    ):
+        out.gaps.append(
+            f"Rule 5c: {_a(claim.claim_type.value)} claim needs a search whose answer these files "
+            "can carry, and no part rests on one."
+        )
+    for f in findings:
+        a = f.assumption
+        if (
+            a.is_core
+            and f.covered_tier is None
+            and _count_checks(a, checks.get(a.id, []))
+            # "exchanged messages" with no number: one message is enough, unless dismissed (rule 2d)
+            and not (_just_exchanged(a) and any(x.cites - apart for x in out.parts))
+        ):
+            out.gaps.append(
+                f"Rule 5c: the number in '{a.text}' is for the count check and what an expert said "
+                "about the records it counted (rules 2d and 3g), and they do not carry it yet."
+            )
+    if not _linked(proposed):
+        on = ", ".join(sorted(set().union(*(x.cites for x in proposed)))) or "searches alone"
+        empty = any(not x.cites | x.returned for x in proposed)
+        if link and link.same and not empty:
+            out.notes.append(
+                f"Rule 5: the parts rest on separate records ({on}). That they are about the same "
+                f"event is the decision of an expert ({_name(link.reviewer)}), who was asked; no "
+                "record says it." + _reason(link.reason)
+            )
+        elif not out.gaps:
+            out.gaps.append(
+                f"Rule 5c: the parts rest on separate records ({on}) that nothing links, so each "
+                "may be shown and the claim still not be. "
+                + (
+                    "One of them is a search that found nothing. An expert can link records, not "
+                    "that: a 'did not' cut off from what it denies would read as shown."
+                    if empty
+                    else f"An expert ({_name(link.reviewer)}) was asked, and said that they are "
+                    "not about the same event." + _reason(link.reason)
+                    if link
+                    else "They are linked when a part cites both, or when an expert says that "
+                    "they are about the same event."
+                )
+            )
+    return out
+
+
+def _name(reviewer: str) -> str:
+    return reviewer.removeprefix("expert:")
+
+
+def _reason(words: str) -> str:
+    said = " ".join(words.split())
+    return f' The expert\'s reason: "{said}"' if said else ""
+
+
+def _part_basis(x: _Part) -> str:
+    """What a part rests on, for the reasons."""
+    on = [r.record_id for r in x.part.records]
+    on += [
+        f"{s.found} found by the search {s.search} "
+        f"({', '.join(f'{k} {v}' for k, v in s.filters) or 'no filter'})"
+        for s in x.part.searches
+    ]
+    held = f"; confirmed in the case by {x.part.confirm.held_by}" if x.part.confirm else ""
+    return f"{'; '.join(on) or 'no record'}{held}"
+
+
 def _how(e: EvidenceItem) -> str:
     if e.status is EvidenceStatus.ACCEPTED:
         return "accepted by an expert"
@@ -591,6 +1285,8 @@ def decide_verdict(
     confirmed_near: frozenset[str] = frozenset(),
     expert_dismissed: frozenset[str] = frozenset(),
     counted: _CountedBy = MappingProxyType({}),
+    claim_parts: Sequence[ClaimPart] = (),
+    same_event: Sequence[SameEvent] = (),
 ) -> VerdictDecision:
     mine = {a.id: a for a in assumptions if a.claim_id == claim.id}
     ev_by: dict[str, list[EvidenceItem]] = defaultdict(list)
@@ -655,6 +1351,17 @@ def decide_verdict(
     reasons: list[str] = []
     if foreign:
         reasons.append(f"Ignored {foreign} evidence items or checks that belong to other claims.")
+    parts = [p for p in claim_parts if p.claim_id == claim.id]  # rule 5, 0.12.0
+    if len(parts) != len(claim_parts):
+        reasons.append(
+            f"Rule 5: ignored {len(claim_parts) - len(parts)} parts that belong to other claims."
+        )
+    read = (
+        _read_parts(claim, parts, findings, ck_by, ev_by, expert_dismissed, counted, same_event)
+        if parts
+        else _PartsRead()
+    )
+    all_shown = bool(read.parts) and not read.gaps
 
     def decide(verdict: Verdict, **kw: object) -> VerdictDecision:
         return VerdictDecision(
@@ -693,6 +1400,13 @@ def decide_verdict(
             )
         for f, e in against:
             reasons.append(f"Rule 1b: {e.record_id} contradicts '{f.assumption.text}' ({_how(e)}).")
+        if all_shown:  # rule 5d
+            reasons += [
+                "Rule 5d: every part of the claim was accepted as shown by the records, which "
+                "disagrees with the contradiction above. The contradiction stands; an expert can "
+                "override it.",
+            ]
+        reasons += read.notes
         return decide(
             Verdict.CONTRADICTED,
             cited_evidence_ids=tuple(sorted(e.id for _, e in against)),
@@ -782,10 +1496,12 @@ def decide_verdict(
                 + (
                     ""
                     if claim.claim_type not in _CODE_MAY_SUPPORT or owner_cleared
-                    else " Rule 3c': code checks alone do not cover every core assumption, or "
-                    "an exact count needs an expert."
+                    else " Rule 3c': code checks alone do not carry this claim: they did not pass "
+                    "on every core assumption, or an exact count, or an exchange of messages that "
+                    "names a person, needs an expert or counsel."
                 )
             )
+    tested = len(blockers)  # rule 5b: the blockers after these stand against the claim
     notes: list[str] = []
     # rule 1c: an unconfirmed near miss is listed for the expert; a wrong weekday blocks
     for f in core:
@@ -826,8 +1542,16 @@ def decide_verdict(
             ]
         if (
             by_code
-            # an expert's or counsel's accepted support takes another basis: 3d' never applies
+            # an expert's or counsel's accepted support takes another basis: 3d' never applies,
+            # nor beside an accepted record that rule 2d took off the count (0.11.0)
             and not supports
+            and not any(
+                e.stance is Stance.SUPPORTS
+                and e.status in _SUPPORT_ACCEPTED
+                and e.tier is ProvenanceTier.OBSERVED
+                for g in core
+                for e in ev_by[g.assumption.id]
+            )
             # who the claim is about passed its own checks, so identity doubts block there;
             # rule 3d'' (0.7.0): or the claim names no person, so there is no who to doubt
             and (
@@ -851,15 +1575,73 @@ def decide_verdict(
             f"Rule 3d: {e.record_id} complicates '{f.assumption.text}' and is not dismissed."
             for e in f.complicating
         ]
+    if blockers and read.against:  # rule 5a, 0.12.0
+        reasons += [
+            f"Rule 5a: {x.says()} differs from {', '.join(sorted(x.cites))} ({x.how()})."
+            for x in read.against
+        ]
+        reasons += read.notes
+        return decide(
+            Verdict.CONTRADICTED,
+            cited_part_ids=tuple(sorted(x.part.id for x in read.against)),
+        )
+    if blockers and all_shown:
+        standing = [f.disputed for f in core if f.disputed]
+        standing += [_uncovered_reason(f) for f in core if f.unconfirmed_people]
+        standing += blockers[tested:]
+        if not standing:  # rule 5b
+            by_expert = all(x.by_expert for x in read.parts)
+            reasons.append(
+                "Rule 5b: every part of the claim is shown by what it rests on, and was "
+                + (
+                    "accepted by an expert (expert-confirmed)."
+                    if by_expert
+                    else "accepted, some of them by counsel, not an expert (reviewed by counsel, "
+                    "work product). An expert can confirm or override it."
+                )
+            )
+            reasons += [
+                f"Rule 5b: {x.says()}: rests on {_part_basis(x)} ({x.how()})." for x in read.parts
+            ]
+            reasons += read.notes
+            return decide(
+                Verdict.SUPPORTED,
+                supported_basis=(
+                    SupportedBasis.CONFIRMED if by_expert else SupportedBasis.COUNSEL_REVIEWED
+                ),
+                cited_part_ids=tuple(sorted(x.part.id for x in read.parts)),
+            )
+        read.gaps.append(
+            "Rule 5b: every part of the claim was accepted as shown, but this stands against "
+            f"it: {standing[0]}"
+        )
     if blockers:
-        reasons += blockers + notes  # rule 3d': listed beside any blocker left
+        # rule 3d': listed beside any blocker left; rule 5c: what the parts still lack
+        reasons += blockers + notes + read.gaps + read.notes
         return decide(Verdict.UNPROVEN)
 
     expert_supports = [e for e in supports if e.status is EvidenceStatus.ACCEPTED]
     counsel_supports = [e for e in supports if e.status is EvidenceStatus.COUNSEL_ACCEPTED]
     ai_covered = any(f.covered_tier is ProvenanceTier.AI_REVIEWED for f in core)
     counsel_covered = any(f.covered_tier is ProvenanceTier.COUNSEL_REVIEWED for f in core)
-    if expert_supports and not ai_covered and not counsel_covered:
+    if read.missing and not by_code:  # rule 5d, 0.12.0
+        reasons += [g for g, _ in read.missing] + read.notes
+        reasons.append(
+            "Rule 5d: people accepted the evidence for this claim, but not every part of it is "
+            "shown and accepted, so it is unproven until each is, or an expert overrides the "
+            "verdict."
+        )
+        return decide(Verdict.UNPROVEN)
+    if said_no := [g for g, by_person in read.missing if by_person]:
+        reasons += [
+            *said_no,
+            "Rule 5d: the code checks carry the claim all the same. The verdict stands; an expert "
+            "can override it.",
+        ]
+    reasons += read.notes if read.parts else read.gaps  # gaps: why the answer does not count
+    parts_by_counsel = not by_code and any(not x.by_expert for x in read.parts)
+    part_ids = () if by_code else tuple(sorted(x.part.id for x in read.parts))
+    if not parts_by_counsel and expert_supports and not ai_covered and not counsel_covered:
         basis = SupportedBasis.CONFIRMED
         cited_support = expert_supports
         reasons.append(
@@ -914,4 +1696,5 @@ def decide_verdict(
         ),
         cited_check_ids=tuple(sorted({i for f in core for i in f.covering_checks})),
         cited_stipulation_ids=tuple(sorted({i for f in core for i in f.covering_stipulations})),
+        cited_part_ids=part_ids,
     )

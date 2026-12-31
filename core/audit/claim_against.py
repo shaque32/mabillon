@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from core.audit import claim_answer as ca
 from core.audit import claim_said as cs
+from core.audit import claim_undone
 from core.audit.claim_content import figures_in
 from core.audit.claim_counts import NUMBER, number
 
@@ -127,6 +128,7 @@ def problem(t: _Report, others: Sequence[Any]) -> str:
         or _measured(t.text, own)
         or _timed(t.text, own)
         or _whose(t, own)
+        or claim_undone.problem(t, own)
     )
 
 

@@ -21,7 +21,7 @@ from datetime import date
 from typing import NamedTuple, Self
 
 from core import pipeline
-from core.audit import claim_search, near_miss, zone_hold
+from core.audit import claim_search, near_miss, parts_of_claim, zone_hold
 from core.audit.checks.claim_date import ClaimWeekdayCheck
 from core.casework import jobs
 from core.casework.cloud import MINOR_CONTENT
@@ -576,7 +576,7 @@ def _claim_search_round(p: dict, n: Ids) -> Said:
     asked = len(p["asked"]) if isinstance(p.get("asked"), list) else 0
     did = {
         "searches": f"asked for {k.count(asked, 'search', 'searches')} of the records",
-        "answer": "said what the records show",
+        "answer": "gave its reading of the records",
         "refused": "gave an answer that Mabillon's checks refused",
         "unusable": "gave a reply Mabillon could not use",
     }.get(_s(p, "reply"), "replied")
@@ -588,10 +588,18 @@ def _claim_search_answer(p: dict, n: Ids) -> Said:
     if _s(p, "outcome") != "answered":
         return Said(f"The claim search for {_which(p, n)} ended with no answer.")
     return Said(
-        f"The claim search proposed what the records show for {k.count(len(parts), 'part')} of "
+        f"The AI proposed a reading of the records for {k.count(len(parts), 'part')} of "
         f"{_which(p, n)}.",
-        ("It changes no verdict.",),
+        ("Nothing counts until an expert decides it.",),
     )
+
+
+# an expert's own finding on a part
+_SAYS = {
+    "shown": "the records show it",
+    "differs": "the records say something else",
+    "open": "the records do not settle it",
+}
 
 
 def _claim_part(verb: str) -> Callable[[dict, Ids], Said]:
@@ -604,6 +612,25 @@ def _claim_part(verb: str) -> Callable[[dict, Ids], Said]:
         )
 
     return told
+
+
+def _claim_part_own(p: dict, n: Ids) -> Said:
+    said = _claim_part("Decided")(p, n)
+    what = f"Their own finding: {_SAYS.get(_s(p, 'says'), 'not given')}."
+    return said._replace(beside=(what,))
+
+
+def _same_event(p: dict, n: Ids) -> Said:
+    are = "are" if p.get("same") is True else "are not"
+    return Said(
+        f"Said that the records under the parts of {_which(p, n)} {are} about the same event.",
+        reason=_s(p, "reason"),
+    )
+
+
+def _claim_parts_read(p: dict, n: Ids) -> Said:
+    parts = p.get("parts") if isinstance(p.get("parts"), list) else []
+    return Said(f"The verdict re-run read {k.count(len(parts), 'part')} of {_which(p, n)}.")
 
 
 def _testability_confirm(p: dict, n: Ids) -> Said:
@@ -913,6 +940,10 @@ SENTENCES: dict[str, Callable[[dict, Ids], Said]] = {
     claim_search.ANSWER_ACTION: _claim_search_answer,
     claim_search.ACCEPT_ACTION: _claim_part("Accepted"),
     claim_search.REJECT_ACTION: _claim_part("Rejected"),
+    parts_of_claim.REOPEN_ACTION: _claim_part("Took back the decision on"),
+    parts_of_claim.OVERRULE_ACTION: _claim_part_own,
+    parts_of_claim.SAME_EVENT_ACTION: _same_event,
+    parts_of_claim.PARTS_ACTION: _claim_parts_read,
     "evidence.decide": _evidence_decide,
     "rationale.acknowledge": _rationale,
     "verdict.confirm": _verdict_confirm,

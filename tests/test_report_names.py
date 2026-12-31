@@ -10,6 +10,7 @@ import pytest
 
 from core.audit.invariants import QUOTED_SPAN
 from core.report.names import Names
+from core.report.why import reason_html
 
 
 @pytest.fixture
@@ -161,6 +162,27 @@ def test_a_quoted_backslash_is_compared_as_written_first(conn):
     check_report_text(
         "<p>" + names.html("'deleted C:\\\\temp' is not inside quotation marks") + "</p>"
     )
+
+
+def test_a_quote_of_the_claim_is_printed_without_pythons_escapes(conn):
+    """The rules write a part of a claim as Python does, so words with both an apostrophe and a
+    quotation mark hold a backslash there. The page shows them as the document does (citation
+    checker, 2026-12-31)."""
+    claim = "The log shows that the battery was \"76%, so not 'service.'\" PETROV's note agrees."
+    conn.execute("CREATE TABLE claims (id TEXT, text TEXT)")
+    conn.execute("INSERT INTO claims VALUES ('C1', ?)", (claim,))
+    names = Names(conn).for_claim(claim)
+    for words in (" that the battery was \"76%, so not 'service.'\"", "PETROV's note", "The log"):
+        for line in (
+            f"Rule 5c: {words!r}: no expert or counsel has decided it.",
+            f"Rule 5c: {words!r} differs from the records it cites (accepted by an expert).",
+            f"Rule 5b: {words!r}: rests on msg:p1:1 (accepted by an expert).",
+        ):
+            for show in (names.html, names.cite, lambda t: reason_html(names.cite, t)):
+                text = html.unescape(re.sub(r"<[^>]+>", "", show(line)))
+                assert words in text and "\\" not in text
+    other = 'the battery isn\'t "fine"'  # words no claim holds stay as they were stored
+    assert "\\" in names.html(f"Rule 5c: {other!r} is open.")
 
 
 def test_a_colon_after_an_id_is_the_sentences_not_the_ids(conn):

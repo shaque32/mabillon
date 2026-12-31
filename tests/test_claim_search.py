@@ -32,20 +32,19 @@ from core.audit.record_search import RecordSearch
 from core.bundle import export
 from core.bundle import verify as verify_mod
 from core.bundle.verify import FAIL, NOTE, PASS, failed, verify_bundle
-from core.contracts import Claim, ClaimStatus
+from core.contracts import Claim, ClaimStatus, PartAction
 from core.llm import cloud
 from core.llm.runtime import FakeModel as RuntimeFake
 from core.llm.runtime import GenerationParams
 from core.report.html import render_report
 from core.review import audit_log
 from core.review.actions import (
-    ReviewError,
     answer_zone_question,
     decide_claim_part,
     set_claim_status,
 )
-from core.review.redecide import redecide
 from eval import run_pipeline as rp
+from tests.deciding import drawn_now
 from tests.fake_model import FakeModel
 from tests.test_testability import _components, _copy
 
@@ -285,6 +284,17 @@ def test_a_local_model_gets_its_window_and_room_for_the_answer(conn):
     assert step.max_prompt_tokens == 16384 - 2048
     assert step.search(claim(conn)).outcome == "answered"
     assert seen[0][1] == cs.LOCAL_ANSWER_TOKENS
+
+
+def test_a_case_on_the_local_model_is_refused_and_loads_no_model(conn, monkeypatch):
+    def load(*_a, **_k):  # noqa: ANN002, ANN003, ANN202
+        raise AssertionError("the local model was loaded")
+
+    monkeypatch.setattr("core.audit._local_model.load_model", load)
+    before = conn.execute("SELECT count(*) FROM model_runs").fetchone()
+    with pytest.raises(cs.LocalCase, match="only in a case that opted in"):
+        cs.create(conn, template=PROMPT)
+    assert conn.execute("SELECT count(*) FROM model_runs").fetchone() == before
 
 
 # ---------------------------------------------------------------- records are data
@@ -566,57 +576,6 @@ def test_a_cloud_model_that_goes_away_pauses_and_a_resumed_search_reuses_its_ans
 # ---------------------------------------------------------------- decisions
 
 
-def test_an_expert_decides_one_part_and_the_verdict_stays(audited, tmp_path):
-    conn = _copy(audited[0], tmp_path)
-    run = pipeline.last_run(conn)
-    before = _tables(conn)
-    shas = [p.sha256 for p in search_card.shown(conn, run, "C05").parts]
-    decide_claim_part(conn, "C05", shas[0], True, EXAMINER)
-    decide_claim_part(conn, "C05", shas[1], False, EXAMINER, "Not in the files.")
-    got = search_card.shown(conn, run, "C05")
-    assert [p.decided and p.decided.accepted for p in got.parts] == [True, False, None]
-    assert got.undecided == 1
-    decide_claim_part(conn, "C05", shas[0], False, EXAMINER)  # the latest one stands
-    assert search_card.shown(conn, run, "C05").parts[0].decided.accepted is False
-    assert _tables(conn) == before
-    assert redecide(conn, EXAMINER) is not None
-    assert _tables(conn)["evidence_items"] == before["evidence_items"]
-    verdicts = {r[:2] for r in _tables(conn)["verdicts"]}
-    assert verdicts == {r[:2] for r in before["verdicts"]}
-    (first, *_) = _log(conn, cs.ACCEPT_ACTION)
-    assert first["part_sha256"] == shas[0] and first["changes_verdict"] is False
-    # the re-run verdicts still show the search of the audit they came from
-    assert search_card.shown(conn, pipeline.last_run(conn), "C05").parts[1].decided.reason
-    conn.close()
-
-
-def test_only_an_expert_decides_and_only_what_is_on_screen(audited, tmp_path):
-    conn = _copy(audited[0], tmp_path)
-    sha = search_card.shown(conn, pipeline.last_run(conn), "C05").parts[0].sha256
-    for actor in ("counsel:Lee Park", "system", "expert:"):
-        with pytest.raises(ReviewError):
-            decide_claim_part(conn, "C05", sha, True, actor)
-    with pytest.raises(ReviewError):
-        decide_claim_part(conn, "C05", "0" * 64, True, EXAMINER)
-    with pytest.raises(ReviewError):
-        decide_claim_part(conn, "C10", sha, True, EXAMINER)
-    conn.close()
-
-
-@pytest.mark.parametrize("what", ["record", "claim"])
-def test_a_decision_does_not_carry_over_to_a_changed_part(audited, tmp_path, what):
-    conn = _copy(audited[0], tmp_path)
-    sha = search_card.shown(conn, pipeline.last_run(conn), "C05").parts[0].sha256
-    if what == "record":
-        conn.execute("UPDATE messages SET body = 'need 2 more by friday ok' WHERE id = ?", (MSG,))
-    else:
-        set_claim_status(conn, "C05", ClaimStatus.EDITED, EXAMINER, text="Edited.")
-    assert not search_card.shown(conn, pipeline.last_run(conn), "C05").parts[0].current
-    with pytest.raises(ReviewError, match="changed after the claim search"):
-        decide_claim_part(conn, "C05", sha, True, EXAMINER)
-    conn.close()
-
-
 def test_a_parts_hash_covers_its_words_quotes_and_records(conn):
     p = GOOD["answer"]["parts"][0]
     base = cs.part_sha256(conn, "C05", "x", 1, p)
@@ -649,16 +608,22 @@ def test_the_claim_page_shows_each_part_with_its_records_and_takes_decisions(aud
     copy.close()
     app, host, page = _page(tmp_path / "case01.db")
     card = page.split("id='claim-search'>", 1)[1].split("</section>", 1)[0]
-    assert "What the records show for this claim" in card
+    assert "What the AI found for this claim" in card
     assert "inferred: the model&#x27;s proposal" in card or "inferred: the model's proposal" in card
-    assert card.count("The records show this") == 2 and "Not settled by these files" in card
-    assert "does not change the verdict" in card
+    # the AI's reading is never told as a fact, until a person accepts it
+    assert card.count("<strong>The AI reads this as shown") == 2
+    assert "The records s" not in re.sub(r"<option.*?</option>", "", card)
+    assert "The AI did not settle this from these files" in card
+    assert "Check who did it, every number and every &ldquo;not&rdquo;: Mabillon&#x27;s own" in card
+    assert "Nothing counts until you decide it" in card
     assert "need 2 more by friday" in card and "item1.xlsx" in card and "observed" in card
     plain = re.sub(r"<[^>]+>", "", card)
     assert "messages: the words need 2 more, phone item1: 1 found" in plain
-    assert card.count("value='accept'") == card.count("value='reject'") == 3
+    # the part the search left open has nothing to accept: only the expert's own finding closes it
+    assert card.count("value='accept'") == card.count("value='reject'") == 2
+    assert card.count("value='overrule'") == 3
     assert "Supported" not in card and "Contradicted" not in card and "<script" not in page
-    sha = re.search(r"name='part' value='([0-9a-f]{64})'", card)[1]
+    sha = re.search(r"name='part' value='([^']+)'", card)[1]
     form = {
         "token": app.token,
         "claim": "C05",
@@ -667,17 +632,20 @@ def test_the_claim_page_shows_each_part_with_its_records_and_takes_decisions(aud
         "reason": "",
         "next": "/claim?id=C05",
     }
-    app.handle(Request("POST", "/claim-search/decide", {}, dict(host), form))
+    path = "/claim-search/decide"
+    app.handle(Request("POST", path, {}, dict(host), drawn_now(app, path, form)))
     page = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(host))).body.decode()
-    assert "Accepted by Dana Reyes" in page and "Change this decision" in page
+    assert "<strong>The records show this. Accepted by Dana Reyes.</strong>" in page
+    assert page.count("The AI reads this as shown") == 1 and "Change this decision" in page
     log = app.handle(Request("GET", "/log", {}, dict(host))).body.decode()
     said = re.sub(r"<[^>]+>", "", log)
     assert "Accepted part 1 of what the claim search proposed for" in said
+    assert "The AI proposed a reading of the records for 3 parts of" in said
 
 
 def test_an_untested_claims_page_agrees_with_its_card(tmp_path):
     """Its "No record settles this claim" stands only while the claim search did not search it, and
-    a record cited again by the next part is drawn once."""
+    every part has its records beside it, also those the part above cites."""
     conn = rp.build_case("case01", tmp_path / "case01.db")
     call = ("call:item1:Call Log!9", "")
     text = claim(conn, "C09").text
@@ -695,8 +663,7 @@ def test_an_untested_claims_page_agrees_with_its_card(tmp_path):
     assert "see <a href='#claim-search'>" in page and "is in the files.</p>" not in page
     card = page.split("id='claim-search'>", 1)[1].split("</section>", 1)[0]
     assert "Proposed by fake after 1 search of the phone records." in re.sub(r"<[^>]+>", "", card)
-    assert card.count("<table class='recs'>") == 1
-    assert "The record is the same as for the part above." in card
+    assert card.count("<table class='recs'>") == 2
 
 
 def test_nothing_the_model_wrote_reaches_a_page_as_markup(audited, tmp_path):
@@ -757,7 +724,7 @@ def test_a_page_for_a_claim_no_search_ran_on_has_no_card(audited, tmp_path):
     audited[0].backup(copy)
     copy.close()
     _, _, page = _page(tmp_path / "case01.db", "C10")
-    assert "claim-search" not in page and "What the records show" not in page
+    assert "claim-search" not in page and "What the AI found" not in page
 
 
 def test_quoted_words_on_the_card_are_cited_text(audited, tmp_path):
@@ -774,11 +741,12 @@ def test_each_finding_and_dead_end_has_plain_words(audited):
 
     c = {"account": "Telegram 5551234", "person": "ALEXANDER SOKOLOV", "because": "x"}
     for kw, want in (
-        ({"finding": "differs"}, "The records say something else"),
-        ({"finding": "confirm", "confirm": c}, "Shown, once you confirm that"),
+        ({"finding": "differs"}, "The AI reads this as different"),
+        ({"finding": "confirm", "confirm": c}, "The AI reads this as shown, once you confirm"),
     ):
         p = cs.claim_answer.Part.model_validate(part("x", **kw))
         assert _finding_words(p).startswith(want)
+        assert "AI" not in _finding_words(p, "Dana") and "by Dana" in _finding_words(p, "Dana")
     assert set(NO_ANSWER) == {"refused", "no room", "unfinished"}
 
 
@@ -935,8 +903,8 @@ def _verify(conn) -> list:  # noqa: ANN001
 
 def test_verify_bundle_runs_the_searches_and_checks_again_without_a_model(audited, tmp_path):
     conn = _copy(audited[0], tmp_path)
-    sha = search_card.shown(conn, pipeline.last_run(conn), "C05").parts[0].sha256
-    decide_claim_part(conn, "C05", sha, True, EXAMINER)
+    part_id = search_card.shown(conn, pipeline.last_run(conn), "C05").parts[0].read.id
+    decide_claim_part(conn, "C05", part_id, PartAction.ACCEPT, EXAMINER)
     findings = verify_bundle(_export(conn, tmp_path / "b.zip"))
     assert not failed(findings), [f for f in findings if f.level == FAIL]
     (f,) = [f for f in findings if f.check == "claim search"]
@@ -947,8 +915,8 @@ def test_verify_bundle_runs_the_searches_and_checks_again_without_a_model(audite
 @pytest.mark.parametrize("include", [None, ["prompts"], ["records"], ["records", "prompts"]])
 def test_a_scoped_bundle_still_verifies(audited, tmp_path, include):
     conn = _copy(audited[0], tmp_path)
-    sha = search_card.shown(conn, pipeline.last_run(conn), "C05").parts[0].sha256
-    decide_claim_part(conn, "C05", sha, True, EXAMINER)
+    part_id = search_card.shown(conn, pipeline.last_run(conn), "C05").parts[0].read.id
+    decide_claim_part(conn, "C05", part_id, PartAction.ACCEPT, EXAMINER)
     path = _export(conn, tmp_path / "b.zip", include=include)
     findings = verify_bundle(path)
     assert not failed(findings), [f for f in findings if f.level == FAIL]
@@ -1078,5 +1046,5 @@ def test_what_changes_the_searches_later_is_noted_not_failed(audited, tmp_path, 
 def test_the_report_prints_nothing_new(audited):
     conn, _ = audited
     html = render_report(conn)
-    assert "What the records show for this claim" not in html
+    assert "What the AI found for this claim" not in html
     assert "The account shows another handle" not in html

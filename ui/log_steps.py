@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import NamedTuple, Self
 
 from core import pipeline
-from core.audit import challenge, claim_search, testability
+from core.audit import challenge, claim_search, parts_of_claim, testability
 from core.audit._local_model import RECEIVED_ACTION, SENT_ACTION
 from core.casework import remove
 from core.claims.propose import PROPOSE_ACTION
@@ -455,6 +455,8 @@ def _key(x: Entry) -> tuple[str, ...]:
         return "audit", text("run_id")
     if a in claim_search.PROPOSALS:
         return "search", text("run_id")
+    if a == parts_of_claim.PARTS_ACTION:
+        return "rerun", text("run_id")
     if a == pipeline.RUN_ACTION:
         return "rerun" if text("mode") == "rules_only" else "audit", text("run_id")
     if a == pipeline.HALT_ACTION:

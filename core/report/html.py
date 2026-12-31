@@ -17,10 +17,11 @@ Display rules:
   to run the full audit again once something the audit reads has changed.
 - Verdict labels come from core/review/status.py, which the review screen uses too.
   "Supported (expert-confirmed)" only when the verdict's supported_basis is confirmed, which
-  rules.py sets only if an expert accepted every supporting item it cites (the invariants
-  re-check this). Otherwise "Supported (AI-reviewed)". AI-reviewed never displays as confirmed.
-  An unproven claim whose supporting evidence no expert has decided yet shows as
-  "Support found: do you agree?", Mabillon's finding put to the expert; its verdict is unproven.
+  rules.py sets only if an expert accepted every supporting item and every part of the claim it
+  cites (the invariants re-check this). Otherwise "Supported (AI-reviewed)". AI-reviewed never
+  displays as confirmed. An unproven claim whose supporting evidence no expert has decided yet
+  shows as "Support found: do you agree?", Mabillon's finding put to the expert; its verdict is
+  unproven.
 - Each evidence item shows its provenance tier from contracts.display_tier: the record's tier
   (observed, derived, inferred), or ai_reviewed / confirmed from its review status.
 - Each evidence source's format notice (core/ingest/tested.py) prints in Limitations and on
@@ -44,6 +45,8 @@ Display rules:
   each evidence item, check or stipulation the rules relied on, or, for one not covered, what
   was found and not relied on; who proposed each (a named model, code, or the expert) and the
   expert's step. A model's label shows as model proposed until an expert accepts it.
+- A verdict that rests on the parts of the claim an expert decided (rule 5, rules 0.12.0) lists
+  each part with its records, its searches and who decided it (parts_table).
 - An assumption the testability step proposed (core/audit/testability.py, eval only) says
   "Proposed by agent, accepted by examiner" with the examiner's name, in the claim's assumption
   table and its verdict trace, read from the log's testability.accept entries.
@@ -92,9 +95,12 @@ from core.audit import (
     about_a_day,
     case_events,
     challenge,
+    claim_search,
     invariants,
     near_miss,
+    parts_of_claim,
     rules,
+    search_card,
     testability,
     zone_hold,
 )
@@ -104,8 +110,13 @@ from core.contracts import (
     AssumptionKind,
     AssumptionParams,
     CheckOutcome,
+    ClaimPart,
     EvidenceItem,
     Fidelity,
+    PartAction,
+    PartSearch,
+    ProvenanceTier,
+    ReviewerKind,
     Stance,
     Stipulation,
     StipulationStatus,
@@ -381,7 +392,10 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   no longer called local, since in a case on cloud AI it is not.
 # 0.65.1: where a number nobody is tied to may be a party's too, a check's line under "at most",
 #   "exactly" or "no contact" names it and says what settles it.
-REPORT_VERSION = "0.65.1"
+# 0.66.0 (the examiner's decisions on a claim's parts, rules 0.12.0): a verdict that rests on
+#   parts of the claim an expert decided lists each part with its records, its searches and who
+#   decided it, and says how each stands.
+REPORT_VERSION = "0.66.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -713,6 +727,85 @@ def _expert_step(conn: sqlite3.Connection, x: EvidenceItem, decided_at: datetime
     return f"AI reviewer dismissed; no expert has decided it{later}"
 
 
+def _parts_of(conn: sqlite3.Connection, decision: VerdictDecision) -> list[ClaimPart]:
+    """The parts of the claim a verdict cites (rule 5, rules 0.12.0), as the rules were given
+    them, in the claim's order; [] for a verdict that cites none."""
+    if not decision.cited_part_ids:
+        return []
+    given = parts_of_claim.given(conn, decision.pipeline_run_id).get(decision.claim_id, ())
+    return [p for p in given if p.id in decision.cited_part_ids]
+
+
+def _search_model(conn: sqlite3.Connection, decision: VerdictDecision) -> str | None:
+    """The model run of the claim search whose parts a verdict re-run decided from."""
+    (config,) = conn.execute(
+        "SELECT config_json FROM pipeline_runs WHERE id = ?", (decision.pipeline_run_id,)
+    ).fetchone()
+    source = json.loads(config).get("evidence_from_run")
+    row = conn.execute(
+        "SELECT id FROM model_runs WHERE pipeline_run_id = ? AND purpose = ?",
+        (source, claim_search.PURPOSE),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def _searched(s: PartSearch) -> str:
+    asked = {"search": s.search, "filters": dict(s.filters), "total": s.found}
+    return search_card.search_words(asked, q)
+
+
+def _part_rests(p: ClaimPart) -> str:
+    """What a part of the claim rests on: its records by id, and its searches with what they
+    found."""
+    on = [f"record <span class='mono'>{e(r.record_id)}</span>" for r in p.records]
+    on += [_searched(s) for s in p.searches]
+    return "; ".join(on) or "no record"
+
+
+def _part_step(p: ClaimPart) -> str:
+    """What an expert decided on a part, with their own words as theirs."""
+    ruled = rules._ruling(p)[0]
+    if ruled is None:
+        return "No expert has decided it"
+    what = {
+        PartAction.ACCEPT: "Expert accepted",
+        PartAction.REJECT: "Expert rejected",
+    }.get(ruled.action, "Expert's own finding")
+    if ruled.finding is not None:
+        what += f", {ruled.finding.value}"
+    why = f": {said(ruled.reason)}" if ruled.reason else ""
+    return f"{e(what)}: {typed(ruled.reviewer)}{why}"
+
+
+def parts_table(conn: sqlite3.Connection, decision: VerdictDecision) -> str:
+    """The parts of the claim a verdict rests on (rule 5), each with its records as stored and who
+    decided it. "" for a verdict that cites none."""
+    rows = []
+    for p in _parts_of(conn, decision):
+        shown = "".join(
+            f"<div>{f'<blockquote>{q(r.quote)}</blockquote>' if r.quote else ''}"
+            f"{record_line(conn, r.record_id)} <span class='mono'>{e(r.record_id)}</span>, "
+            f"{e(r.tier.value)}</div>"
+            for r in p.records
+        ) + "".join(f"<div>{_searched(s)}</div>" for s in p.searches)
+        finding = "differs" if decision.verdict is Verdict.CONTRADICTED else "shown"
+        ruled = rules._ruling(p)[0]
+        by_expert = ruled is not None and ruled.reviewer_kind is ReviewerKind.EXPERT
+        tier = ProvenanceTier.CONFIRMED if by_expert else ProvenanceTier.COUNSEL_REVIEWED
+        rows.append(
+            f"<tr><td>{q(p.words)}</td><td>{finding}<br>{tier.value}</td>"
+            f"<td>{shown or 'no record'}</td><td>{_part_step(p)}</td></tr>"
+        )
+    if not rows:
+        return ""
+    return (
+        "<h4>The parts of the claim this verdict rests on</h4><table><thead><tr><th>Part of the "
+        "claim</th><th>Finding</th><th>What it rests on</th><th>Decided by</th></tr></thead>"
+        + "".join(rows)
+        + "</table>"
+    )
+
+
 def _near_step(answer: near_miss.Answer | None) -> str:
     """The expert step of a near miss the verdict rests on (rule 1c): it counts only because an
     expert confirmed it."""
@@ -745,6 +838,7 @@ def verdict_trace(
     stips = {s.id: s for s in pipeline.load_stipulations(conn)}
     assumptions = {a.id: a for a in st.assumptions}
     near = {n.check.id: n.answer for n in st.near}
+    parts = {p.id: p for p in _parts_of(conn, decision)}
     marks = marks or {}
     names = (names or case_names.Names(conn)).for_claim(
         st.claim.text, near_miss.record_texts(conn, st.checks)
@@ -771,6 +865,11 @@ def verdict_trace(
             step = "None needed: a code result anyone can re-run"
             if cited in near and cited in decision.cited_check_ids:
                 step = _near_step(near[cited])
+        elif cited in parts:
+            p = parts[cited]
+            what = f"Part of the claim {q(p.words)}: {_part_rests(p)}"
+            who = f"{e(labelled_by(conn, _search_model(conn, decision)))}: model proposed"
+            step = _part_step(p)
         elif cited in stips:
             s = stips[cited]
             what = f"Stipulation: {q(s.statement)}"
@@ -818,6 +917,7 @@ def verdict_trace(
                     f"<tr><td>{label}</td><td>Nothing found</td><td></td><td></td><td></td></tr>"
                 )
     others = decision.cited_evidence_ids + decision.cited_check_ids + decision.cited_stipulation_ids
+    others += decision.cited_part_ids
     for cited in others:
         if cited in listed:
             continue
@@ -1633,7 +1733,9 @@ def claim_appendix(
         f"<div class='claim-ids' id='{e(appendix_anchor(st.claim.id))}'>"
         f"<h3>{e(st.name)} <span class='muted'>· <a href='#{e(st.claim.id)}'>back to the "
         "claim</a></span></h3>"
-        "<ul>" + "".join(f"<li>{names.html(r)}</li>" for r in decision.reasons) + "</ul>"
+        "<ul>"
+        + "".join(f"<li>{why.reason_html(names.html, r)}</li>" for r in decision.reasons)
+        + "</ul>"
         f"<p class='muted'>Rule version {e(decision.rule_version)}, decided "
         f"{e(pipeline.iso(decision.decided_at_utc))} in {e(decision.pipeline_run_id)}.</p>"
         + verdict_trace(conn, st, marks or {}, names)
@@ -1838,6 +1940,8 @@ def _claim_block(
             held = "".join(f"<li>{e(h)}</li>" for h in case_holdings(conn))
             out.append(f"<p>{e(HOLDINGS)}</p><ul>{held or '<li>No extraction imported.</li>'}</ul>")
 
+    by_parts = parts_table(conn, decision) if decision is not None else ""
+    out.append(by_parts)
     shown = [x for x in st.evidence if x.stance != Stance.IRRELEVANT]
     hidden = len(st.evidence) - len(shown)
     if shown:
@@ -1865,7 +1969,7 @@ def _claim_block(
                 "</td></tr>"
             )
         out.append("</table>")
-    elif decision is not None and not st.no_answer:
+    elif decision is not None and not st.no_answer and not by_parts:
         out.append("<p class='muted'>No relevant evidence items were stored for this claim.</p>")
     if hidden:
         out.append(f"<p class='muted'>{hidden} retrieved records were labeled irrelevant.</p>")
@@ -2441,7 +2545,7 @@ SCOPE_PARTS = {
     "dismissed": "evidence items dismissed when their verdict was decided, with their reviews",
     "irrelevant": "evidence items the model labeled irrelevant",
     "prompts": "model prompts and answers no shown evidence item or AI review rests on",
-    "records": "the rest of the phone: records no verdict cites",
+    "records": "the rest of the phone: records that no verdict or part of a claim here cites",
     "history": "earlier audit runs' rows",
     "feedback": "the expert's flags about Mabillon",
     "activity": "the examiner's page views",
