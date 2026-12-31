@@ -157,6 +157,30 @@ def phone_of(conn: sqlite3.Connection, source_id: str) -> set[str]:
     return {d for (d,) in conn.execute("SELECT id FROM devices WHERE source_id = ?", (source_id,))}
 
 
+def recorded(conn: sqlite3.Connection) -> set[str]:
+    """The locators of every stored message, call and contact."""
+    return {loc for t in ("messages", "calls", "contacts")
+            for (loc,) in conn.execute(f"SELECT locator FROM {t}")}  # noqa: S608  # fmt: skip
+
+
+def orphans(conn: sqlite3.Connection) -> dict[str, Any]:
+    """The rows that hang on a message or a call which is not stored: the comparisons reach these
+    tables only through the record they belong to, and the audit reads some of them alone. And
+    every phone after the first: a package is one phone's."""
+    phones = [d for (d,) in conn.execute("SELECT id FROM devices ORDER BY rowid")]
+    out: dict[str, list[Any]] = {"more_than_one_phone": phones[1:]}
+    for table, of, key in (
+        ("attachments", "messages", "message_id"),
+        ("message_recipients", "messages", "message_id"),
+        ("message_services", "messages", "message_id"),
+        ("call_kinds", "calls", "call_id"),
+    ):
+        out[f"{table}_of_no_record"] = [r[0] for r in conn.execute(
+            f"SELECT {'locator' if table == 'attachments' else key} FROM {table} c"  # noqa: S608
+            f" WHERE NOT EXISTS (SELECT 1 FROM {of} p WHERE p.id = c.{key})")]  # fmt: skip
+    return listed(out)
+
+
 def thread_problems(
     conn: sqlite3.Connection,
     source_id: str,
@@ -173,7 +197,9 @@ def thread_problems(
     phone = phone_of(conn, source_id)
     out: dict[str, list[Any]] = {
         "wrong_thread_or_app": [], "wrong_title": [], "not_on_the_phone": [], "no_message": [],
+        "of_no_record": [],
     }  # fmt: skip
+    records = recorded(conn)
     own_side: list[Any] = []  # titled by the phone's own side, a known fault (leapp_rules.py)
     holding = {
         t for (t,) in conn.execute(
@@ -182,7 +208,9 @@ def thread_problems(
     for tid, source, loc, device, app, title in conn.execute(  # the case holds one source
         "SELECT id, source_id, locator, device_id, app, title FROM threads"
     ):
-        if not covered(loc):
+        if not covered(loc):  # a stored record's own table is listed by not_covered
+            if loc not in records:
+                out["of_no_record"].append(loc)
             continue
         w = want(loc)
         if w is None or (tid, source, app) != (thread_id(source_id, w), source_id, w["app"]):
@@ -223,16 +251,25 @@ def account_problems(
     phone = phone_of(conn, source_id)
     out: dict[str, list[Any]] = {
         "wrong_name": [], "own_account_not_marked": [], "marked_but_not_the_phones_own": [],
+        "of_no_record": [], "wrong_id": [], "on_no_phone": [],
     }  # fmt: skip
+    records = recorded(conn)
     own, unsettled = 0, 0
     for aid, loc, device, app, ident, name in conn.execute(
         "SELECT id, locator, device_id, app, identifier, display_name FROM accounts"
         " WHERE source_id = ?",
         (source_id,),
     ):
+        if device is not None and device not in phone:
+            out["on_no_phone"].append(loc)
         if not covered(loc):
+            if loc not in records:
+                out["of_no_record"].append(loc)
             continue
-        by_name = aid.startswith(f"acct:{source_id}:{rules.slug(app)}:name:")
+        head = f"acct:{source_id}:{rules.slug(app)}:"
+        by_name = aid.startswith(f"{head}name:")
+        if aid != f"{head}{ident}" and not (by_name and aid.endswith(f":{ident}")):
+            out["wrong_id"].append(loc)  # a second row for an account the case already holds
         if name not in ({ident} if by_name else names(loc, app, ident)):
             out["wrong_name"].append(loc)
         mine = owned(app, f"name:{ident}" if by_name else ident)

@@ -410,6 +410,63 @@ def _missed(monkeypatch, out: Path, check: Check, package: Path, tmp: Path, i2) 
     return missed
 
 
+NOWHERE = "Nowhere[1]"
+OWN_ROW = "an account marking another's number as the phone's own"
+
+
+def _stray_rows(conn: sqlite3.Connection) -> dict[str, tuple[str, dict[str, object]]]:
+    """One new row for each record table, a copy of a stored one under its own id: at the same
+    locator, and at one no record has; and the account that would make a contact the owner."""
+    conn.row_factory = sqlite3.Row
+    phone = dict(conn.execute("SELECT * FROM devices").fetchone())
+    out = {"a second phone": ("devices", {**phone, "id": f"{phone['id']}#2"})}
+    for table in RECORD_TABLES:
+        found = conn.execute(f"SELECT * FROM {table} LIMIT 1").fetchone()
+        if found is None:
+            continue
+        row = dict(found)
+        if "locator" in row:
+            new = {**row, "id": f"{row['id']}#2"}
+            places = [row["locator"], NOWHERE, "get_not_a_table/row=1"]
+            out |= {f"{table} at {p}": (table, {**new, "locator": p}) for p in places}
+            if table == "attachments":
+                out["attachments of no message"] = (table, {**new, "message_id": None})
+            if table == "accounts":
+                other = dict(conn.execute(
+                    "SELECT * FROM accounts WHERE device_id IS NULL").fetchone())  # fmt: skip
+                other |= {"id": f"{other['id']}#2", "device_id": phone["id"]}
+                out |= {f"{OWN_ROW} at {p}": (table, {**other, "locator": p})
+                        for p in (other["locator"], NOWHERE)}  # fmt: skip
+        else:  # it hangs on a message or a call: one that is not stored
+            out[f"{table} of no record"] = (table, {**row, next(iter(row)): "nobody"})
+    conn.row_factory = None
+    return out
+
+
+def _unseen_strays(monkeypatch, out: Path, check: Check, package: Path, tmp: Path, i2) -> list[str]:
+    with closing(sqlite3.connect(out / "case.db")) as conn:
+        strays = _stray_rows(conn)
+    assert len(strays) > 12 and f"{OWN_ROW} at {NOWHERE}" in strays
+    unseen = []
+    for n, (what, (table, row)) in enumerate(strays.items()):
+
+        def plant(conn: sqlite3.Connection, table=table, row=row) -> None:
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES"
+                         f" ({', '.join('?' * len(row))})", tuple(row.values()))  # fmt: skip
+
+        r = _held(monkeypatch, out, check, package, plant, tmp / f"s{n}")
+        if r["i1"]["pass"] and i2(r):
+            unseen.append(what)
+    return unseen
+
+
+def test_no_row_can_be_added_to_a_ufdr_case_unseen(tmp_path, monkeypatch, clean):
+    package, out, _r = clean
+    unseen = _unseen_strays(monkeypatch, out, _ufdr, package, tmp_path, lambda r: r["i2"]["pass"])
+    assert unseen == []
+
+
 def test_no_column_of_a_stored_ufdr_record_can_change_unseen(tmp_path, monkeypatch, clean):
     package, out, _r = clean
     assert _missed(monkeypatch, out, _ufdr, package, tmp_path, lambda r: r["i2"]["pass"]) == []
@@ -940,10 +997,15 @@ def test_a_thread_a_sent_mms_opens_is_counted_as_titled_by_the_phones_own_side(
     assert r["i2"]["every_row"]["phone"]["threads"]["wrong_title"]["first"] == [loc]
 
 
+def _leapp_passes(r: dict) -> bool:
+    return r["i2"]["phone_tables_pass"] and r["i2"]["app_tables_pass"]
+
+
+def test_no_row_can_be_added_to_a_leapp_case_unseen(tmp_path, monkeypatch, leapp):
+    _name, package, out, _r = leapp
+    assert _unseen_strays(monkeypatch, out, _leapp, package, tmp_path, _leapp_passes) == []
+
+
 def test_no_column_of_a_stored_leapp_record_can_change_unseen(tmp_path, monkeypatch, leapp):
     _name, package, out, _r = leapp
-
-    def passed(r: dict) -> bool:
-        return r["i2"]["phone_tables_pass"] and r["i2"]["app_tables_pass"]
-
-    assert _missed(monkeypatch, out, _leapp, package, tmp_path, passed) == []
+    assert _missed(monkeypatch, out, _leapp, package, tmp_path, _leapp_passes) == []

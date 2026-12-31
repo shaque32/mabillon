@@ -1420,6 +1420,7 @@ def ufdr_whole(
 
     out["threads"] = whole.thread_problems(conn, SOURCE_ID, thread, skip)
     out["accounts"] = whole.account_problems(conn, SOURCE_ID, names, owned)
+    out["rows of no record"] = whole.orphans(conn)
     out["pass"] = all(v["pass"] for v in out.values())
     return out
 
@@ -1673,6 +1674,7 @@ def leapp_whole(
         conn, SOURCE_ID, names, owned,
         lambda loc: leapp_rules.covered_table(loc) in covered,
     )  # fmt: skip
+    out["phone"]["rows of no record"] = whole.orphans(conn)
     out["phone"]["pass"] = all(v["pass"] for k, v in out["phone"].items() if k != "pass")
     return out
 

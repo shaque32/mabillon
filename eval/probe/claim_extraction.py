@@ -1016,7 +1016,8 @@ def main(argv: list[str] | None = None) -> int:
         "--resume",
         action="store_true",
         help="go on with the run in --out that stopped: its cases stay, its paid answers are"
-        " reused, and --max-usd holds for both together",
+        " reused, and --max-usd holds for both together (needed as soon as a run has started, even"
+        " one that stopped before its first case)",
     )
     r.add_argument("--model", default=None)
     r.add_argument("--effort", default=None)

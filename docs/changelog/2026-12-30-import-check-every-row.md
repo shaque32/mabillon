@@ -15,18 +15,20 @@
   own repeat: compared with itself, a run always passes bar 6. No bar's threshold and no mark
   changes.
 - Where: PR #418
-- Verified: 2026-12-30, on the import fixes (#410 at 78ee2967) with this change, cloud container
+- Verified: 2026-12-31, on main 28a7be22 (#410 and #412 in) with this change, cloud container
   (4 cores, 15 GB), $0:
   all 37 planted faults are caught and the clean cases pass. tests/test_import_whole.py plants 35
   on a UFDR and more on ALEAPP and iLEAPP output, and changes one row in every stored column of
-  the record tables in turn: each change fails the check. The check then ran on the five
+  the record tables in turn: each change fails the check. So does a new row added to any of them, at
+  a record's place or at none. The check then ran on the five
   public phones it may read (Android 12, 13 and 14, iOS 15 and 17): all pass, 5,030 messages, 3,178
   calls and 1,168 contacts compared on every field, 0 wrong. These are development phones, not a
-  measure of a new one. On 3,040 small made-up phones with random records, all but one passed; the
+  measure of a new one. On 3,190 small made-up phones with random records, all but one passed; the
   one is a person written twice as sender in a chat that names its members by name alone, where
   the import keeps that person as a receiver too (docs/ingest/sides.md says it should not).
-- Open: import_rules.py and leapp_rules.py restate the importer's documented mapping, so one
-  misreading can still sit on both sides; the hand read stays the check on that. An account the
+- Open: the phone's own row (model, system version, time zone) is not compared.
+  import_rules.py and leapp_rules.py restate the importer's documented mapping, so one misreading
+  can still sit on both sides; the hand read stays the check on that. An account the
   file marks the owner's only inside a forward's original is counted, not judged. No public phone
   has two records under one id, so that rule is tested on made-up packages alone. Not a scored
   run.
