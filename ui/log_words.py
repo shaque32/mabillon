@@ -702,9 +702,10 @@ def who_that_is(p: dict) -> tuple[str, ...]:
     """What the expert said of who a phone's user is, beyond the name (core/review/actions.py
     stipulate_device_owner): the user of another phone, somebody else, or the same person."""
     also, was = strings(p, "also_used"), _s(p, "name_was")
+    others = dict.fromkeys(without_id(x) for x in strings(p, "another_than"))
     return (
         *((f"The same person used {k.listed(q(without_id(x)) for x in also)}.",) if also else ()),
-        *(f"Another person than {q(without_id(x))}." for x in strings(p, "another_than")),
+        *(f"Another person than {q(x)}." for x in others),
         *((f"Until then their name was {q(was)}.",) if was else ()),
     )
 

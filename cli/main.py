@@ -95,8 +95,9 @@ ufdr-check-private.md, a sample of records to compare in Cellebrite Reader, whic
 `claims propose` asks the local model for claims on every paragraph that has none yet; they
 are stored as 'proposed' until the expert accepts, edits or removes them.
 `stipulate` records who used a phone. Where the name does not tell who that is (the phone has a
-user already, or the case has somebody it could mean), it records nothing and lists them, with
-the option that names each: one person may have used two phones, and two people may share a name.
+user already, or it could mean somebody already named in the case), it records nothing and lists
+them, with the option that names each: one person may have used two phones, and two people may
+share a name.
 """
 
 from __future__ import annotations
@@ -378,7 +379,7 @@ def _who_that_is(conn: sqlite3.Connection, a: argparse.Namespace, q: phone_users
     phones = {id: f"{label} ({id})" for id, label in conn.execute("SELECT id, label FROM devices")}
     own = next((x for x in q.people if x.here == "confirmed"), None)
     another = "somebody this case does not have yet"
-    why = "this case already has somebody this name could mean"
+    why = "this name could mean somebody already named in this case"
     if own is not None and len(q.people) == 1:
         why = f"{phones[a.device]} already has a user, {own.name}"
         another = "somebody else used it"
@@ -404,7 +405,9 @@ def _known(x: phone_users.Known, of: int, phones: Mapping[str, str]) -> str:
         return f"{x.name}, who used {used}"
     before = " and ".join(phones[d] for d in x.before)
     return f"{x.name}, " + (
-        f"named before as the user of {before}" if before else "already in this case"
+        f"named before as the user of {before}{phone_users.which(x)}"
+        if before
+        else "already in this case"
     )
 
 
@@ -1189,10 +1192,10 @@ def parser() -> argparse.ArgumentParser:
     sp.add_argument("--person", required=True)
     who = sp.add_mutually_exclusive_group()
     who.add_argument(
-        "--same-as", metavar="PERSON_ID", help="the person is this one, whom the case has already"
+        "--same-as", metavar="PERSON_ID", help="the person is this one, already named in the case"
     )
     who.add_argument(
-        "--another-person", action="store_true", help="the person is nobody the case has already"
+        "--another-person", action="store_true", help="the person is somebody new to the case"
     )
     sp.add_argument("--by", required=True)
 

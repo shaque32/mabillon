@@ -3,9 +3,10 @@
 An expert states who used a phone (core/review/actions.stipulate_device_owner). The accounts they
 confirm for that person, the person's other names and the decisions on records about them all hang
 on the person's id. So an id stands for one person and is never given to another: not when the
-phone's user is corrected, and not once the person has left the case. Two phones of one person
-share an id when the examiner says so; a name alone joins nobody (`question` finds whom to ask
-about, for the screen and the command line).
+phone's user is corrected, and not once the person has left the case. Whoever is new to the case
+gets one nobody ever had (`somebody_new`). Two phones of one person share an id when the examiner
+says so; a name alone joins nobody (`question` finds whom to ask about, for the screen and the
+command line).
 
 The first user stated for a phone gets the phone's own id (`first_id`), and anybody after them one
 made from their name. A log entry names the id since bundle 1.7.0. An entry without one is older:
@@ -13,9 +14,10 @@ each phone then had a single id, whoever used it."""
 
 from __future__ import annotations
 
+import itertools
 import json
 import sqlite3
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -125,14 +127,25 @@ def same_name(one: str, other: str) -> bool:
     return (aliases.key(one) or one) == (aliases.key(other) or other)
 
 
-def new_id(name: str, taken: Iterable[str]) -> str:
-    """An id made from the name, which none of `taken` is."""
+def everybody(conn: sqlite3.Connection) -> dict[str, str]:
+    """Whoever is in the case or was, as its log has it: each one's id, and the last name they
+    had."""
+    return names_given(conn) | dict(conn.execute("SELECT id, name FROM persons"))
+
+
+def somebody_new(conn: sqlite3.Connection, name: str, device_id: str | None = None) -> str:
+    """The id of a person the case does not have yet: one that nobody in it or in its log ever had,
+    so that nothing confirmed or decided for anybody else is theirs. Every new person gets theirs
+    here. device_id: the phone they used, whose own id goes to its first user."""
     from core.identity.links import person_id_for
 
-    taken = set(taken)
-    first = person_id_for(name, taken)
-    each = (f"{person_id_for(name)}-{n}" for n in range(2, len(taken) + 3))
-    return first if first not in taken else next(i for i in each if i not in taken)
+    ever = everybody(conn)
+    each = itertools.chain(
+        [first_id(device_id)] if device_id is not None else [],
+        [person_id_for(name, ever)],
+        (f"{person_id_for(name)}-{n}" for n in itertools.count(2)),
+    )
+    return next(i for i in each if i not in ever)
 
 
 def user_of(conn: sqlite3.Connection, device_id: str) -> str | None:
@@ -154,11 +167,6 @@ def _used(conn: sqlite3.Connection) -> dict[str, list[str]]:
     return out
 
 
-def _called(conn: sqlite3.Connection) -> dict[str, str]:
-    """Everybody the case or its log names, by id."""
-    return names_given(conn) | dict(conn.execute("SELECT id, name FROM persons"))
-
-
 def _told(
     conn: sqlite3.Connection, device_id: str, name: str, called: Mapping[str, str]
 ) -> tuple[str, ...]:
@@ -177,33 +185,39 @@ def _told(
 
 
 def id_for(
-    conn: sqlite3.Connection, device_id: str, name: str, apart_from: Collection[str] = ()
+    conn: sqlite3.Connection, device_id: str, name: str, apart_from: Collection[str] | None = None
 ) -> str:
     """The id of the person of this name who used this phone, when nobody said they are somebody
-    the case already has: their own, if a statement about this phone gave them that name before
-    and they are no other phone's user now, else one that never stood for anybody. apart_from:
-    people the examiner said it is not."""
-    called = _called(conn)
-    if before := [p for p in _told(conn, device_id, name, called) if p not in apart_from]:
-        return before[0]
-    first = first_id(device_id)
-    return first if first not in called else new_id(name, called)
+    the case already has: the last one a statement about this phone named so, unless they are
+    another phone's user now, else somebody new. apart_from: the people the examiner said it is
+    not. Given, even with nobody in it, it is another person, who is always somebody new."""
+    told = _told(conn, device_id, name, everybody(conn)) if apart_from is None else ()
+    return told[0] if told else somebody_new(conn, name, device_id)
 
 
 # ---------------------------------------------------------------- who a name is
 
-ANOTHER = "new"  # the answer that a name is nobody the examiner was shown
+ANOTHER = "new"  # the answer that a name is nobody the case has or had
 
 
 @dataclass(frozen=True)
 class Known:
-    """Somebody the case already has, whom a stated name could mean."""
+    """Somebody the case has or had, whom a stated name could mean."""
 
     person_id: str
     name: str
     devices: tuple[str, ...] = ()  # the phones they are stated to have used
     here: str = ""  # confirmed | rejected: the phone's own user, as stated or withdrawn
     before: tuple[str, ...] = ()  # the phones a statement named them for that names them no more
+    nth: tuple[int, int] = (1, 1)  # the second of 2, in the order named, who used the same before
+
+
+def which(one: Known) -> str:
+    """ ", the first of 2 of that name": what tells somebody from the others who had their name and
+    used the same phone before. "" when there are none."""
+    n, of = one.nth
+    words = {1: "first", 2: "second", 3: "third"}
+    return f", the {words.get(n, f'{n}th')} of {of} of that name" if of > 1 else ""
 
 
 @dataclass(frozen=True)
@@ -212,7 +226,7 @@ class Answer:
 
     name: str
     person_id: str | None  # None: the person of this name who used this phone, or a new one
-    apart_from: tuple[str, ...] = ()
+    apart_from: tuple[str, ...] | None = None  # another person: whom the examiner was shown
 
 
 @dataclass(frozen=True)
@@ -222,37 +236,34 @@ class Question:
     name: str
     people: tuple[Known, ...]  # whom it could mean, the phone's own user first
     open: bool  # only the examiner can tell; False when the name tells
-    told: tuple[str, ...] = ()  # where nobody is asked about: whom the name tells (_told)
 
     def answer(self, chosen: str, shown: Collection[str]) -> Answer | None:
         """What to record for the examiner's answer: a person's id, ANOTHER, or "" for none. None
         while the question stands. An answer counts once everybody the name could mean was
-        `shown`. The phone's own user takes the name as it was typed, and somebody from
-        elsewhere in the case keeps theirs. Where the name tells and nobody is asked about, an
-        answer given all the same is about those it tells of."""
+        `shown`. The phone's own user takes the name as it was typed, and anybody else keeps
+        theirs."""
         if not chosen:
             return None if self.open else Answer(self.name, None)
-        if chosen in self.told:
-            return Answer(self.name, None, self.told[: self.told.index(chosen)])
         who = next((k for k in self.people if k.person_id == chosen), None)
         if not self.open and who is not None and who.here:  # the name they have already
             return Answer(self.name, chosen)
         if not {k.person_id for k in self.people} <= set(shown):
             return None
         if chosen == ANOTHER:
-            return Answer(self.name, None, tuple(dict.fromkeys((*shown, *self.told))))
+            return Answer(self.name, None, tuple(shown))
         return Answer(self.name if who.here else who.name, chosen) if who is not None else None
 
 
 def question(conn: sqlite3.Connection, device_id: str, name: str) -> Question:
-    """Whom a name stated for this phone could mean. It is open for a phone that has a user of
-    another name, since a name put right and somebody else named in their place read the same. It
-    is open too when the name could mean somebody in the case, whom the audit could not tell it
-    from (`aliases.meant_by`): one person may have two phones, and two people one name. Somebody of
-    the same name whom a statement about this phone named before is not asked about, as that is who
-    the name means, unless they are another phone's user now: they would then have used both."""
-    names = dict(conn.execute("SELECT id, name FROM persons ORDER BY id"))
-    used = _used(conn)
+    """Whom a name stated for this phone could mean: its user, whoever a statement about it named
+    so before, also when they left the case since, and whoever in the case the audit could not tell
+    the name from (`aliases.meant_by`). One person may have two phones, and two people one name.
+
+    It is open for a phone that has a user of another name, since a name put right and somebody
+    else named in their place read the same. For a phone that has no user it is open when the name
+    could mean anybody in the case but the last one it had by that name: that is who the name
+    means, unless they are another phone's user now, as they would then have used both."""
+    names, used = everybody(conn), _used(conn)
     here: dict[str, str] = {}
     if (user := user_of(conn, device_id)) is not None:
         if device_id in used.get(user, ()):
@@ -260,26 +271,27 @@ def question(conn: sqlite3.Connection, device_id: str, name: str) -> Question:
         elif user not in used:  # else withdrawn here, and somebody from elsewhere now
             here[user] = "rejected"
     own = next((p for p, status in here.items() if status == "confirmed"), None)
-    others = {p for p, _name, _other in aliases.meant_by(conn, name)} - {own}
-    told = _told(conn, device_id, name, _called(conn))
-    if others == set(told[:1]):
-        others = set()
-    could = ([own] if own is not None else []) + sorted(others, key=lambda p: (p not in here, p))
-    before = _before(conn, [p for p in could if p not in used and p not in here])
+    told = _told(conn, device_id, name, names)
+    meant = sorted({p for p, _name, _other in aliases.meant_by(conn, name)})
+    could = dict.fromkeys((own, *sorted((*told, *meant), key=lambda p: p not in here)))
+    people = [p for p in could if p is not None]
+    before = _before(conn, [p for p in people if p not in used and p not in here])
+
+    def known(p: str) -> Known:
+        alike = [o for o in before if before[o] == before.get(p) and same_name(names[o], names[p])]
+        nth = (alike.index(p) + 1, len(alike)) if alike else (1, 1)
+        return Known(p, names[p], tuple(used.get(p, ())), here.get(p, ""), before.get(p, ()), nth)
+
     return Question(
         name,
-        tuple(
-            Known(p, names[p], tuple(used.get(p, ())), here.get(p, ""), before.get(p, ()))
-            for p in could
-        ),
-        bool(others) if own is None else not same_name(names[own], name),
-        told if own is None and not others else (),
+        tuple(map(known, people)),
+        not (set(meant) <= set(told[:1]) if own is None else same_name(names[own], name)),
     )
 
 
 def _before(conn: sqlite3.Connection, people: Collection[str]) -> dict[str, tuple[str, ...]]:
-    """For people who are no phone's user now: the phones of this case that were said to be
-    theirs, so that the examiner knows them again."""
+    """For people who are no phone's user now, in the order they were named: the phones of this
+    case that were said to be theirs, so that the examiner knows them again."""
     out: dict[str, dict[str, None]] = {}
     phones = {d for (d,) in conn.execute("SELECT id FROM devices")} if people else set()
     for s in statements(conn) if people else ():
