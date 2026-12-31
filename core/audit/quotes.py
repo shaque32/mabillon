@@ -8,7 +8,7 @@ discarded). This is exactly the rule core/audit/invariants.py re-checks, so a qu
 passes here can never stop the run there.
 
 Two further rules stop a quote that is technically a substring from passing as evidence:
-- it must contain at least one letter or digit (no quoting punctuation or whitespace);
+- it must contain at least one letter, digit or emoji (no quoting punctuation or whitespace);
 - it must start and end on a word boundary, so "package" cannot be cut out of "packages" and
   "its done" cannot be cut out of "bits done".
 
@@ -28,21 +28,62 @@ audit run records it (core.pipeline) and the report prints it beside the rule ve
 words or placeholders alone fails.
 1.2.1: a record that writes two texts is stored with both, a bar on a line between them: a quote
 that takes in any of that line is no quotation of either, and fails.
+1.2.2: a quote of emoji alone ('a message saying "👍"') qualifies, whole emoji only. A model's
+quote as evidence still has to take in a letter or digit (cites_record).
 """
 
 from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Callable, Iterator, Sequence
 
 from core.enrich import records
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 
 
 def _is_word_char(ch: str) -> bool:
     return ch.isalnum() or ch == "_"
+
+
+def _is_sign(ch: str) -> bool:
+    """An emoji or another picture character. U+FFFC and U+FFFD stand for something the export
+    did not keep, so they are none."""
+    if len(ch) != 1 or ch in "\ufffc\ufffd":
+        return False
+    return unicodedata.category(ch) == "So" or ch in _OTHER_SIGNS
+
+
+# Emoji that Unicode files as punctuation or as a mathematical sign, and the key cap of "#".
+_OTHER_SIGNS = (
+    "\u203c\u2049\u2194\u25fb\u25fc\u25fd\u25fe\u2934\u2935\u3030\u303d\u20e3"
+    "\U0001f3fb\U0001f3fc\U0001f3fd\U0001f3fe\U0001f3ff"
+)
+
+
+def searchable(quote: str) -> bool:
+    """Whether a quote qualifies for a match: it holds a letter, a digit or an emoji. One of
+    punctuation alone ("?", "...") stands in too many records to point at one."""
+    return any(ch.isalnum() or _is_sign(ch) for ch in quote)
+
+
+_FLAG_LETTERS = "".join(chr(c) for c in range(0x1F1E6, 0x1F200))
+_SAME_SIGN = "\ufe0f\U0001f3fb\U0001f3fc\U0001f3fd\U0001f3fe\U0001f3ff"  # a style or a skin tone
+
+
+def _cuts_a_sign(text: str, at: int) -> bool:
+    """Whether a match that starts or ends at `at` cuts one emoji in two: one made of several
+    joined by U+200D, or half a flag. A skin tone left after the match is the same emoji."""
+    after = text[at:].lstrip(_SAME_SIGN) if at < len(text) else ""
+    before = text[:at].rstrip(_SAME_SIGN)
+    if (before[-1:] == "\u200d" and _is_sign(after[:1])) or (
+        after[:1] == "\u200d" and _is_sign(before[-1:])
+    ):
+        return True
+    flags = len(before) - len(before.rstrip(_FLAG_LETTERS))
+    return flags % 2 == 1 and after[:1] in set(_FLAG_LETTERS)
 
 
 def find_quotes(quote: str, record_text: str) -> Iterator[tuple[int, int]]:
@@ -51,7 +92,7 @@ def find_quotes(quote: str, record_text: str) -> Iterator[tuple[int, int]]:
     if not quote or not record_text:
         return
     q, text = quote, record_text
-    if not any(ch.isalnum() for ch in q):
+    if not searchable(q):
         return
     bars = [m.span() for m in re.finditer(re.escape(records.TEXTS_APART), text)]
     start = text.find(q)
@@ -59,7 +100,12 @@ def find_quotes(quote: str, record_text: str) -> Iterator[tuple[int, int]]:
         end = start + len(q)
         left_ok = start == 0 or not (_is_word_char(text[start - 1]) and _is_word_char(q[0]))
         right_ok = end == len(text) or not (_is_word_char(text[end]) and _is_word_char(q[-1]))
-        if left_ok and right_ok and not any(start < b and a < end for a, b in bars):
+        if (
+            left_ok
+            and right_ok
+            and not (_cuts_a_sign(text, start) or _cuts_a_sign(text, end))
+            and not any(start < b and a < end for a, b in bars)
+        ):
             yield start, end
         start = text.find(q, start + 1)
 

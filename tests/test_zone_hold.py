@@ -198,9 +198,11 @@ def test_the_audit_holds_a_time_another_zone_would_read_otherwise(case01, tmp_pa
 
 
 def _leapp(tmp_path: Path) -> sqlite3.Connection:
-    """An Android phone that recorded New York, and only New York, from March 1 to 10, 2024."""
+    """An Android phone that recorded New York, and only New York, each day from March 1 to 10,
+    2024."""
     lv = Lava(leapp="ALEAPP")
-    for at in ("2024-03-01T12:00:00Z", "2024-03-10T12:00:00Z"):
+    for day in range(1, 11):
+        at = f"2024-03-{day:02d}T12:00:00Z"
         lv.add("get_battery_usage_v4", **{"Timestamp": at, "Timezone": NY})
     conn = sqlite3.connect(":memory:")
     conn.execute("PRAGMA foreign_keys = ON")

@@ -59,6 +59,7 @@ from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_rep
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
+from core.casework.remove import wipe_removed
 from core.claims.left_out import Proposals, why_alone
 from core.contracts import (
     ClaimStatus,
@@ -444,6 +445,10 @@ class App:
             # nothing in this process runs them, unless an audit still ends on a case that was
             # gone and is back (_look_again)
             if not runs and pipeline.mark_stale_runs_stopped(conn):
+                audit_log.anchor(conn, anchors)
+            if not runs and cases.take_back_refused(case, conn, self.clock):
+                audit_log.anchor(conn, anchors)
+            if wipe_removed(conn, self.clock):  # a file removed before the case could be rewritten
                 audit_log.anchor(conn, anchors)
         except audit_log.ChainBroken:
             if self.case is not None and self.case.db == case.db:  # re-opened after tampering
@@ -2672,6 +2677,8 @@ class App:
                 date_order=up.fields.get("date_order") or None,
             )
             self.flash = (setup_forms.imported(conn, got, kind), False)
+        except cases.StillHeld as err:  # refused, and in the case: not "Not added"
+            self.flash = (str(err), True)
         except Exception as err:  # noqa: BLE001 - any parser failure: nothing stored, say why
             bad, why = setup_forms.refused(kind, up.file_name or "", err)
             self._not_added = (case.db, bad)

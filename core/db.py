@@ -56,6 +56,9 @@ def _special(path: Path | str) -> bool:
     return s == "" or s.startswith(":memory:") or s.startswith("file:")
 
 
+WIPE_FREED = "PRAGMA secure_delete = ON"  # a deleted row is overwritten, on every SQLite build
+
+
 def connect(path: Path | str) -> sqlite3.Connection:
     """Open (or create) a case database with foreign keys on.
 
@@ -64,6 +67,7 @@ def connect(path: Path | str) -> sqlite3.Connection:
     if _special(path) or not encryption.database_needs_key(Path(path)):
         conn = sqlite3.connect(path)
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute(WIPE_FREED)
         return conn
     _key_id, dek = encryption.case_key(Path(path))
     return open_encrypted(Path(path), dek)
@@ -115,6 +119,7 @@ def open_encrypted(path: Path, dek: bytes) -> sqlite3.Connection:
                 "another case"
             ) from err
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute(WIPE_FREED)
     except BaseException:
         conn.close()
         raise

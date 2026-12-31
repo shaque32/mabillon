@@ -1117,18 +1117,26 @@ def set_device_zone(
     shown_file: str | None = None,
 ) -> str | None:
     """The expert gives the time zone a phone kept time in, when its extraction records none
-    (some Android exports carry no device zone). Without one, no time range on the phone can
-    be read and every timed claim on it stays untested. It is the expert's statement, not a
-    finding: the report lists it with who gave it and when. The zone is an IANA name
+    (some Android exports carry no device zone), or one in words Mabillon cannot read
+    ("(UTC-05:00) Indiana (East)"), which it lists as written. Without one, no time range on the
+    phone can be read and every timed claim on it stays untested. It is the expert's statement,
+    not a finding: the report lists it with who gave it and when. The zone is an IANA name
     ("America/New_York"); an abbreviation ("EST") or an offset is refused, since it does not
-    say when the clocks change. Refused when the extraction records a zone: an expert never
-    replaces the source's own. Refused too for a phone its import found to have changed zone
-    (core.zones.recorded_spans): one zone would be read at every instant, after the change too.
-    An empty zone clears it. `shown_file`, as for answer_zone_question, refuses a zone once
-    another file holds the phone's id. Returns the zone as recorded."""
-    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-    from core.zones import GIVEN_ACTION, ZONE_CHANGED, device_files, recorded_spans
+    say when the clocks change. Refused when the extraction records a zone Mabillon reads: an
+    expert never replaces the source's own. Refused too for a phone its import found to have
+    changed zone (core.zones.recorded_spans): one zone would be read at every instant, after the
+    change too. An empty zone clears it. `shown_file`, as for answer_zone_question, refuses a
+    zone once another file holds the phone's id. The entry names the phone's file, so the zone is
+    never read for a phone from another file. Returns the zone as recorded."""
+    from core.zones import (
+        FILE_KEY,
+        GIVEN_ACTION,
+        ZONE_CHANGED,
+        device_files,
+        recorded_spans,
+        stated_zone,
+        zone_info,
+    )
 
     _expert(actor)
     if conn.in_transaction:  # the caller's own writes first (a joined write keeps them)
@@ -1139,28 +1147,31 @@ def set_device_zone(
         ).fetchone()
         if dev is None:
             raise ReviewError(f"no device {device_id}")
-        _same_file(device_files(conn).get(device_id, ""), shown_file)
+        sha = device_files(conn).get(device_id, "")
+        _same_file(sha, shown_file)
         label, recorded = dev
-        if recorded:
+        if stated_zone(recorded):
             raise ReviewError(f"the extraction records this phone's zone ({recorded}); it is kept")
         name = zone.strip()
         if name and device_id in recorded_spans(conn):
             raise ReviewError(f"no zone can be given: {ZONE_CHANGED}")
-        if name:
-            try:
-                ZoneInfo(name)
-            except (ZoneInfoNotFoundError, ValueError):
-                name = ""
-            if not name or "/" not in zone.strip():
-                raise ReviewError(
-                    "enter the zone as a place name, such as America/New_York, not an abbreviation"
-                )
+        if name and (zone_info(name) is None or "/" not in name):
+            raise ReviewError(
+                "enter the zone as a place name, such as America/New_York, not an abbreviation"
+            )
         audit_log.append(
             conn,
             _now(clock),
             actor,
             GIVEN_ACTION,
-            {"device_id": device_id, "label": label, "zone": name or None},
+            {
+                "device_id": device_id,
+                "label": label,
+                "zone": name or None,
+                FILE_KEY: sha,
+                # the file's own words for its zone, when it states one Mabillon cannot read
+                **({"file_says": recorded} if recorded else {}),
+            },
         )
     return name or None
 
@@ -1417,6 +1428,7 @@ def add_event(
     digit, or would also match a person, an alias or another event. Returns the name as
     recorded."""
     from core.audit import case_events as ev
+    from core.audit.assumption_filler import no_such_year
     from core.identity.aliases import forms
 
     _expert(actor)
@@ -1433,6 +1445,9 @@ def add_event(
         raise ReviewError("enter each day as YYYY-MM-DD") from None
     if last < first:
         raise ReviewError("the last day is before the first day")
+    for day in (first, last):
+        if no_such_year(day.year):
+            raise ReviewError(f"the year {day.year:04}; not read")
     row = conn.execute(
         "SELECT text FROM govdoc_paragraphs WHERE id = ?", (paragraph_id,)
     ).fetchone()

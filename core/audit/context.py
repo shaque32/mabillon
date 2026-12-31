@@ -26,7 +26,10 @@ from dataclasses import dataclass
 from core.audit.readable import CaseNames, members_line
 from core.enrich.local_time import device_zone, format_local, parse_utc
 from core.enrich.records import get_record
+from core.usable_time import UsableTimes, usable_or_null, usable_sql
 
+# a message's time, NULL when it is no usable one: an impossible date places nothing in an order
+_WHEN = usable_or_null("m.ts_utc", "s.imported_at_utc")
 DEFAULT_WINDOW = 20  # messages on either side of the target
 MAX_MEMBERS = 20  # members a members line lists; a bigger group's line says how many it leaves out
 HEADER = (
@@ -60,7 +63,7 @@ def _natural(locator: str) -> tuple[object, ...]:
 
 
 def _order_key(ts_utc: str | None, locator: str, rec_id: str) -> tuple[object, ...]:
-    # Known times first in UTC order; rows with no time keep source order after them.
+    # Usable times first in UTC order; rows with none keep source order after them.
     return (ts_utc is None, ts_utc or "", _natural(locator), rec_id)
 
 
@@ -82,7 +85,9 @@ def _thread_message_ids(
     if threads is not None and thread_id in threads:
         return threads[thread_id]
     rows = conn.execute(
-        "SELECT id, ts_utc, locator FROM messages WHERE thread_id = ?", (thread_id,)
+        f"SELECT m.id, {_WHEN}, m.locator FROM messages m JOIN sources s ON s.id = m.source_id"  # noqa: S608
+        " WHERE m.thread_id = ?",
+        (thread_id,),
     ).fetchall()
     rows.sort(key=lambda r: _order_key(r[1], r[2], r[0]))
     ids = [r[0] for r in rows]
@@ -95,15 +100,16 @@ def _source_messages_around(
     conn: sqlite3.Connection, source_id: str, ts_utc: str | None, window: int
 ) -> list[str]:
     """Messages on the same source nearest a call's time: `window` before and `window` after."""
-    if ts_utc is None:
+    if ts_utc is None or UsableTimes(conn)(source_id, parse_utc(ts_utc)) is None:
         return []
+    timed = usable_sql("ts_utc", "(SELECT imported_at_utc FROM sources WHERE id = source_id)")
     before = conn.execute(
-        "SELECT id FROM messages WHERE source_id = ? AND ts_utc IS NOT NULL AND ts_utc < ?"
+        f"SELECT id FROM messages WHERE source_id = ? AND {timed} AND ts_utc < ?"  # noqa: S608
         " ORDER BY ts_utc DESC, id DESC LIMIT ?",
         (source_id, ts_utc, window),
     ).fetchall()
     after = conn.execute(
-        "SELECT id FROM messages WHERE source_id = ? AND ts_utc IS NOT NULL AND ts_utc >= ?"
+        f"SELECT id FROM messages WHERE source_id = ? AND {timed} AND ts_utc >= ?"  # noqa: S608
         " ORDER BY ts_utc, id LIMIT ?",
         (source_id, ts_utc, window),
     ).fetchall()
@@ -215,7 +221,8 @@ def build_context(
     marks = ",".join("?" * len(ids))
     rows = conn.execute(
         f"SELECT m.id, m.locator, m.sender_account_id, {shown_col}, m.direction, m.ts_utc,"  # noqa: S608
-        f" m.ts_raw, m.body, t.device_id FROM messages m JOIN threads t ON t.id = m.thread_id"
+        f" m.ts_raw, m.body, t.device_id, m.source_id"
+        " FROM messages m JOIN threads t ON t.id = m.thread_id"
         f" WHERE m.id IN ({marks})",
         ids,
     ).fetchall()
@@ -223,8 +230,10 @@ def build_context(
     zones: dict[str | None, object] = {}
     lines = []
     sender_of = _named_sender(names)
+    usable = UsableTimes(conn)
     for rid in ids:
-        _, locator, sender_id, shown, direction, ts_utc, ts_raw, body, device_id = by_id[rid]
+        _, locator, sender_id, shown, direction, ts_utc, ts_raw, body, device_id, src = by_id[rid]
+        at = usable(src, parse_utc(ts_utc))
         to = ""
         if direction == "outgoing":
             to = ", ".join(
@@ -248,7 +257,7 @@ def build_context(
                 sender=names.sender(sender_id, shown) if names else _sender(conn, sender_id),
                 shown_as=None if names else shown,
                 direction=direction,
-                local_time=format_local(parse_utc(ts_utc), zones[device_id], ts_raw),  # type: ignore[arg-type]
+                local_time=format_local(at, zones[device_id], ts_raw),  # type: ignore[arg-type]
                 body=body,
                 is_target=rid == target,
                 to=to,

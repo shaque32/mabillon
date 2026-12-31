@@ -28,7 +28,7 @@ from urllib.parse import quote as urlquote
 
 from core import encryption, pipeline
 from core.audit import about_a_day, challenge
-from core.audit.checks._common import CaseData, Key, in_window, key, parties
+from core.audit.checks._common import CaseData, Key, account_key, in_window, parties
 from core.audit.context import chat_members, context_ids
 from core.contracts import (
     Assumption,
@@ -50,6 +50,7 @@ from core.report.html import (
     _side_note,
     ai_reason,
     group_call_note,
+    held_message_note,
     labelled_by,
     near_day_note,
     rationale_html,
@@ -71,6 +72,7 @@ from core.review.status import (
     claim_state,
 )
 from core.selection.audit import gap_text, selection_audit
+from core.usable_time import usable_or_null
 from ui import parts as k
 from ui import records as screen_records
 from ui import standing
@@ -256,7 +258,8 @@ class _Record:
     way: str = ""  # outgoing, incoming, missed or unknown; "" for a contact
     sender: str | None = None  # the account that sent or placed it
     to: tuple[str, ...] = ()  # the accounts it went to
-    utc: str | None = None  # its time as stored
+    utc: str | None = None  # its time as stored; None too when that is no usable one
+    stored: str | None = None  # and whether usable or not
     raw: str | None = None  # and as the file prints it, with the offset printed there
     offset: int | None = None
     seconds: int | None = None  # a call's length
@@ -371,6 +374,11 @@ def _at(ts_utc: str | None) -> datetime | None:
         return None
 
 
+def _usable(sources: screen_records.Sources, source_id: str, ts_utc: str | None) -> str | None:
+    """A stored time as it stands; None when it is no usable one."""
+    return ts_utc if sources.usable(source_id, _at(ts_utc)) else None
+
+
 def _judged(conn: sqlite3.Connection, evidence_id: str) -> _Judged | None:
     """None when the case holds no such item."""
     item = next(iter(pipeline.load_evidence(conn, [evidence_id])), None)
@@ -446,7 +454,8 @@ def _read(conn: sqlite3.Connection, item: EvidenceItem, sources: screen_records.
             way=way,
             sender=frm,
             to=(to,) if to else (),
-            utc=utc,
+            utc=_usable(sources, stored.ref.source_id, utc),
+            stored=utc,
             raw=raw,
             offset=offset,
             seconds=seconds,
@@ -492,7 +501,8 @@ def _read(conn: sqlite3.Connection, item: EvidenceItem, sources: screen_records.
         way=m[0],
         sender=m[1],
         to=tuple(to),
-        utc=m[2],
+        utc=_usable(sources, stored.ref.source_id, m[2]),
+        stored=m[2],
         raw=m[3],
         offset=m[4],
         message=mid,
@@ -549,18 +559,22 @@ def _people(
             # a title can be the account itself, or a list of who is there: it names nobody then
             if name and ident not in name and "\n" not in name and name not in names:
                 names.append(name)
-        accounts[aid] = _Account(key(app, ident), ident, phone or "", tuple(names))
+        accounts[aid] = _Account(
+            account_key(aid, app, ident, display), ident, phone or "", tuple(names)
+        )
     linked: dict[Key, dict[str, list[str]]] = {}
-    for app, ident, status, person in conn.execute(
-        "SELECT a.app, a.identifier, l.status, p.name FROM identity_links l"
+    for aid, app, ident, display, status, person in conn.execute(
+        "SELECT a.id, a.app, a.identifier, a.display_name, l.status, p.name FROM identity_links l"
         " JOIN accounts a ON a.id = l.account_id JOIN persons p ON p.id = l.person_id"
         " ORDER BY p.name"
     ):
-        linked.setdefault(key(app, ident), {}).setdefault(status, []).append(typed(person))
+        who = account_key(aid, app, ident, display)
+        linked.setdefault(who, {}).setdefault(status, []).append(typed(person))
     phones = {
-        key(app, ident): phone
-        for app, ident, phone in conn.execute(
-            "SELECT app, identifier, device_id FROM accounts WHERE device_id IS NOT NULL"
+        account_key(aid, app, ident, display): phone
+        for aid, app, ident, display, phone in conn.execute(
+            "SELECT id, app, identifier, display_name, device_id FROM accounts"
+            " WHERE device_id IS NOT NULL"
         )
     }
     owners = {
@@ -611,6 +625,7 @@ def _twice(conn: sqlite3.Connection, rec: _Record) -> str:
         e(screen_records.two_texts(rec.words, True)) if message else "",
         group_call_note(conn, rec.id) if call else "",
         written_twice_note(conn, rec.id),
+        held_message_note(conn, rec.id),
     )
     return " ".join(x for x in said if x)
 
@@ -903,16 +918,19 @@ def _cautions(s: _Shown) -> str:
 
 def _turns(conn: sqlite3.Connection, st: ClaimState) -> list[tuple[str, str]]:
     """(record id, evidence id) of each record the claim's rules read, in time order, one with no
-    time last: what Previous and Next step through."""
+    usable time last: what Previous and Next step through."""
     first: dict[str, str] = {}
     for x in _in_order(st, (x for x in st.evidence if x.stance is not Stance.IRRELEVANT)):
         first.setdefault(x.record_id, x.id)
     times: dict[str, str | None] = {}
+    when = usable_or_null("m.ts_utc", "s.imported_at_utc")
     for sql in (
-        "SELECT id, ts_utc FROM messages WHERE id IN ({})",
-        "SELECT id, ts_utc FROM calls WHERE id IN ({})",
-        "SELECT a.id, m.ts_utc FROM attachments a JOIN messages m ON m.id = a.message_id"
-        " WHERE a.id IN ({})",
+        f"SELECT m.id, {when} FROM messages m JOIN sources s ON s.id = m.source_id"  # noqa: S608
+        " WHERE m.id IN ({})",
+        f"SELECT m.id, {when} FROM calls m JOIN sources s ON s.id = m.source_id"  # noqa: S608
+        " WHERE m.id IN ({})",
+        f"SELECT a.id, {when} FROM attachments a JOIN messages m ON m.id = a.message_id"  # noqa: S608
+        " JOIN sources s ON s.id = m.source_id WHERE a.id IN ({})",
     ):
         times.update(_each(conn, sql, first))
 
@@ -1470,7 +1488,7 @@ def _shows_sender(s: _Shown, a: Assumption) -> str:
 def _shows_time(rec: _Record) -> str:
     day, at = _day_of(rec.row.local), rec.at
     if day is None or at is None:
-        return "The file gives it no time that can be read."
+        return "The file gives it no usable time."
     out = f"{_did(rec)} {screen_records.when(rec.row.local)}"
     out += f", {_length(rec.seconds)} long." if rec.seconds else "."
     # An export that prints UTC can print the day before or after. Said here, so that the date
@@ -1678,8 +1696,9 @@ def _talk(conn: sqlite3.Connection, s: _Shown) -> str:
     order = context_ids(conn, s.rec.message, WHOLE, include_target=True) if s.rec.message else ()
     if not order:
         return ""
+    usable, source_id = s.sources.usable, s.rec.row.source_id
     at = {
-        mid: _at(ts)
+        mid: usable(source_id, _at(ts))
         for mid, ts in conn.execute(
             "SELECT id, ts_utc FROM messages WHERE thread_id ="
             " (SELECT thread_id FROM messages WHERE id = ?)",
@@ -1727,9 +1746,9 @@ def _more(t: _Talk, way: str, ids: Sequence[str], rows: str) -> str:
         words = k.count(len(timed), f"{way} message" if target else "message with a time")
         words = words if target or len(timed) == 1 else f"{len(timed):,} messages with a time"
         words += _span(t.day(timed[0]), t.day(timed[-1]))
-        words += f", and {untimed:,} with no time" if untimed else ""
+        words += f", and {untimed:,} with no usable time" if untimed else ""
     elif target:
-        words = k.count(untimed, "message with no time", "messages with no time")
+        words = k.count(untimed, "message with no usable time", "messages with no usable time")
     else:
         side = "before" if way == "earlier" else "after"
         words = k.count(untimed, f"message listed {side} it", f"messages listed {side} it")
@@ -1829,7 +1848,7 @@ def _everyone(s: _Shown) -> str:
 
 def _day_words(day: date | None) -> str:
     if day is None:
-        return "No time in the file"
+        return "No usable time"
     return f"{WEEKDAYS[day.weekday()]}, {_short(day)}, {day.year}"
 
 
@@ -2007,6 +2026,7 @@ def _around_call(conn: sqlite3.Connection, s: _Shown) -> str:
     near = list(context_ids(conn, rec.id, NEAR))
     if not near:
         return ""
+    usable, source_id = s.sources.usable, rec.row.source_id  # the messages are of its file
     known = screen_records._of_messages(conn, near)
     talks = len({v[0] for v in known.values()})
     places = {
@@ -2014,7 +2034,7 @@ def _around_call(conn: sqlite3.Connection, s: _Shown) -> str:
         for mid, (_thread, app, title, _name, _phone) in known.items()
     }
     at = {
-        mid: _at(ts)
+        mid: usable(source_id, _at(ts))
         for mid, ts in _each(conn, "SELECT id, ts_utc FROM messages WHERE id IN ({})", near)
     }
     t = _read_talk(conn, s, near, at, places=places)
@@ -2031,7 +2051,7 @@ def _around_call(conn: sqlite3.Connection, s: _Shown) -> str:
         raw=rec.raw,
         body=rec.words,
         tier=s.item.tier,
-        raw_note=epoch_note(rec.raw, rec.utc),
+        raw_note=epoch_note(rec.raw, rec.stored),
     )
     t = replace(
         t,
@@ -2126,10 +2146,10 @@ def _filed(conn: sqlite3.Connection, s: _Shown) -> str:
         lines.append("The case no longer holds this record")
     elif rec.noun != "contact":
         lead = "Its message: " if rec.noun == "attachment" else ""
-        time = "no time that can be read" if rec.raw else "no time given"
+        time = "no usable time" if rec.raw else "no time given"
         lines.append(lead + (e(k.utc(rec.utc)) if rec.at else time))
         if rec.raw:
-            lines.append(f"Printed {q(rec.raw)}{e(epoch_note(rec.raw, rec.utc))}")
+            lines.append(f"Printed {q(rec.raw)}{e(epoch_note(rec.raw, rec.stored))}")
         elif rec.at:
             lines.append("The time as the file prints it is not kept")
         # the service or the kind of call the checks read, with the source's own word for it

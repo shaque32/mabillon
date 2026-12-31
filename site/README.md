@@ -1,6 +1,6 @@
 # getmabillon.com
 
-The public website: plain static HTML and CSS plus one small script (`main.js`: the home page walkthrough that builds an example claim as you scroll, and sections that play once when they come into view), no build step, no third-party
+The public website: plain static HTML and CSS plus two small scripts (`main.js`: the home page walkthrough that builds an example claim as you scroll, and sections that play once when they come into view; `demo.js`: helps fill in the demo form and keeps its text in that browser tab until it is sent), no build step, no third-party
 requests. Fonts are OFL files: Instrument Serif (as in `ui/static/fonts`) and IBM Plex Sans (licenses in `fonts/LICENSES.txt`).
 
 - `index.html` home page, `demo.html` Book a demo form, `demo-thanks.html` its confirmation,

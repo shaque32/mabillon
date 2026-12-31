@@ -82,6 +82,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import re
 import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -98,6 +99,7 @@ from core.audit import (
     rules,
     stance,
     told_or_typed,
+    whole_claim,
     zone_hold,
 )
 from core.audit import testability as testability_mod
@@ -150,6 +152,8 @@ from core.enrich.records import get_record, kind_of, side_row
 from core.hypotheses import explain
 from core.ingest import forwarded
 from core.review import audit_log, reworded
+from core.support import errors as support_errors
+from core.usable_time import usable_sql
 
 # 0.2.0 (#104): the audit log records cloud.received per hosted answer, and pipeline.claim and
 # pipeline.run entries carry digests (model_calls and rows_sha256, hashes over per-item hashes;
@@ -597,15 +601,42 @@ MAYBE_SPOKEN = (
     "unproven."
 )
 
+# the checks ran on the records, and the claim's own words keep their answer from settling it
+# (filler 45: the refusals that open with `whole_claim.NOT_SETTLED`)
+UNSETTLED = (
+    "Not tested: Mabillon searched the records for this claim, but its checks do not settle the "
+    "claim as it is worded. So the claim stays unproven."
+)
+
+# one claim's words made Mabillon's own code fail; the kind of error follows (`_Run._errored`)
+ERRORED = (
+    "Not tested: Mabillon hit an error of its own while it checked this claim, so it has no answer "
+    "for it and the claim stays unproven. The other claims were checked as usual."
+)
+# What a fault in reading one claim raises. A model that stops answering, a full disk, a locked
+# database and a broken invariant are none of these: they stop the run, as before.
+_CODE_ERRORS = (
+    ValueError,
+    TypeError,
+    LookupError,
+    AttributeError,
+    ArithmeticError,
+    RecursionError,
+    re.error,
+)
+
 
 def not_tested_reason(refused: Sequence[str], limit: int = 4) -> str:
     """The sentence the screen and report show for a claim with no core assumption."""
     seen = list(dict.fromkeys(r.strip() for r in refused if r and r.strip()))
     if not seen:
         return NOT_TESTED
-    spoken = [r for r in seen if r.startswith(told_or_typed.SPOKEN)]
-    lead = MAYBE_SPOKEN if spoken else NOT_TESTED
-    seen = [*spoken, *(r for r in seen if r not in spoken)]  # the reason the lead gives is shown
+    lead, first = NOT_TESTED, []
+    if spoken := [r for r in seen if r.startswith(told_or_typed.SPOKEN)]:
+        lead, first = MAYBE_SPOKEN, spoken
+    elif searched := [r for r in seen if whole_claim.NOT_SETTLED in r]:
+        lead, first = UNSETTLED, searched
+    seen = [*first, *(r for r in seen if r not in first)]  # the reason the lead gives is shown
     more = f" (and {len(seen) - limit} more)" if len(seen) > limit else ""
     return f"{lead} Refused: {'; '.join(seen[:limit])}{more}."
 
@@ -738,6 +769,7 @@ def counted_records(
         if c.check_name != "count":
             continue
         ids = canonical_json(list(c.record_ids))
+        timed = usable_sql("ts_utc", "s.imported_at_utc")
         rows = [
             Row(
                 i,
@@ -752,14 +784,15 @@ def counted_records(
                 direction=d,
             )
             for i, sender, ts, body, d in conn.execute(
-                "SELECT id, sender_account_id, ts_utc, body, direction FROM messages WHERE"
-                " ts_utc IS NOT NULL AND id IN (SELECT value FROM json_each(?)) ORDER BY id",
+                "SELECT m.id, sender_account_id, ts_utc, body, direction FROM messages m"  # noqa: S608
+                " JOIN sources s ON s.id = m.source_id"
+                f" WHERE {timed} AND m.id IN (SELECT value FROM json_each(?)) ORDER BY m.id",
                 (ids,),
             )
         ]
         calls = conn.execute(
-            "SELECT id FROM calls WHERE ts_utc IS NOT NULL AND id IN"
-            " (SELECT value FROM json_each(?))",
+            "SELECT c.id FROM calls c JOIN sources s ON s.id = c.source_id"  # noqa: S608
+            f" WHERE {timed} AND c.id IN (SELECT value FROM json_each(?))",
             (ids,),
         )
         first = {r.id: g[0].id for g in look_alike_groups(rows) for r in g}
@@ -1159,6 +1192,8 @@ class _Run:
         # Rows a claim's model work produces wait here until the claim's model work is done,
         # so no write transaction is open while the model runs (see the module docstring).
         self.pending: list[tuple[str, tuple]] | None = None
+        self.written: list[tuple[str, tuple]] = []  # what the claim's transaction began with
+        self.saved = False  # whether it has begun
         self.forwarded = forwarded.affected(conn)
         # The model calls stored while the current claim ran, bound into its audit-log entry
         # (calls_digest), so a stored call edited later no longer matches.
@@ -1194,6 +1229,7 @@ class _Run:
 
     def _write_pending(self) -> None:
         pending, self.pending = self.pending or [], None
+        self.written = pending
         for sql, params in pending:
             self.conn.execute(sql, params)
 
@@ -1426,9 +1462,43 @@ class _Run:
         return a if r is None or r[0] == a.text else a.model_copy(update={"text": r[0]})
 
     def claim(self, claim: Claim, stipulations: list[Stipulation]) -> VerdictDecision:
+        """The claim's verdict. A claim that makes Mabillon's own code fail ends not tested, with
+        the error's kind, and never stops the claims after it."""
+        stored = self.result.stored_items
+        self.saved = False
+        try:
+            return self._claim(claim, stipulations)
+        except _CODE_ERRORS as e:
+            support_errors.note("audit", e)  # its kind and place, for a bug report; no case text
+            self.result.stored_items = stored
+            return self._errored(claim, stipulations, e)
+
+    def _errored(
+        self, claim: Claim, stipulations: list[Stipulation], error: Exception
+    ) -> VerdictDecision:
+        """Stores the claim as not tested: nothing it wrote is kept but the model calls it made."""
+        if self.saved:
+            self.conn.execute("ROLLBACK TO claim_rows")
+        calls = [w for w in self.pending or self.written if "INTO model_calls" in w[0]]
+        self.pending = None
+        for sql, params in calls:
+            self.conn.execute(sql, params)
+        self.flush_calls()
+        r = self.result
+        for kept in (r.unlabeled, r.testability, r.challenge, r.not_tested_records, r.manifest):
+            kept.pop(claim.id, None)
+        self.near_phones.pop(claim.id, None)
+        r.not_tested[claim.id] = f"{ERRORED} Refused: the code stopped with {type(error).__name__}."
+        if self.c.rules_pending():
+            decision = self._rules_pending(claim)
+        else:
+            decision = self.c.rule(claim, [], [], [], stipulations, self.run_id)
+        return self._save_verdict(claim, [], [], [], stipulations, decision)
+
+    def _claim(self, claim: Claim, stipulations: list[Stipulation]) -> VerdictDecision:
         conn, c = self.conn, self.c
         self.progress.started(claim.id)
-        self.pending = []  # nothing is written until this claim's model work is done
+        self.pending, self.written = [], []  # nothing is written until its model work is done
         assumptions = list(c.assumptions.build(claim))
         if not asks_the_records(assumptions):
             refused = getattr(c.assumptions, "refused", None)
@@ -1570,20 +1640,14 @@ class _Run:
             challenged = self._challenge(claim, assumptions, labelled, evidence_ids)
 
         self.flush_calls()  # calls a component made after the last label (the filler's)
+        conn.execute("SAVEPOINT claim_rows")
+        self.saved = True
         self._write_pending()  # the claim's write transaction starts here
         reworded.ask_again(conn, claim, evidence_ids, self.now)
         evidence = load_evidence(conn, evidence_ids)
         invariants.check_challenge([e for e in evidence if e.id in set(challenged)])
         if c.rules_pending():
-            decision = VerdictDecision(
-                id=verdict_id(claim.id, self.run_id),
-                claim_id=claim.id,
-                pipeline_run_id=self.run_id,
-                verdict=Verdict.UNPROVEN,
-                rule_version=c.rule_version,
-                reasons=(RULES_PENDING_REASON,),
-                decided_at_utc=self.now,
-            )
+            decision = self._rules_pending(claim)
         else:
             # rule 1c: the near misses an expert confirmed; a rule given none decides without it
             confirmed = near_miss.confirmed(conn, claim.id, assumptions, checks)
@@ -1595,6 +1659,33 @@ class _Run:
             decision = c.rule(  # type: ignore[call-arg]
                 claim, assumptions, evidence, checks, stipulations, self.run_id, **agent, **near
             )
+        return self._save_verdict(
+            claim, assumptions, evidence, checks, stipulations, decision, evidence_ids
+        )
+
+    def _rules_pending(self, claim: Claim) -> VerdictDecision:
+        return VerdictDecision(
+            id=verdict_id(claim.id, self.run_id),
+            claim_id=claim.id,
+            pipeline_run_id=self.run_id,
+            verdict=Verdict.UNPROVEN,
+            rule_version=self.c.rule_version,
+            reasons=(RULES_PENDING_REASON,),
+            decided_at_utc=self.now,
+        )
+
+    def _save_verdict(
+        self,
+        claim: Claim,
+        assumptions: list[Assumption],
+        evidence: list[EvidenceItem],
+        checks: list[CheckResult],
+        stipulations: list[Stipulation],
+        decision: VerdictDecision,
+        evidence_ids: Sequence[str] = (),
+    ) -> VerdictDecision:
+        conn = self.conn
+        if not self.c.rules_pending():
             # rules.py stamps the wall clock; the run's clock decides, so a run is repeatable.
             decision = decision.model_copy(update={"decided_at_utc": _now(self.clock)})
         invariants.check_decision(
@@ -1627,7 +1718,7 @@ class _Run:
         self.result.manifest[claim.id] = {
             "assumptions": [a.id for a in assumptions],
             "checks": [r.id for r in checks],
-            "evidence": evidence_ids,
+            "evidence": list(evidence_ids),
         }
         return decision
 

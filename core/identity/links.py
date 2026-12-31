@@ -45,7 +45,7 @@ from datetime import UTC, datetime
 from enum import IntEnum
 from functools import cached_property
 
-from core.audit.checks._common import CaseData, Key, key
+from core.audit.checks._common import BY_NAME_ONLY, CaseData, Key, account_key, key, name_only
 from core.contracts import short_hash
 from core.identity import aliases, set_aside
 from core.ingest.cellebrite_common import parse_parties
@@ -245,7 +245,7 @@ class AccountGroup:
 
     @property
     def label(self) -> str:
-        return f"{self.app} {self.identifier}"
+        return f"{self.app} {self.identifier}{BY_NAME_ONLY if name_only(self.key) else ''}"
 
 
 @dataclass
@@ -391,7 +391,7 @@ def load(conn: sqlite3.Connection) -> Case:
         )
     )
     for aid, sid, loc, dev, app, ident, display in acc_rows:
-        k = key(app, ident)
+        k = account_key(aid, app, ident, display)
         g = groups.setdefault(k, AccountGroup(k, [], app, ident, []))
         g.account_ids.append(aid)
         if dev:
@@ -400,7 +400,7 @@ def load(conn: sqlite3.Connection) -> Case:
             g.names.append(Seen(display, "account name", aid, sid, loc))
         if k[0] != "tel" and tokens(ident) and not ident.strip().isdigit():
             g.names.append(Seen(ident, "user name", aid, sid, loc))
-    by_account = {aid: key(app, ident) for aid, _s, _l, _d, app, ident, _n in acc_rows}
+    by_account = {aid: k for k, g in groups.items() for aid in g.account_ids}
 
     holders = account_names.Holders[Key]()
     for aid, _sid, _loc, _dev, app, ident, _name in acc_rows:

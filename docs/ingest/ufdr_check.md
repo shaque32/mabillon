@@ -24,7 +24,8 @@ records of each kind go in the private sample (default 20). Nothing is added to 
 3. Compares the two by locator (`Chat[3]/Messages[17]`):
    - **records**: messages (in chats, on their own, SMS and MMS), calls, contacts, the phone's
      own accounts and attachments, with what is missing from Mabillon, what Mabillon has that the XML
-     does not, and records repeated under the same model id (imported once, on purpose);
+     does not, and records repeated under the same model id (imported once, on purpose,
+     unless the later one says something else);
    - **fields, record by record**: message text exactly as written; the time as written; the UTC
      time, worked out separately from the importer for every ISO 8601 time with an offset;
      sender; recipients; direction (when the package states it, or the owner sent or received

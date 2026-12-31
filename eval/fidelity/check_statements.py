@@ -26,6 +26,7 @@ from eval.fidelity.import_lines import several_on_a_side, two_lengths
 from eval.fidelity.near_misses import DATE, RECORD
 from eval.fidelity.not_tested import untrue
 from eval.fidelity.phone_zones import HELD, WRITTEN, PhoneZones, ends, reread
+from eval.fidelity.usable import Usable
 
 ID = r"(?:msg|call):[A-Za-z0-9_.-]+:[^\s,;]+?(?=[,;)]|[.:](?:\s|$)|\s|$)"
 _IDS = rf"(?:{ID}(?:, {ID})*)"
@@ -55,6 +56,29 @@ SENTENCE = re.compile(
     r"| of them carr(?:y|ies)\b| pairs? of counted\b| inside the window: )"
     r"|\bCounted (?P<n1>\d+)(?=(?: calls)?; the claim says)|\) sent (?P<n2>\d+)(?= of them|\.)"
 )
+# a result the claim's own words for its time hold open
+_LOOSE = re.compile(
+    r'The claim\'s words "(?P<words>[^"]+)" (?:leave room for the time of'
+    rf" (?P<ids>{_IDS}), so it does not contradict the claim"
+    r"|can mean another time, and read so this check gives another result, so it does not settle"
+    r" the claim)"
+)
+
+
+def _reach(words: str) -> tuple[timedelta, timedelta]:
+    """How far before and after its window a record may stand and still be what these words mean:
+    an hour for "shortly after", a day for "midnight" and "the night of", and 15 minutes more on
+    each side; any distance for "after" and "before" alone."""
+    near, hour, any_ = timedelta(minutes=15), timedelta(hours=1), timedelta(days=366 * 60)
+    if re.match(r"(?:\S+ ){0,3}?(?:shortly|soon|just|right|immediately|moments?|minutes|seconds"
+                r"|little|long) (?:after|before) ", words):  # fmt: skip
+        return (near, hour) if " after " in words else (hour, near)
+    if re.search(r"midnight|night|evening|late ", words):
+        day = timedelta(days=1, hours=1) + near  # a night the clocks change is 25 hours
+        return (day, day) if "midnight" in words else (near, day)
+    if re.search(r"\b(?:before|until|till|prior|earlier than|by|up to|or earlier)\b", words):
+        return (any_, timedelta(0))
+    return (timedelta(0), any_)
 
 
 class Statements:
@@ -86,6 +110,14 @@ class Statements:
                 " WHERE s.status = 'confirmed'",
             ):
                 self.tied |= {self.account.get(i, "") for (i,) in self.c.execute(sql)}
+        # records the import lists as possible copies, and as MMS that may have more receivers
+        self.copies: set[str] = set()
+        self.fewer: set[str] = set()
+        if "source_coverage" in held:
+            for (x,) in self.c.execute("SELECT payload_json FROM source_coverage"):
+                p = json.loads(x)
+                self.copies |= {*(p.get("numbered_copy_records") or [])}
+                self.fewer |= {*(p.get("messages_that_may_have_more_receivers") or [])}
         self.read: Counter[str] = Counter()
         self.bad: list[tuple[str, str]] = []
 
@@ -114,11 +146,17 @@ class Statements:
         return [str(s)] if s else [], [str(x) for (x,) in to if x]
 
     def when(self, rid: str) -> datetime | None:
-        ts = self._one("ts_utc", rid)
+        ts = Usable(self.c).of(rid)
         if not ts:
             return None
         t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
         return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+    def empty(self, rid: str) -> bool:
+        """A message with nothing to read in it: no letter, sign or picture, and no attachment."""
+        words = "".join(ch for ch in str(self._one("body", rid) or "") if ch.isprintable())
+        held = self.c.execute("SELECT 1 FROM attachments WHERE message_id = ?", (rid,)).fetchone()
+        return not words.replace("\ufffc", "").strip() and held is None
 
     # ---- the sentences
 
@@ -133,7 +171,8 @@ class Statements:
                 self.near(f"{claim} {name}", json.loads(params), searched, detail, json.loads(ids))
                 continue
             self.check(f"{claim} {name}", detail or "", searched or "", json.loads(ids or "[]"))
-            self.zone(f"{claim} {name}", json.loads(params), detail or "", outcome)
+            self.zone(f"{claim} {name}", json.loads(params), detail or "", outcome, claim)
+            self.loose(f"{claim} {name}", json.loads(params), detail or "", outcome)
         self.not_tested()
 
     def not_tested(self) -> None:
@@ -162,7 +201,13 @@ class Statements:
                 bad = untrue(self.c, texts.get(claim, ""), logged)
                 self.bad += [(f"{claim} not tested", x) for x in bad]
 
-    def zone(self, where: str, params: dict, detail: str, outcome: str) -> None:
+    def _beside(self, claim: str, raw: str) -> bool:
+        """Whether the claim writes a zone right after these words, each time it has them."""
+        row = self.c.execute("SELECT text FROM claims WHERE id = ?", (claim,)).fetchone()
+        after = (row[0] or "").split(raw)[1:] if row and raw else []
+        return bool(after) and all(WRITTEN.match(x.lstrip(" \t\n([,")) for x in after)
+
+    def zone(self, where: str, params: dict, detail: str, outcome: str, claim: str = "") -> None:
         """A result not used because another time zone would change it: the zone is the one its
         window is read in and a phone's file states, no words of the claim write one, the answers
         were as it says when the audit began, and its window holds other records in the other
@@ -180,7 +225,8 @@ class Statements:
         bad += [] if m["zone"] == w["tz"] else [f"its window is read in {w['tz']}"]
         bad += [] if mine else ["no phone waits for an answer about this zone"]
         bad += ["the other result is the same one"] * (m["was"] == m["would"])
-        if WRITTEN.search(str(w.get("raw") or "")):
+        said = str(w.get("raw") or "")
+        if WRITTEN.search(said) or self._beside(claim, said):
             bad.append(f"the claim writes its own zone: {w['raw']!r}")
         if (m["said"] or "") != z.said(mine, z.at_audit):
             bad.append(f"the answers were {z.said(mine, z.at_audit) or 'not given'}")
@@ -194,6 +240,31 @@ class Statements:
             if self.inside(*at) == self.inside(*there):
                 bad.append(f"the window holds the same records in {m['other']}")
         self.bad += [(where, f"{x}: {m[0]!r}") for x in bad]
+
+    def loose(self, where: str, params: dict, detail: str, outcome: str) -> None:
+        """A result held open because the claim's words for its time leave room: the words are the
+        claim's, and each record named stands outside the window, as near as the words allow."""
+        for m in _LOOSE.finditer(detail):
+            self.read["results the claim's loose words hold open"] += 1
+            bad = [] if outcome == "inconclusive" else [f"stored as {outcome}"]
+            raw, said = str((params.get("window") or {}).get("raw") or ""), m["words"]
+            if said not in " ".join(raw.split()):
+                bad.append(f"the claim's time is {raw!r}")
+            low, wide = said.lower(), where.endswith((" count", " absence"))
+            vague = re.search(r"midnight|night|evening|late|shortly|soon|just|moment|minute", low)
+            if (m["ids"] is None) != wide or wide and not vague:
+                bad.append("another check says this")
+            before, after = _reach(low)
+            at = ends(params)
+            for i in re.findall(ID, m["ids"] or ""):
+                t = self.when(i)
+                if t is None or at is None:
+                    bad.append(f"{i} has no time")
+                elif at[0] <= t <= at[1]:
+                    bad.append(f"{i} at {t} is inside the window")
+                elif not at[0] - before <= t <= at[1] + after:
+                    bad.append(f"{i} at {t} is too far from the window")
+            self.bad += [(where, f"{x}: {m[0]!r}") for x in bad]
 
     def inside(self, a: datetime, b: datetime) -> tuple[int, int]:
         """Where a window falls among the times of the case's records."""
@@ -368,6 +439,31 @@ class Statements:
             "calls with no kind stored",
             rf"{_WHAT} do not say their kind[^:]*: (?P<ids>{_IDS})",
             every(lambda i: "stores one" if i in self.stated else ""),
+        )
+        listed_by = r"(?:is|are) listed by the import as a possible copy of another row"
+        each(
+            "possible copies the import lists",
+            rf"(?P<n>\d+) of the matching (?P<what>calls) {listed_by}[^:]*: (?P<ids>{_IDS})",
+            every(lambda i: "" if i in self.copies else "is not listed as one"),
+        )
+        each(
+            "possible copies the import lists",
+            rf"(?P<n>\d+) of the matching messages {listed_by}",
+            lambda m: (
+                []
+                if 1 <= int(m["n"]) <= (k := len({*cited} & self.copies))
+                else [f"{k} of the records cited are listed as one"]
+            ),
+        )
+        each(
+            "messages with no words",
+            rf"{_WHAT} have no words and no attachment stored[^:]*: (?P<ids>{_IDS})",
+            every(lambda i: "" if self.empty(i) else "holds words or an attachment"),
+        )
+        each(
+            "MMS that may have more receivers",
+            rf"{_WHAT} are sent MMS whose source writes one receiver[^:]*: (?P<ids>{_IDS})",
+            every(lambda i: "" if i in self.fewer else "is not listed as one"),
         )
         each(
             "records with no time",

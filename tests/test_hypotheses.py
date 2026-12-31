@@ -874,7 +874,7 @@ _ODD_TIMES = (
 
 def _every_phone_row(case: explain.Case, sid: str) -> list[explain.Row]:
     sql = f"{explain._PHONE_MESSAGES} UNION ALL {explain._PHONE_CALLS}"
-    return [explain._phone_row(r) for r in case.conn.execute(sql, (sid, sid))]
+    return [explain._phone_row(case, r) for r in case.conn.execute(sql, (sid, sid))]
 
 
 def test_records_read_by_day_are_the_ones_in_the_window(conn):

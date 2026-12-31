@@ -108,7 +108,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
@@ -117,14 +117,19 @@ from core.audit import (
     about_a_day,
     call_tally,
     case_events,
+    document_zone,
+    loose_time,
     named_writer,
     no_contact,
     own_date,
     own_length,
     plain_sentence,
+    range_words,
     saved_contact,
     told_or_typed,
     touching_words,
+    whole_claim,
+    year_words,
 )
 from core.audit._llm_json import (
     PROMPTS_DIR,
@@ -145,9 +150,11 @@ from core.audit.assumptions import (
     TEMPLATES,
     Proposal,
     Template,
+    from_proposal,
     local_window,
     parse_params,
 )
+from core.audit.checks import run_checks
 from core.audit.checks._common import (
     CALL_CHANNEL,
     NOT_COPY,
@@ -155,17 +162,20 @@ from core.audit.checks._common import (
     Account,
     CaseData,
     Key,
+    _ts,
     also_named,
     calls_for_accounts,
     first_few,
     fmt_key,
     key,
+    name_only,
     namespace,
+    parties,
     person_party,
     resolve_handle,
 )
 from core.audit.checks.claim_date import written_date, wrong_weekday
-from core.contracts import AssumptionKind, Claim, ClaimType, ModelRun, TimeWindow
+from core.contracts import AssumptionKind, CheckOutcome, Claim, ClaimType, ModelRun, TimeWindow
 from core.identity.aliases import answers as alias_answers
 from core.identity.aliases import (
     either_lowered,
@@ -179,7 +189,8 @@ from core.identity.aliases import spans as alias_spans
 from core.review import account_names
 from core.review.device_names import keys as phone_keys
 from core.review.device_names import logged_names, name_key
-from core.zones import ZONE_CHANGED, device_zones, recorded_spans, resolve_zone
+from core.usable_time import usable_sql
+from core.zones import ZONE_CHANGED, device_zones, recorded_spans, resolve_zone, zone_info
 
 PROMPT_FILE = "assumptions.md"
 PLACEHOLDERS = frozenset({"claim", "paragraph", "templates", "channels"})
@@ -369,6 +380,37 @@ MAX_PROPOSALS = 8
 #      that its party wrote the quoted words, and that nobody else did (`named_writer.py`): not
 #      REYES in "REYES, DIAZ asked, (quote)", and neither of "DIAZ and REYES wrote (quote)". The
 #      sender code adds from the claim (`stated_sender`) must pass the same reading.
+#  42: "no contact before May 1, 2023" runs from the phone's first record with a usable date
+#      (`core/usable_time.py`), as the absence check reads the phone's span.
+#  43: a region's word alone is a zone ("9:07 p.m. Eastern", "[UTC]"), and a claim with no zone
+#      beside its time is read in the one its document states for all its times
+#      (`document_zone.py`), never in the phone's. A zone code does not read, one the claim
+#      names away from its time that is not the phone's, or a document's own words for its zone
+#      that code does not read, is refused: the claim is not tested (finds I4 and I5).
+#      An end the words do not give ("before March 12", "after 9 p.m.") is never the model's
+#      guess (W17); the claim's own loose words stay beside a range the model copied short
+#      (`loose_time.marked`); "and 1 a.m." is no day (W29); "March 3 and 4" is one range (W30).
+#  44: the number in a phone's, a person's or a number's name ("Item 1", "TARGET PHONE 2") is no
+#      count (`_count_words`). "No more than", "no fewer than", "up to", "a maximum of" and "or
+#      less" are read as "at most" or "at least", and a count that is a range, an estimate, a
+#      part of more or denied ("three or four", "or so", "13 more", "did not have five") is
+#      refused, where it was read as that exact number. "Texted" or "a text message" on an app
+#      called "SMS" reads every phone message service stored there (`_texts_by_any_service`).
+#      An account an export shows by name only is found by that name when it is the only one.
+#  45: every word of the claim must be read by a check (`_left_over`, `whole_claim.py`,
+#      `range_words.py`; finds R1, R2, R3, R5, W1, W2, W6, W10 to W15, W22, W25). A word that turns
+#      the claim's truth and that no row holds leaves the claim not tested, and the reason names
+#      it; another gets the claim an event only an expert carries. A check that fails beside an
+#      unread word never contradicts the claim. A row is tried on each other range its words may
+#      mean ("since March 12" with that day or without it, a day with no year in the year before
+#      or after), and the claim is not tested when the outcome changes, or when the document states
+#      another year than the one read for a day with none. A phone the claim says a
+#      message was sent from must be the writer's. "Spoke by phone" asks for a call that was
+#      answered and is no voicemail (`NOT_ANSWERED`). "Half an hour" and "two hours" are read to
+#      the minute, and a call up to a quarter longer is the expert's (`_a_little_longer`). A
+#      message the claim calls a reply is the expert's where code finds nothing before it from the
+#      other side (`_replies`). A year is read only where the text writes one (`_stated_years`), and
+#      a year such as 9999 is not read at all (`unread_year`).
 #  46: a display name the case also gives another account, by a saved contact or in other
 #      letters, is that of two accounts (`_accounts_named`), and gets no caller row where the
 #      other is on a call (`_caller_on_no_app`).
@@ -465,6 +507,13 @@ CHANNEL_WORDS: dict[str, tuple[str, ...]] = {
         "talked on the phone",
     ),
 }
+# "PETROV spoke with REYES by phone", "had a phone conversation": a call whose words stand apart
+_SPOKE_BY_PHONE_RE = re.compile(
+    r"\b(?:spoke|spoken|talked|conversed)\s+(?:with|to|and)\s[^.;:,]{1,60}?\s"
+    r"((?:by|over|on)\s+(?:the\s+)?(?:tele|cell\s?|mobile\s)?phone)\b"
+    r"|\b(?:tele|cell\s?|mobile\s)?phone\s+conversations?\b",
+    re.IGNORECASE,
+)
 # Words for a phone's own messages, whether or not the case holds an app by that name.
 _PHONE_MESSAGE_WORDS = (*CHANNEL_WORDS["sms"], "imessage", "imessages", "mms", "rcs")
 # Words a document uses for an app that real exports name another way (a UFDR says "Wickr
@@ -494,6 +543,10 @@ _CALL_CHANNEL_WORDS = frozenset({"call", "calls"})
 # Words that make a claim about a phone's own text message ("sent ... a text message", "texted"),
 # for reading a number written on no app. "text" alone is left out: "the text of the message".
 _TEXT_MESSAGE_RE = re.compile(r"\b(?:sms|mms|text[\s-]?messages?|texted|texting)\b", re.I)
+# "a text that read" is a message too (`_texts_by_any_service`).
+_A_TEXT_RE = re.compile(
+    r"\b(?:a|the|this|that|following)\s+text\s+(?:that|which|reading|saying|stating)\b", re.I
+)
 # The words a model may write as an account's app for a phone's text messages.
 _TEXT_CHANNEL_WORDS = frozenset({NATIVE_CALL_APP, *CHANNEL_WORDS["sms"], "text messages"})
 # The rows that pick messages on an app, which `_bind_named_app` binds to the claim's app.
@@ -832,13 +885,34 @@ _MONTH_RE = "|".join(sorted(_MONTHS, key=len, reverse=True))
 _DATE_RE = re.compile(
     rf"\b({_MONTH_RE})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!:)(?:,?\s+(\d{{4}}))?"
     rf"(?:\s*(?:to|through|thru|and|until|-|–)\s*(?:({_MONTH_RE})\.?\s+)?(\d{{1,2}})\b(?!:)"
-    rf"(?:,?\s+(\d{{4}}))?)?",
+    # "March 12, 2026 and 1 a.m. on March 13" gives an hour there, not March 1 (find W29)
+    rf"(?!\s*[ap]\.?\s?m\b)(?:,?\s+(\d{{4}}))?)?",
     re.IGNORECASE,
 )
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _WD_RE = "|".join(_WEEKDAYS)
 _NUM_DATE_RE = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
 _YEAR_RE = re.compile(r"\b(19\d\d|20\d\d)\b")
+# Where four digits are a year: after a month or a day, or a word that leads to one. "2025 Elm
+# Street", "at 2025 hours", "$2025" and "(646) 555-2025" are not.
+_YEAR_LEAD_RE = re.compile(
+    r"(?:^|\b(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.?,?\s+(?:of\s+)?"
+    r"|\d(?:st|nd|rd|th)?,?\s+|(?<!\d)\d{1,2}[/.-]\d{1,2}[/.-]"
+    r"|\b(?:in|of|since|until|till|through|during|year|for|and|to|from|late|early|mid|before|after|by"
+    r"|between|or|throughout|spring|summer|fall|autumn|winter)[\s-]+(?:the\s+year\s+)?"
+    r"|[\u2013(,/-]\s*|\b(?:day|eve),?\s+)$",
+    re.IGNORECASE,
+)
+_NO_YEAR_RE = re.compile(
+    r"\s*(?:hours|hrs|dollars|messages|texts|calls|records)\b"
+    r"|\s+(?:[NSEW]\.?\s+)?[A-Z][\w.]*\s+(?:[A-Z]\w*\s+)?(?:St|Street|Ave|Avenue|Rd|Road|Blvd|"
+    r"Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Place|Pl|Highway|Hwy|Parkway)\b"
+)
+_DIGITS_LEAD_RE = re.compile(r"(?:(?<!\d)\d{3}[\s).-]+|[$\u00a3\u20ac]\s*)$")
+_ANY_YEAR_RE = re.compile(r"(?<!\d)((?:19|20)\d\d)(?!\d)")
+_ISO_REST_RE = re.compile(r"-\d\d-\d\d(?!\d)")
+# "On May 30, 2025 District Court ...": a year after a month and a day is one, whatever follows
+_DAY_LEAD_RE = re.compile(rf"\b(?:{_MONTH_RE})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+$", re.IGNORECASE)
 _TIME_RE = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)(?![a-z])", re.IGNORECASE)
 # "9:31:04", "21:14:05Z", ISO "T21:14:05" (Claude review on #265: a word boundary missed the
 # last two)
@@ -934,18 +1008,45 @@ WRITTEN_ZONES: dict[str, timedelta | str] = {
     "central time": "America/Chicago",
     "mountain time": "America/Denver",
     "pacific time": "America/Los_Angeles",
+    # the region's word alone ("9:07 p.m. Eastern", "9:07 p.m. Eastern Standard"; `_LONE_ZONE`)
+    "eastern": "America/New_York",
+    "central": "America/Chicago",
+    "mountain": "America/Denver",
+    "pacific": "America/Los_Angeles",
+    "eastern standard": -5 * _H,
+    "eastern daylight": -4 * _H,
+    "central standard": -6 * _H,
+    "central daylight": -5 * _H,
+    "mountain standard": -7 * _H,
+    "mountain daylight": -6 * _H,
+    "pacific standard": -8 * _H,
+    "pacific daylight": -7 * _H,
+    **document_zone.CITY_TIMES,  # "Chicago time"
 }
 # Abbreviations only in capitals ("est" is not a zone); spelled-out names in any case.
 _ZONE = (
     r"(?:(?-i:UTC|GMT|AKST|AKDT|[ECMP][SD]T|HST|[ECMP]T)"
     r"|(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?\s+time)\b"
 )
+# The region's word alone, "9:07 p.m. Eastern": a zone where the sentence goes on as it would
+# after a time (find I4 of 2026-12-30: it was read in the phone's zone). Where a name may go on
+# ("9:07 p.m. Central Park", "9:07 p.m. Mountain View police") it is no zone code reads
+# (`_UNREAD_LONE`). A name in capitals ("9:07 p.m. Eastern DIAZ wrote") starts a new word group.
+_REGION = r"(?i:eastern|central|mountain|pacific)(?:\s+(?i:standard|daylight))?"
+_LONE_ENDS = (
+    r"(?=\s*(?:$|[,.;:)\]\-\u2013\u2014])|\s+(?:(?i:on|and|or|to|through|until|till|when|while|as|"
+    r"from|by|with|that|which|in|at|for|he|she|they|it|the|a|an|his|her|their)\b"
+    r"|(?-i:[A-Z][A-Z0-9'\u2019-]+)\b))"
+)
+_LONE_ZONE = rf"(?:{_REGION}\b{_LONE_ENDS})"
+_CITY = document_zone.CITY_TIME
+_ZONE_AT = rf"(?:{_ZONE}|{_CITY}|{_LONE_ZONE})"  # a zone right after a time
 _CLOCK_END = r"(?:(?:\b|(?<=\d))[ap]\.?m\.?|\bnoon|\b\d{1,2}:\d{2})"
 # "9 p.m. EDT", "9 p.m. (EDT)", "9:00 p.m., Pacific time", "9 p.m. in Pacific time". After a comma
 # "CT" may be a person ("at 9:07 p.m., CT called"), so the two-letter ones count there only after
 # "in" or in brackets.
-_BEFORE_A_ZONE = r"(?:\s*(?:in\s+)?\(?|\s*,\s*(?:in\s+\(?|\(|(?!(?-i:[ECMP]T)\b)))"
-_TIMED_ZONE_RE = re.compile(rf"{_CLOCK_END}{_BEFORE_A_ZONE}(?P<z>{_ZONE})", re.IGNORECASE)
+_BEFORE_A_ZONE = r"(?:\s*(?:in\s+)?[(\[]?|\s*,\s*(?:in\s+[(\[]?|[(\[]|(?!(?-i:[ECMP]T)\b)))"
+_TIMED_ZONE_RE = re.compile(rf"{_CLOCK_END}{_BEFORE_A_ZONE}(?P<z>{_ZONE_AT})", re.IGNORECASE)
 # A zone that code does not read, so the range is never put in the phone's zone instead: an
 # abbreviation not in capitals ("pdt", or "pt" all in lowercase, since "Pt." after a time may
 # be a place), an offset ("UTC+3"), a zone outside the US and UTC
@@ -977,8 +1078,26 @@ _ZONE_NAME = (
     r"(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}\s+Time"
     rf"|(?i:(?:[a-z]+\s+){{0,2}}(?:{_ZONE_REGIONS})(?:\s+(?:standard|daylight|summer))?\s+time))\b"
 )
+# After a time, more words that give it a zone code does not read, never the phone's (find I4):
+# a place's time with a small t ("New York time"), "Zulu" and "Z", "US Eastern", and a region's
+# word a name may go on from.
+_UNREAD_LONE = (
+    rf"(?:(?-i:Zulu|zulu|ZULU)\b|(?i:u\.?s\.?)\s+{_REGION}\b"
+    r"|(?-i:(?!(?:Local|The|This|That|These|Those|Same|Some|Any|Each|Every|Next|Last|First|At|By"
+    r"|In|On|Our|Their|His|Her|Its|Phone|Device|No|Another|Much|Real|Military|Around)\b)"
+    r"[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})\s+time\b)"
+)
+# never after "in": "at 9:07 p.m. in Central Park" is a place
+_UNREAD_REGION_RE = re.compile(
+    # "21:07Z", never the end of a time to the second ("21:14:05Z", `_states_seconds`)
+    r"(?:(?<![\d:])\d{1,2}:\d{2}|(?i:[ap]\.?m\b\.?))\s*(?P<utc>Z)(?![\w.])"
+    # "E.S.T.", "E.T.", "EST5EDT", "NYC time"
+    rf"|(?i:{_CLOCK_END})\s*(?P<z>"
+    r"[(\[]?[ECMP]\.\s?(?:[SD]\.\s?)?T\b|[ECMP]ST\d[ECMP]DT\b|[A-Z]{2,4}\s+[Tt]ime\b"
+    rf"|[(\[]?(?!(?i:{_ZONE})|{_LONE_ZONE}){_REGION}\b)"
+)
 _UNREAD_ZONE_RE = re.compile(
-    rf"(?i:{_CLOCK_END}{_BEFORE_A_ZONE})(?P<z>{_OFFSET_ZONE}"
+    rf"(?i:{_CLOCK_END}{_BEFORE_A_ZONE})(?P<z>{_OFFSET_ZONE}|{_UNREAD_LONE}"
     r"|(?i:utc|gmt|akst|akdt|[ecmp][sd]t|hst)\b|[ecmp]t\b"
     rf"|{_OTHER_ZONE}|{_ZONE_NAME})"
 )
@@ -989,17 +1108,17 @@ _MAYBE_ZONE_RE = re.compile(rf"(?i:{_CLOCK_END})\s*,\s*(?P<z>[ECMP]T)\b(?=\s*(?:
 # time, makes it a time of day, whatever word stands before it (`_states_seconds`; CodeRabbit
 # on #265)
 _ZONED_AFTER_RE = re.compile(
-    r"\s*(?:(?i:[ap]\.?\s?m)\b|Z\b|\(?\s*(?:"
-    rf"(?i:{_ZONE})|{_OFFSET_ZONE}"
+    r"\s*(?:(?i:[ap]\.?\s?m)\b|Z\b|[(\[]?\s*(?:"
+    rf"(?i:{_ZONE_AT})|{_OFFSET_ZONE}"
     r"|(?i:utc|gmt|akst|akdt|[ecmp][sd]t|hst)\b|[ecmp]t\b"
     rf"|{_OTHER_ZONE}|{_ZONE_NAME}))"
 )
 # After a date only an offset, or a zone in brackets, counts: a capitalized word after a date
 # may be a person ("On January 9, 2026, AST called").
 _UNREAD_DATE_ZONE_RE = re.compile(
-    rf"\s*,?\s*(?:in\s+)?(?:\(?(?P<z>{_OFFSET_ZONE})"
-    r"|\(\s*(?P<z2>(?i:utc|gmt|akst|akdt|[ecmp][sd]t|hst|[ecmp]t)\b"
-    rf"|{_OTHER_ZONE}|{_ZONE_NAME})\s*\))"
+    rf"\s*,?\s*(?:in\s+)?(?:[(\[]?(?P<z>{_OFFSET_ZONE})"
+    r"|[(\[]\s*(?P<z2>(?i:utc|gmt|akst|akdt|[ecmp][sd]t|hst|[ecmp]t)\b"
+    rf"|{_OTHER_ZONE}|{_ZONE_NAME}|{_UNREAD_LONE})\s*[)\]])"
 )
 
 
@@ -1013,10 +1132,46 @@ def unread_zone(text: str) -> str | None:
         if m is not None:
             found.append(m.group("z") or m.group("z2"))
     for z in found:
-        if not re.fullmatch(_ZONE, z, re.IGNORECASE):
+        if not re.fullmatch(rf"{_ZONE}|{_CITY}", z, re.IGNORECASE):
             return z
     m = _MAYBE_ZONE_RE.search(plain)
-    return m.group("z") if m is not None else None
+    if m is not None:
+        return m.group("z")
+    m = _UNREAD_REGION_RE.search(plain)
+    return (m.group("utc") or m.group("z")) if m is not None else None
+
+
+class StrayZone(Reject):
+    """The claim names a zone other than the phone's, away from the range read."""
+
+
+# A zone the claim names anywhere in its own words, whatever stands before it: "at 9:07 p.m. on
+# March 9, 2026, Eastern", "(times in UTC)", "9:07 p.m. on March 9, 2026, New York time". A region's
+# word alone counts only where nothing but a zone fits, and two letters ("CT") only in brackets
+# or after "in", since they may be a person.
+_STRAY_ZONE_RE = re.compile(
+    rf"(?:(?<![\w'\u2019-])(?P<off>{_OFFSET_ZONE})"
+    rf"|(?<![\w'\u2019-])(?P<z>(?!(?-i:[ECMP]T)\b)(?i:{_ZONE}))"
+    rf"|(?:\b(?i:in)\s+|[(\[]\s*)(?P<town>{_CITY})"
+    r"|(?:\b(?i:in)\s+|[(\[])(?P<two>[ECMP]T)\b"
+    rf"|(?:(?:\b(?i:in(?:\s+the)?)\s+|[,(\[]\s*|(?:19|20)\d\d\s+)(?P<lone>{_REGION})"
+    r"(?=\s*(?:$|[,.;:)\]]|(?i:zone)\b)))"
+    r"|\b(?:19|20)\d\d\s*,?\s*[(\[]?(?P<city>(?i:zulu\b)|(?!(?:Local|The|This|That|Phone|Device)\b)"
+    r"[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}\s+[Tt]ime\b)"
+    rf"|\b(?P<name>(?i:(?:{_ZONE_REGIONS})(?:\s+(?:standard|daylight|summer))?\s+time)\b))"
+)
+
+
+def stray_zones(claim: str) -> list[str]:
+    """Every time zone the claim's own words name, outside quoted words."""
+    return [
+        next(
+            g
+            for g in (m.group(k) for k in ("off", "z", "town", "two", "lone", "city", "name"))
+            if g
+        )
+        for m in _STRAY_ZONE_RE.finditer(_unquoted(_nfc(claim)))
+    ]
 
 
 _ENDS_TIMED_RE = re.compile(rf"{_CLOCK_END}\s*$", re.IGNORECASE)
@@ -1025,7 +1180,7 @@ _ENDS_DATE_RE = re.compile(r"\b(?:19|20)\d\d\s*$")
 
 def _zone_opt(name: str) -> str:
     """An optional zone right after a time: "11:11 a.m. EDT", "11:11 a.m. (EDT)"."""
-    return rf"(?:{_BEFORE_A_ZONE}(?P<{name}>{_ZONE})\)?)?"
+    return rf"(?:{_BEFORE_A_ZONE}(?P<{name}>{_ZONE_AT})[)\]]?)?"
 
 
 def _hm(off: timedelta | None) -> str:
@@ -1102,7 +1257,7 @@ def written_zone(as_written: str, claim: str = "") -> str | None:
         zm = None
         if reads_on:
             zm = (
-                re.match(rf"{_BEFORE_A_ZONE}(?P<z>{_ZONE})", rest, re.IGNORECASE)
+                re.match(rf"{_BEFORE_A_ZONE}(?P<z>{_ZONE_AT})", rest, re.IGNORECASE)
                 if timed
                 else _DATE_ZONE_RE.match(rest)
             )
@@ -1137,7 +1292,7 @@ def _written_zone_spans(as_written: str, claim: str) -> list[tuple[int, int]]:
         if reads_on:
             rest = text[i + len(words) :]
             zm = (
-                re.match(rf"{_BEFORE_A_ZONE}(?P<z>{_ZONE})", rest, re.IGNORECASE)
+                re.match(rf"{_BEFORE_A_ZONE}(?P<z>{_ZONE_AT})", rest, re.IGNORECASE)
                 if timed
                 else _DATE_ZONE_RE.match(rest)
             )
@@ -1282,8 +1437,26 @@ def _unquoted(text: str) -> str:
 def _stated_years(*texts: str) -> set[int]:
     """The years the texts write outside quoted words. A year in a quoted message ("back in
     2025") is the message's, never the year of a date the claim leaves without one
-    (CodeRabbit on #265)."""
-    return {int(y) for t in texts for y in _YEAR_RE.findall(_unquoted(t))}
+    (CodeRabbit on #265). Beside a year the texts write as one, anything else that may be a year
+    counts too ("the 2025 seizure", "30MAY25", "last year"; `year_words`): a date with no year is
+    read only where one year is stated."""
+    sure, maybe = set(), set()
+    for raw in texts:
+        whole = year_words.plain(raw)
+        maybe |= year_words.others(whole)
+        text = _unquoted(whole)
+        for m in _ANY_YEAR_RE.finditer(text):
+            before = text[: m.start()]
+            if not _DAY_LEAD_RE.search(before) and (
+                _NO_YEAR_RE.match(text, m.end()) or _DIGITS_LEAD_RE.search(before)
+            ):
+                continue
+            if "@" in re.split(r"\s", before)[-1] + re.split(r"\s", text[m.end() :], maxsplit=1)[0]:
+                continue  # a handle or an address
+            maybe.add(int(m.group(1)))
+            if _YEAR_LEAD_RE.search(before) or _ISO_REST_RE.match(text, m.end()):
+                sure.add(int(m.group(1)))
+    return maybe if sure else set()
 
 
 def _names_unquoted(text: str, names: Iterable[str]) -> str:
@@ -1555,7 +1728,10 @@ _MONTH_RUN_RE = re.compile(
     r"\s*,?\s+(?P<y>(?:19|20)\d\d)\b(?!\s*[-–/]\s*\d)",
     re.IGNORECASE,
 )
-_MONTH_JOIN_RE = re.compile(r"\s*(,\s*and|,|and|through|thru|to|-|–)\s*", re.IGNORECASE)
+# whole words: "to" is no join inside "October"
+_MONTH_JOIN_RE = re.compile(
+    r"\s*(,\s*and\b|,|\band\b|\bthrough\b|\bthru\b|\bto\b|-|–)\s*", re.IGNORECASE
+)
 # "in 2023", "during 2023": the whole year
 _YEAR_RUN_RE = re.compile(
     r"(?:^|\b(?:in|during|throughout)\s+)(?:the\s+year\s+)?(?P<y>(?:19|20)\d\d)\b(?!\s*[-–/]\s*\d)",
@@ -1619,6 +1795,8 @@ def months_stated(text: str) -> tuple[datetime, datetime] | None:
         return datetime(y, 1, 1), datetime(y + 1, 1, 1)
     if len(_MONTH_YEAR_RE.findall(plain)) != len(runs):
         return None  # a month and year written another way beside the run
+    if not months:
+        return None
     first, last = min(months), max(months)
     run = []
     y, mo = first
@@ -1890,6 +2068,16 @@ def _put_back(p: Proposal, near: Iterable[about_a_day.Near]) -> Proposal:
     return replace(p, params={**p.params, "window": about_a_day.marked(window, near)})
 
 
+def _with_loose_words(p: Proposal, claim: str) -> Proposal:
+    """The row with the claim's words that leave room for its time ("on the night of March 12")
+    in its time range's words, where the model copied less (`loose_time.marked`)."""
+    window = p.params.get("window") if isinstance(p.params, Mapping) else None
+    if window is None or p.template_id not in loose_time.TEMPLATES:
+        return p
+    marked = loose_time.marked(window, claim)
+    return p if marked is window else replace(p, params={**p.params, "window": marked})
+
+
 def _is_near(p: Proposal) -> bool:
     window = p.params.get("window") if isinstance(p.params, Mapping) else None
     return window is not None and about_a_day.words(window.raw) is not None
@@ -2097,11 +2285,22 @@ _LEAD_RE = re.compile(rf"\b(?:on|between|from)\s+{_WD_LEAD}$", re.IGNORECASE)
 # after a plain date, a zone in brackets, or an abbreviation that is never initials ("ET" or
 # "PT" after a date may be a person)
 _DATE_ZONE_RE = re.compile(
-    rf"\s*,?\s*(?:in\s+)?(?:\((?P<z>{_ZONE})\)|(?P<z2>(?-i:UTC|GMT|AKST|AKDT|[ECMP][SD]T|HST)\b|"
+    rf"\s*,?\s*(?:in\s+)?(?:[(\[](?P<z>{_ZONE_AT})[)\]]|(?P<z2>(?-i:UTC|GMT|AKST|AKDT|[ECMP][SD]T|HST)\b|"
     r"(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?\s+time\b))",
     re.IGNORECASE,
 )
 _FROM_RE = re.compile(rf"\b(?:between|from)\s+{_WD_LEAD}$", re.IGNORECASE)
+# One range of days written with a comma after the year, or a weekday on its last day, which
+# `_DATE_RE` reads as two dates: "from March 10, 2026, through March 14, 2026", "between Tuesday,
+# March 10, 2026 and Saturday, March 14, 2026" (find W30)
+_FULL_DAY = rf"(?:(?:{_WD_RE}),?\s+)?(?:{_MONTH_RE})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?!:)"
+_DAYS_THROUGH_RE = re.compile(
+    rf"(?:\bbetween\s+(?={_FULL_DAY}(?:,?\s+\d{{4}}\b)?\s*,?\s*and\b)|(?:\bfrom\s+|\bon\s+)?"
+    rf"(?={_FULL_DAY}(?:,?\s+\d{{4}}\b)?\s*,?\s*(?:to|through|thru|until)\b))"
+    rf"(?P<first>{_FULL_DAY}(?:,?\s+(?P<y1>\d{{4}})\b)?)\s*,?\s*(?P<join>to|through|thru|until|and)"
+    rf"\s+(?P<last>{_FULL_DAY},?\s+(?P<y2>\d{{4}})\b)",
+    re.IGNORECASE,
+)
 # a word right before the range read that leaves one end open or names a second end: "after 9
 # p.m. on", "from 9 p.m. on", "starting on", "as of", "starting on Friday,"
 _OPEN_LEAD_RE = re.compile(
@@ -2250,6 +2449,48 @@ _PART_OF_DAY_RE = re.compile(
 )
 
 
+# The year of a date the claim writes: "December 31, 9999", "in March 0001", "12/31/9999".
+_DATED_YEAR_RE = re.compile(
+    rf"\b(?:{_MONTH_RE})\b\.?(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?\s*,?\s+(?:of\s+)?(\d{{4}})\b"
+    r"|\b\d{1,2}[/-]\d{1,2}[/-](\d{4})\b|\b(\d{4})-\d{2}-\d{2}\b|\b(?:in|year)\s+(0\d{3}|99\d\d)\b",
+    re.IGNORECASE,
+)
+
+
+def no_such_year(year: int) -> bool:
+    """A year no phone records and whose days code cannot count past: 9999 has no next year."""
+    return not 100 <= year <= 9900
+
+
+def unread_year(text: str) -> str | None:
+    """Why a date the claim writes outside quoted words is not read, or None."""
+    for m in _DATED_YEAR_RE.finditer(_unquoted(_flat(_nfc(text)))):
+        year = next(g for g in m.groups() if g)
+        if no_such_year(int(year)):
+            return f"the year {year}; not read"
+    return None
+
+
+def _days_through(m: re.Match[str]) -> tuple[datetime, datetime] | None:
+    """The first day through the last of a range `_DATE_RE` alone reads as two dates, or None when
+    it reads it as one ("from March 10, 2026 through March 14, 2026")."""
+    one = _DATE_RE.search(m.group(0))
+    if one is None or one.group(5):
+        return None
+    a, b = _DATE_RE.search(m.group("first")), _DATE_RE.search(m.group("last"))
+    if a is None or b is None or unread_year(m.group(0)):
+        return None
+    y = int(m.group("y2"))
+    try:
+        first = date(int(m.group("y1") or y), _MONTHS[a.group(1).lower()], int(a.group(2)))
+        last = date(y, _MONTHS[b.group(1).lower()], int(b.group(2)))
+    except ValueError:
+        return None
+    if last < first:
+        return None
+    return datetime.combine(first, time()), datetime.combine(last + _DAY, time())
+
+
 def stated_windows(text: str, context: str = "") -> list[StatedWindow] | None:
     """Every date the text states, as the range it plainly means, or None when any date is
     not plain: an open range ("before", "after", "since", "until", "from 9 p.m. on", "at 9
@@ -2286,7 +2527,21 @@ def stated_windows(text: str, context: str = "") -> list[StatedWindow] | None:
         return None  # a weekday that is not the date's: never pick one
     if unread_zone(plain) is not None:
         return None  # "9 p.m. pdt", "9 p.m. BST": never read in the phone's zone instead
+    whole: list[tuple[int, int]] = []  # the spans of a range of days read as one
+    for r in _DAYS_THROUGH_RE.finditer(plain):
+        days = _days_through(r)
+        if days is None:
+            continue
+        if _OPEN_LEAD_RE.search(plain[: r.start()]) or _OPEN_TAIL_RE.match(plain[r.end() :]):
+            return None
+        if _PART_OF_DAY_RE.search(plain) or _THEN_LOOSE_RE.match(plain[r.end() :]):
+            return None
+        whole.append(r.span())
+        read.append(r.span())
+        out.append(StatedWindow(text[r.start() : r.end()].strip(), *days))
     for m in _DATE_RE.finditer(plain):
+        if any(a <= m.start() and m.end() <= b for a, b in whole):
+            continue
         before = plain[max(0, m.start() - 64) : m.start()]
         if any(_has_word(before[-12:], w) for w in (*OPEN_START, *OPEN_END)):
             return None
@@ -2296,6 +2551,8 @@ def stated_windows(text: str, context: str = "") -> list[StatedWindow] | None:
             if len(years) != 1:
                 return None
             (y1,) = years
+        if no_such_year(y1) or no_such_year(y_end or y1):
+            return None  # "December 31, 9999": there is no day after it
         try:
             d1 = date(y1, _MONTHS[m.group(1).lower()], int(m.group(2)))
             if m.group(5):
@@ -4296,7 +4553,7 @@ _EVENT_OPEN_RE = re.compile(
 # Any zone the text writes, read or not ("in UTC", "Eastern Time", "+03:00"): an event's day is
 # read only in the phone's zone, so a claim that names a zone is refused (Codex on #201).
 _EVENT_ZONE_RE = re.compile(
-    rf"(?:\b{_ZONE}|{_OFFSET_ZONE}|\b{_OTHER_ZONE}|\b{_ZONE_NAME}|\b(?i:utc|gmt|zulu)\b)"
+    rf"(?:\b{_ZONE}|\b{_CITY}|{_OFFSET_ZONE}|\b{_OTHER_ZONE}|\b{_ZONE_NAME}|\b(?i:utc|gmt|zulu)\b)"
 )
 
 
@@ -4327,7 +4584,7 @@ def event_windows(text: str, events: list[case_events.CaseEvent]) -> list[Stated
     out: list[StatedWindow] = []
     for ev, s, t in sorted(found, key=lambda x: x[1]):
         tie = _EVENT_TIE_RE.search(plain[:s])
-        if tie is None or not ev.one_day:
+        if tie is None or not ev.one_day or no_such_year(ev.first_day.year):
             return None
         if _EVENT_TIE_LEAD_RE.search(plain[: tie.start()]):
             return None
@@ -4355,6 +4612,13 @@ def event_windows(text: str, events: list[case_events.CaseEvent]) -> list[Stated
             StatedWindow(_nfc(text)[tie.start() : t].strip(), start, start + timedelta(days=1))
         )
     return out
+
+
+_TIME_THEN_DATE_RE = re.compile(
+    rf"\b(?:after|before)\s+{_clock_re('t')}{_zone_opt('z')}\s*,?\s*(?:on\s+)?{_WD_LEAD}"
+    rf"(?:{_MONTH_RE})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?:,?\s+\d{{4}}\b)?",
+    re.IGNORECASE,
+)
 
 
 def stated_part_day(text: str, context: str = "") -> StatedWindow | None:
@@ -4586,7 +4850,7 @@ def _app_words(params: dict[str, Any]) -> set[str]:
 def sent_form(claim: str, value: int) -> tuple[str, str] | None:
     """(subject, rest) when the claim counts messages in the plain form "<subject> sent
     <rest>" with the count in <rest> and no other one-way word; else None."""
-    words = _unquoted(_flat(_nfc(claim)))
+    words = _plain_bounds(_unquoted(_flat(_nfc(claim))))
     if [w.casefold() for w in _ONE_WAY_RE.findall(words)] != ["sent"]:
         return None
     if _PASSIVE_SENT_RE.search(words) or _BOTH_WAYS_RE.search(words) or _DENIAL_RE.search(words):
@@ -4608,7 +4872,7 @@ def sent_form(claim: str, value: int) -> tuple[str, str] | None:
 def exchanged(claim: str) -> str | None:
     """The words between "exchanged" and "messages" when the claim says messages went each way
     ("exchanged Signal messages" gives " Signal ") and writes no one-way word; else None."""
-    words = _unquoted(_flat(_nfc(claim)))
+    words = _plain_bounds(_unquoted(_flat(_nfc(claim))))
     m = _EXCHANGED_RE.search(words)
     if m is None or _ONE_WAY_RE.search(words) or _DENIAL_RE.search(words):
         return None
@@ -4682,6 +4946,7 @@ def count_op(claim: str, value: int, *, one_way: bool = False) -> Literal["eq", 
     (validation fill f); the caller puts 'call' among the channels (`counts_calls`). With
     `one_way` the caller has read which side sent the messages (`sent_form`, ruling R2), so
     one-way words do not refuse."""
+    claim = _plain_bounds(claim)
     at, m = _count_match(claim, value)
     if re.fullmatch(r"times", m.group("noun"), re.I):
         raise Reject("the claim counts times; the count check counts messages or calls")
@@ -4700,17 +4965,40 @@ def count_op(claim: str, value: int, *, one_way: bool = False) -> Literal["eq", 
             "the claim counts messages one side sent or received; the count check counts both"
             " directions"
         )
+    start = max(claim.rfind(c, 0, at) for c in ".;")
+    ends = [i for c in ".;" if (i := claim.find(c, m.end())) >= 0]
+    # a name in quotes ("No Limit") denies nothing
+    if _COUNT_DENIED_RE.search(_unquoted(claim)[start + 1 : min(ends, default=len(claim))]):
+        # "did not have five calls", "never exchanged 13 messages": no count is stated
+        raise Reject("the claim denies its count; the count check tests a count that is stated")
+    if _COUNT_RANGE_BEFORE_RE.search(claim[:at]):
+        raise Reject("the claim's count is a range; it cannot be checked exactly")  # "3 or 4"
     before = claim[max(0, at - 24) : at].lower()
-    after = claim[m.end() : m.end() + 16].lower()
-    if any(_has_word(before, w) for w in _APPROX):
+    between = claim[m.start() : m.start("noun")]  # "five or more calls"
+    after = claim[m.end() : m.end() + 24]
+    if any(_has_word(before, w) for w in _APPROX_COUNT) or _ABOUT_SIGN_RE.search(claim[:at]):
         raise Reject("the claim's count is approximate or strict; it cannot be checked exactly")
-    if _has_word(before, "at least") or _has_word(after, "or more"):
-        return "ge"
-    if any(_has_word(before, w) for w in ("at most", "no more than")) or _has_word(
-        after, "or fewer"
-    ):
-        return "le"
-    return "eq"
+    said: set[Literal["ge", "le"]] = set()
+    if _has_word(before, "at least"):
+        said.add("ge")
+    if _has_word(before, "at most"):
+        said.add("le")
+    for words_after in (between, after):
+        if _OR_MORE_RE.match(words_after):
+            said.add("ge")
+        elif _OR_FEWER_RE.match(words_after):
+            said.add("le")
+        elif _OR_SO_RE.match(words_after) or (
+            # "five to six calls", and never "five calls to 212-555-0199"
+            words_after is between and _TO_A_NUMBER_RE.match(words_after)
+        ):
+            raise Reject("the claim's count is approximate or strict; it cannot be checked exactly")
+    if _PART_OF_A_COUNT_RE.search(_OR_MORE_RE.sub("", between)) or _BESIDE_OTHERS_RE.search(before):
+        # "13 more messages", "two of the calls": beside others the claim does not count
+        raise Reject("the claim counts some of the messages or calls, not all of them")
+    if len(said) > 1:
+        raise Reject("the claim gives its count two bounds")
+    return said.pop() if said else "eq"
 
 
 _NUMBER_WORDS = {
@@ -4817,6 +5105,56 @@ _NEXT_TO_A_NUMBER_RE = re.compile(
 _NUMBER_GOES_ON_RE = re.compile(
     rf"[\s-]+(?:and\s+)?(?:\d+|{_NUMBER_WORD}|{_MORE_NUMBER})(?![\w-])", re.IGNORECASE
 )
+# Another way to write "at least" or "at most" before a count's number: "no fewer than two
+# calls", "up to five calls" (filler 44).
+_COUNT_AHEAD = rf"(?=\s+(?:a\s+total\s+of\s+)?(?:\d|(?:{_NUMBER_WORD})\b))"
+_AT_LEAST_RE = re.compile(
+    rf"\b(?:(?:no|not)\s+(?:fewer|less)\s+than|a\s+minimum\s+of|at\s+(?:a|the)\s+minimum,?){_COUNT_AHEAD}",
+    re.IGNORECASE,
+)
+_AT_MOST_RE = re.compile(
+    rf"\b(?:(?:no|not)\s+more\s+than|a\s+maximum\s+of|at\s+(?:a|the)\s+maximum,?|up\s+to){_COUNT_AHEAD}",
+    re.IGNORECASE,
+)
+# "three or four calls", "3-4 calls", "3 to 4 calls": the number is one end of a range.
+_COUNT_RANGE_BEFORE_RE = re.compile(
+    rf"(?<![\w.,-])(?:\d+|{_NUMBER_WORD})\s*(?:\b(?:or|to)\b|[-\u2013\u2014/])\s*$", re.IGNORECASE
+)
+_OR_MORE_RE = re.compile(
+    r"^\s*[,(]?\s*(?:or\s+(?:more|greater)|at\s+least|at\s+(?:a|the)\s+minimum)\b", re.IGNORECASE
+)
+_OR_FEWER_RE = re.compile(
+    r"^\s*[,(]?\s*(?:or\s+(?:fewer|less)|at\s+(?:the\s+)?most|at\s+(?:a|the)\s+maximum)\b",
+    re.IGNORECASE,
+)
+# "five or so calls", "five calls or thereabouts", "five or six calls", "five calls, maybe more"
+_OR_SO_RE = re.compile(
+    rf"^\s*[,(]?\s*(?:or\s+(?:so|thereabouts|\d|(?:{_NUMBER_WORD})\b)|plus\b|maybe\b|"
+    r"perhaps\b|possibly\b|give\s+or\s+take\b|approximately\b|roughly\b)",
+    re.IGNORECASE,
+)
+_TO_A_NUMBER_RE = re.compile(rf"^\s*to\s+(?:\d|(?:{_NUMBER_WORD})\b)", re.IGNORECASE)
+_ABOUT_SIGN_RE = re.compile(r"[~<>\u2264\u2265\u2248]\s*$")
+_PART_OF_A_COUNT_RE = re.compile(r"\b(?:more|other|further|additional|extra|of)\b", re.IGNORECASE)
+_BESIDE_OTHERS_RE = re.compile(  # and not the "each other" and "one another" of two sides
+    r"(?<!\beach\s)(?<!\bone\s)\b(?:another|other|further|additional|extra)\s+$", re.IGNORECASE
+)
+_APPROX_COUNT = (*_APPROX, *_ABOUT, *_ABOVE, *_BELOW, *_NEAR_WORDS[2:], "approx", "circa",
+                 "as many as", "as few as", "just over", "just under", "just short of", "shy of",
+                 "short of", "beyond", "past", "probably", "possibly", "perhaps", "maybe",
+                 "an estimated", "estimated", "an average of", "not quite")  # fmt: skip
+# Words that deny the count beside them, once "no more than five" is read as "at most five".
+_COUNT_DENIED_RE = re.compile(
+    r"\b(?:not|never|no|neither|nor|without|cannot|(?:failed|refused|declined)\s+to)\b|n['\u2019]t\b",
+    re.IGNORECASE,
+)
+
+
+def _plain_bounds(text: str) -> str:
+    """The text with each other way to write a count's bound as "at least" or "at most"."""
+    return _AT_MOST_RE.sub("at most", _AT_LEAST_RE.sub("at least", text))
+
+
 # One part of a length, with the precision its words state: "two minutes" to the minute,
 # "a minute and a half" or "half an hour" to the half.
 _HALF_PARTS = (
@@ -4849,25 +5187,28 @@ def _unit(words: str) -> int:
 
 
 def _length(words: str) -> tuple[int, int]:
-    """Seconds a plain stated length is, and the precision its words state it to. Raises
-    Reject when the words are not one."""
+    """Seconds a plain stated length is, and the precision its words state it to: a length in
+    hours or halves of one to the minute, as one in minutes is (`_a_little_longer`). Raises Reject
+    when the words are not one."""
     for i, half in enumerate(_HALF_PARTS):
         m = half.fullmatch(words)
         if m is not None:
             unit = _unit(m.group("u"))
             if unit == 1:  # "ten and a half seconds": records count whole seconds (Codex on #153)
                 raise Reject(f"the duration {words!r} is in half seconds")
+            if unit == 60 and i == 2:  # "half a minute": no reader takes it to the second
+                raise Reject(f"code does not read how long {words!r} may be")
             n = 0 if i == 2 else _number(m.group("n"))
             if n is None:
                 raise Reject(f"cannot read the number in {words!r}")
-            return n * unit + unit // 2, unit // 2
+            return n * unit + unit // 2, min(unit // 2, 60)
     m = _PART_RE.fullmatch(words)
     if m is not None:
         n = _number(m.group("n"))
         if n is None:
             raise Reject(f"cannot read the number in {words!r}")
         unit = _unit(m.group("u"))
-        return n * unit, unit
+        return n * unit, min(unit, 60)
     m = _TWO_PARTS_RE.fullmatch(words)
     if m is not None:
         a, b = _PART_RE.fullmatch(m.group("a")), _PART_RE.fullmatch(m.group("b"))
@@ -4899,7 +5240,9 @@ def duration_range(as_written: str, claim: str = "", *, the_calls: bool = True) 
     """Seconds a stated call length allows, read from its words by code.
 
     - "two minutes" is 120 to 179, to the precision the words state; "a minute and a half" is
-      90 to 119; "two minutes and 30 seconds" is 150.
+      90 to 119; "two minutes and 30 seconds" is 150. "Half an hour" is 1800 to 1859 and "two
+      hours" 7200 to 7259: to the minute too (filler 45). A call a little longer than such a
+      length is the expert's (`_a_little_longer`).
     - "about two minutes" (or "approximately", "around", ...) is 90 to 150 (25% either side).
     - A word near the number has a far end on its own side (25%, at least 10 seconds) and a small
       allowance on the number's other side (5%, at least 5 seconds), since a call outside the
@@ -5455,6 +5798,71 @@ def coverage_gap(
     return None
 
 
+NOT_READ = "not tested, because no check read these words of the claim: "
+# A range whose words may or may not hold the record that decides the claim.
+ON_THE_EDGE = (
+    "not tested, because a record falls in the {} that opens or closes the claim's time range, and"
+    " these words may or may not include it: "
+)
+MANY_RANGES = (
+    "not tested, because these words can mean more than one time range, and the checks do not give"
+    " the same answer for each: "
+)
+LONGER = (
+    'not tested, because the claim gives a length of "{}", and a call up to a quarter longer may be'
+    " what it means: {}"
+)
+NOT_ANSWERED = (
+    "not tested, because the claim says the two spoke on a call, and code finds no answered {}call"
+    " in that time that it can tie to both of them"
+)
+# Where a claim turns from the quoted words to what they meant.
+_MEANS_RE = re.compile(
+    r"\b(?:meant|means?|meaning|referred|referring|refers|(?:shows?|showed|showing|told\s[^.]{1,60})"
+    r"\s+that)\b",
+    re.IGNORECASE,
+)
+
+
+_FOR_A_DAY_RE = re.compile(rf"\bfor\s+((?:{_WD_RE}|{_MONTH_RE})\b)", re.IGNORECASE)
+_QUOTE_JOIN_RE = re.compile(r"[\"\u201d]\s*,?\s*and\s+$", re.IGNORECASE)
+_ON_A_CALL_RE = re.compile(r"\b(?:on|during|in)\s+an?\s+(?:[\w-]+\s+){0,2}calls?\b", re.IGNORECASE)
+
+
+# "using Item 1", "from PETROV's phone": where a message was sent from, or found
+_USED_LEAD_RE = re.compile(
+    r"\b(?P<w>using|used|from|on|in|via|through|by|with)\s+(?:the\s+)?$", re.IGNORECASE
+)
+_THEIR_PHONE_RE = re.compile(
+    r"['’]s\s+(?:[\w-]+\s+){0,2}?(?:phone|telephone|device|handset|account|WhatsApp|Telegram|"
+    r"Signal|Instagram|Snapchat|Facebook|Messenger|Viber|WeChat|Kik|LINE|Discord)\b",
+    re.IGNORECASE,
+)
+
+
+def _years_on(t: datetime, n: int) -> datetime:
+    """The same day and clock time `n` years on; February 29 becomes March 1."""
+    try:
+        return t.replace(year=t.year + n)
+    except ValueError:
+        return t.replace(year=t.year + n, month=3, day=1)
+
+
+def _listed(words: Iterable[str]) -> str:
+    return ", ".join(f'"{w}"' for w in words)
+
+
+# How `range_words` reads the dates, times and zones of a claim: as this module reads them.
+_DATE_TIMES = range_words.Reader(
+    dates=lambda text: [
+        (m.span(), [(d.month, d.day, d.year) for d in date_mentions(m.group(0))])
+        for rx in (_DATE_RE, _NUM_DATE_RE)
+        for m in rx.finditer(text)
+    ],
+    times=lambda text: [(m.span(), time_mentions(m.group(0))) for m in _ANY_TIME_RE.finditer(text)],
+    zones=WRITTEN_ZONES,
+)
+
 # ---------------------------------------------------------------- words no check reads
 
 # The words a claim whose checks alone can make it SUPPORTED (communication, timing and count,
@@ -5968,7 +6376,7 @@ _SPAN_WORD_RE = re.compile(
 # - beside a call row, an app word ("app", "messaging", "service") is read only by a row on an
 #   app (`tests` "app"): the call log is no app.
 _WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
-_ZONE_WORD_RE = re.compile(rf"(?<![\w'\u2019-])(?:(?i:{_ZONE})|{_OTHER_ZONE}|{_ZONE_NAME})")
+_ZONE_WORD_RE = re.compile(rf"(?<![\w'\u2019-])(?:(?i:{_ZONE})|{_CITY}|{_OTHER_ZONE}|{_ZONE_NAME})")
 # a zone's word written alone ("..., Pacific.", "in the Pacific zone", "Mountain", "local"):
 # held whatever follows it, as a zone name is (validation overseer probe on #332 ff6ed80)
 _ZONE_LONE_WORD_RE = re.compile(
@@ -6450,7 +6858,7 @@ _SHAPE_FRAME_RE = re.compile(
 )
 # the words of a time frame no other rule names: a region's zone, "local time"
 _SHAPE_ZONE_RE = re.compile(
-    rf"{_ZONE}|(?i:\b(?:(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?"
+    rf"{_ZONE}|{_CITY}|(?i:\b(?:(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?"
     r"(?:\s+time)?|local\s+time|utc|gmt)\b)"
 )
 _SHAPE_WEEKDAY_RE = re.compile(rf"\b(?:{_WD_RE})\b", re.IGNORECASE)
@@ -6699,6 +7107,14 @@ def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = 
 # ---------------------------------------------------------------- the filler
 
 
+@dataclass(frozen=True)
+class _Longer:
+    """A call a little longer than the claim's length: the reason that names it, and its id."""
+
+    reason: str
+    records: list[str]
+
+
 class LocalAssumptionFiller:
     """A Filler for TemplateAssumptionBuilder, backed by a local JsonModel."""
 
@@ -6817,6 +7233,7 @@ class LocalAssumptionFiller:
         if gap:
             self._drop(claim, None, f"{gap}; the claim stays unproven", call.id)
             return []
+        out = [_with_loose_words(p, _unquoted(_flat(_nfc(claim.text)))) for p in out]
         if near:
             out = [_put_back(p, near) for p in out]
             if any(_is_near(p) and p.template_id not in about_a_day.TEMPLATES for p in out):
@@ -6824,11 +7241,649 @@ class LocalAssumptionFiller:
                 reason = "the claim's date is approximate, and no check reads this from one"
                 self._drop(claim, None, f"{reason}; the claim stays unproven", call.id)
                 return []
+        if longer := self._a_little_longer(claim, out):
+            why = f"{longer.reason}; the claim stays unproven"
+            self._drop(claim, None, why, call.id, longer.records)
+            return []
         if spoken := self.maybe_spoken(claim, out):
             why = f"{spoken.reason}; the claim stays unproven"
             self._drop(claim, None, why, call.id, spoken.records)
             return []
         return out
+
+    def _left_over(
+        self, claim: Claim, out: list[Proposal], allowed_ids: set[str], para: str = ""
+    ) -> list[Proposal]:
+        """The rows, once every word of the claim is read by one (`whole_claim`). Raises Reject
+        where a word no row read turns the claim's truth, or where a check fails while such a
+        word is unread; a word that does neither gets the claim an event, which only an expert
+        carries (`_add_unread_event`)."""
+        rows = [
+            p for p in out if p.is_core and isinstance(p.params, Mapping) and _tested(p.template_id)
+        ]
+        if not rows or self.gap(claim, out):
+            return out  # nothing code could decide, or a gap refuses them with its own reason
+        text = _apostrophes(_unquoted(_flat(_nfc(claim.text))))
+        if any(p.template_id == "meaning" for p in out) and (m := _MEANS_RE.search(text)):
+            text = text[: m.start()]  # what the words meant is the expert's to accept
+        read = self._read_words(claim, text, rows, out)
+        if "call" in read.tests and "message" not in read.tests:
+            out = self._answered(claim, text, out, read)
+        left = whole_claim.left_over(text, read, self.channels())
+        fails = bool(left or read.unheld or read.on_fail) and self._fails(claim, rows)
+        if fails and (unread := (*left.turns, *left.others, *read.on_fail)):
+            raise Reject(f"{NOT_READ}{_listed(unread)}")
+        self._other_ranges(claim, text, rows, _stated_years(claim.text, para))
+        carried = any(p.is_core and not _tested(p.template_id) for p in out)
+        if claim.claim_type not in _CHECKED_TYPES:
+            return out  # never decided for the claim without a reviewer
+        # an event leaves words to the expert, but no expert is shown that a count or a denial was
+        # read as another claim's
+        turned_round = left.denies or {"count", "absence"} & read.tests
+        # who a message went to is one more thing it states: a row that finds it was never sent is
+        # right without it, and one that finds it says nothing of who got it
+        turns = left.turns if fails else (*left.turns, *read.unheld)
+        if "absence" in read.tests and not fails:
+            turns += left.guessed
+        if turns and (not carried or turned_round):
+            raise Reject(f"{NOT_READ}{_listed(turns)}")
+        unread = left.narrows + left.others + left.asides
+        alone = "message" in read.tests and not fails and not carried
+        if alone and (said := whole_claim.replies(text)) and not self._replies(claim, rows):
+            unread += said  # nothing before it shows that it was a reply
+        if carried or not unread or fails and unread == left.asides:
+            return out
+        if "event" not in allowed_ids:
+            raise Reject(f"{NOT_READ}{_listed(unread)}")
+        return [*out, self._unread_event(out)]
+
+    def _replies(self, claim: Claim, rows: list[Proposal]) -> bool:
+        """Whether a message these rows find follows one from the other side: in the same
+        conversation, in the 24 hours before it, from another account, and from a party the rows
+        name where they name one beside the writer."""
+        for p in rows:
+            if p.template_id not in ("sender", "record_time"):
+                continue
+            try:
+                row = from_proposal(claim.id, p)
+            except ValueError:  # the builder refuses it too, with its own reason
+                continue
+            named = [
+                self.data.account_ids(x.keys)
+                for q in rows
+                if isinstance(q.params, Mapping) and q.template_id in ("sender", "record_time")
+                for x in parties(self.data, from_proposal(claim.id, q).params)
+            ]
+            ids = {i for r in run_checks(row, self.conn) for i in r.record_ids}
+            for i in sorted(ids):
+                got = self.conn.execute(
+                    "SELECT thread_id, sender_account_id, ts_utc FROM messages WHERE id = ?", (i,)
+                ).fetchone()
+                if got is None or got[1] is None or (at := _ts(got[2])) is None:
+                    continue
+                wrote = set().union(*(a for a in named if got[1] in a), {got[1]})
+                others = set().union(*(a for a in named if got[1] not in a))
+                for sender, when in self.conn.execute(
+                    "SELECT m.sender_account_id, m.ts_utc FROM messages m WHERE m.thread_id = ?"  # noqa: S608
+                    " AND m.id != ? AND m.ts_utc IS NOT NULL AND m.sender_account_id IS NOT NULL"
+                    f" AND {NOT_COPY}",
+                    (got[0], i),
+                ):
+                    if sender in wrote or others and sender not in others:
+                        continue
+                    first = _ts(when)
+                    if first is not None and at - timedelta(days=1) <= first < at:
+                        return True
+        return False
+
+    def _outcome(self, claim: Claim, row: Proposal) -> CheckOutcome | None:
+        return self._rows_outcome(claim.id, row)
+
+    def _rows_outcome(self, claim_id: str, row: Proposal) -> CheckOutcome | None:
+        """What a row's checks find: a failure, a pass of every one, or None for neither."""
+        try:
+            results = run_checks(from_proposal(claim_id, row), self.conn)
+        except ValueError:  # the builder refuses it too, with its own reason
+            return None
+        if any(r.outcome is CheckOutcome.FAIL for r in results):
+            return CheckOutcome.FAIL
+        passed = bool(results) and all(r.outcome is CheckOutcome.PASS for r in results)
+        return CheckOutcome.PASS if passed else None
+
+    def _other_ranges(self, claim: Claim, text: str, rows: list[Proposal], years: set[int]) -> None:
+        """Raises Reject where a row passes on one range the claim's words may mean and fails on
+        another: "since March 12" with that day's record or without it, "before March 12" when
+        nobody stated where the search began, "at about 9:00 p.m." and a record at 9:12, "March
+        12" with no year (`range_words.Held.others`)."""
+        for p in rows:
+            w = p.params.get("window")
+            if w is None or p.template_id == "weekday_date":
+                continue
+            held = self._range_held(text, p, w)
+            # the document states another year too, whether the phones hold records of it or not:
+            # no year is chosen
+            tz = ZoneInfo(w.tz)
+            read_in = {
+                t.astimezone(tz).year for t in (w.start_utc, w.end_utc - timedelta(seconds=1))
+            }
+            if held.no_year and years - read_in:
+                spans = (text[slice(*x)].strip() for x in held.no_year)
+                raise Reject(f"{NOT_READ}{_listed([*dict.fromkeys(spans)])}")
+            ranges = [
+                (span, *(t.replace(tzinfo=tz).astimezone(UTC) for t in (a, b)), edge)
+                for span, a, b, edge in held.others
+            ]
+            found = self._outcome(claim, p) if ranges or held.no_year else None
+            if found is None:
+                continue
+            edges = self._record_edges([]) if held.no_year else None
+            for span in held.no_year:
+                for n in (-1, 1):
+                    a, b = (_years_on(t.astimezone(tz), n) for t in (w.start_utc, w.end_utc))
+                    if edges is None or edges[0] > b or a > edges[1]:
+                        continue  # no record of the phones is from that year's day
+                    if found is CheckOutcome.PASS and p.template_id != "no_contact":
+                        if a.year in years:  # "December 30 to January 2", in either year
+                            raise Reject(f"{NOT_READ}{_listed([text[slice(*span)].strip()])}")
+                        continue
+                    ranges.append((span, a.astimezone(UTC), b.astimezone(UTC), ""))
+            for span, a, b, edge in ranges:
+                words = _listed([text[slice(*span)].strip()])
+                why = f"{ON_THE_EDGE.format(edge)}{words}" if edge else f"{MANY_RANGES}{words}"
+                if a > b:  # "no contact since March 12", the day of the last record there is
+                    if found is CheckOutcome.FAIL and p.template_id == "no_contact":
+                        raise Reject(why)
+                    continue
+                other = replace(
+                    p,
+                    params={
+                        **p.params,
+                        "window": w.model_copy(update={"start_utc": a, "end_utc": b}),
+                    },
+                )
+                then = self._outcome(claim, other)
+                # a pass on a wider range may lie past the log's end, or meet a second record
+                wider = a <= w.start_utc and b >= w.end_utc
+                loose = found is CheckOutcome.PASS and (wider or p.template_id == "no_contact")
+                if then is CheckOutcome.FAIL if loose else then is not found:
+                    raise Reject(why)
+
+    def _range_held(self, text: str, p: Proposal, w: TimeWindow) -> range_words.Held:
+        w = loose_time.marked(w, text)
+        absent = p.template_id == "no_contact"
+        if (
+            (it := loose_time.read(w.raw))
+            and not it.is_open
+            and p.template_id in loose_time.TEMPLATES
+        ):
+            # the checks themselves try each reading of "shortly after 9 p.m."
+            if (said := loose_time.read(text)) and said.kind == it.kind:
+                got = range_words.loose(text, w, _DATE_TIMES, (said.start, said.end))
+                if got is not None:
+                    return got
+        first = whole_claim.FIRST_CONTACT_RE.search(text) if absent else None
+        return range_words.held(
+            text, w, _DATE_TIMES, self._tied_days(text), until=first is not None, absent=absent
+        )
+
+    def _answered(
+        self, claim: Claim, text: str, out: list[Proposal], read: whole_claim.Read
+    ) -> list[Proposal]:
+        """The rows, their call's time row asking for an answered call where the claim says the two
+        spoke on it: a missed call or a voicemail in that time shows no such thing. Raises Reject
+        when the log holds a call there and none it shows answered."""
+        if {"length", "answered", "absence"} & read.tests:
+            return out
+        if not whole_claim.says_they_spoke(text):
+            return out
+        timed = [
+            i
+            for i, p in enumerate(out)
+            if p.is_core
+            and p.template_id == "record_time"
+            and isinstance(p.params, Mapping)
+            and not p.params.get("quoted_text")
+        ]
+        if not timed or self._fails(claim, [out[i] for i in timed]):
+            return out  # no call there at all
+        apps = {str(c).strip() for i in timed for c in out[i].params.get("channels") or ()}
+        named = sorted(a for a in apps if a.casefold() != CALL_CHANNEL)
+        on = f"{' or '.join(named)} " if named else ""  # "had a WhatsApp call"
+        made = [
+            replace(p, params={**p.params, "duration_s": ANSWERED_S}) if i in timed else p
+            for i, p in enumerate(out)
+        ]
+        if not all(self._passes(claim, made[i]) for i in timed):
+            raise Reject(NOT_ANSWERED.format(on))
+        for i in timed:
+            ids = {
+                x
+                for r in run_checks(from_proposal(claim.id, made[i]), self.conn)
+                for x in r.record_ids
+            }
+            if ids and self._voicemails(ids) == len(ids):
+                raise Reject(NOT_ANSWERED.format(on))  # its length is the recording's, not a talk's
+        read.tests.add("spoke")
+        return made
+
+    def _a_little_longer(self, claim: Claim, out: list[Proposal]) -> _Longer | None:
+        """Why no row may contradict a length the claim gives in hours or halves of one: a call up
+        to a quarter longer is there, and "an hour" may be said of it. None where no such length
+        fails, or where no such call is there."""
+        text = _apostrophes(_unquoted(_flat(_nfc(claim.text))))
+        for p in out:
+            d = p.params.get("duration_s") if isinstance(p.params, Mapping) else None
+            if not d or tuple(d) == ANSWERED_S or not self._fails(claim, [p]):
+                continue
+            low, high = d
+            said = [
+                text[a:b]
+                for a, b in _tested_lengths_in(text, {(low, high)})[0]
+                if re.search(r"(?i)hours?\b|\bhrs?\b", text[a:b])
+            ]
+            if not said or high != low + 59:
+                continue
+            longer = replace(p, params={**p.params, "duration_s": (low, round(low * 1.25))})
+            try:
+                results = run_checks(from_proposal(claim.id, longer), self.conn)
+            except ValueError:  # the builder refuses it too, with its own reason
+                continue
+            if any(r.outcome is CheckOutcome.FAIL for r in results):
+                continue
+            calls = []
+            for i in sorted({i for r in results for i in r.record_ids}):
+                row = self.conn.execute(
+                    "SELECT duration_s FROM calls WHERE id = ?", (i,)
+                ).fetchone()
+                if row and row[0] is not None and high < row[0] <= round(low * 1.25):
+                    calls.append((i, row[0]))
+            if calls:
+                listed = ", ".join(f"{i} ({n} s)" for i, n in calls)
+                return _Longer(LONGER.format(said[0], listed), [i for i, _ in calls])
+        return None
+
+    def _voicemails(self, ids: set[str]) -> int:
+        """How many of these calls the log says were voicemails."""
+        if not self.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'call_kinds'"
+        ).fetchone():
+            return 0  # a case made before schema 0.10.0
+        (n,) = self.conn.execute(
+            "SELECT COUNT(*) FROM call_kinds WHERE kind = 'voicemail'"
+            " AND call_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(ids)),),
+        ).fetchone()
+        return int(n)
+
+    def _passes(self, claim: Claim, row: Proposal) -> bool:
+        results = run_checks(from_proposal(claim.id, row), self.conn)
+        return bool(results) and all(r.outcome is CheckOutcome.PASS for r in results)
+
+    def _fails(self, claim: Claim, rows: list[Proposal]) -> bool:
+        """Whether a check of these rows fails, which would make the claim CONTRADICTED."""
+        for p in rows:
+            try:
+                row = from_proposal(claim.id, p)
+            except ValueError:  # the builder refuses it too, with its own reason
+                continue
+            if any(r.outcome is CheckOutcome.FAIL for r in run_checks(row, self.conn)):
+                return True
+        return False
+
+    def _read_words(
+        self, claim: Claim, text: str, rows: list[Proposal], proposals: list[Proposal]
+    ) -> whole_claim.Read:
+        """What the rows test, and where the claim's text writes it."""
+        read = whole_claim.Read()
+        for p in rows:
+            self._read_row(text, p, read)
+        lengths = {tuple(d) for p in rows if (d := p.params.get("duration_s"))}
+        if lengths:
+            for st, en in _tested_lengths_in(text, lengths)[0]:
+                lead = _LEAD_BEFORE_RE.search(text[:st])
+                read.used.append((lead.start() if lead else st, en))
+        apps = {str(c).strip().casefold() for p in rows for c in p.params.get("channels") or ()} - {
+            CALL_CHANNEL
+        }
+        read.parties = self._parties_read(text, rows, proposals, apps)
+        self._phones_used(text, rows, proposals, read)
+        owners = {d: person for _, d, person, status in self.data.stipulations
+                  if status == "confirmed"}  # fmt: skip
+        try:
+            read.people = [
+                (pid, sp) for pid, spans in self._person_spans(text).items() for sp in spans
+            ]
+        except Reject:
+            pass
+        read.people += [(owners.get(d, d), (st, en)) for d, st, en in self._phone_spans(text)]
+        read.used += read.parties
+        apps_from = len(read.used)
+        for n in sorted(apps):
+            for w in (n, *APP_ALIASES.get(n, ()), *CHANNEL_WORDS.get(n, ())):
+                read.used += self._app_mentions(text, w)
+        for (_, a), (b, _) in pairwise(sorted(set(read.used[apps_from:]))):
+            if m := re.fullmatch(r"\s*,?\s*(or)\s+", text[a:b], re.IGNORECASE):
+                read.used.append((a + m.start(1), a + m.end(1)))  # "on Telegram or Viber"
+                first = min(st for st, en in read.used[apps_from:] if en == a)
+                if m := re.search(r"(?i)\beither\s+(?:the\s+)?$", text[:first]):
+                    read.used.append(m.span())
+        if "message" in read.tests and not told_or_typed.names_a_message(text):
+            # "on a call, REYES told DIAZ (quote)": whether a call may hold the words is asked
+            # after this (`told_or_typed`)
+            for m in _ON_A_CALL_RE.finditer(text):
+                read.asides.append(m.group(0))
+                read.used.append(m.span())
+        counts = {p.params.get("expected_count") for p in rows} - {None}
+        if (entries := sum(p.template_id == "contact_entry" for p in rows)) > 1:
+            counts.add(entries)  # "lists two numbers, ... and ..."
+        for m in re.finditer(r"(?<![\w.,:/])[\w-]+", text):
+            if (got := self._count_mentions(f"exactly {m.group(0)}")) and got[0] in counts:
+                read.used.append(m.span())
+        if "count" in read.tests:
+            read.used += self._bounds_read(text, counts)
+        self._read_quotes(claim, rows, proposals, apps, read)
+        return read
+
+    def _bounds_read(self, text: str, counts: set[int | None]) -> Iterator[tuple[int, int]]:
+        """Where the text writes the bound of a number the count row holds: "no more than" of "no
+        more than five calls", "or fewer" of "five or fewer". Not "no calls more than five minutes
+        long", nor a bound on a length."""
+        for m in re.finditer(rf"(?i)(?<![\w.,:/])(?:\d+|{_NUMBER_WORD})(?![\w-])", text):
+            got = self._count_mentions(f"exactly {m.group(0)}")
+            if not got or got[0] not in counts or _UNIT_AFTER_RE.match(text, m.end()):
+                continue
+            for rx in (_AT_LEAST_RE, _AT_MOST_RE):
+                yield from (
+                    b.span()
+                    for b in rx.finditer(text)
+                    if re.fullmatch(r"(?i)\s+(?:a\s+total\s+of\s+)?", text[b.end() : m.start()])
+                )
+            for rx in (_OR_MORE_RE, _OR_FEWER_RE):
+                if b := rx.match(text[m.end() :]):
+                    yield m.end(), m.end() + b.end()
+
+    def _read_row(self, text: str, p: Proposal, read: whole_claim.Read) -> None:
+        """Adds what kinds of thing one row tests, and the date and time words its range holds."""
+        q, tests = p.params, read.tests
+        channels = {str(c).strip().casefold() for c in q.get("channels") or ()}
+        if p.template_id == "caller" or (
+            p.template_id == "record_time" and not q.get("quoted_text")
+        ):
+            tests.add("call")
+        elif CALL_CHANNEL in channels:
+            tests |= {"call", "message"} if channels - {CALL_CHANNEL} else {"call"}
+        else:
+            tests.add("message")
+        if channels - {CALL_CHANNEL}:
+            tests.add("app")
+        if p.template_id in ("sender", "caller") or q.get("sent_by") or q.get("called_by"):
+            tests.add("direction")
+        if p.template_id in ("sender", "message_count", "contact_entry", "no_contact"):
+            tests.add({"message_count": "count", "contact_entry": "contact",
+                       "no_contact": "absence"}.get(p.template_id, "sender"))  # fmt: skip
+        if p.template_id == "no_contact" and not channels:
+            tests |= {"call", "message"}
+        if sum(len(q.get(f) or ()) for f in (*PARTY_FIELDS, "device_ids")) > 1:
+            tests.add("two")
+        if d := q.get("duration_s"):
+            tests.add("answered" if tuple(d) == ANSWERED_S else "length")
+        if (w := q.get("window")) is not None:
+            if p.template_id == "weekday_date":
+                # the day the message's own words mean: "sunday 9pm", for Sunday, March 22, 2026
+                shown = _FOR_A_DAY_RE.search(text)
+                if shown is None:
+                    return
+                text = " " * shown.start(1) + text[shown.start(1) :]
+            first = (
+                whole_claim.FIRST_CONTACT_RE.search(text) if p.template_id == "no_contact" else None
+            )
+            held = self._range_held(text, p, w)
+            if first and held.used:
+                read.used.append(first.span())
+            read.used += held.used
+            read.guessed += [text[a:b].strip() for a, b in held.guessed]
+            read.turned += [text[a:b].strip() for a, b in held.unread]
+            if p.template_id != "no_contact":
+                read.unheld += [text[a:b].strip() for a, b in held.each]
+
+    def _tied_days(self, text: str) -> list[tuple[tuple[int, int], date]]:
+        """Where the claim writes a day by a defined event, with that day (`event_windows`)."""
+        windows = event_windows(text, self._events()) or []
+        found = sorted((s, t) for ev in self._events() for s, t in case_events.spans(ev.name, text))
+        out = []
+        for (s, t), w in zip(found, windows, strict=False):
+            tie = _EVENT_TIE_RE.search(text[:s])
+            out.append(((tie.start() if tie else s, t), w.start.date()))
+        return out
+
+    def _parties_read(
+        self, text: str, rows: list[Proposal], proposals: list[Proposal], apps: set[str]
+    ) -> list[tuple[int, int]]:
+        """Where the text writes a person, a phone, an account or a number the rows hold."""
+
+        def held(field: str) -> set[str]:
+            return {str(x) for p in rows for x in p.params.get(field) or ()}
+
+        persons, accounts, devices = held("person_ids"), held("account_ids"), held("device_ids")
+        written = {_nfc(h).strip().casefold() for h in held("handles")}
+        for people in self._binders(proposals).values():
+            persons |= set(people)
+        spans: list[tuple[int, int]] = []
+        try:
+            spans += [
+                sp
+                for pid, theirs in self._person_spans(text).items()
+                if pid in persons
+                for sp in theirs
+            ]
+        except Reject:
+            pass
+        known = self.data.accounts
+        owned = {  # phone -> its confirmed user
+            d: person for _, d, person, status in self.data.stipulations if status == "confirmed"
+        }
+        mine = {known[i].key for i in accounts if i in known}
+        phones = devices | {
+            a.device_id for a in known.values() if a.key in mine and a.device_id is not None
+        }
+        spans += [
+            (st, en)
+            for did, st, en in self._phone_spans(text)
+            if did in phones or owned.get(did) in persons
+        ]
+        # each person's accounts on the apps the rows search, or those a row names one by one:
+        # "REYES, using (646) 555-0177" is
+        # read only when that number is on all of them, or a message from REYES's other number
+        # would pass
+        theirs: dict[str, set[str]] = {}
+        for _, i, person in self.data.links:
+            if person in persons and i in known:
+                theirs.setdefault(person, set()).update(
+                    a.id for a in known.values() if a.key == known[i].key
+                )
+        for a in known.values():
+            if a.device_id is not None and owned.get(a.device_id) in persons:
+                theirs.setdefault(owned[a.device_id], set()).add(a.id)
+        alone = {a.id for a in known.values() if a.key in mine or a.device_id in devices}
+        # a row on "imessage" searches the app that holds iMessages (iOS "Native Messages")
+        on = apps | {
+            c.strip().casefold() for c in self.channels() if self._stored_services(c) & apps
+        }
+        for person in theirs.keys() - held("person_ids"):
+            theirs[person] &= alone
+
+        def reads(holders: set[str]) -> bool:
+            of = [ids for ids in theirs.values() if ids & holders]
+            for ids in of:
+                searched = {i for i in ids if not apps or known[i].app.strip().casefold() in on}
+                if not searched or not (searched <= holders or self._as_well(rows, holders & ids)):
+                    return False
+            return bool(of) or bool(holders & alone)
+
+        def places(words: str) -> list[tuple[int, int]]:
+            return [
+                m.span()
+                for m in re.finditer(rf"(?<!\w){re.escape(words)}(?!\w)", text, re.IGNORECASE)
+            ]
+
+        low = text.casefold()
+        names: dict[str, set[str]] = {}
+        for a in known.values():
+            for x in (a.identifier, a.display_name):
+                if x and len(n := _nfc(x).strip().casefold()) > 1 and n in low:
+                    names.setdefault(n, set()).add(a.id)
+        for n, holders in names.items():
+            if n in written or reads(holders):
+                spans += places(n)
+        for n in written - names.keys():
+            spans += places(n)
+        # "DIAZ ((212) 555-2220)": the outer brackets are the sentence's
+        for m in _PHONE_RE.finditer(text.replace("((", " (").replace("))", ") ")):
+            digits = m.group(0).strip(" .,-")
+            if digits.count(")") > digits.count("("):
+                digits = digits[:-1]
+            n = phone_digits(digits)
+            if n is None:
+                continue
+            holders = {a.id for a in known.values() if _same_number(n, a)}
+            if reads(holders) or not holders and any(phone_digits(h) == n for h in written):
+                spans.append(m.span())
+        return spans + [
+            (st, en)
+            for ident, st, en in self._numbers_named(text)
+            if reads(
+                {
+                    a.id
+                    for a in known.values()
+                    if account_names.holds(ident, a.identifier or "", a.app or "")
+                }
+            )
+        ]
+
+    def _as_well(self, rows: list[Proposal], holders: set[str]) -> bool:
+        """Whether the rows that search a person come out the same on one account of theirs
+        alone: "REYES sent (quote) from (212) 555-0199", where REYES has a Telegram account too."""
+        people = {
+            person
+            for _, i, person in self.data.links
+            if i in self.data.accounts
+            and any(self.data.accounts[i].key == self.data.accounts[h].key for h in holders)
+        }
+        mine = [p for p in rows if people & {str(x) for x in p.params.get("person_ids") or ()}]
+        if not mine or len(people) != 1 or any(p.params.get("sent_by") for p in mine):
+            return False
+        claim_id = "one-account"
+        same = []
+        for h in sorted(holders):
+            ends = set()
+            for p in mine:
+                other = replace(
+                    p,
+                    params={
+                        **p.params,
+                        "person_ids": [x for x in p.params["person_ids"] if str(x) not in people],
+                        "account_ids": [*(p.params.get("account_ids") or ()), h],
+                    },
+                )
+                ends.add((self._rows_outcome(claim_id, p), self._rows_outcome(claim_id, other)))
+            same.append(all(a is not None and a is b for a, b in ends))
+            failed = any(a is CheckOutcome.FAIL for a, _ in ends)
+            if same[-1] and not failed:
+                return True
+            if not same[-1] and failed:
+                return False
+        return bool(same) and all(same)
+
+    def _phones_used(
+        self, text: str, rows: list[Proposal], proposals: list[Proposal], read: whole_claim.Read
+    ) -> None:
+        """A phone the claim says a message was sent from, or that the parties used, when it is
+        not theirs. A row that names a phone searches the records found on it, whoever wrote
+        them: "REYES, using Item 1, wrote (quote)" is not shown by a message REYES sent to Item 1.
+        So such a phone turns the claim. One a message was only found on ("on Item 1, REYES
+        wrote") does so where a check fails: another person may have written it there."""
+        known, stips = self.data.accounts, self.data.stipulations
+        by_row = self._binders(proposals)
+        wrote = [
+            i
+            for i, p in enumerate(proposals)
+            if any(p is r for r in rows)
+            and (
+                p.template_id in ("sender", "caller")
+                or p.params.get("sent_by")
+                or p.params.get("called_by")
+            )
+        ]
+        counting = {"count", "absence"} & read.tests
+        some = wrote or [i for i, p in enumerate(proposals) if any(p is r for r in rows)]
+        people = {pid for i in some for pid in by_row.get(i, {})}
+        named = {str(a) for i in some for a in proposals[i].params.get("account_ids") or ()}
+        their_phones = {d for _, d, person, st in stips if st == "confirmed" and person in people}
+        theirs = named | {i for _, i, person in self.data.links if person in people}
+        keys = {known[a].key for a in theirs if a in known}
+        their_phones |= {a.device_id for a in known.values() if a.key in keys and a.device_id}
+        searched = {str(d) for p in rows for d in p.params.get("device_ids") or ()}
+        accounts = {str(a) for p in rows for a in p.params.get("account_ids") or ()}
+        searched |= {known[a].device_id for a in accounts if a in known}
+        for did, st, en in self._phone_spans(text):
+            words = text[st:en].strip()
+            lead = _USED_LEAD_RE.search(text[:st])
+            if counting and did not in searched and lead:
+                read.turned.append(words)  # its records are not the only ones searched
+            elif lead and did not in their_phones:
+                found_on = lead["w"].casefold() in ("on", "in")
+                (read.on_fail if found_on or not people | named else read.turned).append(words)
+        if wrote and not counting:
+            try:
+                spans = self._person_spans(text)
+            except Reject:
+                return
+            for pid, theirs in spans.items():
+                for st, en in theirs:
+                    if pid in people or not _THEIR_PHONE_RE.match(text, en):
+                        continue
+                    if lead := _USED_LEAD_RE.search(text[:st]):
+                        found_on = lead["w"].casefold() in ("on", "in")
+                        (read.on_fail if found_on else read.turned).append(text[st:en].strip())
+
+    def _read_quotes(
+        self,
+        claim: Claim,
+        rows: list[Proposal],
+        proposals: list[Proposal],
+        apps: set[str],
+        read: whole_claim.Read,
+    ) -> None:
+        """Adds the quoted words of the claim no row reads: a message no row searches for, or the
+        name of a party no row holds ('sent (quote) to "Lou"')."""
+
+        def key(x: str) -> str:
+            return re.sub(r"[\W_]+", "", _nfc(x).casefold())
+
+        flat = _flat(_nfc(claim.text))
+        names = {key(n) for n in self._names(claim.text)}
+        searched = {key(str(q)) for p in proposals if isinstance(p.params, Mapping)
+                    and (q := p.params.get("quoted_text"))}  # fmt: skip
+        counting = {"count", "absence"} & read.tests
+        for m in _QUOTE_SPAN_RE.finditer(flat):
+            words = m.group(0)[1:-1].strip()
+            if not key(words):
+                continue
+            if key(words) in names:
+                read.names.append(m.span())
+            if whole_claim.ALIAS_RE.search(flat[: m.start()]):
+                read.asides.append(words)
+            elif key(words) in names and _quote_is_a_party(flat, *m.span()):
+                name = words.rstrip(" ,.")
+                if self._parties_read(name, rows, proposals, apps):
+                    continue
+                (read.turned if counting else read.unheld).append(words)
+            elif counting:
+                read.turned.append(words)  # a count of messages reads no words
+            elif not any(key(words) in q for q in searched):
+                # '(quote) and "the courier is late"': one more message, said of the same people
+                other = _QUOTE_JOIN_RE.search(flat[: m.start()])
+                (read.asides if other else read.unread).append(words)
 
     def maybe_spoken(self, claim: Claim, proposals: list[Proposal]) -> told_or_typed.Spoken | None:
         """Why the words may have been said on a call, so no typed message settles the claim
@@ -7303,6 +8358,13 @@ class LocalAssumptionFiller:
             noun = m.group("noun").casefold()
             if not unquoted_whole[at].isspace() and not any(noun in e.split() for e in extra):
                 extra.append(noun)
+        # "from March 10, 2026, through March 14, 2026": the word that joins the two ends of a
+        # range a row tests whole says nothing more (find W30)
+        cut += [
+            m.span("join")
+            for m in _DAYS_THROUGH_RE.finditer(bare)
+            if not ranges or any(a <= m.start("first") and m.end() <= b for a, b in ranges)
+        ]
         # "at 9 p.m. and at 10 p.m.": a time of day outside every kept range is one no row
         # tests (Claude review on #265); with no range at all, `coverage_gap` asks for one
         if ranges and any(
@@ -7461,7 +8523,9 @@ class LocalAssumptionFiller:
         # acts are read before apps are blanked: "texted" names the phone's own messages apps
         # and is still an act
         acted = _blank(bare, cut)
-        # the call log's channel "call" is no app's name: "called" and "a call" are read by
+        if "call" in tests:  # "spoke with REYES by phone": the call row reads "by phone"
+            cut += [m.span(1) for m in _SPOKE_BY_PHONE_RE.finditer(bare) if m.group(1)]
+            # the call log's channel "call" is no app's name: "called" and "a call" are read by
         # `_GATED_WORDS` (Claude review on #265)
         apps = {c.casefold() for c in self.channels()} - {CALL_CHANNEL}
         apps |= {a.casefold() for words in APP_ALIASES.values() for a in words}
@@ -7978,15 +9042,12 @@ class LocalAssumptionFiller:
             if accounts:
                 params["account_ids"] = accounts
 
-        if (
-            p.count is not None
-            and tpl.id == "record_time"
-            and counts_calls(claim.text, p.count.value)
-        ):
+        counted = self._count_words(claim.text)
+        if p.count is not None and tpl.id == "record_time" and counts_calls(counted, p.count.value):
             pass  # a time range takes no count; code adds the count of calls (_add_call_count)
         elif p.count is not None:
             sent = sent_form(claim.text, p.count.value) if tpl.id == "message_count" else None
-            params["count_op"] = count_op(claim.text, p.count.value, one_way=sent is not None)
+            params["count_op"] = count_op(counted, p.count.value, one_way=sent is not None)
             params["expected_count"] = p.count.value
             if sent is not None:
                 # "SUBJECT-2 sent SUBJECT-1 three messages": only that side's (ruling R2)
@@ -8000,7 +9061,7 @@ class LocalAssumptionFiller:
                 self._plain_prefix(claim.text, lead + sent_at.start("subject"))
                 params["sent_by"] = self._sent_by(sent, params)
                 code_made = True
-            if tpl.id == "message_count" and counts_calls(claim.text, p.count.value):
+            if tpl.id == "message_count" and counts_calls(counted, p.count.value):
                 self._count_calls(claim, params)
                 # The phone it may read from the claim gives the window its zone (Codex on #169).
                 device_ids = list(params.get("device_ids", device_ids))
@@ -8008,13 +9069,13 @@ class LocalAssumptionFiller:
 
         between = exchanged(claim.text) if tpl.id == "message_count" else None
         if between is not None and not counts_calls(
-            claim.text, p.count.value if p.count is not None else -1
+            counted, p.count.value if p.count is not None else -1
         ):
             # "exchanged messages": at least one message each way (ruling R3). With no number,
             # that is at least two messages; a stated number is still compared.
             if p.count is None:
                 apps = _app_words(params)
-                if states_a_count(claim.text) or set(_words(between).split()) - apps - {"text"}:
+                if states_a_count(counted) or set(_words(between).split()) - apps - {"text"}:
                     # "exchanged exactly three ..." or "exchanged dozens of ...": a count the
                     # model did not give is not read as "at least two" (Codex on #172)
                     raise Reject("the claim states how many messages; the model gave no count")
@@ -8120,7 +9181,10 @@ class LocalAssumptionFiller:
                     device_ids,
                     tpl.id,
                     p.quoted_text,
+                    said_in=claim.paragraph_id,
                 )
+            except StrayZone:
+                raise  # no other range of this claim's is known to be in that zone either
             except Reject as refused:
                 # The model's range is refused; use the range the claim states that day.
                 try:
@@ -8232,7 +9296,7 @@ class LocalAssumptionFiller:
         form the phone must stand as a side, at the clause's start or after "with" or "and":
         "X exchanged messages on the TARGET PHONE" names where, not with whom. Returns True
         when it added the side."""
-        if count is not None and counts_calls(claim_text, count.value):
+        if count is not None and counts_calls(self._count_words(claim_text), count.value):
             return False  # a count of calls reads its phone's side in _count_calls
         people = list(params.get("person_ids", []))
         if len(people) + bool(params.get("account_ids") or params.get("handles")) != 1:
@@ -8282,6 +9346,7 @@ class LocalAssumptionFiller:
         """The first word of the clause that says "exchanged" that is not a side, a phone, the
         count, the app or a plain joining word; None when there is none. The sides are the
         assumption's persons by name and its accounts by identifier, display name or number."""
+        claim_text = _plain_bounds(claim_text)
         words = _unquoted(_flat(_nfc(claim_text)))
         # The whole clause from "exchanged" to the end, commas and all: "... in Spanish, on
         # dev:p1." keeps "in Spanish" in it (Codex on #172). A side's name in quotation marks
@@ -8483,10 +9548,17 @@ class LocalAssumptionFiller:
             raise Reject(
                 "the claim says what a message refers to, so its stated time may be that act's"
             )
+        if year := unread_year(claim.text):
+            raise Reject(year)
         stated = stated_windows(claim.text, para)
         unread = stated is None
         if stated is None:
             part = stated_part_day(claim.text, para)
+            if part is not None and template_id in ("record_time", "caller"):
+                # "After 9 p.m. on March 12": as the claim writes it, since a later day is after
+                # it too, unlike "On March 12, after 9 p.m." (`loose_time`)
+                m = _TIME_THEN_DATE_RE.search(_unquoted(claim.text))
+                part = part if m is None else replace(part, raw=m.group(0))
             stated = [part] if part is not None else []
         tied = event_windows(claim.text, self._events())
         if tied is None and not stated:
@@ -8517,7 +9589,9 @@ class LocalAssumptionFiller:
                 raise Reject("the claim takes the event's day out, or names one of several")
             # A day code reads from the expert's event, not from words the claim writes, so it
             # is not a date check_window can find in the claim (case_events, schema 0.7.0).
-            return self._zoned_window(None, w.start, w.end, device_ids, w.raw)
+            return self._zoned_window(
+                None, w.start, w.end, device_ids, w.raw, said_in=claim.paragraph_id
+            )
         if near is not None and len(stated) > 1:
             try:
                 day = datetime.fromisoformat(near).date()
@@ -8553,7 +9627,16 @@ class LocalAssumptionFiller:
             template_id,
         )
         self._check_names(claim.text, template_id, "date")
-        return self._zoned_window(w.zone, w.start, w.end, device_ids, w.raw, w.stated)
+        return self._zoned_window(
+            w.zone,
+            w.start,
+            w.end,
+            device_ids,
+            w.raw,
+            w.stated,
+            text=claim.text,
+            said_in=claim.paragraph_id,
+        )
 
     def the_quote(self, claim: Claim, out: list[Proposal]) -> str | None:
         """The one message the claim quotes, word for word, or None.
@@ -8754,10 +9837,42 @@ class LocalAssumptionFiller:
             out = self._shaped(claim, self._bind_named_app(claim, out), call_id)
             out = self._add_meaning(claim, out, allowed_ids, call_id)
             out = self._add_unread_event(claim, out, allowed_ids, call_id)
-            return self._shaped(claim, self._tie_account_people(claim, out), call_id)
+            out = self._shaped(claim, self._tie_account_people(claim, out), call_id)
+            out = self._texts_by_any_service(claim, out)
+            return self._left_over(claim, out, allowed_ids, para)
         except Reject as e:
             self._drop(claim, None, f"code could not read the claim's own words: {e}", call_id)
             return []
+
+    def _texts_by_any_service(self, claim: Claim, out: list[Proposal]) -> list[Proposal]:
+        """A quoted message the claim calls a text ("texted", "a text message") on an app named
+        for one service ("SMS", as AXIOM and Cellebrite name it), where the case stores another
+        service's messages on that app: a text may be an SMS, an MMS, an iMessage or an RCS
+        message, so the row reads the app beside all four (`channels.any_service`). A claim that
+        writes a service ("an SMS", "an iMessage") keeps the app alone, and so does every claim
+        of a case whose app holds only the service it is named for."""
+        bare = self._service_bare(claim.text)
+        text = _TEXT_MESSAGE_RE.search(bare) or _A_TEXT_RE.search(bare)
+        if not text or _PHONE_APP_WORD_RE.search(bare):
+            return out
+        done: list[Proposal] = []
+        for p in out:
+            given = list(p.params.get("channels") or ()) if isinstance(p.params, dict) else []
+            if (
+                p.template_id in MESSAGE_TEXT_TEMPLATES
+                and p.params.get("quoted_text")  # type: ignore[union-attr]
+                and given
+                and all(c.strip().lower() in SERVICE_CHANNELS for c in given)
+                and not set(given) & SERVICE_CHANNELS
+                and any(self._stored_services(c) - {c.strip().lower()} for c in given)
+            ):
+                p = replace(
+                    p,
+                    params={**p.params, "channels": [*given, *sorted(SERVICE_CHANNELS)]},
+                    code_made=True,
+                )
+            done.append(p)
+        return done
 
     def _person_s_number(
         self, claim: Claim, out: list[Proposal], allowed_ids: set[str]
@@ -8948,7 +10063,7 @@ class LocalAssumptionFiller:
         (validation fill f). The phone's side is its exact owner (`_count_calls`)."""
         if "message_count" not in allowed_ids or any(p.template_id == "message_count" for p in out):
             return out
-        value = stated_call_count(claim.text)
+        value = stated_call_count(self._count_words(claim.text))
         bare = _unquoted(_nfc(claim.text))
         if time_mentions(bare) and _ONE_CALL_RE.search(bare):
             # "two calls ..., including a call at about 9:00 p.m.": the time range dates one
@@ -8966,7 +10081,10 @@ class LocalAssumptionFiller:
             return out
         allowed = TEMPLATES["message_count"].allowed
         params = {k: v for k, v in dict(times[0].params).items() if k in allowed}
-        params |= {"count_op": count_op(claim.text, value), "expected_count": value}
+        params |= {
+            "count_op": count_op(self._count_words(claim.text), value),
+            "expected_count": value,
+        }
         try:
             self._count_calls(claim, params)
         except Reject:
@@ -9152,7 +10270,9 @@ class LocalAssumptionFiller:
         whole = no_contact.whole_period(said[0]) if len(said) == 1 else None
         if whole is not None:
             start, end, raw = whole
-            window = self._zoned_window(None, start, end, devices, raw)
+            window = self._zoned_window(
+                None, start, end, devices, raw, text=claim.text, said_in=claim.paragraph_id
+            )
         else:
             for w in _words(f"{lead} {tail}").split():
                 if not (w in _PREFIX_WORDS or w in _MONTHS or w in _WEEKDAYS or w.isdigit()):
@@ -10538,6 +11658,23 @@ class LocalAssumptionFiller:
         except Reject:
             return []
 
+    def _count_words(self, claim_text: str) -> str:
+        """The claim with every name of a phone, a person or a number blanked out by letters,
+        same length: the "1" of "Item 1" and the "2" of "TARGET PHONE 2" count nothing
+        ("Item 1 exchanged WhatsApp messages", "Item 1 had calls"; filler 44)."""
+        text = _nfc(claim_text)
+        bare = _unquoted(text)
+        spans = self._party_name_spans(bare)
+        for named in (self._phone_spans, self._numbers_named):
+            try:
+                spans += [(st, en) for _, st, en in named(bare)]
+            except Reject:
+                pass  # a name in lower case, which the readers of each name refuse themselves
+        out = list(text)
+        for st, en in spans:
+            out[st:en] = "x" * (en - st)
+        return "".join(out)
+
     def _names_written(self, text: str) -> frozenset[str]:
         """The names the case's records give, as the claim writes them outside quotes: a
         person the expert created or an alias of theirs (`_person_spans`), and a phone's name
@@ -10810,7 +11947,10 @@ class LocalAssumptionFiller:
             if canon is None:
                 raise Reject(f"channel {name!r} is not an app in this case")
             words = CHANNEL_WORDS.get(canon.casefold(), (canon.casefold(),))
-            if not any(_has_word(claim_text, w) for w in words):
+            by_phone = canon.casefold() == CALL_CHANNEL and _SPOKE_BY_PHONE_RE.search(
+                _unquoted(claim_text)
+            )
+            if not by_phone and not any(_has_word(claim_text, w) for w in words):
                 # a count or absence on an app that holds several services reads the one the
                 # claim names, when the case stores it (`_service_scope`); it is rebound later
                 services = template_id in WHOLE_APP_TEMPLATES and bool(
@@ -10970,6 +12110,18 @@ class LocalAssumptionFiller:
             if a.app.casefold() == app and (sources is None or a.source_id in sources)
         ]
         hits = {a.id for a in mine if a.key == want}
+        # An account shown by name only is itself alone (`account_key`): the name finds it when
+        # no other account on the app is written so.
+        shown = {a.id for a in mine if name_only(a.key) and key(a.app, a.identifier) == want}
+        written = len({self.data.accounts[a].key for a in shown}) + bool(hits)
+        if shown and written > 1:
+            raise Reject(
+                f"{written} accounts on {acc.app} are written"
+                f" {acc.as_written!r}, and the export shows no identifier for"
+                f" {'any of them' if not hits else 'at least one'}; which one the claim means is"
+                " not known"
+            )
+        hits |= shown
         number = phone_digits(ident) if named_ident is None else self._named_number(ident)
         named = app == NATIVE_CALL_APP or self._app_named(claim_text, acc.app)
         if number is None and named_ident is None and named:
@@ -12086,40 +13238,30 @@ class LocalAssumptionFiller:
         if len(device_ids) != 1 or time_mentions(text) or _NUM_DATE_RE.search(text):
             raise Reject("an open range needs one phone and no time of day")
         dates = list(_DATE_RE.finditer(text))
-        sources = self.data.sources_for(device_ids)
-        times = [
-            t
-            for (t,) in self.conn.execute(
-                # Embedded copies are left out, as the absence check's coverage leaves them out
-                # (Codex on #169).
-                "SELECT ts_utc FROM messages m WHERE source_id IN"  # noqa: S608  (constant SQL; values are bound)
-                f" (SELECT value FROM json_each(?)) AND ts_utc IS NOT NULL AND {NOT_COPY}"
-                " UNION ALL SELECT ts_utc FROM calls WHERE source_id IN"
-                " (SELECT value FROM json_each(?)) AND ts_utc IS NOT NULL",
-                (json.dumps(sources), json.dumps(sources)),
-            )
-        ]
-        if not times:
+        edges = self._record_edges(device_ids)
+        if edges is None:
             raise Reject("the phone holds no dated record to run an open range to")
-        tz = self._phone_zone(device_ids)
+        if stray_zones(text):
+            raise Reject("the claim names a time zone, which an open range does not read")
+        # "never" states no date, so no zone moves its range (W27) and none is asked for
+        doc_zone = self._document_zone(claim.paragraph_id) if dates else None
+        tz = "UTC" if doc_zone in ("utc", "gmt") else self._phone_zone(device_ids)
         zone = ZoneInfo(tz)
 
-        def instant(ts: str) -> datetime:
-            t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-            return t if t.tzinfo else t.replace(tzinfo=UTC)
-
         # From the first record to the last one, inclusive, so a full extraction spans it.
-        # The edges stay instants: a wall time in a repeated hour would shift them by the
-        # clock change (Codex on #169).
-        first_utc = min(instant(t) for t in times).astimezone(UTC)
-        last_utc = max(instant(t) for t in times).astimezone(UTC)
+        first_utc, last_utc = edges
         first, last = first_utc.astimezone(zone), last_utc.astimezone(zone)
-        span = f"the extraction's first dated record ({first:%B} {first.day}, {first.year})"
-        end_span = f"its last dated record ({last:%B} {last.day}, {last.year})"
+        span = f"{loose_time.FIRST_RECORD} ({first:%B} {first.day}, {first.year})"
+        end_span = f"{loose_time.LAST_RECORD} ({last:%B} {last.day}, {last.year})"
 
         def window(start: datetime | None, end: datetime | None, raw: str) -> TimeWindow:
             """A range from a local midnight (start) or to one (end, exclusive); a missing
             end is the extraction's own."""
+            for t in (start, end):
+                if t is not None and doc_zone is not None:  # the phone keeps the document's zone
+                    self._read_zone(doc_zone, t, t + timedelta(minutes=1), device_ids)
+                elif t is not None:
+                    self._refuse_another_clock(claim.paragraph_id, (t,), tz)
             lo = start.replace(tzinfo=zone).astimezone(UTC) if start else first_utc
             hi = (
                 end.replace(tzinfo=zone).astimezone(UTC) - timedelta(microseconds=1)
@@ -12232,9 +13374,13 @@ class LocalAssumptionFiller:
         device_ids: list[str],
         template_id: str,
         quote: str = "",
+        *,
+        said_in: str = "",
     ) -> Any:
         if not _verbatim(w.as_written, claim_text):
             raise Reject("the window's words are not written in the claim")
+        if year := unread_year(claim_text):
+            raise Reject(year)
         if _times_one_act_from_another(claim_text):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
@@ -12329,7 +13475,57 @@ class LocalAssumptionFiller:
                 "the claim times one act from another, so its stated time is not this one's"
             )
         self._check_names(claim_text, template_id, "date")
-        return self._zoned_window(zone, start, end, device_ids, w.as_written.strip(), stated)
+        loose = loose_time.read(_unquoted(w.as_written))
+        if loose is not None and loose.is_open and not loose.of_a_date:
+            # "after 9 p.m. on March 12": its other end is the day's, never the model's (W17)
+            if loose.kind == "after":
+                end = datetime.combine(start.date(), time()) + _DAY
+            else:
+                start = datetime.combine((end - timedelta(minutes=1)).date(), time())
+        window = self._zoned_window(
+            zone,
+            start,
+            end,
+            device_ids,
+            w.as_written.strip(),
+            stated,
+            text=claim_text,
+            said_in=said_in,
+        )
+        if loose is None or not loose.of_a_date:
+            return window
+        # "before March 12": it has no other end, so the range runs to the phone's own first or
+        # last record (W17), or to the day beside the date when the phone holds none before it
+        edges = self._record_edges(device_ids)
+        lo, hi = window.start_utc, window.end_utc
+        if loose.kind == "before":
+            lo = min([hi - _DAY, *(edges[:1] if edges else ())])
+        else:
+            hi = max([lo + _DAY, *(edges[1:] if edges else ())])
+        return window.model_copy(update={"start_utc": lo, "end_utc": hi})
+
+    def _record_edges(self, device_ids: list[str]) -> tuple[datetime, datetime] | None:
+        """The first and the last dated message or call on these phones (every phone of the case
+        when none is named), or None when they hold none. A date no phone can have ends no range
+        (core/usable_time.py). Embedded copies are left out, as the absence check's coverage
+        leaves them out (Codex on #169)."""
+        sources = json.dumps(self.data.sources_for(device_ids))
+        times = [
+            t if t.tzinfo else t.replace(tzinfo=UTC)
+            for (ts,) in self.conn.execute(
+                "SELECT ts_utc FROM messages m JOIN sources s ON s.id = m.source_id"  # noqa: S608  (constant SQL; values are bound)
+                " WHERE source_id IN (SELECT value FROM json_each(?))"
+                f" AND {usable_sql('ts_utc', 's.imported_at_utc')} AND {NOT_COPY}"
+                " UNION ALL SELECT ts_utc FROM calls c JOIN sources s ON s.id = c.source_id"
+                " WHERE source_id IN (SELECT value FROM json_each(?))"
+                f" AND {usable_sql('ts_utc', 's.imported_at_utc')}",
+                (sources, sources),
+            )
+            for t in (datetime.fromisoformat(ts.replace("Z", "+00:00")),)
+        ]
+        # The edges stay instants: a wall time in a repeated hour would shift them by the clock
+        # change (Codex on #169).
+        return (min(times).astimezone(UTC), max(times).astimezone(UTC)) if times else None
 
     def _zoned_window(
         self,
@@ -12339,13 +13535,23 @@ class LocalAssumptionFiller:
         device_ids: list[str],
         raw: str,
         stated: tuple[datetime, ...] = (),
+        *,
+        text: str = "",
+        said_in: str = "",
     ) -> Any:
-        """The range in the zone `_read_zone` gives, with each end read as the one instant it
+        """The range in the zone `_read_zone` gives (the one beside its times, else one the
+        claim's `text` names elsewhere, else the one the document of paragraph `said_in` states,
+        else the phone's), with each end read as the one instant it
         is there. On the night the clocks go back, "1:59 a.m. EDT" in New York ends at 2:00
         a.m., which is EST: read as is, the minute would be 61 minutes (Codex on #150). Each
         time the words state (`StatedWindow.stated`) must be one instant there too: an
         approximate end can widen past a time the clocks skip or repeat."""
+        if zone is None:
+            zone = self._named_zone(text, start, end, device_ids) or self._document_zone(said_in)
+        self._refuse_approximate(said_in)
         tz = self._read_zone(zone, start, end, device_ids)
+        if zone is None:
+            self._refuse_another_clock(said_in, (start, end - timedelta(minutes=1)), tz)
         fixed = WRITTEN_ZONES[" ".join(zone.split()).casefold()] if zone else None
         want = fixed if isinstance(fixed, timedelta) else None
         for t in stated:
@@ -12479,6 +13685,60 @@ class LocalAssumptionFiller:
                 )
         return tz
 
+    def _named_zone(
+        self, text: str, start: datetime, end: datetime, device_ids: list[str]
+    ) -> str | None:
+        """The zone the claim names away from its time ("at 9:07 p.m. on March 9, 2026,
+        Eastern"), once it is known to be the phone's own at both ends of the range; None when
+        the claim names none. Any other is refused: code cannot tell which time it belongs to,
+        and the phone's zone is never read in its place (find I4)."""
+        named = stray_zones(text)
+        for z in named:
+            known = " ".join(z.split()).casefold()
+            if known not in WRITTEN_ZONES:
+                raise StrayZone(f"the claim names a time zone code does not read ({z!r})")
+            try:
+                tz = self._read_zone(known, start, end, device_ids)
+            except Reject as e:
+                raise StrayZone(str(e)) from None
+            if tz == "UTC":
+                raise StrayZone(f"the claim names {z}, but not right beside its time")
+        return " ".join(named[0].split()).casefold() if named else None
+
+    def _document_zone(self, paragraph_id: str) -> str | None:
+        """The one zone the claim's document states for all its times ("All times in this
+        affidavit are in UTC", core/audit/document_zone.py), or None when it states none. A
+        statement code does not read, or two zones, is refused: the claim is then never read in
+        the phone's zone instead (find I5)."""
+        if not paragraph_id:
+            return None
+        try:
+            said = document_zone.of_paragraph(self.conn, paragraph_id)
+        except document_zone.Unread as e:
+            raise Reject(str(e)) from None
+        return said.zone if said is not None else None
+
+    def _refuse_approximate(self, paragraph_id: str) -> None:
+        """A document that says its times are approximate makes "at 9:07 p.m." mean "about 9:07
+        p.m.", which no check reads yet: no time of its claims is tested, one with its own zone
+        beside it neither (overseer, 2026-12-31)."""
+        try:
+            document_zone.of_paragraph(self.conn, paragraph_id)
+        except document_zone.Unread as e:
+            if e.note == document_zone.APPROXIMATE:
+                raise Reject(str(e)) from None
+
+    def _refuse_another_clock(self, paragraph_id: str, at: tuple[datetime, ...], tz: str) -> None:
+        """A time with no zone is read in the phone's, `tz`: not where the document says a phone
+        was set to a zone with another clock at that time ("The phone was set to UTC.")."""
+        for s in document_zone.phones_set(self.conn, paragraph_id):
+            for t in at:
+                if zone_offset(s.zone or "", t) not in _offsets(t, tz).values():
+                    raise Reject(
+                        f"the document says \u201c{document_zone.short(s.sentence)}\u201d, but"
+                        f" Mabillon reads the phone in {tz}"
+                    )
+
     def _phone_zone(self, device_ids: list[str]) -> str:
         rows = [(d, tz) for d, tz in device_zones(self.conn).items()
                 if not device_ids or d in device_ids]  # fmt: skip
@@ -12494,10 +13754,8 @@ class LocalAssumptionFiller:
         if len(zones) != 1 or None in zones:
             raise Reject("the phones do not share one known time zone; name the phone")
         (tz,) = zones
-        try:
-            ZoneInfo(tz)
-        except (ZoneInfoNotFoundError, ValueError):
-            raise Reject(f"unknown phone time zone {tz!r}") from None
+        if zone_info(tz) is None:
+            raise Reject(f"unknown phone time zone {tz!r}")
         return tz
 
 

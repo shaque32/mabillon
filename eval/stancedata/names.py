@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 
+from core.audit.checks._common import key
 from core.audit.readable import OWNER_PERSON, AccountName, CaseNames
 
 # A sender line's brackets while an item is built: the person ids Baker holds as confirmed.
@@ -25,7 +26,8 @@ def account_name(account_id: str) -> AccountName:
     m = _ACCOUNT.match(account_id)
     if m is None:
         raise ValueError(f"not a generated account id: {account_id!r}")
-    return AccountName(m["app"], m["identifier"], own=False)
+    app, identifier = m["app"], m["identifier"]
+    return AccountName(app, identifier, own=False, key=key(app, identifier))
 
 
 def case_names(people: Mapping[str, str], account_ids: Iterable[str] = ()) -> CaseNames:

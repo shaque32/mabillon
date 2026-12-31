@@ -37,7 +37,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
@@ -49,6 +49,7 @@ from core.audit.checks._common import (
     calls_for_accounts,
     channel_maybe,
     channel_ok,
+    fmt_key,
     in_window,
     involves_all,
     length_fits,
@@ -56,11 +57,16 @@ from core.audit.checks._common import (
     messages_by_id,
     messages_for_accounts,
     messages_with_text,
+    on_shared_accounts,
+    owners_calls,
+    owners_messages,
     parties,
+    phone_side,
 )
-from core.contracts import Assumption, Fidelity, TimeWindow
+from core.contracts import Assumption, AssumptionParams, Fidelity, TimeWindow
 from core.identity import links as idl
 from core.identity.links import cite
+from core.zones import zone_info
 
 # 1.2.0 #323: a row that may name one line twice, in two spellings, reads with no side
 # (`_sides`, import check 2026-12-16 F1)
@@ -71,6 +77,10 @@ from core.identity.links import cite
 # 1.2.3: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's services
 # apart (`checks/_common.py`)
 # 1.2.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`)
+# 1.2.5: a date outside 1990 to the import day plus two days is no usable time
+# (`core/usable_time.py`)
+# 1.2.6: a call or a received text that names only the other side counts as the phone owner's, as
+# the checks read it: the count on other apps, the day boundary and the clock left them out
 # 1.2.7: a saved contact names every account that holds its number, a WhatsApp account too, and a
 # chat's list of participants names nobody (core/identity/links.py)
 VERSION = "1.2.7"
@@ -338,12 +348,7 @@ def _by_time(rows: Iterable[Row], anchor: datetime | None = None) -> list[Row]:
 
 
 def _zone(name: str | None) -> ZoneInfo | None:
-    if not name:
-        return None
-    try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
-        return None
+    return zone_info(name)
 
 
 def _wall(window: TimeWindow) -> tuple[datetime, datetime] | None:
@@ -371,7 +376,7 @@ def _account_label(case: Case, keys: Iterable[Key]) -> str:
     labels = []
     for k in sorted(set(keys)):
         g = case.ids.groups.get(k)
-        labels.append(cite(g.label if g else f"{k[0]} {k[1]}"))
+        labels.append(cite(g.label if g else fmt_key(k)))
     return ", ".join(labels) or "no account"
 
 
@@ -907,10 +912,13 @@ def _clock_rows(case: Case, a: Assumption, claimed: dict[str, list[Row]]) -> lis
         if p.duration_s:
             length = p.duration_s
             rows = [r for r in rows if length_fits(case.data, r.id, r.duration_s, length)]
+        owners = owners_calls(case.data, p, rows, party_ids) if len(party_ids) == 2 else set()
         return [
             r
             for r in rows
-            if r.source_id in sources and channel_ok(r, p.channels) and involves_all(r, party_ids)
+            if r.source_id in sources
+            and channel_ok(r, p.channels)
+            and (involves_all(r, party_ids) or r.id in owners)
         ]
     return []
 
@@ -1018,12 +1026,45 @@ def _between(case: Case, sets: list[set[str]]) -> list[Row]:
     return case.between[key]
 
 
-def _party_rows(case: Case, a: Assumption) -> tuple[list[Row], list[set[str]]] | None:
+def _party_rows(
+    case: Case, a: Assumption
+) -> tuple[list[Row], list[set[str]], frozenset[str]] | None:
+    """The records between a statement's sides, its sides' accounts, and which of the records
+    name the other side only and are read as the phone owner's by the confirmed stipulation, as
+    the count, absence, caller and time checks read them (`owners_calls`, `owners_messages`;
+    a LEAPP call log and its received texts)."""
     ps = parties(case.data, a.params)
     sets = [case.data.account_ids(p.keys) for p in ps]
     if len(sets) < 2 or not all(sets):
         return None
-    return _between(case, sets), sets
+    both = _between(case, sets)
+    owners = _owners_rows(case, a.params, sets) if len(sets) == 2 else []
+    ids = frozenset(r.id for r in owners) - {r.id for r in both}
+    return [*both, *(r for r in owners if r.id in ids)], sets, ids
+
+
+def _owners_rows(case: Case, p: AssumptionParams, sets: list[set[str]]) -> list[Row]:
+    """The records with a time that name the phone owner's other side alone."""
+    pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+    if len(pids) != 2:
+        return []
+    phones = p.device_ids or [d for (d,) in case.conn.execute("SELECT id FROM devices")]
+    owner_at = {phone_side(case.data, d, pids) for d in phones} - {None}
+    out: dict[str, Row] = {}
+    for at in sorted(x for x in owner_at if x is not None):
+        other = sets[1 - at]
+        for rows, mine in (
+            (calls_for_accounts(case.data, other), owners_calls),
+            (messages_for_accounts(case.data, other), owners_messages),
+        ):
+            ids = mine(case.data, p, rows, sets)
+            out |= {r.id: r for r in rows if r.id in ids and r.ts_utc is not None}
+    return list(out.values())
+
+
+_BY_OWNER = (
+    " It names only the other side, and is read as the phone owner's by the confirmed stipulation."
+)
 
 
 def _day_boundary(
@@ -1074,7 +1115,10 @@ def _day_boundary(
                 if r.id in stated
                 else f"outside them read in the stated zone {zone}, inside them in UTC"
             )
-            pairs.append((r, f"For the stated dates {cite(window.raw)}, this record is {side}."))
+            owned = _BY_OWNER if r.id in got[2] else ""
+            pairs.append(
+                (r, f"For the stated dates {cite(window.raw)}, this record is {side}.{owned}")
+            )
     fits = _collapse(case, pairs)  # a record two statements both move shows once
     if not fits and not (keep_empty and tried):
         return None
@@ -1114,6 +1158,7 @@ def _other_app(
     # one sentence for each, so no sentence adds up records of different people.
     found: dict[tuple[frozenset[frozenset[str]], _Period, str, str], list[_Found]] = {}
     who: dict[frozenset[frozenset[str]], str] = {}
+    several: set[frozenset[frozenset[str]]] = set()
     for a in assumptions:
         p = a.params
         apps = [c for c in p.channels if c.strip().lower() != CALL_CHANNEL]
@@ -1147,19 +1192,26 @@ def _other_app(
         services = {c.strip().lower() for c in apps} & SERVICE_CHANNELS
         elsewhere = "other services, apps or calls" if services else "other apps or calls"
         pairs: list[tuple[Row, str]] = []
+        shared = False
         for r in _by_time(others):
             what = "A call" if r.kind == "call" else f"A {cite(r.app)} message"
             if r.kind == "message" and services and r.service:
                 what += f" stored as {r.service}"
+            whose = "the same people"
+            if on_shared_accounts(case.data, p.person_ids, [r.id]):
+                whose, shared = "accounts of the same people, one with several users,", True
             pairs.append(
                 (
                     r,
-                    f"{what} between the same people inside {cite(window.raw)}, outside "
-                    f"{_joined(apps)}.",
+                    f"{what} between {whose} inside {cite(window.raw)}, outside "
+                    f"{_joined(apps)}." + (_BY_OWNER if r.id in got[2] else ""),
                 )
             )
         sides = frozenset(frozenset(s) for s in got[1])
+        # an account several people use does not show who was in contact
         who.setdefault(sides, _side_names(case, a))
+        if shared:
+            several.add(sides)
         period = (window.raw, window.start_utc, window.end_utc)
         found.setdefault((sides, period, _joined(apps), elsewhere), []).append((pairs, []))
     fits = _collapse(case, [p for fs in found.values() for pairs, _ in fs for p in pairs])
@@ -1174,6 +1226,8 @@ def _other_app(
         if sum(p[0] == raw for p in periods) > 1:  # "that night" of two dates
             inside += f" ({_day(start)} to {_day(end)} UTC)"
         people = "the same people" if len(who) == 1 else who[sides]
+        if sides in several:
+            people = f"accounts of {people}, one with several users,"
         sentences.append(
             (
                 n,
@@ -1226,10 +1280,12 @@ def _days(spans: Iterable[tuple[datetime, datetime]]) -> set[str]:
     return out
 
 
-def _phone_row(r: tuple) -> Row:
+def _phone_row(case: Case, r: tuple) -> Row:
     # A call's callee is read here; a message's recipients only for the edges shown.
     to = (r[9],) if r[9] else ()
-    return Row(r[0], r[1], r[2], r[3], r[4], to, _parse(r[5]), r[6], r[7], r[8])
+    return Row(
+        r[0], r[1], r[2], r[3], r[4], to, case.data.usable(r[2], _parse(r[5])), r[6], r[7], r[8]
+    )
 
 
 def _phone_rows(case: Case, sid: str, spans: Iterable[tuple[datetime, datetime]]) -> list[Row]:
@@ -1244,12 +1300,12 @@ def _phone_rows(case: Case, sid: str, spans: Iterable[tuple[datetime, datetime]]
         + _ON_DAYS.format("c.ts_utc"),
         (sid, days, sid, days),
     )
-    return [_phone_row(r) for r in found]
+    return [_phone_row(case, r) for r in found]
 
 
 def _phone_record(case: Case, sid: str, kind: str, record_id: str) -> Row:
     sql = _PHONE_MESSAGES + " AND m.id = ?" if kind == "message" else _PHONE_CALLS + " AND c.id = ?"
-    return _phone_row(case.conn.execute(sql, (sid, record_id)).fetchone())
+    return _phone_row(case, case.conn.execute(sql, (sid, record_id)).fetchone())
 
 
 def _app_times(case: Case, sid: str, app: str) -> list[tuple[datetime | None, str, str]]:
@@ -1265,7 +1321,7 @@ def _app_times(case: Case, sid: str, app: str) -> list[tuple[datetime | None, st
             if a.strip().casefold() == key[1]
         ]
         case.app_times[key] = [
-            (_parse(ts), rid, kind)
+            (case.data.usable(sid, _parse(ts)), rid, kind)
             for ts, rid, kind in case.conn.execute(
                 "SELECT m.ts_utc, m.id, 'message' FROM messages m JOIN threads t"
                 " ON t.id = m.thread_id"
@@ -1457,7 +1513,8 @@ def _same_words(
                 m = pattern.search(body or "")
                 if m is None:
                     continue
-                row = Row(mid, "message", sid, app, sender, to.get(mid, ()), _parse(ts), raw, body)
+                at = case.data.usable(sid, _parse(ts))
+                row = Row(mid, "message", sid, app, sender, to.get(mid, ()), at, raw, body)
                 if row.id in claimed_ids or _copy_key(case.data, row) in copies:
                     continue  # the claimed message, or its copy on the other phone
                 found.append((row, f"Uses “{cite(m.group(0))}” in the same conversation."))

@@ -16,11 +16,13 @@ import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
+from core.audit.document_zone import CITY_TIME
+
 WEEKDAY = r"(?:mon|tues|wednes|thurs|fri|satur|sun)day"
 _ZONE = (
     r"(?:UTC|GMT|AK[SD]T|[ECMP][SD]?T|HST|"
     r"(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?\s+time|"
-    r"(?:local|phone(?:'s)?|device(?:'s)?)\s+time)"
+    rf"{CITY_TIME}|(?:local|phone(?:'s)?|device(?:'s)?)\s+time)"
 )
 # The parts of a stated time that may stand between its date and the words that lead it: "at
 # about 9 p.m. on Friday, March 6". None of them joins two times or two days.

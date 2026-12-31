@@ -23,7 +23,7 @@ from core.identity import phone_users
 from core.ingest import coverage as import_coverage
 from core.review import actions, as_shown, device_names
 from core.review.actions import ReviewError
-from core.zones import recorded_spans
+from core.zones import recorded_spans, stated_zone
 from ui import parts as k
 from ui import setup_claims, setup_files, setup_phones
 from ui import standing as S
@@ -237,7 +237,7 @@ def say_of_phones(conn: sqlite3.Connection, form: Mapping[str, str], actor: str)
     phones = {p.id: p for p in setup_phones.phones(conn)}
     for id, zone in zones.items():
         check_zone(id, zone)
-        if phones[id].zone or id in recorded_spans(conn):  # its file was replaced since
+        if stated_zone(phones[id].zone) or id in recorded_spans(conn):  # another file since
             raise FieldError(
                 f"{_ZONE}{id}",
                 f"the report of the {phones[id].short} records its own time zone, so none can be "

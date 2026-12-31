@@ -368,9 +368,10 @@ def test_an_event_after_a_time_stays_on_that_day(conn):
     words = "After 10:00 a.m. on May 7, 2023"
     w = model_window(conn, text, W(words, "2023-05-07T10:00", "2023-05-08T00:00"), "record_time")
     assert local(w) == (D(2023, 5, 7, 10, 0), D(2023, 5, 8, 0, 0))
-    # A narrower end is no wider than the words: kept for an event.
+    # A narrower end is the model's guess, not the words': the range still runs to the day's edge
+    # (find W17), so a message at 10:40 a.m. is never said to be outside it.
     w = model_window(conn, text, W(words, "2023-05-07T10:00", "2023-05-07T10:10"), "record_time")
-    assert local(w) == (D(2023, 5, 7, 10, 0), D(2023, 5, 7, 10, 10))
+    assert local(w) == (D(2023, 5, 7, 10, 0), D(2023, 5, 8, 0, 0))
     # Past that day's midnight, a record on May 15 would pass: refused.
     for end in ("2023-05-20T00:00", "2023-05-08T00:01", "2023-05-07T23:00"):
         with pytest.raises(Reject, match="one stated day|midnight or a stated time"):

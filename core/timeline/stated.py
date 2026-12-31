@@ -13,8 +13,11 @@ and never compared.
 - Numeric dates never get a month/day order by assumption. 3/25/2026 can only be March 25 and
   25/3/2026 only March 25; 3/5/2026 could be March 5 or May 3, so both readings are listed and
   neither is compared. Two-digit years are not read.
-- A time of day is in the zone the document names beside it (UTC, EST, ...). With none, it is
-  read in the phone's own zone (core/timeline/check.py), and the screen says so.
+- A time of day is in the zone the document names beside it (UTC, EST, ...). With none, it is in
+  the zone the document states for all its times (core/audit/document_zone.py), and with none of
+  those it is read in the phone's own zone (core/timeline/check.py); the screen says which. A
+  zone beside the time, or a statement for all of them, that code does not read is said, and the
+  time is not compared.
 - "about 7:58 p.m." is 8 minutes either side, as the signed case01 assumption sheet reads it.
 - Dates inside quoted words belong to the quoted message, not to the document's account of
   when something happened, so they are skipped.
@@ -25,11 +28,15 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
+from core.audit import document_zone, loose_time
 from core.ingest.govdoc import whole_paragraphs
+from core.zones import device_zones, stated_zone
 
 ABOUT_MINUTES = 8  # "at about 7:58 p.m." is 7:50 to 8:06 (case01 sheet, C09)
 
@@ -112,9 +119,24 @@ _ZONES = {
     "mountain": "America/Denver",
     "pt": "America/Los_Angeles",
     "pacific": "America/Los_Angeles",
+    # the clock these words name, in summer and winter alike, as a claim's are read
+    "eastern standard": "Etc/GMT+5",
+    "eastern daylight": "Etc/GMT+4",
+    "central standard": "Etc/GMT+6",
+    "central daylight": "Etc/GMT+5",
+    "mountain standard": "Etc/GMT+7",
+    "mountain daylight": "Etc/GMT+6",
+    "pacific standard": "Etc/GMT+8",
+    "pacific daylight": "Etc/GMT+7",
+    "akst": "Etc/GMT+9",
+    "akdt": "Etc/GMT+8",
+    "hst": "Pacific/Honolulu",
+    **{k.removesuffix(" time"): z for k, z in document_zone.CITY_TIMES.items()},
 }
 _ZONE_WORDS = (
-    r"UTC|GMT|EST|EDT|CST|CDT|MST|MDT|PST|PDT|ET|CT|MT|PT|Eastern|Central|Mountain|Pacific"
+    r"UTC|GMT|AKST|AKDT|HST|EST|EDT|CST|CDT|MST|MDT|PST|PDT|ET|CT|MT|PT"
+    r"|(?:Eastern|Central|Mountain|Pacific)(?:\s+(?:Standard|Daylight))?"
+    rf"|(?={document_zone.CITY_TIME})(?:New\s+York|Los\s+Angeles|[A-Z][a-z]+)"
 )
 _APPROX = r"(?:about|approximately|approx\.|around|roughly|circa)"
 _TIME = re.compile(
@@ -122,7 +144,7 @@ _TIME = re.compile(
     rf"(?:\b(?P<h>\d{{1,2}})(?::(?P<m>[0-5]\d))?\s*(?P<ap>{_AMPM})(?![a-z])"
     rf"|\b(?P<h24>[01]?\d|2[0-3]):(?P<m24>[0-5]\d)(?![\d:])(?!\s*{_AMPM})"
     rf"|\b(?P<word>noon|midnight)\b)"
-    rf"(?:\s*\(?\s*(?P<zone>{_ZONE_WORDS})\b\)?(?:\s+time\b)?)?",
+    rf"(?:\s*[(\[]?\s*(?P<zone>{_ZONE_WORDS})\b[)\]]?(?:\s+time\b)?)?",
     re.IGNORECASE,
 )
 # 'between 8 and 9 p.m.': the first time takes the second's a.m. or p.m.
@@ -173,6 +195,8 @@ class StatedTime:
     on_or_about: bool = False  # "on or about March 12": compared as that day, noted
     zone_words: str | None = None  # the zone as the document wrote it beside the time
     zone: str | None = None  # IANA name for zone_words; None = read in the phone's zone
+    # the zone is the one the document states for all its times, not one beside this time
+    zone_of_document: bool = False
     weekday_note: str | None = None
     weekday_ok: bool | None = None  # None when the document gave no weekday
     readings: tuple[date, ...] = ()  # both readings of an ambiguous numeric date
@@ -561,13 +585,17 @@ def read_paragraph(
                     if t.approx:
                         start -= timedelta(minutes=ABOUT_MINUTES)
                         end += timedelta(minutes=ABOUT_MINUTES)
+                    if _unread_beside(text, t):
+                        fields = {"kind": "unread", "note": _UNREAD_ZONE}
+                        s = min(s, t.s)
+                        break
                     fields = {
                         "kind": "moment",
                         "start": start,
                         "end": end,
                         "approx": t.approx,
                         "zone_words": t.zone_words,
-                        "zone": _ZONES.get((t.zone_words or "").lower()),
+                        "zone": _ZONES.get(" ".join((t.zone_words or "").lower().split())),
                     }
                     s = min(s, t.s)
                     break
@@ -607,6 +635,58 @@ def read_paragraph(
         StatedTime(**{**x.__dict__, "id": f"st:{paragraph_id}#{n}"})
         for n, x in enumerate(out, start=1)
     ]
+
+
+_UNREAD_ZONE = "the time zone beside it is one Mabillon does not read"
+
+
+def _unread_beside(text: str, t: _Time) -> bool:
+    """Whether the document writes a zone right after this time that code does not read ("9:07
+    p.m. UTC-5", "9:07 p.m. Central Park"): the claim's own rule (assumption_filler.unread_zone).
+    What a message says, or what stands beside the next time, is not this time's zone."""
+    from core.audit.assumption_filler import unread_zone
+
+    after = document_zone.unquoted(text)[t.e : t.e + 40]
+    if (later := loose_time.next_clock(after)) is not None:
+        after = after[:later]
+    return unread_zone(" ".join((text[t.s : t.e] + after).split())) is not None
+
+
+def in_the_documents_zone(
+    st: StatedTime, said: list[document_zone.Statement], phones: Iterable[str]
+) -> StatedTime:
+    """A stated time with no zone beside it, in the one its document states for all its times. A
+    document that calls its times approximate has none compared, a zone beside them or not. With
+    no zone it is compared in each phone's own (`phones`), so not where the document says a phone
+    was set to one with another clock then."""
+    if not st.compared or not said:
+        return st
+    about = any(s.approximate for s in said)
+    if st.zone is not None and not about:
+        return st
+    try:
+        one = document_zone.settle(said)
+    except document_zone.Unread as e:
+        return replace(st, kind="unread", start=None, end=None, note=e.note)
+    if one is None or one.zone is None:
+        kept = [_ZONES[(s.zone or "").removesuffix(" time")] for s in said if s.phone_set]
+        times = [t for t in (st.start, st.end) if t is not None]
+        if any(not _one_clock(t, a, b) for a in kept for b in phones for t in times):
+            return replace(st, kind="unread", start=None, end=None, note=document_zone.PHONE_SET)
+        return st
+    zone = _ZONES[one.zone.removesuffix(" time")]
+    return replace(st, zone=zone, zone_words=one.words, zone_of_document=True)
+
+
+def _one_clock(t: datetime, a: str, b: str) -> bool:
+    """Whether two zones show the same clock at this wall-clock time."""
+    x, y = ({t.replace(tzinfo=ZoneInfo(z), fold=f).utcoffset() for f in (0, 1)} for z in (a, b))
+    return bool(x & y)
+
+
+def phone_zones(conn: sqlite3.Connection) -> set[str]:
+    """The zones Mabillon reads the case's phones in."""
+    return {z for raw in device_zones(conn).values() if (z := stated_zone(raw)) is not None}
 
 
 def _lead_at(text: str, i: int) -> int:
@@ -680,10 +760,17 @@ def read_document(conn: sqlite3.Connection) -> list[StatedTime]:
     years_by_doc: dict[str, set[int]] = {}
     for w in wholes:
         years_by_doc.setdefault(w.first.govdoc_id, set()).update(_years(w.text))
+    said = document_zone.by_document(conn)
+    phones = phone_zones(conn)
     out: list[StatedTime] = []
     for w in wholes:
         f = w.first
         found = read_paragraph(f.id, f.page, f.para_no, f.label, w.text, years_by_doc[f.govdoc_id])
         # each time on the page it is printed on, not the page its paragraph starts on
-        out += [replace(st, page=w.page_at(st.start_i)) for st in found]
+        out += [
+            in_the_documents_zone(
+                replace(st, page=w.page_at(st.start_i)), said.get(f.govdoc_id, []), phones
+            )
+            for st in found
+        ]
     return out

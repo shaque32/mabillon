@@ -374,7 +374,7 @@ def _conversation(r: PageReader, f: Fact) -> Iterator[Line]:
     for other, shared in related:
         said, on, n = _thread(r, other)
         yield "p", f"{said} on {on} ({n:,} messages). Shares {', '.join(shared)}."
-        there = [x for x in r.facts.in_thread(other) if x.ts_utc]
+        there = [x for x in r.facts.in_thread(other) if x.utc]
         there.sort(key=lambda x: (x.ts_utc or "", x.id))
         near = [x for x in there if times and times[0] <= (x.ts_utc or "") <= times[-1]]
         if near:

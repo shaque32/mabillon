@@ -83,6 +83,8 @@ CALLS = [
 
 def _add_calls(c: sqlite3.Connection) -> None:
     c.execute("PRAGMA foreign_keys = OFF")
+    # the files hold these calls, so they were imported after them
+    c.execute("UPDATE sources SET imported_at_utc = '2026-07-01T00:00:00Z'")
     for acc, dev in [
         (NUM[0], None),
         (NUM[1], None),
@@ -266,6 +268,7 @@ def test_a_plain_form_names_the_caller(conn, words, by):
     assert "event" not in made
 
 
+@pytest.mark.usefixtures("rows_alone")
 @pytest.mark.parametrize(
     ("words", "by"),
     [
@@ -316,6 +319,7 @@ def test_an_ordinal_beside_a_tested_length_keeps_the_event(conn, noun, length):
     assert bool(made["caller"].params.duration_s) == length and made["event"].is_core
 
 
+@pytest.mark.usefixtures("rows_alone")
 @pytest.mark.parametrize("unread", [True, False])
 def test_a_caller_read_through_an_ordinal_always_keeps_its_event(conn, monkeypatch, unread):
     # the caller row itself carries the ordinal's event, whatever the unread-words guard
@@ -364,6 +368,7 @@ def test_a_second_is_a_length_only_where_a_length_leads_into_it(conn, noun, kind
     assert made["record_time"].params.duration_s and made["event"].is_core
 
 
+@pytest.mark.usefixtures("rows_alone")
 def test_a_missed_call_with_an_ordinal_tells_the_expert_of_the_unread_part(conn):
     # the missed event also carries the earlier call the ordinal states (Claude review on #279)
     # beside its own missed event, which the testability sheet check still counts
@@ -426,6 +431,7 @@ def test_a_second_followed_by_more_words_stays_an_ordinal(conn, text, kind):
     assert made["record_time"].params.duration_s and made["event"].is_core
 
 
+@pytest.mark.usefixtures("rows_alone")
 @pytest.mark.parametrize(
     "after",
     [
@@ -851,6 +857,7 @@ def test_a_caller_row_keeps_the_clause_s_own_handle(conn):
     assert not a.params.account_ids
 
 
+@pytest.mark.usefixtures("rows_alone")
 @pytest.mark.parametrize(
     "words",
     [
@@ -891,6 +898,7 @@ def test_a_side_named_by_what_the_log_shows_gets_a_caller(conn, words):
         assert "caller" not in {p.template_id for p in out}
 
 
+@pytest.mark.usefixtures("rows_alone")
 @pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
@@ -1045,6 +1053,7 @@ def test_a_phone_number_or_a_contact_as_a_communication_stays_plain(conn, text):
     assert not any("contact" in w or "number" in w for w in out), (text, out)
 
 
+@pytest.mark.usefixtures("rows_alone")
 @pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
@@ -2251,6 +2260,7 @@ def test_an_identity_claim_keeps_its_owner_row_for_the_expert(conn: sqlite3.Conn
     assert "person_identity" in made, [d.reason for d in f.drops]
 
 
+@pytest.mark.usefixtures("rows_alone")
 @pytest.mark.parametrize(
     ("words", "items"),
     [

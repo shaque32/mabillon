@@ -9,18 +9,18 @@ this check exists to catch.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
+from core.audit.channels import any_service, named_channels
 from core.audit.checks._common import (
     ANY_LENGTH_S,
     CALL_CHANNEL,
     SIDELESS_SHOWN,
-    TEXT_MATCH,
     CaseData,
     Key,
     Party,
     Row,
-    _ts,
     apps_not_read,
     call_devices,
     calls_also_naming,
@@ -39,18 +39,32 @@ from core.audit.checks._common import (
     may_be_same_line,
     messages_with_text,
     names_on,
+    none_found,
+    not_shown_as_sent,
+    only_inside,
     other_form_rows,
     owners_calls,
     owners_messages,
     parties,
     sentence_aligned,
     sentences,
+    text_match,
     two_texts,
     why_service,
     why_unplaced,
     window_str,
     writes_two_lengths,
     zone_notes,
+)
+from core.audit.checks._elsewhere import (
+    by_a_name,
+    call_line,
+    calls_elsewhere,
+    far_from,
+    message_line,
+    messages_elsewhere,
+    names_no_app,
+    on_apps,
 )
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity, TimeWindow
@@ -116,6 +130,26 @@ class TimeCheck(TemplateCheck):
     # 1.6.7: a record that holds two different texts is never the message found (`two_texts`). A
     # call that writes two different lengths was answered when both are above 0 (`length_fits`);
     # beside any other length it is named and stays open.
+    # 1.6.8: a date outside 1990 to the import day plus two days is no usable time
+    # (core/usable_time.py).
+    # 1.6.9: a message the source does not show as sent (a draft, one that failed) never dates a
+    # claim, and never fails one. A sent MMS with the words that names another receiver, where its
+    # source may leave out others, keeps it from failing (`may_name_more`).
+    # 1.6.10: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`). Words that leave room for the time ("shortly after 9
+    # p.m.", "at midnight on March 12") hold a fail open where another reading passes
+    # (`base._loose_time`).
+    # 1.6.11: a fail on a call's length also reads the calls on other apps, when the claim names
+    # none, and another phone's log (`_elsewhere.py`); a message that may be the one described
+    # keeps a fail away and is named; "None found" is said only when no message holds the words;
+    # a claim's "text message" reads any phone message service on the app (`any_service`); and
+    # an account the export shows by name only is that one account, never every account shown so
+    # (`account_key`), and one with two confirmed users never settles which of them it was
+    # (`_shared_accounts`). A party written by a name the export shows may be on another number
+    # too, so a message or call with a number nobody is tied to keeps a fail away (`by_a_name`).
+    # 1.6.12: a time the claim calls approximate holds a fail open where a record up to half an hour
+    # from it passes (`base._about_a_time`), and a round length ("two minutes") where a call is
+    # at most 5% short of it, at least 5 seconds (`base._rounded_length`).
     # 1.6.13: where a name the claim writes may be on another account too, by a saved contact or in
     # other letters, the answer stands only if that account gives the same (`Party.also`).
     version = "1.6.13"
@@ -129,11 +163,19 @@ class TimeCheck(TemplateCheck):
         by_text = bool(p.quoted_text)
         length = None if by_text else p.duration_s
         if by_text:
-            rows = messages_with_text(data, p.quoted_text or "")
-            what = f"messages containing {p.quoted_text!r} ({TEXT_MATCH})"
+            rows = with_words = messages_with_text(data, p.quoted_text or "")
+            what = f"messages containing {p.quoted_text!r} ({text_match(p.quoted_text or '')})"
+            if any_service(p.channels):
+                what += (
+                    f" on {', '.join(named_channels(p.channels))} or stored as any phone message"
+                    " service"
+                )
         else:
             rows = calls_for_accounts(data, set().union(*party_ids))
-            what = "calls"
+            with_words = []
+            # which app's calls: the lines below speak of those alone
+            called_on = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
+            what = f"calls on {on_apps(called_on)}" if called_on else "calls"
             if length is not None:
                 what += f" lasting {length[0]} to {length[1]} s"
         if found:
@@ -157,6 +199,7 @@ class TimeCheck(TemplateCheck):
                     incomplete(r)
                     and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
                 )
+                or (r.more_receivers and (len(party_ids) == 1 or r.sender in everyone))
             )
         ]
         rows = [
@@ -206,7 +249,8 @@ class TimeCheck(TemplateCheck):
             for r in rows_before
             if party_ids
             and r.id not in owner_rows
-            and incomplete(r)
+            # its source may leave out a receiver of a sent MMS
+            and (incomplete(r) or (r.more_receivers and not involves_all(r, party_ids)))
             # With one party named, a message from anyone may be to that party (CodeRabbit on
             # #264); with two, a known sender must be one of them.
             and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
@@ -293,12 +337,25 @@ class TimeCheck(TemplateCheck):
                 [r.id for r in twice],
                 sources,
             )
-        if not rows and length is not None and two_sides:
+        # A call of the length on another day is another call: it settles nothing about those in
+        # the window (policy P1 reads them alone). One on the day of a stated clock time may be
+        # the claim's, its minute misstated (a redial after a call that dropped).
+        if (
+            not (held or twice)
+            and length is not None
+            and two_sides
+            and not any(r.ts_utc is None or _on_a_day_of(r.ts_utc, p.window) for r in rows)
+        ):
             failed = self._wrong_length(
                 data, p, length, pool, between, owner_rows, found, party_ids, sources, owner_note
             )
             if failed is not None:
                 outcome, lines, ids = failed
+                if rows:
+                    lines.append(
+                        "A call of that length is outside the window: "
+                        + "; ".join(f"{r.id} at {local_str(data, r)}" for r in rows)
+                    )
                 return self.done(
                     assumption_id,
                     outcome,
@@ -307,13 +364,66 @@ class TimeCheck(TemplateCheck):
                     ids,
                     sources,
                 )
+        # the calls between the two in the window that lasted another time are said, whatever the
+        # outcome rests on
+        short = [
+            r
+            for r in between
+            if length is not None
+            and r.ts_utc is not None
+            and in_window(r.ts_utc, p.window)
+            and r.duration_s is not None
+            and r not in rows
+            and r not in held
+            and r not in twice
+        ]
+        not_that_long = (
+            "Calls between them in the window that lasted another time: "
+            + "; ".join(f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in short)
+            if short
+            else ""
+        )
+        # a message with the words the search above passes over that may be the one described
+        maybe = (
+            messages_elsewhere(
+                data,
+                p,
+                with_words,
+                party_ids,
+                sources,
+                p.window,
+                [*(r.id for r in rows), *(r.id for r in unplaced), *(r.id for r in other_service)],
+            )
+            if by_text
+            else []
+        )
+        maybe_lines = [message_line(data, r, why) for r, why in maybe[:SIDELESS_SHOWN]]
+        if maybe[SIDELESS_SHOWN:]:
+            maybe_lines.append(f"{len(maybe) - SIDELESS_SHOWN} more messages may be it too")
         if not rows:
             return self.done(
                 assumption_id,
                 CheckOutcome.INCONCLUSIVE,
                 searched,
-                sentences("None found. Not found does not mean it did not happen", notes),
-                [],
+                sentences(
+                    *self._not_found(
+                        data,
+                        p,
+                        pool,
+                        unplaced,
+                        other_service,
+                        [r for r, _ in maybe],
+                        forms,
+                        party_ids,
+                    ),
+                    not_that_long,
+                    maybe_lines,
+                    "Not found does not mean it did not happen",
+                    notes,
+                ),
+                [r.id for r in [*unplaced, *other_service, *(m for m, _ in maybe)]]
+                if by_text
+                else [],
                 sources,
             )
 
@@ -322,9 +432,12 @@ class TimeCheck(TemplateCheck):
         unknown: list[Row] = []
         partial: list[Row] = []  # the words only inside a longer sentence: never pass or fail
         torn: list[Row] = []  # a record of two texts: the same (two_texts)
+        unsent: list[Row] = []  # the source does not show it as sent: the same
         for row in rows:
             if by_text and two_texts(row):
                 torn.append(row)
+            elif by_text and row.id in data.not_sent:
+                unsent.append(row)
             elif by_text and not sentence_aligned(p.quoted_text or "", row.text or ""):
                 partial.append(row)
             elif row.ts_utc is None:
@@ -345,22 +458,23 @@ class TimeCheck(TemplateCheck):
             show("Outside the window", outside),
             show("No usable time", unknown),
             *(
-                f"{r.id} holds the words only inside a longer sentence, so it may not say what"
+                f"{r.id} {only_inside(p.quoted_text or '')}, so it may not say what"
                 f" the claim quotes, and its time is not used; the whole message reads"
                 f" {r.text!r}"
                 for r in partial
             ),
             *(two_texts(r) for r in torn),
+            *(not_shown_as_sent(r) for r in unsent),
         ]
         # record_ids are the records the outcome rests on.
-        ids = [r.id for r in inside + outside + unknown + partial + torn]
+        ids = [r.id for r in inside + outside + unknown + partial + torn + unsent]
         if inside:
             outcome, ids = CheckOutcome.PASS, [r.id for r in inside]
         elif (
             outside
-            and not (unknown or partial or torn)
+            and not (unknown or partial or torn or unsent)
             and by_text
-            and not (unplaced or other_service)
+            and not (unplaced or other_service or maybe)
         ):
             outcome = CheckOutcome.FAIL
         else:
@@ -381,12 +495,61 @@ class TimeCheck(TemplateCheck):
             if outside and other_service:
                 lines += why_service(other_service, p.channels, "messages with the words")
                 ids = list(dict.fromkeys(ids + [r.id for r in other_service]))
+            if outside and maybe:
+                lines += maybe_lines
+                ids = list(dict.fromkeys(ids + [r.id for r, _ in maybe]))
             if twice:  # a call in the window that may be the claim's, beside one outside it
                 lines.append(length_open)
                 ids += [r.id for r in twice]
+            if outside and not_that_long:
+                lines.append(not_that_long)
             if outside and not by_text:
                 lines.append("Calls are matched by their parties only, so these may be other calls")
         return self.done(assumption_id, outcome, searched, sentences(lines, notes), ids, sources)
+
+    def _not_found(
+        self,
+        data: CaseData,
+        p: AssumptionParams,
+        pool: list[Row],
+        unplaced: list[Row],
+        other_service: list[Row],
+        maybe: list[Row],
+        forms: set[str],
+        party_ids: list[set[str]],
+    ) -> list[list[str]]:
+        """What the check says when no record between the claim's sides was found: the records it
+        did find and why each is not one, never that there are none (1.6.11)."""
+        if not p.quoted_text:
+            return [["None found"]]
+        lines = why_unplaced(
+            data,
+            unplaced,
+            forms,
+            party_ids,
+            "messages with the words",
+            "one may be the message described",
+            "name no sender or no receiver",
+        ) + why_service(other_service, p.channels, "messages with the words")
+        named = {r.id for r in [*unplaced, *other_service]}
+        times = [f"{r.id} at {local_str(data, r)}" for r in [*unplaced, *other_service]]
+        if times:
+            shown = "; ".join(times[:SIDELESS_SHOWN])
+            lines.append(f"Their times: {shown}{'; and more' if times[SIDELESS_SHOWN:] else ''}")
+        others = {r.id for r in pool} - named - {r.id for r in maybe}
+        if others and party_ids:
+            if not all(party_ids):  # what the files hold counts those named below too
+                others |= {r.id for r in maybe}
+            n = f"{len(others)} message{'s' if len(others) > 1 else ''} with the words"
+            sides = "both sides" if len(party_ids) > 1 else "the party"
+            lines.append(
+                f"{n} {'do' if len(others) > 1 else 'does'} not name {sides} the claim names"
+                if all(party_ids)
+                else f"The files hold {n}, but no account of a side the claim names to match"
+            )
+        who = "the sides" if len(party_ids) > 1 else "the party"
+        first = f"No message with the words is stored as one with {who} the claim names"
+        return [[first], lines] if lines or maybe else [[none_found(p.quoted_text)]]
 
     def _wrong_length(
         self,
@@ -415,7 +578,28 @@ class TimeCheck(TemplateCheck):
         def may_fit(r: Row) -> bool:
             return r.duration_s is None or lo <= r.duration_s <= hi
 
+        apps = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
         timed = [r for r in between if r.ts_utc is not None and in_window(r.ts_utc, window)]
+        sides, side_ids = _two_sides(data, p, found, party_ids)
+        labels = [x.label for x in found] if len(found) == 2 else [found[0].label, "the phone"]
+        if not timed and names_no_app(apps):
+            # nothing on the phone's own call log: the calls on its other apps are said
+            others = [
+                c
+                for c in calls_elsewhere(data, p, sides, side_ids, sources, apps, window)
+                if c.between and c.row.source_id in sources
+            ]
+            if others:
+                return (
+                    CheckOutcome.INCONCLUSIVE,
+                    [
+                        "No call on the phone's own call log is shown to be between them in the "
+                        "window. The "
+                        "claim names no app, and these calls between them are on other apps: "
+                        + "; ".join(call_line(data, c, labels) for c in others[:SIDELESS_SHOWN]),
+                    ],
+                    [c.row.id for c in others[:SIDELESS_SHOWN]],
+                )
         if not timed or any(r.duration_s is None for r in timed):
             return None
         # "called for less than a minute": a call logged at 0 seconds may be that call
@@ -425,7 +609,6 @@ class TimeCheck(TemplateCheck):
         # never shows the call had another length (Claude review on #304).
         if _not_connected(data, timed):
             return None
-        apps = {c.strip().lower() for c in p.channels} - {CALL_CHANNEL}
         # A source that did not read a named app in full may not hold the claim's call at all
         # (Claude review on #304). With no app named, the phone's call log is what the claim
         # is read against, and the detail says which apps the source read only in part.
@@ -513,14 +696,6 @@ class TimeCheck(TemplateCheck):
         # "+1 ...;ext=4") may be the claim's call, as
         # the caller and count checks hold it (Claude duet review on 26a95cb). With one party
         # and the phone, the other side is the phone's own lines.
-        if len(found) == 2:
-            sides = (found[0].keys, found[1].keys)
-            side_ids = (party_ids[0], party_ids[1])
-        else:
-            phone = set(p.device_ids)
-            lines = [a for a in data.accounts.values() if a.device_id in phone]
-            sides = (found[0].keys, {a.key for a in lines})
-            side_ids = (party_ids[0], {a.id for a in lines})
         form_rows, _ = other_form_rows(
             data,
             sides,
@@ -588,10 +763,48 @@ class TimeCheck(TemplateCheck):
                 ],
                 [r.id for r in untied],
             )
+        # On another app when the claim names none, and in a log the claim does not name: a call
+        # there that may be the claim's holds this open, and the rest are said.
+        seen = [r.id for r in between]
+        others = calls_elsewhere(data, p, sides, side_ids, sources, apps, window, skip=seen)
+        far_odd = _not_connected(data, [c.row for c in others])
+        short = lo == 1 and hi < ANY_LENGTH_S  # "less than a minute" may be a call of 0 seconds
+        fitting = [
+            c
+            for c in others
+            if may_fit(c.row)
+            or (short and c.row.duration_s == 0)
+            # a voicemail's length, perhaps; a call logged at 0 seconds holds none
+            or (c.row.id in far_odd and c.row.duration_s != 0)
+        ]
+        if fitting:
+            return (
+                CheckOutcome.INCONCLUSIVE,
+                [
+                    owner_note,
+                    "No call between them in the window on "
+                    f"{on_apps(apps)} in {', '.join(sources)} has that length. "
+                    f"{far_from(fitting, sources)} may be the claim's: "
+                    + "; ".join(call_line(data, c, labels) for c in fitting[:SIDELESS_SHOWN]),
+                ],
+                [r.id for r in timed] + [c.row.id for c in fitting[:SIDELESS_SHOWN]],
+            )
+        timed = sorted(
+            [
+                *timed,
+                *(
+                    c.row
+                    for c in others
+                    if c.between and c.row.source_id in sources and c.row.ts_utc is not None
+                ),
+            ],
+            key=lambda r: (str(r.ts_utc), r.id),
+        )
+        on = f" on {on_apps(apps)}" if apps and not names_no_app(apps) else ""
         lines = [
             owner_note,
-            f"Every call between them in the window has a recorded length outside {lo} to {hi} s: "
-            + "; ".join(f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in timed),
+            f"Every call between them{on} in the window has a recorded length outside {lo} to {hi}"
+            " s: " + "; ".join(f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in timed),
             "A call the log does not hold is not seen",
             *partial,
             *(
@@ -601,6 +814,28 @@ class TimeCheck(TemplateCheck):
             ),
         ]
         return CheckOutcome.FAIL, lines, [r.id for r in timed]
+
+
+def _on_a_day_of(ts: datetime, window: TimeWindow | None) -> bool:
+    """Whether a time is in the window or on a day, in its zone, that the window touches."""
+    if window is None or in_window(ts, window):
+        return True
+    # the ends are only compared, so that a run may stand for one in another zone (`_trace`)
+    day = ts.astimezone(ZoneInfo(window.tz)).replace(hour=0, minute=0, second=0, microsecond=0)
+    begins, ends = (d.astimezone(UTC) for d in (day, day + timedelta(days=1)))
+    return window.start_utc < ends and window.end_utc >= begins
+
+
+def _two_sides(
+    data: CaseData, p: AssumptionParams, found: list[Party], party_ids: list[set[str]]
+) -> tuple[tuple[set[Key], set[Key]], tuple[set[str], set[str]]]:
+    """The keys and accounts of the two sides of a call: two parties, or one party and the lines
+    of the phone whose log is searched."""
+    if len(found) == 2:
+        return (found[0].keys, found[1].keys), (party_ids[0], party_ids[1])
+    phone = set(p.device_ids)
+    lines = [a for a in data.accounts.values() if a.device_id in phone]
+    return (found[0].keys, {a.key for a in lines}), (party_ids[0], {a.id for a in lines})
 
 
 def _doubled_calls(
@@ -674,13 +909,16 @@ def _untied_calls(
     (c) a named side, not a party's own account (nor, with one party, a line of the phone
         searched), is tied to a person who is not a party;
     (d) no party the number could be is a person: a party given as a number or handle is that
-        account only, and with one party the row must be on the one phone searched.
+        account only, unless it is a name the export shows (`by_a_name`), and with one party the
+        row must be on the one phone searched.
     A blank side may be any line on the row's phone: a party who is a person, or a party given
     as an account the phone holds. A row that names one line twice (`_sides`) is read by the
     accounts in its `same_line` and one blank side (Claude duet on 43fa6ee)."""
     tied = _tied_people(data)
     people = set(p.person_ids)
-    persons = len(p.person_ids)
+    persons = set(range(len(p.person_ids)))
+    if by_a_name(data, p, calls=True):
+        persons.add(len(p.person_ids))
     lo, hi = length
     everyone = set().union(*party_ids) if party_ids else set()
     one_party = len(party_ids) == 1
@@ -705,8 +943,8 @@ def _untied_calls(
     def may_be(side: str | None, y: int, device: str | None) -> bool:
         """Whether one side of the row (an account, or None for a blank side) may be party y."""
         if side is None:  # any line on the row's phone
-            return y < persons or bool(device and party_ids[y] & on_phone.get(device, set()))
-        return side in party_ids[y] or (side in untied and y < persons)
+            return y in persons or bool(device and party_ids[y] & on_phone.get(device, set()))
+        return side in party_ids[y] or (side in untied and y in persons)
 
     def reason(r: Row) -> str | None:
         if r.ts_utc is not None and not in_window(r.ts_utc, window):
@@ -719,7 +957,7 @@ def _untied_calls(
                 return f"{side} is tied to {', '.join(sorted(who - people))}"
         if one_party:
             # the other side is the phone searched, and a row on its log is a call with it
-            return None if persons == 1 and devices.get(r.id) in phone else "not this phone's"
+            return None if persons and devices.get(r.id) in phone else "not this phone's"
         if len(party_ids) != 2:
             return "no two sides"
         device = devices.get(r.id)
@@ -731,7 +969,7 @@ def _untied_calls(
         for i, u in enumerate(sides):
             if u is None or u not in untied:
                 continue
-            for x in range(persons):  # the untied number is person party x
+            for x in persons:  # the untied number is person party x
                 if any(may_be(v, 1 - x, device) for j, v in enumerate(sides) if j != i):
                     return None
         return "no party it may be is a person"
@@ -745,9 +983,9 @@ def _calls_with_one_side(
     """(time, length, direction) of every call on the sources whose only side set is one of the
     phone's own accounts: the other side (a withheld number) may be anyone."""
     return [
-        (_ts(ts), dur, direction)
-        for ts, dur, direction in data.conn.execute(
-            "SELECT c.ts_utc, c.duration_s, c.direction FROM calls c JOIN accounts a"
+        (data.time(sid, ts), dur, direction)
+        for sid, ts, dur, direction in data.conn.execute(
+            "SELECT c.source_id, c.ts_utc, c.duration_s, c.direction FROM calls c JOIN accounts a"
             " ON a.id = COALESCE(c.from_account_id, c.to_account_id)"
             " WHERE (c.from_account_id IS NULL) != (c.to_account_id IS NULL)"
             " AND a.device_id IS NOT NULL"

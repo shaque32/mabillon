@@ -78,7 +78,7 @@ or call's parties, text, direction, status, time and length it is read and compa
 | calls | `Partner`/`Phone Number`/`Number` + `Partner Name`; `Caller`/`From`; `Callee`/`To`; `Direction`/`Call Type`; the call's kind from `Call Type`/`Type`, `Call Status` and `Video Call`; `Call Date/Time`; `Call Duration` (`hh:mm:ss`, `d.hh:mm:ss`, `mm:ss` or seconds) |
 | contacts | `Display Name` (else `First Name` + `Last Name`); `Phone Number(s)`, `Email`, `User Name` (one identifier per line; a `Label:` prefix is dropped) |
 | accounts | `Phone Number`/`User Name`/`Account ID`/`Email`; `WhatsApp Name`/`Display Name`/`Name` |
-| device | `Device Name`/`Model`; `Manufacturer`; `OS Version`; `Time Zone` |
+| device | `Device Name`/`Model`; `Manufacturer`; `OS Version`; `Time Zone` (two different ones set none; both are listed, 0.4.6) |
 
 Every artifact may carry `Source` (the file inside the image the hit came from, never the app),
 `Location`, `Evidence number`, `Item ID` and `Comments`; they are known and not read into the

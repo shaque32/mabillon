@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 
 from core.audit.assumptions import TEMPLATES, Names
-from core.audit.checks._common import CaseData, Key, key, person_party
+from core.audit.checks._common import CaseData, Key, person_party
 from core.contracts import Assumption, AssumptionParams
 from core.identity import phone_users
 
@@ -70,14 +70,11 @@ class AccountName:
     app: str
     identifier: str
     own: bool  # the phone's own account (accounts.device_id is set)
+    key: Key  # what makes two stored accounts one (`Account.key`)
 
     @property
     def label(self) -> str:
         return f"{self.app} {self.identifier}"
-
-    @property
-    def key(self) -> Key:
-        return key(self.app, self.identifier)
 
 
 @dataclass(frozen=True)
@@ -216,7 +213,8 @@ def case_names(conn: sqlite3.Connection) -> CaseNames:
         people=people,
         users={p: tuple(sorted(d)) for p, d in users.items()},
         account_names={
-            aid: AccountName(a.app, a.identifier, a.is_owner) for aid, a in data.accounts.items()
+            aid: AccountName(a.app, a.identifier, a.is_owner, a.key)
+            for aid, a in data.accounts.items()
         },
         confirmed={k: tuple(sorted(v)) for k, v in confirmed.items()},
         former=former,

@@ -53,7 +53,7 @@ def case(rows: list[dict[str, Any]], own: str = "+19195550101") -> sqlite3.Conne
     apply_schema(conn)
     conn.execute(
         "INSERT INTO sources VALUES ('p1', 'synthetic', 'full_extraction', 'file_system', 'f',"
-        " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')"
+        " '0', NULL, NULL, NULL, '2026-12-01T00:00:00Z')"
     )
     conn.execute(
         "INSERT INTO devices VALUES ('dev:p1', 'p1', 'x', 'phone', NULL, NULL, 'America/New_York')"

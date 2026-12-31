@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from core.audit.channels import any_service, named_channels
 from core.audit.checks._common import (
-    TEXT_MATCH,
     CaseData,
     Key,
     Row,
@@ -13,13 +13,20 @@ from core.audit.checks._common import (
     form_accounts,
     may_be_on,
     messages_with_text,
+    named_alike,
     names_line_twice,
+    none_found,
+    only_inside,
     parties,
     person_party,
     sentence_aligned,
     sentences,
+    several_users,
+    text_match,
     two_texts,
+    two_words,
 )
+from core.audit.checks._elsewhere import rejected_links
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, MessageDirection
 
@@ -42,25 +49,30 @@ def _tied_people(data: CaseData) -> dict[Key, set[str]]:
     return out
 
 
+def a_phones_own(data: CaseData, k: Key) -> bool:
+    """True when a phone in the case holds this account as its own."""
+    return any(a.is_owner and a.key == k for a in data.accounts.values())
+
+
 def someone_else(
     data: CaseData, row: Row, expected: set[Key], tied: dict[Key, set[str]]
 ) -> str | None:
     """Why a copy whose sender is not an expected account is from someone else, or None when
     no record or confirmed fact says so. One user may hold accounts no link names, so an
-    account that is not the party's is not by itself another person's:
-      (a) the sender is a phone's own account;
-      (b) a confirmed link or stipulation ties the sender to a person none of whose confirmed
+    account that is not the party's is not by itself another person's, and nor is a phone's own
+    account while no confirmed fact says whose phone it is (1.4.8):
+      (a) a confirmed link or stipulation ties the sender to a person none of whose confirmed
           accounts is expected;
-      (c) the expected party is exactly the own accounts of the phone the copy is on, and that
-          phone recorded the message as received."""
+      (b) the expected party is exactly the own accounts of the phone the copy is on, and that
+          phone recorded the message as received from an account that is no phone's own."""
     acc = data.accounts[row.sender or ""]
-    if any(a.is_owner and a.key == acc.key for a in data.accounts.values()):
-        return f"{fmt_key(acc.key)} is a phone's own account"
     others = sorted(
         pid for pid in tied.get(acc.key, set()) if not person_party(data, pid).keys & expected
     )
     if others and len(others) == len(tied[acc.key]):
         return f"{fmt_key(acc.key)} is {', '.join(others)}'s, per a confirmed link or stipulation"
+    if a_phones_own(data, acc.key):
+        return None  # it may be the expected person's second phone
     info = data.sources.get(row.source_id)
     devices = set(info.device_ids) if info else set()
     own = {
@@ -98,6 +110,10 @@ class SenderCheck(TemplateCheck):
     # services apart (`_common.py`).
     # 1.4.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.4.4: a record that holds two different texts leaves the sender open (`two_texts`).
+    # 1.4.8: a copy from a phone's own account is someone else's only when a confirmed fact says
+    # whose phone it is; one from an account with several confirmed users does not say which of
+    # them wrote it; an account shown by name only is itself alone (`account_key`), and an address
+    # keeps its dots and dashes (`norm_identifier`).
     # 1.4.10: where a name the claim writes may be on another account too, by a saved contact or in
     # other letters, the answer stands only if that account gives the same (`Party.also`).
     version = "1.4.10"
@@ -112,10 +128,12 @@ class SenderCheck(TemplateCheck):
             if r.source_id in sources
             and (channel_ok(r, p.channels) or channel_maybe(r, p.channels))
         ]
-        on = f" on {', '.join(p.channels)}" if p.channels else ""
+        on = f" on {', '.join(named_channels(p.channels))}" if p.channels else ""
+        if any_service(p.channels):
+            on += " or stored as any phone message service"
         searched = (
-            f"Messages{on} containing {p.quoted_text!r} ({TEXT_MATCH}) in {', '.join(sources)}; "
-            f"expected sender {party.describe()}."
+            f"Messages{on} containing {p.quoted_text!r} ({text_match(p.quoted_text or '')}) in "
+            f"{', '.join(sources)}; expected sender {party.describe()}."
         )
         if not party.keys:
             return self.done(
@@ -131,13 +149,13 @@ class SenderCheck(TemplateCheck):
                 assumption_id,
                 CheckOutcome.INCONCLUSIVE,
                 searched,
-                "None found. Not found does not mean the message was never sent.",
+                f"{none_found(p.quoted_text)}. Not found does not mean the message was never sent.",
                 [],
                 sources,
             )
 
         good, bad, unknown, lines = [], [], [], []
-        tied = _tied_people(data)
+        tied, rejected = _tied_people(data), rejected_links(data)
         # accounts that may write the party's number in another spelling or form, among them
         # another spelling of a phone's own line: who sent a copy from one is open unless a
         # confirmed fact ties it to someone else (Claude duet review on e4cd532)
@@ -148,16 +166,20 @@ class SenderCheck(TemplateCheck):
             if channel_maybe(row, p.channels):
                 # it may be the message the claim names, on its service, or another one
                 unknown.append(row.id)
-                lines.append(
-                    f"{row.id} on {row.app} "
-                    + (
-                        "has no message service stored"
-                        if row.service is None
-                        else f"is stored as {row.service.upper()}, and SMS and MMS can be written"
-                        " for each other"
+                may = f"so it may have gone by {may_be_on(row, p.channels)}"
+                if row.service is None:
+                    why = f"has no message service stored, {may}"
+                elif two_words(row, p.channels):
+                    why = (
+                        f"is stored as {row.service.upper()}, and SMS and MMS can be written for"
+                        f" each other, {may}"
                     )
-                    + f", so it may have gone by {may_be_on(row, p.channels)}"
-                )
+                else:
+                    why = (
+                        f"is stored as {row.service.upper()}, so it may not be the message the"
+                        " claim means"
+                    )
+                lines.append(f"{row.id} on {row.app} {why}")
                 continue
             if row.id in data.forwarded:
                 # never credit forwarded or quoted words to whoever forwarded them
@@ -175,7 +197,7 @@ class SenderCheck(TemplateCheck):
                 # 'text me about it' in 'dont text me about it, use telegram'
                 unknown.append(row.id)
                 lines.append(
-                    f"{row.id} on {row.app} holds the words only inside a longer sentence, so it"
+                    f"{row.id} on {row.app} {only_inside(p.quoted_text or '')}, so it"
                     f" may not say what the claim quotes; the whole message reads {row.text!r}"
                 )
                 continue
@@ -195,13 +217,22 @@ class SenderCheck(TemplateCheck):
                 f"{row.id} on {row.app} was sent by {fmt_key(acc.key)} "
                 f"({acc.display_name or 'no name'})"
             )
-            if row.sender in sender_ids:
+            users = tied.get(acc.key, set())
+            if row.sender in sender_ids and people and len(users) > 1:
+                # one account, several confirmed users: it does not say which of them wrote
+                unknown.append(row.id)
+                lines.append(several_users(acc.key, users))
+            elif row.sender in sender_ids:
                 good.append(row.id)
             elif row.sender in forms and not tied.get(acc.key, set()) - people:
                 unknown.append(row.id)
                 lines.append(
-                    f"{fmt_key(acc.key)} may write {party.label}'s number in a spelling the checks"
-                    " do not read as the same number, so who sent it is open"
+                    f"{fmt_key(acc.key)} carries the name an account of {party.label}'s is shown"
+                    " by, and the export does not say whether the two are one account, so who sent"
+                    " it is open"
+                    if named_alike(data, {row.sender}, sender_ids)
+                    else f"{fmt_key(acc.key)} may write {party.label}'s number in a spelling the"
+                    " checks do not read as the same number, so who sent it is open"
                 )
             elif why := someone_else(data, row, party.keys, tied):
                 bad.append(row.id)
@@ -209,8 +240,14 @@ class SenderCheck(TemplateCheck):
             else:
                 unknown.append(row.id)
                 lines.append(
-                    f"no confirmed link ties {fmt_key(acc.key)} to anyone, and the record does "
-                    f"not show who sent it, so it may be {party.label}'s"
+                    f"the link from {fmt_key(acc.key)} to {party.label} was rejected, and no "
+                    "confirmed fact says whose account it is, so who sent it is open"
+                    if people and all((acc.key, who) in rejected for who in people)
+                    else f"{fmt_key(acc.key)} is a phone's own account, and no confirmed fact says "
+                    f"who used that phone, so it may be {party.label}'s"
+                    if a_phones_own(data, acc.key)
+                    else f"no confirmed link ties {fmt_key(acc.key)} to anyone, and the record "
+                    f"does not show who sent it, so it may be {party.label}'s"
                 )
         if good and not bad and not unknown:
             outcome, verdict = CheckOutcome.PASS, f"Every copy came from {party.label}"

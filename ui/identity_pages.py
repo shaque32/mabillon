@@ -21,6 +21,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from core.audit.checks._common import covered_by_name
 from core.contracts import Fidelity
 from core.identity import aliases, set_aside
 from core.identity import links as L
@@ -582,9 +583,11 @@ def _account_answer(
                 was,
             ),
         ]
+    covers = covered_by_name(f.conn, group.account_ids[0])
+    what = limit(f"This covers {e(covers)}.") if covers else ""
     return page.form(
         action,
-        f"{held}{_choices(choices)}<div class='k-field'><label for='why'>Your reason, in one"
+        f"{held}{what}{_choices(choices)}<div class='k-field'><label for='why'>Your reason, in one"
         f" sentence</label><small>Needed for {needed}. The audit log keeps it with your name."
         f"</small><textarea id='why' name='note' rows='2' maxlength='300'{FRESH}>"
         f"{e(kept.get('note', ''))}</textarea>{_refusal(kept)}</div><button type='submit'"

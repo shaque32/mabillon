@@ -33,7 +33,14 @@ from core.ingest.govdoc import whole_paragraphs
 from core.report.fmt import e, q, typed
 from core.review import account_names, as_shown, device_names
 from core.review.status import claim_names
-from core.zones import ZONE_CHANGED, device_files, given_zones, recorded_spans, set_aside_zones
+from core.zones import (
+    ZONE_CHANGED,
+    device_files,
+    given_zones,
+    recorded_spans,
+    set_aside_zones,
+    stated_zone,
+)
 from ui import parts as k
 from ui import records as screen_records
 from ui import standing as S
@@ -500,7 +507,8 @@ def _zone(
                 "is set aside and not read."
             )
         return "Its times: more than one time zone", k.limit(said)
-    if p.zone:
+    unread = p.zone if p.zone and stated_zone(p.zone) is None else ""
+    if p.zone and not unread:
         return f"Its times: {e(p.zone)}", ""
     given = given_zones(conn).get(p.id)
     one = together and given is None  # saved with the names, in one press
@@ -512,7 +520,12 @@ def _zone(
         f"<input type='text' id='z-{e(p.id)}' name='{f'zone.{e(p.id)}' if one else 'zone'}'"
         f" maxlength='60' autocomplete='off' placeholder='America/New_York' value='{e(now)}'"
         f"{OF if one else ''}>",
-        help="Its report records none. Without one, no time range on it can be read.",
+        help=(
+            f"Its file says {q(unread)}, which Mabillon does not read. "
+            if unread
+            else "Its report records none. "
+        )
+        + "Without one, no time range on it can be read.",
         error=e(why),
     )
     # the file this phone is from, as shown: a zone saved once another file took its id is refused
@@ -536,6 +549,8 @@ def _zone(
         )
     )
     if given is None:
+        if unread:
+            return f"Its times: {q(unread)}, a time zone Mabillon does not read", form
         return "Its times: no time zone recorded", form
     by = typed(screen_records.by(given[1]))
     return (
@@ -555,7 +570,9 @@ def _after(
 ) -> str:
     """What a phone without a user means, and the names in the claims that are nobody's yet."""
     what = "checks on who sent a message come back inconclusive"
-    it = "it" if all(p.zone for p in empty) else "the name"  # beside a field for the time zone
+    it = (
+        "it" if all(p.zone and stated_zone(p.zone) for p in empty) else "the name"
+    )  # beside a field for the time zone
     leave = f"Leave {it} empty" if empty else "Withdraw the name"
     if not s.locked:
         out = f"<p>Not sure, or disputed? {leave}: {what}.</p>"

@@ -14,13 +14,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from itertools import islice
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from core.enrich.local_time import format_local
 from core.report.fmt import e, q
 from core.report.paired import SHOW, SHOW_RECORDS, SHOW_THREADS, anchor, not_found
 from core.selection.audit import gap_text
 from core.selection.paired import ClaimNearby, Match, Nearby, Pair, PairedCheck, Rec
+from core.zones import zone_info
 from ui import parts as k
 from ui.around import para
 from ui.pages import link
@@ -127,7 +128,7 @@ def _near(files: Files, c: ClaimNearby, found: Mapping[str, Match]) -> str:
     )
     if c.untimed:
         few = len(c.untimed)
-        said += f" {upper(number(few))} {'has' if few == 1 else 'have'} no time."
+        said += f" {upper(number(few))} {'has' if few == 1 else 'have'} no usable time."
     out = [f"<p>{said}</p>"]
     left = SHOW
     for g in c.groups:
@@ -181,10 +182,7 @@ def _call(r: Rec, p: Pair) -> Call:
 
 def _zone(name: str | None) -> ZoneInfo | None:
     """The time zone a file states for its phone; None for none, and for one not known here."""
-    try:
-        return ZoneInfo(name) if name else None
-    except (ZoneInfoNotFoundError, ValueError):
-        return None
+    return zone_info(name)
 
 
 # ---------------------------------------------------------------- how they were compared
@@ -310,8 +308,8 @@ def _not_counted(p: Pair) -> str:
     if later:
         said.append(
             f"{k.count(later, 'record')} {'is' if later == 1 else 'are'} dated after the report "
-            f"was made, or {'has' if later == 1 else 'have'} no time (a contact never has one), so "
-            "the report may not have been able to hold "
+            f"was made, or {'has' if later == 1 else 'have'} no usable time "
+            "(a contact never has one), so the report may not have been able to hold "
             f"{'it' if later == 1 else 'them'}."
         )
     return para("Not counted as left out:", *said) if said else ""

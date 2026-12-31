@@ -72,7 +72,7 @@ entities are ever read). Field names are matched case-insensitively.
 | `Party` | accounts | `Identifier`, `Name`, `IsPhoneOwner`, `Role` |
 | `Attachment` | `attachments` | `Filename`, `ContentType` (MIME type), a path to the file in the package (`attachment_extracted_path`, `LocalPath`, else the `Local Path` of the `taggedFiles` file its `file_id` names), a stated `SHA256` |
 
-A message's `Type` is not read for direction, nor is an MMS `Subject` read at all. Other field names are listed in coverage as fields Mabillon does not read.
+A message's `Type` is not read for direction, only for a word that says it was not sent (docs/ingest/sides.md, row MU). An MMS or e-mail `Subject` is not stored; a record with one is listed (`subject_not_stored`), and so is one whose attachment has a transcript (`attachment_transcript_not_stored`). Every other field that holds a value and is not read is listed in coverage by name, up to 200 names a record type, those of an attachment as "X (of an attachment)" (importer 0.5.5).
 Known types not imported yet (`Location`, `Email`, `WebBookmark`, ... see `NOT_IMPORTED_TYPES`)
 are listed with their counts; any other type is listed for review as not recognised.
 
@@ -185,8 +185,12 @@ a holder's RelatedModels elements.
 Metadata items read (by name, letters and digits only, case-insensitive):
 `DeviceInfoExtractionStartDateTime` (extraction time), `DeviceInfoSelectedDeviceName` or
 `DeviceInfoDetectedModel` (device, with `DeviceInfoSelectedManufacturer` in front when it is not
-already there), `DeviceInfoOSVersion`, `DeviceInfoTimeZone` (stored on the device), and a
-Physical Analyzer version item when present. The extraction type comes from `extractionInfo`
+already there), `DeviceInfoOSVersion`, `DeviceInfoTimeZone` (stored on the
+device; a file that states two different zones, as a report of two extractions can, sets none, and
+the coverage page lists both, 0.5.6), and a
+Physical Analyzer version item when present (each has other names it is also read under:
+`META_KEYS`; `UFED_PA_Version`, the name the public packages use, is not one of them, so their
+version is not stored). The extraction type comes from `extractionInfo`
 `type`; several different types give `unknown`. Extractions naming more than one device are
 refused: Mabillon imports one device per file and cannot attribute the records.
 
@@ -222,9 +226,15 @@ record was deleted; the flag records what the package stated.
 
 A record with no time value is listed (`no_time`), as the reports' missing time column is.
 A message or call whose model `id` repeats an earlier record's (the same record listed twice,
-say inside a chat and on its own) is imported once; the repeat is listed for review. What the
-repeat says is not compared, its service and kind included: open it if it matters. None of the three
-public packages repeats an id.
+say inside a chat and on its own) is imported once when it says nothing the earlier one does not:
+the two are the same, or the later one only leaves fields out. It is listed for review. Compared as
+written: words, people, time, direction, folder, status, app, service, record state, attachments
+(names and MIME types), forward marks, recovery marks, and a call's length, type and status. A chat's
+message that names no receiver is read as sent to the chat's members. One that says anything else is
+imported under its own locator, flagged (`same_id_says_something_else`, attention) and listed with
+the earlier one in `numbered_copy_records`, so no count over either passes. An original carried
+inside another message is still not imported when an earlier record has its id
+(`embedded_messages_already_imported`). None of the three public packages repeats an id.
 
 Recovered records: a model marked `carved` (attribute or field) or with a `decoding_confidence`
 other than `High` is imported and listed for review by locator, with a count per record type.
@@ -272,7 +282,7 @@ read and where, tagged files, package files and how many were hashed, model coun
 the record states seen. Codes added: `format_unverified`, `carved`,
 `decoding_confidence_not_high`, `attachment_file_not_in_package`, `attachment_hash_differs`,
 `attachment_without_name`, `duration_unread`, `no_time`, `partial_extraction`,
-`rows_skipped_same_id_as_an_earlier_record`, `forwarded`, `service_not_read`,
+`rows_skipped_same_id_as_an_earlier_record`, `same_id_says_something_else`, `forwarded`, `service_not_read`,
 `service_columns_disagree`, `call_kind_columns_disagree`, `call_kind_not_read`,
 `embedded_message_not_imported`, `related_copy_unmatched` (attention);
 `several_extractions`, `unknown_namespace`, `package_files`, `tagged_files`, `record_states`,
@@ -298,7 +308,8 @@ every record was compared by hand with report.xml. Neither is in the repo.
 | `test.ufdr` from FlorianRudolf/autopsy-udfr (LGPL-2.1, commit 6f8f66d, SHA-256 `43d5eedc...c812`) | Hand-made and anonymised by that project's author from a report version 5.3.1.0 package (German case fields) | 4 messages, 2 contacts, 1 attachment, an Email and 2 InstalledApplication (not imported) | An Attachment can name its file only through `file_id`, a `taggedFiles` entry and its `Local Path` (Windows separators). Mabillon did not follow it, so the file was never hashed. Fixed. |
 | IPED's UFED model fixtures (GPL-3, sepinf-inc/IPED commit 129ce8f) wrapped in a minimal report.xml shell | IPED's tests, one described as a synthetic sample of the PA 10.10 message model | 13 messages, 5 attachments, 2 UserAccounts | A UserAccount whose first entry is a `ProfilePicture` got the picture's link as the phone owner's account identifier. Fixed. |
 
-Forwarded messages: a message marked `Forwarded` (in its `Labels`, or on a `MessageLabel` or
+Forwarded messages: a message marked `Forwarded` (in its `Labels`, in a plain `Label` field, by a
+`ForwardedMessageData` model or an `OriginalSender` (importer 0.5.5), or on a `MessageLabel` or
 `QuotedMessageData` in its `MessageExtraData`) is listed for review (`forwarded`, attention). A
 message carrying a forwarded or quoted original (`EmbeddedInstantMessage`, nested or not) is
 listed too (`embedded_message_not_imported`); the original's text and attachments are not

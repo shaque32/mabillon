@@ -61,6 +61,7 @@ from core.restore.match import (
 )
 from core.restore.store import load_excerpts, load_exhibits, tally
 from core.selection.parties import Chats, Who, told_apart
+from core.usable_time import UsableTimes
 
 MIN_WORDS = 2  # a single quoted word is a term or a name, not a quoted message
 SHORT_WORDS = 6  # a quote not looked up is still matched to messages of at most this many words
@@ -354,9 +355,15 @@ def facts(
         record_ids,
     ).fetchall()
     read = (chats or Chats()).of(conn, {r[1] for r in rows})
+    usable = UsableTimes(conn)
     return {
         r[0]: Facts(
-            r[0], r[1], r[2], folded_texts(r[3]), parse_utc(r[4]), read[r[1]].who(r[5], r[6])
+            r[0],
+            r[1],
+            r[2],
+            folded_texts(r[3]),
+            usable(r[2], parse_utc(r[4])),
+            read[r[1]].who(r[5], r[6]),
         )
         for r in rows
     }
