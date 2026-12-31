@@ -125,7 +125,11 @@ _NUMBERED = re.compile(
 _COUNTED = re.compile(
     r"\s+(?!(?:at|to|from|between|by|in|on|with|for|when|while|he|she|they|and|or|via|using|the|a|an"
     r"|of|both|respectively|during|before|after|until|through|as|that|which|where)\b)[a-z]"
+    # "March 17 and 18 WhatsApp calls", not "March 17 and 18 SMITH called"
+    r"|(?:\s+[A-Z][\w-]*){1,3}(?:\s+(?:voice|video|audio|text|chat|group|direct|phone|missed|sent"
+    r"|incoming|outgoing|received))*\s+(?!(?:was|is|has|does|his|this)\b)[a-z]+s\b"
 )
+_OWNER = re.compile(r"['\u2019]s\b")  # "12 of April 2026's messages"
 _NUMERIC = re.compile(r"(?<![\d/.])(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})(?![\d/])")
 _ISO = re.compile(r"(?<![\d-])(\d{4})-(\d{2})-(\d{2})(?![\d-])")
 _YEAR = re.compile(r"(?<!\d)(19\d\d|20\d\d)(?!\d)")
@@ -173,6 +177,7 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])[\"”]?\s+(?=[\"“(]?[A-Z0-9])")
 _RANGE_JOIN = re.compile(r"^\s*(?:-|–|—|to|through|thru|until|till)\s*$", re.IGNORECASE)
 _AND_JOIN = re.compile(r"^\s*and\s*$", re.IGNORECASE)
 _BETWEEN = re.compile(r"\b(?:between|from)\s+(?:the\s+)?$", re.IGNORECASE)
+_TWO_ENDS = re.compile(r"\bbetween\s+(?:the\s+)?$", re.IGNORECASE)
 _OPEN = re.compile(
     r"\b(?P<w>on or before|on or after|before|prior to|until|up to|after|since|from)\s+$",
     re.IGNORECASE,
@@ -369,13 +374,14 @@ def _ends_anyway(before: str, after: str) -> bool:
     )
 
 
-def sentences(text: str) -> list[tuple[int, int]]:
+def sentences(text: str, cut_in_doubt: bool = False) -> list[tuple[int, int]]:
     """Sentence spans. A full stop after 'a.m.', a title, an initial ("R. Calder"), a short
     month before its day ("Feb. 20") or what may be any other abbreviation ("Ex. 4", "Lt. Col.
     Bell") does not end a sentence, and neither does one inside a quoted message ('"It depends.
     Lol.", SMITH meant ...'): the screen cites the sentence, so a split there would cite part of
     the document's sentence as if it were all of it, and lose the quote in the other part. In
-    doubt, the sentence goes on."""
+    doubt, the sentence goes on; with cut_in_doubt it ends there, for a reader that must not take
+    two sentences for one ("met JONES in Tenn. SMITH did not text ...")."""
     # Only a quote that opens after a space or bracket (or at the start) and closes before a
     # space, punctuation or the end counts: an inch mark ('55" wide') or a quote never closed
     # would otherwise pair with the next mark and hold sentences together (review of #299).
@@ -393,7 +399,7 @@ def sentences(text: str) -> list[tuple[int, int]]:
             if text[m.end()].isdigit():
                 continue
         elif stop_in_doubt(before := text[max(start, m.start() - 40) : m.end()]):
-            if not _ends_anyway(before, text[m.end() : m.end() + 24]):
+            if not cut_in_doubt and not _ends_anyway(before, text[m.end() : m.end() + 24]):
                 continue
         if any(a <= m.start() < b for a, b in inside):
             continue
@@ -432,7 +438,7 @@ _LIST_WITH_RANGE = "a list of days with a range in it; not read"
 
 def _listed_dates(text: str, quoted: list[tuple[int, int]]) -> list[_Date]:
     """Several days of one month in one phrase, and dates that open with the day. A day first needs
-    a year, "of" or "17th": "12 March messages" may count messages."""
+    a year or "17th": "12 March messages" and "12 of April's messages" may count messages."""
 
     def read(m: re.Match[str]) -> _Date | None:
         if _inside(m.start("mon"), quoted):
@@ -442,10 +448,10 @@ def _listed_dates(text: str, quoted: list[tuple[int, int]]) -> list[_Date]:
         if m.re is _DAY_FIRST:
             sure = (
                 m["year"]
-                or re.search(r"\d(?:st|nd|rd|th)\b|\bof\b", m[0], re.IGNORECASE)
+                or re.search(r"\d(?:st|nd|rd|th)\b", m[0], re.IGNORECASE)
                 or _DAY_FIRST_NEXT.match(text, m.end())
             )
-            if not sure or _NUMBERED.search(text, 0, m.start()):
+            if not sure or _OWNER.match(text, m.end()) or _NUMBERED.search(text, 0, m.start()):
                 return None
         elif not m["year"] and _COUNTED.match(text, m.end()):
             return None
@@ -707,8 +713,10 @@ def read_paragraph(
     i = 0
     while i < len(dates):
         d = dates[i]
-        between = _BETWEEN.search(text[max(0, d.s - 24) : d.s]) is not None
-        if between and len(d.more) == 1:  # "between March 17 and 19": its two ends
+        # "between March 17 and 19" gives two ends; "from March 17 and 24" and "between March 17
+        # or 24" are days apart
+        between = _TWO_ENDS.search(text[max(0, d.s - 24) : d.s]) is not None
+        if between and len(d.more) == 1 and re.search(r"\d\w*\s+and\s", text[d.s : d.e]):
             d = dates[i] = replace(d, day2=d.more[0], more=())
         run = _one_phrase(text, dates[i:])
         listed_days = len(run) > 1 and not between
@@ -720,8 +728,7 @@ def read_paragraph(
         nxt = dates[i + 1] if i + 1 < len(dates) else None
         before = text[max(0, d.s - 24) : d.s]
         joined = nxt is not None and (
-            _RANGE_JOIN.match(text[d.e : nxt.s])
-            or (_AND_JOIN.match(text[d.e : nxt.s]) and _BETWEEN.search(before))
+            _RANGE_JOIN.match(text[d.e : nxt.s]) or (_AND_JOIN.match(text[d.e : nxt.s]) and between)
         )
         if joined and nxt is not None:
             lead = _BETWEEN.search(before)

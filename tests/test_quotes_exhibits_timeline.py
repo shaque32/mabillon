@@ -19,6 +19,7 @@ import pytest
 from core.audit.checks._common import holds_quote, sentence_aligned
 from core.audit.quotes import find_quote, verify_quote
 from core.bundle import verify as bundle
+from core.claims.limits import lost_limits
 from core.contracts import ExcerptSplit
 from core.db import connect
 from core.enrich.text import extract_terms, quoted, term_matches, tokens
@@ -212,7 +213,7 @@ def _exhibit(conn: sqlite3.Connection, text: str) -> str:
 def test_a_message_printed_twice_is_said_to_be_one(conn, db) -> None:
     line = "got the money, come get it"
     ex = _exhibit(conn, f"{line}\nneed 2 more by friday\n{line}")
-    same = "Lines 1 and 3 are one and the same message in the phone records."
+    same = "Lines 1 and 3 were found in one and the same message in the phone records."
     assert same in _get(db, "/exhibit", id=ex)
     assert same in _get(db, "/exhibits")
     report = _get(db, "/report/read")
@@ -546,3 +547,78 @@ def test_the_documents_own_full_stop_is_not_the_messages(conn, end: str) -> None
 def test_a_full_stop_where_the_message_goes_on_is_not_set_aside(conn) -> None:
     row = _row(conn, "On March 18, 2026, PETROV told REYES \u201cgot the money, come.\u201d")
     assert row.status == "not_tied"
+
+
+# ---------------------------------------------------------------- the review of #417
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ('Messages from March 17 and 24, 2026 include "call me back".', "unread"),
+        ('Between March 17 or 24, 2026 he wrote "call me back".', "unread"),
+        ('Records from March 30, 2026 and April 2, 2026 show "call me back".', "unread"),
+        ('Between March 17 and 24, 2026 he wrote "call me back".', "range"),
+        ("From March 17 to 24, 2026 he wrote.", "range"),
+        ("In 2026, on March 17 and 18 SMITH called.", "range"),
+        ("In 2026, on March 17 and 18 WhatsApp calls were logged.", "day"),
+        ("In 2026, on March 17 and 12 Samsung Galaxy phones were seized.", "day"),
+        ("In 2026, on March 17 and 12 Signal voice messages were sent.", "day"),
+    ],
+)
+def test_days_apart_are_no_range_and_a_count_is_no_day(text: str, kind: str) -> None:
+    (st,) = _read(text)
+    assert st.kind == kind
+    if kind == "day":
+        assert (st.start, st.end) == (datetime(2026, 3, 17), datetime(2026, 3, 18))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Agents reviewed 12 of April's messages from 2026.",
+        "Agents reviewed 12 of April 2026's messages.",
+    ],
+)
+def test_some_of_a_months_messages_are_no_date(text: str) -> None:
+    assert _read(text) == []
+
+
+def test_a_quote_goes_with_the_date_of_its_own_part(conn) -> None:
+    with conn:
+        conn.execute(
+            "UPDATE messages SET ts_utc = '2026-03-09T16:00:00Z'"
+            " WHERE body = 'got the money, come get it'"
+        )
+        conn.execute(
+            "UPDATE govdoc_paragraphs SET text = ? WHERE id = ?",
+            (
+                "On March 5, 2026, SMITH met JONES in Tenn. SMITH texted "
+                '"got the money, come get it" on March 9, 2026.',
+                PARA,
+            ),
+        )
+    rows = [r for r in compute(conn, Settings()).rows if r.stated.paragraph_id == PARA]
+    assert [r.status for r in rows] == ["not_tied", "matches"]
+
+
+@pytest.mark.parametrize(
+    ("said", "why"),
+    [
+        ("At 2:30 a.m. on Monday, March 8, 2026", NEVER),
+        ("On Monday, March 17, 2026 and March 20, 2026", "several days that do not follow"),
+    ],
+)
+def test_a_wrong_weekday_is_flagged_on_a_row_that_is_not_compared(conn, db, said, why) -> None:
+    row = _row(conn, f'{said}, PETROV told REYES "got the money, come get it".')
+    assert row.status == "weekday" and "Monday; it was a " in row.summary and not row.links
+    assert row.notes[0].startswith(f"Not compared: {why}")
+    section = report_section(conn, Settings())
+    assert "1 names a weekday the calendar does not agree with." in section
+    assert "Weekday differs" in _get(db, "/timeline")
+
+
+def test_a_not_of_the_next_sentence_is_no_limit_of_the_claim() -> None:
+    paragraph = "On March 5, 2026, SMITH met JONES in Tenn. SMITH did not text PETROV that day."
+    claim = "SMITH met JONES in Tennessee on March 5, 2026."
+    assert not lost_limits(claim, paragraph, "event", paragraph[:42])

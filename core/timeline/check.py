@@ -38,7 +38,7 @@ from core.identity.aliases import stored as stored_aliases
 from core.ingest.govdoc import whole_paragraphs
 from core.timeline.records import CaseRecords, Record, zone
 from core.timeline.settings import Settings
-from core.timeline.stated import StatedTime, quotes
+from core.timeline.stated import StatedTime, quotes, sentences
 
 MAX_SHOWN = 4  # records shown per quote or number, nearest first
 MAX_NEARBY = 6
@@ -538,7 +538,11 @@ def _digits(s: str) -> str:
     return re.sub(r"\D", "", s)
 
 
-def _nearest(stated: list[StatedTime], pos: int) -> StatedTime | None:
+def _nearest(stated: list[StatedTime], pos: int, text: str) -> StatedTime | None:
+    """The stated time nearest to a quote or a number. Where the sentence may be two ("met JONES in
+    Tenn. SMITH wrote ..."), one stated in the same part goes first."""
+    s, e = next((x for x in sentences(text, cut_in_doubt=True) if x[0] <= pos < x[1]), (0, 0))
+    stated = [st for st in stated if s <= st.start_i < e] or stated
     best = None
     for st in stated:
         d = min(abs(pos - st.start_i), abs(pos - st.end_i))
@@ -597,7 +601,7 @@ def tie_records(
             words = q.text
             if len(words.split()) < 2 or _is_name(words, names):
                 continue
-            st = _nearest(group, q.start)
+            st = _nearest(group, q.start, text)
             if st is None:
                 continue
             found = holding(words, holds_quote)
@@ -635,7 +639,7 @@ def tie_records(
                 continue
             tail = digits[-10:]
             found = [r for r in calls if _call_has(r, tail)]
-            st = _nearest(group, m.start())
+            st = _nearest(group, m.start(), text)
             if st is None:
                 continue
             gap = (
@@ -737,6 +741,11 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
         what = st.note or "not read"
         if st.readings:
             what += " (" + " or ".join(f"{d:%B} {d.day}, {d.year}" for d in st.readings) + ")"
+        if st.weekday_ok is False:  # the weekday stays flagged; why it is not compared is a note
+            notes = [f"Not compared: {what}.", *(n for n in notes if n != st.weekday_note)]
+            return TimelineRow(st, "weekday", st.weekday_note or "", "", None,
+                               notes=tuple(notes),
+                               note_parts=tuple(((n, False),) for n in notes))  # fmt: skip
         return TimelineRow(st, "not_compared", f"Not compared: {what}.", "", None,
                            notes=tuple(notes),
                            note_parts=tuple(((n, False),) for n in notes))  # fmt: skip

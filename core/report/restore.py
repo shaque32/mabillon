@@ -286,8 +286,8 @@ def same_sentence(seqs: tuple[int, ...], noun: str) -> str:
     """That these quoted messages of an exhibit are one message (picks.py one_message)."""
     each = [str(n) for n in seqs]
     return (
-        f"{noun.capitalize()}s {', '.join(each[:-1])} and {each[-1]} are one and the same message "
-        "in the phone records."
+        f"{noun.capitalize()}s {', '.join(each[:-1])} and {each[-1]} were found in one and "
+        "the same message in the phone records."
     )
 
 

@@ -271,7 +271,8 @@ DATES_AS_WRITTEN = (
 
 
 def timeline_summary(rows: list[TimelineRow], s: Settings) -> str:
-    compared = [r for r in rows if r.status not in ("not_compared", "absent", "denial", "times")]
+    aside = ("not_compared", "absent", "denial", "times")
+    compared = [r for r in rows if r.stated.compared and r.status not in aside]
     n = {k: sum(1 for r in rows if r.status == k) for k in STATUS_TEXT}
     parts = [
         f"The document states {len(rows)} date{'s' if len(rows) != 1 else ''} or time"
