@@ -234,6 +234,33 @@ def test_calls_that_still_fit_or_are_the_other_sides_hold_nothing() -> None:
     assert call_count(tied, "le", 1).outcome is PASS
 
 
+@pytest.mark.parametrize(("op", "n"), [("le", 1), ("eq", 1)])
+@pytest.mark.parametrize(
+    ("other", "links"),
+    [
+        ((SPARE, MINE), {}),  # a number nobody is tied to
+        ((None, None), {}),  # no side stored
+        ((MINE.lstrip("+"), MINE), {}),  # one line named on both sides
+        ((SPARE, MINE), {SPARE: (ORLOV,)}),  # confirmed as a third person's
+    ],
+)
+def test_a_count_that_names_no_app_reads_the_calls_on_other_apps(
+    op: str, n: int, other: tuple[str | None, str | None], links: Any
+) -> None:
+    calls = (
+        ("call:p1:1", HIS, MINE, "2026-06-02T13:00:00Z", 60),
+        ("call:p1:2", *other, "2026-06-02T14:00:00Z", 60, "Viber", "incoming"),
+    )
+    conn = held(calls=calls, links=links)
+    r = call_count(conn, op, n, channels=["call", "unknown"])
+    assert r.outcome is (PASS if links else OPEN), r.detail
+    assert ("call:p1:2" in r.record_ids) is not bool(links)
+    assert call_count(conn, "ge", 1, channels=["call", "unknown"]).outcome is PASS
+    # a claim that names WhatsApp says nothing about a call on Viber
+    named = call_count(conn, op, 0, channels=["call", "WhatsApp"])
+    assert "call:p1:2" not in named.record_ids
+
+
 def test_a_call_whose_phone_side_is_blank_is_read_as_that_phones() -> None:
     """A log that leaves the phone's own side out: the phone is Diaz's, so a call with a number
     nobody is tied to may be one with Reyes. On Orlov's phone it is none of theirs."""

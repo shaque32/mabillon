@@ -15,6 +15,10 @@
      "at most" those ten), and says that an expert settles it under
      People and accounts. A number tied to a third person, or a link to that party the expert
      rejected, holds nothing. A number tied to the other party is counted.
+  5. A count of calls that names no app is still made on the phone's own call log. A call on any
+     other app that may be between the two (with such a number, with no side stored, with one line
+     named twice, or naming several people) now holds "at most" and "exactly" open. Before, only a
+     call with a party's own number did.
   Versions: count 1.6.14, absence 1.4.11, report 0.65.1, citation tracer 0.21.1 (it reads the new
   line without the tool's code).
 - Where: branch `claude/project-thread-muc5n6`, not merged

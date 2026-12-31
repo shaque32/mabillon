@@ -42,7 +42,7 @@ from core.audit.checks._common import (
     writes_two_lengths,
     zone_notes,
 )
-from core.audit.checks._elsewhere import untied_line, untied_rows
+from core.audit.checks._elsewhere import names_no_app, untied_line, untied_rows
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity
 from core.enrich.records import TEXTS_APART
@@ -807,12 +807,16 @@ class CountCheck(TemplateCheck):
             and not excluded(r)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
+        # A claim that names no app is counted on the phone's call log. A call on any other app that
+        # may be between them holds "exactly" and "at most" open (Claude duet on #411).
+        no_app = not apps or names_no_app(apps)
+        read_on = [CALL_CHANNEL] if no_app else sorted(apps)
         forms, forms_line = other_form_rows(
             data,
             (a.keys, b.keys),
             (a_ids, b_ids),
             [source_id],
-            sorted(apps) or [CALL_CHANNEL],  # the apps named, or every app's calls
+            read_on,  # the apps named, or every app's calls
             p.window,
             messages=False,
             # a row already read as between the two is counted, or is a call the claim does not
@@ -833,7 +837,7 @@ class CountCheck(TemplateCheck):
         sideless = [
             r
             for r in calls_with_no_side(data, [source_id], p.device_ids, pids, also=both)
-            if (not apps or r.app.strip().lower() in apps)
+            if (no_app or r.app.strip().lower() in apps)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
         unplaced += sideless[:SIDELESS_SHOWN]
@@ -843,7 +847,7 @@ class CountCheck(TemplateCheck):
             (a.keys, b.keys),
             (a_ids, b_ids),
             [source_id],
-            sorted(apps) or [CALL_CHANNEL],
+            read_on,
             p.window,
             pids=pids,
             caller=None if caller_ids is None else int(caller_ids is b_ids),
@@ -955,7 +959,7 @@ class CountCheck(TemplateCheck):
                 p,
                 (a_ids, b_ids),
                 [source_id],
-                sorted(apps) or [CALL_CHANNEL],
+                read_on,
                 p.window,
                 calls=True,
                 first=None if caller_ids is None else int(caller_ids is b_ids),
