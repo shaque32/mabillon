@@ -41,7 +41,7 @@
      read on the Timeline in the phone's zone or an hour off.
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
-- Where: local only
+- Where: PR #419, not merged
 - Verified: 197 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
   them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
