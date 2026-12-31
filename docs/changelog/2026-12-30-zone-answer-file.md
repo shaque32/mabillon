@@ -23,7 +23,7 @@
   are read and written in one write (`db.together`) and refused once another file holds the
   phone's id ("this phone's file was replaced since the page was shown; open the page again")
   (Grok's review of #405 on c44ba708).
-- Where: PR #405 (branch claude/project-thread-igghd5)
+- Where: main (#405, merged 2026-12-30)
 - Verified: Intel Xeon @ 2.10GHz, 4 cores, Linux, Python 3.12, 2026-12-30, model-free, on aa16aa70
   (main a80574c8 with this change). tests/test_zone_answer_file.py (case01 and case03 phones,
   imported and removed as the screen does). A phone from another file under the same name is
@@ -59,6 +59,4 @@
   list by the overseer's ruling 2026-12-30; no customer case is that old.
 - Affects: capabilities (a replaced phone is asked the zone question again; removing a file
   clears a zone given to its phone)
-- Status doc: pending: section 8, the phone-zone question line: add "an answer stands only for the
-  file it was given for (its SHA-256); removing a file clears a zone given to its phone". In section 2
-  row 6, #403's pending text "core/audit/zone_hold.py 1.0.0" becomes "core/audit/zone_hold.py 1.0.1".
+- Status doc: applied 2026-12-31

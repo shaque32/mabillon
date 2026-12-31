@@ -534,22 +534,43 @@ def test_the_r1_card_scores_the_run_before_any_review(scored):
     assert bars["2"]["pass"] is True and bars["3"]["pass"] is True
     assert bars["8_import_counts"]["pass"] is True
     assert "6" not in bars  # no pass 2 given
-    assert s["scorer_version"] == "1.8.0"
+    assert s["scorer_version"] == "1.10.0"
 
 
-def test_pass_2_is_compared_claim_by_claim(scored, tmp_path):
+def test_pass_2_is_compared_claim_by_claim(scored, tmp_path, monkeypatch):
     run, _ = scored
     base = run.parent
+    # a second pass with the same verdicts: a build of its own, in run.json and the case
+    pass_2 = _rezip(run, tmp_path / "pass2.zip", lambda r: r.update(build_id="pass-2"))
+    real = score_hickman.stamped_build
+    calls: list[int] = []
+
+    def stamped(conn):  # noqa: ANN001, ANN202
+        calls.append(1)
+        return real(conn) if len(calls) == 1 else "pass-2"
+
+    monkeypatch.setattr(score_hickman, "stamped_build", stamped)
     s = score_hickman.score(
-        run / "results.zip", base / "keys", base / "dump", tmp_path / "out", run / "results.zip"
+        run / "results.zip", base / "keys", base / "dump", tmp_path / "out", pass_2
     )
     assert s["repeat"]["same"]["k"] == 3 and s["repeat"]["same"]["n"] == 3
-    assert s["pass_2_r1"]["false_supported"]["k"] == 0  # the same run: no new error
+    assert s["pass_2_r1"]["false_supported"]["k"] == 0  # the same verdicts: no new error
     assert s["v4_bars"]["6"]["pass"] is True
     assert set(s["v4_bars"]["6"]["by_type"]) == {r["type"] for r in s["r1"]["per_claim"].values()}
     md = (tmp_path / "out" / "score.md").read_text("utf-8")
     assert "Pass 2 against pass 1, by kind" in md
     assert s["repeat_driver_checked"] is True and score_hickman.UNCHECKED_REPEAT not in md
+
+
+def test_pass_1_is_never_its_own_repeat(scored, tmp_path):
+    # compared with itself, a run always repeats: bar 6 would pass at 100% on one paid pass
+    run, _ = scored
+    base = run.parent
+    for own in (run / "results.zip", _rezip(run, tmp_path / "copy.zip", lambda _r: None)):
+        with pytest.raises(SystemExit, match="pass 1's own run"):
+            score_hickman.score(
+                run / "results.zip", base / "keys", base / "dump", tmp_path / own.stem, own
+            )
 
 
 def test_an_unchecked_pass_2_is_marked_beside_bar_6(scored, tmp_path, monkeypatch):
@@ -1130,6 +1151,16 @@ def test_pass_2_from_another_case_is_refused(tmp_path):
     ):
         with pytest.raises(SystemExit, match="not the same case"):
             score_hickman._same_case(tmp_path, (rec, ["V1", "V2"]), other)
+    # pass 1's own run is no repeat of itself, whatever file it comes in
+    for first, second in (
+        ({"build_id": "b1", "started_utc": "t1"}, {"build_id": "b2", "started_utc": "t1"}),
+        ({"started_utc": "t1"}, {"started_utc": "t2"}),  # made before build ids
+    ):
+        own = {**rec, **first, "audit": {"run_id": "run:1"}}
+        pass_2 = {**rec, **second, "audit": {"run_id": "run:1"}}  # run ids repeat between cases
+        score_hickman._same_case(tmp_path, (own, ["V1"]), (pass_2, ["V1"]))
+        with pytest.raises(SystemExit, match="pass 1's own run"):
+            score_hickman._same_case(tmp_path, (own, ["V1"]), (dict(own), ["V1"]))
     # two records that both name no phones are not shown to be one case (Grok review on #294)
     bare = {"definitions": {}}
     with pytest.raises(SystemExit, match="names no phones"):

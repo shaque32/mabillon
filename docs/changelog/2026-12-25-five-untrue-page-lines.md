@@ -45,7 +45,7 @@
     shown and how many were found.
   - A single word of a contact's name in front of a quote ("gym:" for "Jake gym") was taken for a
     sender with no warning; part of a name now counts only where both write it with a capital.
-- Where: PR #389
+- Where: main (#389 via #394, merged 2026-12-29)
 - Verified: tests/test_typed_words.py (11 names typed in 20 forms, 4 as a removal
   reason and a backup folder: no page, report, letter or bundle refused); tests/test_page_faults.py
   (each fault, on synthetic data; 600 generated lines read the
@@ -55,6 +55,4 @@
   Known limit: a claim whose id already holds one of the words, typed before this change, still
   stops its pages and the report. No pilot case exists yet.
 - Affects: capabilities (exhibit matching); customer-facing claims: none. No verdict reads any of it.
-- Status doc: pending: in the versions list, Context Restore matcher 1.1.0 and request letter 1.2.0
-  (#389), and the report version of this PR; in the Context Restore line, add "a name and time
-  printed beside a message are set aside and not counted (#389)".
+- Status doc: applied 2026-12-31

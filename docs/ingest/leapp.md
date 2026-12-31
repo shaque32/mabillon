@@ -278,6 +278,21 @@ for 4 calls, no party id) and `instagramDirectCalls` (17 call events for 9 calls
 `facebookMessengerCalls` (4 rows for 26 calls), `instagram_calls` (25 rows for 17 calls),
 `teamsCalls` (5 rows for 1 call) and `signalLogCallEvents` (164 log events for 8 calls).
 
+### Threads, attachments and marks
+
+A message's thread is kept by the id its table states: iLEAPP `sms` by `Chat ID` (titled by Chat
+Name, else Chat Contact ID), ALEAPP SMS and MMS by `Thread ID` (titled by the other number; known fault:
+a thread whose first record is an MMS the phone sent is titled by that MMS's From, the phone's own
+number or Android's placeholder `insert-address-token`), Google
+Messages by `Conversation ID`, and an app chat by its conversation column. A row that states none
+is a thread of its own, except an ALEAPP SMS, which then goes by the other number. Only an app
+chat's table writes a name beside a party's id, so no other account has one; iLEAPP's "(Local
+User)" is taken off it, and a label the app writes for an account it no longer names ("Instagram
+User", "Facebook User", "Deleted Account", "Deleted User") is no name. Attachments are stored by
+name alone: no file is opened or hashed. The record's state is stored only for the
+ALEAPP call log, the one table read that states it. The import check (1.4.6) compares each of these
+on every stored row.
+
 ### What an absence check may rest on
 
 The coverage record lists `apps_read_in_full`: the phone's own messages (`Native Messages`) and
@@ -578,7 +593,9 @@ zip or gz) with no profile and its manifest says the run completed (`processing_
 starts). Then the tables it read are whole for the databases it parsed, and the absence check
 still needs records on the named app in the source. A run whose manifest gives any other status
 is `unknown`, since a table may have been cut short. A profile run is a `curated_report`, and an
-iTunes backup is `unknown`; none of these can show absence.
+iTunes backup is `unknown`. A run on one file (`param_type` file) is a `curated_report` too
+(importer 0.4.8): a message database alone may lack the log beside it that holds its newest
+messages. None of these can show absence.
 
 LEAPP's manifest also lists its modules and how each ended. One that ended with anything but
 `Complete` or `No files found` left no table to miss, so it is listed (`leapp_modules_stopped`), and

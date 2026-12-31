@@ -7,7 +7,7 @@
   - A message, or a call stored with a length above 0, contradicts such a claim as before, and the
     unanswered calls are shown beside it.
   - A claim about calls ("never called", "logged no calls from") still fails on an unanswered call.
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: tests/checks/test_unanswered_contact.py. 600 random logs of calls and texts (missed, 0 s
   and unknown-length calls, missing sides and times, doubled rows): the check fails exactly when a
   message or a call with a length names both sides in the time stated; the version before got 80 of
@@ -17,5 +17,4 @@
   text X" names no app, so it is read as no contact and a missed call holds it open.
 - Affects: verdict paths (fewer Contradicted on absences, never more); no privacy or performance
   change; no customer-facing claim change.
-- Status doc: pending: section 2, absence check 1.4.0 "a call not shown answered holds a claim of no
-  contact open instead of contradicting it".
+- Status doc: applied 2026-12-31

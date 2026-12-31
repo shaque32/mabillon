@@ -6,7 +6,7 @@
   count, match, note and message around a match against what it finds.
   A date written with its day first ("27 July", "the 1st of May") can no longer stand among the
   words an untested claim's page says were not picked out (review of #392).
-- Where: PR #400
+- Where: main (#400, merged 2026-12-30)
 - Verified: 2026-12-30, on main 6edff364 joined with #402, #404 and #405, cloud container, $0: 0
   mismatches on 960 pages of the three public development phones (v5 312, Android 13 297, iOS 15
   351), each with 7 made-up exhibits (191 parts), and on v5 again with an answer to the phone-zone
@@ -24,5 +24,4 @@
   `/exhibit`, `/exhibit/match`) are not read. All exhibits in the runs are made up: messages of the
   public development phones, pasted with changed words, marks, names and times.
 - Affects: none (evaluation only)
-- Status doc: pending: in the header's "Verified on" list and in the version list, the citation
-  tracer's version becomes 0.10.0, with this PR's number added after #405.
+- Status doc: applied 2026-12-31

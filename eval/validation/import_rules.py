@@ -83,6 +83,27 @@ Rules, field by field:
   an 'Unspecified App Call') and a Direction, Type or Status that is one's word; None when nothing
   says, when any of them names a second kind, even inside other words ('Missed Video Call',
   'Visual Voicemail'). A field written twice counts with both values.
+- thread (message): the id `thr:<source>:<app>:<chat key>`. The chat key is the chat's Id, ChatId,
+  ThreadId or Identifier; a chat with neither an id nor a member is keyed by its own place in the
+  file (`chat_record:Chat[n]`); one with members and no id by them, and a message in no chat by its
+  sender and receivers (`participants:` and each identifier, or `name:` and the name, sorted, a
+  bar between). A top-level SMS or MMS has one thread per counterpart (`sms:<identifier>`): its
+  first party that is not the owner's, of those with no role if it has any, else of To when it
+  was sent and of From when received (with no direction From, else To); one named only by name, or
+  naming nobody, is a thread of its own. An embedded message sits in its holder's thread. The
+  thread's title is its chat's Name or Title, else its members, one to a line; its app the
+  message's.
+- state (message, call): deleted_state as the package gives it: Deleted or Trash 1, Intact 0,
+  anything else, or nothing, None.
+- attachments (message): one per Attachments model that names a file (Filename, Name, else the
+  last part of the path it gives or its file_id's Local Path), in the order written, with its
+  ContentType or MimeType and the SHA-256 of that file when the package holds it.
+- marks (message): forwarded when a Labels value, or a label in its MessageExtraData, says
+  forwarded, and always on an embedded message; then the original author, when one is named: the
+  only sender of the message it embeds (of itself, when embedded), unless that is forwarded too.
+  Nothing else is ever written beside a message: no sender text, no bookmark, no language.
+- name (account): one written beside it by the record the account points to, or by that record's
+  chat; none where one of the two also writes it with no name.
 - contact: its Name (stripped), and one row per identifier: each Entries model's first non-blank
   Value, Identifier, Number or Address (stripped), first seen first, skipping an entry whose
   model type names a picture or photo; a contact with none has one row with "".
@@ -92,6 +113,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import PurePosixPath
 from typing import Any
 
 NOT_CHECKED = "not checked"
@@ -450,6 +472,13 @@ def service(row: dict[str, Any]) -> str | None:
     return next(iter(named)) if len(named) == 1 and stated else None
 
 
+def service_word(row: dict[str, Any]) -> str | None:
+    """The value a stored service was read from, as written: the first that is one whole."""
+    if service(row) is None:
+        return None
+    return next(v.strip() for v in written(row, "type", "messagetype") if squeezed(v) in SERVICES)
+
+
 def service_said(row: dict[str, Any]) -> set[str]:
     """All a message says about its service, read or not, as two copies are compared."""
     return set(every(row, "type", "messagetype"))
@@ -481,6 +510,19 @@ def call_kind(row: dict[str, Any]) -> str | None:
         plain = all(w in BESIDE_VOICEMAIL for w in named)
         return "voicemail" if plain and "video" not in kinds else None
     return kinds.pop() if len(kinds) == 1 else None
+
+
+def call_kind_word(row: dict[str, Any]) -> str | None:
+    """The value a stored kind was read from, as written: the first of Direction, Type and Status
+    that is a word for it whole, else the VideoCall's."""
+    kind = call_kind(row)
+    if kind is None:
+        return None
+    words = {"voice": VOICE_WORDS, "video": VIDEO_WORDS, "voicemail": {"voicemail"}}[kind]
+    marks = {"voice": {"false", "no"}, "video": {"true", "yes"}, "voicemail": set()}[kind]
+    said = [v for v in written(row, "direction", "type", "status") if squeezed(v) in words]
+    said += [v for v in written(row, "videocall") if squeezed(v) in marks]
+    return said[0].strip()
 
 
 def message_direction(row: dict[str, Any]) -> str | None:
@@ -1111,6 +1153,7 @@ def _message(
         "app": app,
         "text": body_of(row),
         "service": service(row),
+        "service_word": service_word(row),
         **time(row, TS),
     }
     apps = frozenset(a for a, _i in own.accounts) if own is not None else frozenset()
@@ -1211,15 +1254,310 @@ def copy_key(ident: str | None) -> str | None:
     return ident
 
 
-def record_state(row: dict[str, Any]) -> str | None:
-    """The record's state as written (attribute, else field), stripped, lower case."""
+def state_written(row: dict[str, Any]) -> str | None:
+    """The record's state as written: an attribute that is not empty, else a field."""
     attrs = row.get("attrs") or {}
-    state = attrs.get("deleted_state")
-    if state is None:
-        state = attrs.get("deleted")
-    if state is None:
-        state = text(row.get("fields") or {}, "deleted_state", "deletedstate", "recordstatus")
+    if state := attrs.get("deleted_state") or attrs.get("deleted"):
+        return state
+    return text(row.get("fields") or {}, "deleted_state", "deletedstate", "recordstatus")
+
+
+def record_state(row: dict[str, Any]) -> str | None:
+    """The same as compared: stripped, lower case."""
+    state = state_written(row)
     return None if state is None else state.strip().lower()
+
+
+STATE_YES = {"deleted", "trash", "yes", "y", "true", "1"}
+STATE_NO = {"intact", "active", "no", "n", "false", "0"}
+
+
+def state(row: dict[str, Any]) -> int | None:
+    """What the package says of the record's state, as stored: 1, 0, or None when it does not
+    say one of the two."""
+    said = " ".join((record_state(row) or "").split())
+    return 1 if said in STATE_YES else 0 if said in STATE_NO else None
+
+
+# ---------------------------------------------------------------- threads, attachments, marks
+
+CHAT_ID = ("id", "chatid", "threadid", "identifier")
+CHAT_NAME = ("name", "title")
+FILE_NAME = ("filename", "name", "file name")
+FILE_TYPE = ("contenttype", "mimetype", "content type")
+FILE_PATH = ("attachment_extracted_path", "localpath", "local path", "extractedpath", "path")
+_FORWARDED = re.compile(r"\b(?:auto-?)?forward(?:ed)?\b", re.IGNORECASE)
+
+
+def party_text(p: dict[str, Any]) -> str:
+    return " ".join(x for x in (p["ident"], p["name"]) if x)
+
+
+def _named(p: dict[str, Any]) -> str:
+    return p["ident"] if p["ident"] is not None else f"name:{p['name']}"
+
+
+def _written_sides(
+    row: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Every sender and receiver the record writes, and a top-level SMS's parties of no role."""
+    senders, to = parties(row, "from"), parties(row, "to")
+    other = []
+    for p in parties(row, *(("parties", "participants") if is_top_sms(row) else ("parties",))):
+        if p["role"] == "from":
+            senders.append(p)
+        elif p["role"] in _RECEIVER_ROLES:
+            to.append(p)
+        elif is_top_sms(row):
+            other.append(p)
+    return with_identifier(senders), to, other
+
+
+def _each_once(people: list[dict[str, Any]], app: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for p in people:
+        if not any(
+            (p["ident"] is None) == (q["ident"] is None) and not two_people([p, q], app)
+            for q in out
+        ):
+            out.append(p)
+    return out
+
+
+def thread(
+    row: dict[str, Any], chat: dict[str, Any] | None, direction: str
+) -> dict[str, str | None]:
+    """The thread a message stored with `direction` sits in: its app, chat key and title, and the
+    scope a party known only by name is kept apart in (the chat; for a top-level SMS its own
+    record)."""
+    app, loc = message_app(row, chat), row["locator"]
+    senders, to, other = _written_sides(row)
+    if is_top_sms(row):
+        counterparts = [p for p in other if not p["owner"]]
+        if not other:
+            sent, received = ([p for p in ps if not p["owner"]] for ps in (to, senders))
+            counterparts = sent if direction == "outgoing" else received
+            if not counterparts and direction != "incoming":
+                counterparts = sent
+        if not counterparts:
+            key = f"row:{loc}"
+        elif counterparts[0]["ident"] is None:
+            key = f"sms:row:{loc}"
+        else:
+            key = "sms:" + counterparts[0]["ident"]
+        return {"app": app, "key": key, "title": None, "scope": f"row:{loc}"}
+    members = parties(chat, "participants") if chat else []
+    chat_fields = (chat.get("fields") or {}) if chat else {}
+    title = text(chat_fields, *CHAT_NAME) or "\n".join(party_text(p) for p in members) or None
+    key = text(chat_fields, *CHAT_ID) or ""
+    if not key and not members and chat is not None and chat.get("locator"):
+        key = f"chat_record:{chat['locator']}"
+    if not key:
+        known = [[p for p in senders if p[k] is not None] for k in ("ident", "name")]
+        if not any(two_people(ps, app) for ps in known):
+            senders = senders[:1]
+        people = members or [*_each_once(senders, app), *_each_once(to, app)]
+        ids = sorted({_named(p) for p in people})
+        key = "participants:" + "|".join(ids) if ids else f"row:{loc}"
+    return {"app": app, "key": key, "title": title, "scope": key}
+
+
+def attachments(row: dict[str, Any], files: dict[str, str | None]) -> list[dict[str, Any]]:
+    """Each attachment that names a file, in order: its name, type, and path in the package.
+    `files`: a tagged file's id to its Local Path, None when the package gives it two."""
+    out = []
+    for a in model_list(row, "attachments", "attachment"):
+        f = a.get("fields") or {}
+        path = text(f, *FILE_PATH) or files.get((a.get("attrs") or {}).get("file_id") or "")
+        name = text(f, *FILE_NAME) or (PurePosixPath(path.replace("\\", "/")).name if path else "")
+        name = " ".join(name.splitlines()).strip()
+        if name:
+            out.append({"name": name, "type": text(f, *FILE_TYPE), "path": path})
+    return out
+
+
+def _forward_data(row: dict[str, Any]) -> list[dict[str, Any]]:
+    extra = model_list(row, "messageextradata")
+    return [x for x in extra if type_key(x.get("type")) == "forwardedmessagedata"]
+
+
+def says_forwarded(row: dict[str, Any]) -> bool:
+    if _forward_data(row):
+        return True
+    said = [*(row.get("labels") or []), *written(row, "label")]
+    for x in model_list(row, "messageextradata"):
+        said += [text(x.get("fields") or {}, "label") or "", *(x.get("labels") or [])]
+    return any(_FORWARDED.search(v) for v in said)
+
+
+def _one_author(rows: list[dict[str, Any]], data: list[dict[str, Any]]) -> str | None:
+    said = {party_text(p) for r in rows for p in parties(r, "from")}
+    said |= {party_text(p) for x in data for p in parties(x, "originalsender")}
+    said -= {""}
+    return said.pop() if len(said) == 1 else None
+
+
+def marks(row: dict[str, Any], embedded: bool) -> dict[str, Any]:
+    """What is stored beside the message: `forwarded` and the original author; nothing else."""
+    out = dict.fromkeys(("forwarded", "forwarded_from_raw", "sender_raw", "lang", "bookmarked"))
+    inner = [row] if embedded else model_list(row, "embeddedinstantmessage")
+    if embedded or says_forwarded(row):
+        out["forwarded"] = 1
+        if not any(says_forwarded(r) for r in inner):
+            out["forwarded_from_raw"] = _one_author(inner, [] if embedded else _forward_data(row))
+    return out
+
+
+# ---------------------------------------------------------------- two records under one model id
+
+
+def _original(m: dict[str, Any]) -> list[Any]:
+    """What a message embedded in another says, as docs/ingest/ufdr.md compares a copy with its
+    holder: every field the importer reads, as written, and nothing it does not read."""
+    f = m.get("fields") or {}
+
+    def people(ps: list[dict[str, Any]], role: bool = False) -> list[tuple[Any, ...]]:
+        return [
+            (*([p["role"]] if role else []), p["ident"], p["name"], p["owner"], p["not_owner"])
+            for p in ps
+        ]
+
+    listed = parties(m, "parties", "participants")
+    holders = ("from", "to", "parties", "participants")
+    to = [*parties(m, "to"), *(p for p in listed if p["role"] in _RECEIVER_ROLES)]
+    carved, unsure = _recovery_marks(m)
+    return [
+        m.get("type"),
+        raw(f, "source"),
+        # a text or a time of blanks alone is one that says so, unlike one left out
+        *(_each_as_written(m, *names) or [raw(f, *names)] for names in (BODY, TS)),
+        [raw(f, n) for n in ("direction", "folder", "status")],
+        service_said(m),
+        people([*parties(m, "from"), *(p for p in listed if p["role"] == "from")]),
+        sorted(people(to), key=repr),
+        people([p for p in listed if p["role"] not in _RECEIVER_ROLES | {"from"}], role=True),
+        # a party that names no one still says whose side is the owner's
+        [
+            (side, raw(x.get("fields") or {}, "role"), raw(x.get("fields") or {}, "isphoneowner"))
+            for side in holders
+            for x in model_list(m, side)
+            if party(x) is None
+        ],
+        state_written(m),
+        sorted(
+            (
+                raw(a.get("fields") or {}, *FILE_NAME) or "",
+                raw(a.get("fields") or {}, *FILE_TYPE) or "",
+            )
+            for a in model_list(m, "attachments", "attachment")
+        ),
+        says_forwarded(m),
+        [_original(e) for e in model_list(m, "embeddedinstantmessage")],
+        (carved, unsure),
+        sorted(
+            (key(n), v[1:])
+            for x in (m, *model_list(m, *holders))
+            for n in x.get("further") or {}
+            if len(v := _each_as_written(x, key(n))) > 1
+        ),
+    ]
+
+
+def _each_as_written(m: dict[str, Any], *names: str) -> list[str]:
+    """Each value of these fields once: two that differ only in the spaces at their ends are one."""
+    one: dict[str, str] = {}
+    for v in written(m, *names):
+        one.setdefault(v.strip(), v)
+    return list(one.values())
+
+
+def _recovery_marks(row: dict[str, Any]) -> tuple[bool, bool]:
+    """Whether the record says it was carved, and whether its decoding confidence is not High."""
+    attrs = {k.lower(): (v or "").strip().lower() for k, v in (row.get("attrs") or {}).items()}
+    carved = [attrs.get("carved"), attrs.get("iscarved"),
+              (text(row.get("fields") or {}, "carved", "iscarved") or "").lower()]  # fmt: skip
+    return bool({*carved} & (_TRUE | {"carved"})), attrs.get(
+        "decoding_confidence", "high"
+    ) != "high"
+
+
+def says(row: dict[str, Any], chat: dict[str, Any] | None) -> dict[str, Any]:
+    """What a message or call says, as docs/ingest/ufdr.md compares two under one model id: as
+    written, each entry empty where the record leaves it out."""
+    called = row["locator"].startswith("Call[")
+
+    def people(ps: list[dict[str, Any]]) -> frozenset[str]:
+        return frozenset(p["ident"] or p["name"] for p in ps)
+
+    others = parties(row, "parties", "participants")
+    to = [*parties(row, "to"), *(p for p in others if p["role"] in _RECEIVER_ROLES)]
+    senders = [*parties(row, "from"), *(p for p in others if p["role"] == "from")]
+    rest = [p for p in others if p["role"] not in _RECEIVER_ROLES | {"from"}]
+
+    def each(*names: str, of: dict[str, Any] = row) -> list[str]:
+        return list(dict.fromkeys(v.strip() for v in written(of, *names)))
+
+    return {
+        "record": "call" if called else "message",
+        "app": text(row.get("fields") or {}, "source")
+        or (text(chat.get("fields") or {}, "source") if chat else None),
+        "words": each(*BODY),
+        "time": each(*(CALL_TS if called else TS)),
+        **{n: each(n) for n in ("direction", "folder", "status", "duration", "videocall")},
+        "type": each("type", "messagetype"),
+        "sender": people(senders),
+        "others": people(rest),
+        "owner marks": frozenset(
+            (side, p["owner"])
+            for side, ps in (("from", senders), ("to", to), ("", rest))
+            for p in ps if p["owner"] or p["not_owner"]),
+        "state": record_state(row),
+        "attachments": sorted(
+            (raw(a.get("fields") or {}, *FILE_NAME) or "",
+             raw(a.get("fields") or {}, *FILE_TYPE) or "")
+            for a in model_list(row, "attachments", "attachment")),
+        "forwarded": says_forwarded(row),
+        "original": [_original(e) for e in model_list(row, "embeddedinstantmessage")],
+        "recovered": any(_recovery_marks(row)),
+        "written again": [
+            (key(n), v[1:])
+            for m in (row, *model_list(row, "from", "to", "parties", "participants"))
+            for n in (m.get("further") or {}) if len(v := each(n, of=m)) > 1],
+        "to": people(to),
+        "members": people(parties(chat, "participants")) if chat else frozenset(),
+    }  # fmt: skip
+
+
+def says_more(first: dict[str, Any], second: dict[str, Any]) -> list[str]:
+    """What the second record says that the first does not. One left out says nothing, naming
+    fewer people says nothing more, and a chat's message that names no receiver went to the
+    chat's members."""
+    more = [
+        k for k, v in second.items()
+        if k not in ("to", "members") and v
+        and not (v <= first[k] if isinstance(v, frozenset) else v == first[k])
+    ]  # fmt: skip
+    if not second["to"] <= (first["to"] or first["members"]):
+        more.append("to")
+    if second["members"] and second["members"] != first["members"]:
+        more.append("members")
+    return more
+
+
+def named_parties(m: dict[str, Any]) -> list[tuple[str, str]]:
+    """(identifier, name) of every party in a record that has both."""
+    return [(p["ident"], p["name"]) for p in _all_parties(m) if p["ident"] and p["name"]]
+
+
+def names_beside(row: dict[str, Any], chat: dict[str, Any] | None, ident: str) -> set[str | None]:
+    """Every name the record, or its chat, writes beside this identifier, and None when it
+    also writes it with no name."""
+    return {p["name"] for m in (row, chat or {}) for p in _all_parties(m) if p["ident"] == ident}
+
+
+def names_alone(row: dict[str, Any], chat: dict[str, Any] | None) -> set[str | None]:
+    """The names the record, or its chat, writes for a party with no identifier."""
+    return {p["name"] for m in (row, chat or {}) for p in _all_parties(m) if p["ident"] is None}
 
 
 def _call_parties(
@@ -1350,6 +1688,7 @@ def call(row: dict[str, Any], own: Owners | None = None) -> dict[str, Any]:
         },
         "duration": duration(row),
         "kind": call_kind(row),
+        "kind_word": call_kind_word(row),
         **time(row, CALL_TS),
     }
 

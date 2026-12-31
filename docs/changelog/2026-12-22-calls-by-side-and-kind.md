@@ -15,7 +15,7 @@
     stored as from the phone's own account (2 Wickr calls on the Android 13 phone), holds the claim
     open. A call whose kind the source did not store does too. Found by random call logs before
     release: without it such a call decided the claim.
-- Where: PR #394
+- Where: main (#394, merged 2026-12-29)
 - Verified: tests/test_call_tally.py, tests/test_fill_absence.py, tests/checks. 500 random call logs, 3 absences and 1 split
   count each: every pass and fail agrees with the calls stored. Free replay (no model call, cloud
   container, 2026-12-22) on 663 claims against main: 2 more claims decided, both Contradicted as
@@ -26,6 +26,4 @@
   so a correct count waits for the examiner.
 - Affects: capabilities (call counts and absences by side and kind are tested); no privacy or
   performance change; no customer-facing claim change.
-- Status doc: pending: section 2 and 4, filler 29 "a count of calls by who placed them or by kind,
-  and an absence of calls one side placed, read from a closed list of sentences"; absence 1.3.4 and
-  count 1.6.3 "a call whose direction does not bear out its sides does not say who placed it".
+- Status doc: applied 2026-12-31
