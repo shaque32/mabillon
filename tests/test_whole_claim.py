@@ -289,10 +289,20 @@ def test_two_years_in_the_document_decide_nothing_whatever_the_phones_hold(other
     assert (f'{NOT_READ}"June 2"' in why) is not read
 
 
+UNNUMBERED = ["last year", "the previous year", "the prior year", "a year earlier",
+              "the year before", "two years ago"]  # fmt: skip
 OTHER_YEAR = [
-    "FY2025", "CY2025", "FY 2025", "FY25", "fiscal year 2025", "2025Q3", "Q3-2025", "'25",
-    "\u201925", "May '25", "the 2025 seizure", "2025-05-30", "5/30/2025", "5/30/25", "05-30-25",
-    "30 May 2025", "30 May 25", "30MAY2025", "May 2025", "2025/2026", "mid-2025",
+    "FY2025", "CY2025", "FY 2025", "FY25", "FY-25", "FY 25", "FY'25", "FY\u201925", "Fy25",
+    "SFY25", "SFY2025", "fiscal year 2025", "fiscal year 25", "2025Q3", "Q3-2025", "Q3 2025",
+    "Q3'25", "Q3 25", "3Q25", "1H25", "2025H1", "Q3FY25", "'25", "\u201925", "\u201825",
+    "May '25", "spring '25", "the 2025 seizure", "2025-05-30", "2025.05.30", "20250530",
+    "5/30/2025", "5/30/25", "05-30-25", "30.05.25", "5.30.25", "30.05.2025", "25-05-30",
+    "30 May 2025", "30 May 25", "30-May-25", "30MAY2025", "30MAY25", "May 30, 25", "May 30 '25",
+    "May 2025", "May-25", "2025/2026", "2025-26", "25-26", "25/26", "23-25", "5/30/25-6/2/25",
+    "FY25-26", "mid-2025", "2025\u5e74", "\uff12\uff10\uff12\uff15", "twenty twenty-five",
+    "in two thousand twenty-five", "MMXXV", "2:25-mj-00042", "25-cr-00123", "Case No. 2025-CR-1",
+    "a report of 2025", "Report 2025-05-30", "Report 5/30/25", "Report 30MAY25",
+    "Report 20250530", "the 2025 Ford County seizure", "5'11\" tall, FY25", *UNNUMBERED,
 ]  # fmt: skip
 
 
@@ -318,14 +328,26 @@ def test_no_way_to_write_a_second_year_is_passed_over(written: str, read_as: int
             )
             conn.execute("INSERT INTO message_recipients VALUES ('m2','a:diaz',NULL)")
         got, why = ask(conn, text, window=window, para=para, **row)
-        assert got is OPEN and f'{NOT_READ}"June 2"' in why, why
+        assert got is OPEN, why
+        # a year the paragraph never writes as a number is refused before this check
+        if read_as == 2026 or written not in UNNUMBERED:
+            assert f'{NOT_READ}"June 2"' in why, why
 
 
 @pytest.mark.parametrize(
     "written",
-    ["2026", "FY2026", "'26", "2026-03-01", "3/1/26", "2025 Elm Street", "at 2025 hours",
+    [
+     "2026", "FY2026", "'26", "2026-03-01", "3/1/26", "2025 Elm Street", "at 2025 hours",
      "2025hrs", "$2025", "(646) 555-2025", "@dave2025", "dave2025@example.com", "Room 25",
-     'he wrote "back in \u201925"', "the men's 25 messages"],
+     'he wrote "back in \u201925"', "the men's 25 messages", "30MAY26", "twenty twenty-six",
+     "MMXXVI", "20260530", "3:26-cr-00100", "DOB 05/30/1985", "DOB: 5/30/85",
+     "D.O.B. 30 May 1985", "date of birth is May 30, 1985", "born 1985", "born on May 30, 1985",
+     "a 2019 Honda Civic", "a silver 2019 Ford F-150", "a Colt 1911 pistol", "an M1911",
+     "Badge #2025", "badge number 1987", "a 2019 Glock 19", "a model 1911", "30-May-26",
+     "an MM building", "Report No. 2024-117", "Exhibit 2025", "Room 2025", "Suite 2010",
+     "5'11\" tall", "10-11 p.m.", "12-13 people", "20-25 calls", "10.0.25.25", "Apt. 25",
+     "twenty five men", "twenty-five men", "IMEI 352025123456789",
+],
 )  # fmt: skip
 def test_one_year_is_still_read_beside_it(written: str):
     para = f"Agents watched ({written}). Agents arrested DIAZ on March 3, 2026."

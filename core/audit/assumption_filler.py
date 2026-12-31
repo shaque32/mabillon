@@ -129,6 +129,7 @@ from core.audit import (
     told_or_typed,
     touching_words,
     whole_claim,
+    year_words,
 )
 from core.audit._llm_json import (
     PROMPTS_DIR,
@@ -901,15 +902,7 @@ _NO_YEAR_RE = re.compile(
     r"Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Place|Pl|Highway|Hwy|Parkway)\b"
 )
 _DIGITS_LEAD_RE = re.compile(r"(?:(?<!\d)\d{3}[\s).-]+|[$\u00a3\u20ac]\s*)$")
-# Other ways a document writes a year: "FY2025", "2025Q3", "'25", "FY25", "5/30/25", "30 May 25".
-# None gives a date its year; each one keeps another year from being read for it.
 _ANY_YEAR_RE = re.compile(r"(?<!\d)((?:19|20)\d\d)(?!\d)")
-_SHORT_YEAR_RE = re.compile(
-    r"(?<![\w'\u2019])['\u2018\u2019](?P<a>\d\d)(?![\w:])"
-    r"|\b[FC]Y[\s-]?(?P<b>\d\d)\b"
-    r"|(?<![\w/-])\d{1,2}(?P<s>[/-])\d{1,2}(?P=s)(?P<c>\d\d)(?![\w/-])"
-    rf"|\b\d{{1,2}}[\s-](?i:{_MONTH_RE})\.?[\s-](?P<d>\d\d)(?![\w:])",
-)
 _ISO_REST_RE = re.compile(r"-\d\d-\d\d(?!\d)")
 # "On May 30, 2025 District Court ...": a year after a month and a day is one, whatever follows
 _DAY_LEAD_RE = re.compile(rf"\b(?:{_MONTH_RE})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+$", re.IGNORECASE)
@@ -1437,12 +1430,14 @@ def _unquoted(text: str) -> str:
 def _stated_years(*texts: str) -> set[int]:
     """The years the texts write outside quoted words. A year in a quoted message ("back in
     2025") is the message's, never the year of a date the claim leaves without one
-    (CodeRabbit on #265). Beside a year the texts write as one, every other way to write a year
-    counts too ("the 2025 seizure", "FY2025", "'25"): a date with no year is read only where one
-    year is stated."""
+    (CodeRabbit on #265). Beside a year the texts write as one, anything else that may be a year
+    counts too ("the 2025 seizure", "30MAY25", "last year"; `year_words`): a date with no year is
+    read only where one year is stated."""
     sure, maybe = set(), set()
     for raw in texts:
-        text = _unquoted(raw)
+        whole = year_words.plain(raw)
+        maybe |= year_words.others(whole)
+        text = _unquoted(whole)
         for m in _ANY_YEAR_RE.finditer(text):
             before = text[: m.start()]
             if not _DAY_LEAD_RE.search(before) and (
@@ -1454,12 +1449,6 @@ def _stated_years(*texts: str) -> set[int]:
             maybe.add(int(m.group(1)))
             if _YEAR_LEAD_RE.search(before) or _ISO_REST_RE.match(text, m.end()):
                 sure.add(int(m.group(1)))
-        # the mark before "'25" also opens a quote, so only text in double marks is left out here
-        for m in _SHORT_YEAR_RE.finditer(
-            re.sub(r"[\"\u201c][^\"\u201c\u201d]*[\"\u201d]", " ", raw)
-        ):
-            n = int(next(g for g in (m["a"], m["b"], m["c"], m["d"]) if g))
-            maybe.add(n + (2000 if n < 70 else 1900))
     return maybe if sure else set()
 
 

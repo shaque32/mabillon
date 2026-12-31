@@ -20,7 +20,10 @@
   Apps: "a LINE call" is no ordinary phone call, and "on Chat", "on Messages" and "on Threads" name
   an app.
   Years: "December 31, 9999" in a claim, or as an event's day, stopped the page or the audit; such a
-  year is now not read, and the reason says so.
+  year is now not read, and the reason says so. A day with no year ("On June 2") is not tested where
+  its paragraph states another year ("FY2025", "30MAY25", "last year", "25-cr-00123"). A date of
+  birth, a vehicle's or a weapon's model year, and a badge, report, exhibit, room or suite number do
+  not count as one (`core/audit/year_words.py`).
   Messages: a claim that calls a message a reply is decided by code only when the other side wrote in
   the same conversation in the 24 hours before; otherwise it is the expert's.
   Reasons: a claim left undecided by words no check read, by a time range or by a call's length says
@@ -32,11 +35,11 @@
   `tests/test_agent_fail_confirm.py` now edits its claim with words that code reads.
   The phone a claim says a message was sent from must be the writer's.
   A claim on which Mabillon's own code fails is listed as not tested, and the audit goes on.
-  New: `core/audit/whole_claim.py`, `core/audit/range_words.py`. Versions: report 0.62.0, filler 45,
-  testability 0.8.0, pipeline 0.2.2, time 1.6.12, caller 1.2.9, count 1.6.11, absence 1.4.8,
+  New: `core/audit/whole_claim.py`, `core/audit/range_words.py`, `core/audit/year_words.py`.
+  Versions: report 0.62.0, filler 45, testability 0.8.0, pipeline 0.2.2, time 1.6.12, caller 1.2.9, count 1.6.11, absence 1.4.8,
   nearest 1.1.8.
 - Where: PR #413
-- Verified: `tests/test_whole_claim.py` (337 tests, each fault beside a neighbour that must stay
+- Verified: `tests/test_whole_claim.py` (701 tests, each fault beside a neighbour that must stay
   decided) and `tests/test_errored_claim.py`. Free replay (no model call, cloud container,
   2026-12-30), against the same code without this change: 663 stored claims and 181 signed ones. Two
   wrong Supported are gone, every Contradicted and every right Supported stays, and no signed claim
@@ -50,8 +53,9 @@
 - Open: a record at exactly 10:00:00 p.m. counts as inside "between 9:00 and 10:00 p.m."; these stay
   not tested though a reader could settle them: "one message", "a single message", "a
   second call", "REYES or DIAZ", "3/12/26", "in March of 2026", "local time", and a day with no year
-  where its paragraph states two years, in any form ("FY2025", "'25", "Case No. 2025-CR-1"), or
-  names its one year only as "the 2026 seizure". Contrived wordings that can still be read wrongly: "with
+  where its paragraph states another year (above), or names its one year only as "the 2026
+  seizure". Other ways to write a year may exist, for example "two summers ago": beside one, the day
+  is still read in the year the paragraph states, and the page shows the full date searched. Contrived wordings that can still be read wrongly: "with
   each other" of messages in a group, "wrote (quote) with PETROV", and "between March 10 and March 12"
   for a record on one of those two days (read as inside).
 - Affects: capabilities (fewer wrong "supported" and wrong "contradicted"; some claims are now not
