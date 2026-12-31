@@ -505,7 +505,7 @@ def _pipeline_halted(p: dict, n: Ids) -> Said:
 
 
 # the sentences that open the reason a claim was not tested (core/pipeline.py)
-_UNTESTED = (pipeline.NOT_TESTED, pipeline.MAYBE_SPOKEN, pipeline.ERRORED)
+_UNTESTED = (pipeline.NOT_TESTED, pipeline.MAYBE_SPOKEN, pipeline.UNSETTLED, pipeline.ERRORED)
 
 
 def contradicted_first(p: dict) -> bool:

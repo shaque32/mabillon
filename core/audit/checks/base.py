@@ -120,6 +120,7 @@ class TemplateCheck:
         rest, left = apart_from_shared(data, set(p.person_ids) if shared else set(), doubtful)
         alone = self._near_a_day(self.evaluate(r.assumption_id, p, rest), p, rest)
         alone = self._loose_time(alone, p, rest)  # at every time the claim's words can mean
+        alone = self._rounded_length(self._about_a_time(alone, p, rest), p, rest)
         if alone.outcome is r.outcome:
             if not shared:
                 return r if set(alone.record_ids) == set(r.record_ids) else alone

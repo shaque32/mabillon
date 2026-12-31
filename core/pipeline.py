@@ -96,6 +96,7 @@ from core.audit import (
     rules,
     stance,
     told_or_typed,
+    whole_claim,
     zone_hold,
 )
 from core.audit import testability as testability_mod
@@ -596,6 +597,12 @@ MAYBE_SPOKEN = (
     "unproven."
 )
 
+# the checks ran on the records, and the claim's own words keep their answer from settling it
+# (filler 45: the refusals that open with `whole_claim.NOT_SETTLED`)
+UNSETTLED = (
+    "Not tested: Mabillon searched the records for this claim, but its checks do not settle the "
+    "claim as it is worded. So the claim stays unproven."
+)
 
 # one claim's words made Mabillon's own code fail; the kind of error follows (`_Run._errored`)
 ERRORED = (
@@ -620,9 +627,12 @@ def not_tested_reason(refused: Sequence[str], limit: int = 4) -> str:
     seen = list(dict.fromkeys(r.strip() for r in refused if r and r.strip()))
     if not seen:
         return NOT_TESTED
-    spoken = [r for r in seen if r.startswith(told_or_typed.SPOKEN)]
-    lead = MAYBE_SPOKEN if spoken else NOT_TESTED
-    seen = [*spoken, *(r for r in seen if r not in spoken)]  # the reason the lead gives is shown
+    lead, first = NOT_TESTED, []
+    if spoken := [r for r in seen if r.startswith(told_or_typed.SPOKEN)]:
+        lead, first = MAYBE_SPOKEN, spoken
+    elif searched := [r for r in seen if whole_claim.NOT_SETTLED in r]:
+        lead, first = UNSETTLED, searched
+    seen = [*first, *(r for r in seen if r not in first)]  # the reason the lead gives is shown
     more = f" (and {len(seen) - limit} more)" if len(seen) > limit else ""
     return f"{lead} Refused: {'; '.join(seen[:limit])}{more}."
 

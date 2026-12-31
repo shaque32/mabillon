@@ -556,13 +556,6 @@ CODE_MADE_NOTE = " Filled from the claim's wording."
 UNREAD_EVENT_NOTE = " Added because the claim states more than its checks read."
 
 
-# Said before that note where the claim calls a message a reply (filler 45, `whole_claim.replies`).
-NO_EARLIER_MESSAGE = (
-    " The claim calls the message a reply, and the records hold no message from the other side in "
-    "that conversation in the 24 hours before it."
-)
-
-
 def is_unread_event(template_id: str, text: str) -> bool:
     """True when an assumption is the event code adds for words no check reads."""
     return template_id == "event" and text.endswith(UNREAD_EVENT_NOTE + CODE_MADE_NOTE)
@@ -577,15 +570,13 @@ def is_code_made(text: str) -> bool:
 class Proposal:
     """One filled template, as proposed by the local model or typed by the expert.
     `code_made`: code filled it, or some of its parameters, from the claim's own words.
-    `unread`: code added it, whole, for words no check reads (an event; implies code_made).
-    `why`: what its text says of that before the note (`NO_EARLIER_MESSAGE`)."""
+    `unread`: code added it, whole, for words no check reads (an event; implies code_made)."""
 
     template_id: str
     params: Mapping[str, Any] | AssumptionParams
     is_core: bool = True
     code_made: bool = False
     unread: bool = False
-    why: str = ""
 
 
 def from_proposal(claim_id: str, proposal: Proposal) -> Assumption:
@@ -594,9 +585,7 @@ def from_proposal(claim_id: str, proposal: Proposal) -> Assumption:
     keeps the note. Raises as `instantiate` does."""
     a = instantiate(claim_id, proposal.template_id, proposal.params, proposal.is_core)
     if proposal.unread:
-        a = a.model_copy(
-            update={"text": a.text + proposal.why + UNREAD_EVENT_NOTE + CODE_MADE_NOTE}
-        )
+        a = a.model_copy(update={"text": a.text + UNREAD_EVENT_NOTE + CODE_MADE_NOTE})
     elif proposal.code_made:
         a = a.model_copy(update={"text": a.text + CODE_MADE_NOTE})
     return a

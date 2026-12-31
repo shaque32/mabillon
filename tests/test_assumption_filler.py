@@ -31,7 +31,6 @@ from core.audit.assumption_filler import (
     stated_part_day,
 )
 from core.audit.assumptions import (
-    NO_EARLIER_MESSAGE,
     TEMPLATES,
     Proposal,
     TemplateAssumptionBuilder,
@@ -4467,7 +4466,6 @@ def test_a_reply_is_read_only_when_it_is_the_quoted_message(conn, text, event):
     made, _ = build_text(conn, text, ClaimType.COMMUNICATION, C05_ANSWER)
     events = [a.text for a in made if a.template_id == "event"]
     assert bool(events) is (event is not False)
-    assert any(NO_EARLIER_MESSAGE in t for t in events) is (event is None)
     assert {"sender", "record_time"} <= {a.template_id for a in made}
 
 

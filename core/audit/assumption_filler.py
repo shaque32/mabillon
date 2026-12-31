@@ -145,7 +145,6 @@ from core.audit._llm_json import (
 from core.audit._local_model import LocalModel, open_job_run
 from core.audit.assumptions import (
     CODE_ONLY_TEMPLATES,
-    NO_EARLIER_MESSAGE,
     PARTY_FIELDS,
     TEMPLATES,
     Proposal,
@@ -403,9 +402,9 @@ MAX_PROPOSALS = 8
 #      message was sent from must be the writer's. "Spoke by phone" asks for a call that was
 #      answered and is no voicemail (`NOT_ANSWERED`). "Half an hour" and "two hours" are read to
 #      the minute, and a call up to a quarter longer is the expert's (`_a_little_longer`). A
-#      message the claim calls a reply is the expert's where nothing came before it from the other
-#      side (`NO_EARLIER_MESSAGE`). A year is read only where the text writes one (`_stated_years`),
-#      and a year such as 9999 is not read at all (`unread_year`).
+#      message the claim calls a reply is the expert's where code finds nothing before it from the
+#      other side (`_replies`). A year is read only where the text writes one (`_stated_years`), and
+#      a year such as 9999 is not read at all (`unread_year`).
 FILLER_VERSION = "45"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -900,7 +899,9 @@ _NO_YEAR_RE = re.compile(
     r"|\s+(?:[NSEW]\.?\s+)?[A-Z][\w.]*\s+(?:[A-Z]\w*\s+)?(?:St|Street|Ave|Avenue|Rd|Road|Blvd|"
     r"Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Place|Pl|Highway|Hwy|Parkway)\b"
 )
-_DIGITS_LEAD_RE = re.compile(r"(?<!\d)\d{3}[\s).-]+$")
+_DIGITS_LEAD_RE = re.compile(r"(?:(?<!\d)\d{3}[\s).-]+|[$\u00a3\u20ac]\s*)$")
+# "On May 30, 2025 District Court ...": a year after a month and a day is one, whatever follows
+_DAY_LEAD_RE = re.compile(rf"\b(?:{_MONTH_RE})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+$", re.IGNORECASE)
 _TIME_RE = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)(?![a-z])", re.IGNORECASE)
 # "9:31:04", "21:14:05Z", ISO "T21:14:05" (Claude review on #265: a word boundary missed the
 # last two)
@@ -1425,16 +1426,20 @@ def _unquoted(text: str) -> str:
 def _stated_years(*texts: str) -> set[int]:
     """The years the texts write outside quoted words. A year in a quoted message ("back in
     2025") is the message's, never the year of a date the claim leaves without one
-    (CodeRabbit on #265)."""
-    return {
-        int(m.group(1))
-        for t in texts
-        for text in (_unquoted(t),)
-        for m in _YEAR_RE.finditer(text)
-        if _YEAR_LEAD_RE.search(text[: m.start()])
-        and not _NO_YEAR_RE.match(text, m.end())
-        and not _DIGITS_LEAD_RE.search(text[: m.start()])
-    }
+    (CodeRabbit on #265). Beside a year the texts write as one, any other number that may be a year
+    counts too ("the 2025 seizure"): a date with no year is read only where one year is stated."""
+    sure, maybe = set(), set()
+    for text in map(_unquoted, texts):
+        for m in _YEAR_RE.finditer(text):
+            before = text[: m.start()]
+            if not _DAY_LEAD_RE.search(before) and (
+                _NO_YEAR_RE.match(text, m.end()) or _DIGITS_LEAD_RE.search(before)
+            ):
+                continue
+            maybe.add(int(m.group(1)))
+            if _YEAR_LEAD_RE.search(before):
+                sure.add(int(m.group(1)))
+    return maybe if sure else set()
 
 
 def _names_unquoted(text: str, names: Iterable[str]) -> str:
@@ -7267,14 +7272,13 @@ class LocalAssumptionFiller:
             raise Reject(f"{NOT_READ}{_listed(turns)}")
         unread = left.narrows + left.others + left.asides
         alone = "message" in read.tests and not fails and not carried
-        why = ""
-        if alone and whole_claim.replies(text) and not self._replies(claim, rows):
-            why = NO_EARLIER_MESSAGE
-        if carried or not (unread or why) or fails and unread == left.asides:
+        if alone and (said := whole_claim.replies(text)) and not self._replies(claim, rows):
+            unread += said  # nothing before it shows that it was a reply
+        if carried or not unread or fails and unread == left.asides:
             return out
         if "event" not in allowed_ids:
-            raise Reject(f"{NOT_READ}{_listed(unread)}" if unread else why.strip())
-        return [*out, replace(self._unread_event(out), why=why)]
+            raise Reject(f"{NOT_READ}{_listed(unread)}")
+        return [*out, self._unread_event(out)]
 
     def _replies(self, claim: Claim, rows: list[Proposal]) -> bool:
         """Whether a message these rows find follows one from the other side: in the same

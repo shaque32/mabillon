@@ -25,6 +25,9 @@ from dataclasses import dataclass, field
 
 Span = tuple[int, int]
 
+# How the filler opens each reason why a claim whose records it searched is not decided.
+NOT_SETTLED = "not tested, because "
+
 # Words that change nothing, whatever rows are kept: what is left of the claim says the same.
 PLAIN = frozenset(
     "a an the of on at in by and with for via over through into onto to from as is was were are "
@@ -335,9 +338,9 @@ _REPLIES_RE = re.compile(
 )
 
 
-def replies(text: str) -> bool:
-    """Whether a claim about a message calls it a reply."""
-    return _REPLIES_RE.search(text) is not None
+def replies(text: str) -> tuple[str, ...]:
+    """The words by which a claim about a message calls it a reply."""
+    return tuple(m.group(0) for m in _REPLIES_RE.finditer(text))
 
 
 def says_they_spoke(text: str) -> bool:

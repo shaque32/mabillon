@@ -22,16 +22,21 @@
   Years: "December 31, 9999" in a claim, or as an event's day, stopped the page or the audit; such a
   year is now not read, and the reason says so.
   Messages: a claim that calls a message a reply is decided by code only when the other side wrote in
-  the same conversation in the 24 hours before; otherwise it is the expert's, and the claim says why.
+  the same conversation in the 24 hours before; otherwise it is the expert's.
+  Reasons: a claim left undecided by words no check read, by a time range or by a call's length says
+  that the records were searched, in place of "no record was searched".
+  Near misses: a message up to half an hour from a time the claim calls approximate is not named as
+  one, and a call there keeps one on another day from being named.
   Tests that pinned the old reading of "about", of a reply and of "half an hour" were changed for
   this (`tests/test_account_names.py`, `tests/test_assumption_filler.py`, `tests/test_written_to.py`).
   `tests/test_agent_fail_confirm.py` now edits its claim with words that code reads.
   The phone a claim says a message was sent from must be the writer's.
   A claim on which Mabillon's own code fails is listed as not tested, and the audit goes on.
   New: `core/audit/whole_claim.py`, `core/audit/range_words.py`. Versions: report 0.62.0, filler 45,
-  testability 0.8.0, pipeline 0.2.2, time 1.6.12, caller 1.2.9, count 1.6.11, absence 1.4.8.
+  testability 0.8.0, pipeline 0.2.2, time 1.6.12, caller 1.2.9, count 1.6.11, absence 1.4.8,
+  nearest 1.1.8.
 - Where: PR #413
-- Verified: `tests/test_whole_claim.py` (174 tests, each fault beside a neighbour that must stay
+- Verified: `tests/test_whole_claim.py` (189 tests, each fault beside a neighbour that must stay
   decided) and `tests/test_errored_claim.py`. Free replay (no model call, cloud container,
   2026-12-30), against the same code without this change: 663 stored claims and 181 signed ones. Two
   wrong Supported are gone, every Contradicted and every right Supported stays, and no signed claim

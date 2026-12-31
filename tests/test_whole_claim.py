@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from core import pipeline
 from core.audit import range_words, whole_claim
 from core.audit.assumption_filler import (
     _DATE_TIMES,
@@ -24,22 +25,21 @@ from core.audit.assumption_filler import (
     duration_range,
 )
 from core.audit.assumptions import (
-    NO_EARLIER_MESSAGE,
-    Proposal,
     TemplateAssumptionBuilder,
-    from_proposal,
     instantiate,
     is_unread_event,
 )
 from core.audit.checks import CHECKS, run_checks
+from core.audit.checks.nearest import NearestRecordCheck
 from core.audit.rules import decide_verdict
-from core.contracts import Assumption, ClaimType, TimeWindow, Verdict
+from core.contracts import Assumption, CheckResult, ClaimType, TimeWindow, Verdict
 from tests.checks.helpers import stipulate
 from tests.fake_model import FakeModel
 from tests.test_affidavit_wording import claim, proposal
 from tests.test_people_accounts_calls import HIS, MINE, NUM, REYES, THIRD
 from tests.test_people_accounts_calls import case as phone_case
 from tests.test_told_or_typed import DAY, LATER, QUOTE, audit, case
+from ui import log_words
 
 YES, NO, OPEN = Verdict.SUPPORTED, Verdict.CONTRADICTED, Verdict.UNPROVEN
 Q = f'"{QUOTE}"'
@@ -75,6 +75,22 @@ def ask(
     checks = [r for a in made for r in run_checks(a, conn)]
     verdict = decide_verdict(c, made, [], checks, [], "run:t").verdict
     return verdict, " ".join(d.reason for d in filler.drops)
+
+
+def _made(conn: sqlite3.Connection, text: str) -> list[Assumption]:
+    """The assumptions of a claim that quotes the message, from two scripted rows."""
+    words, start, end = WHOLE_DAY
+    window = {"as_written": words, "start": start, "end": end, "zone": "phone"}
+    items = [
+        proposal("sender", people=["Marcus Reyes"], quoted_text=QUOTE).model_dump(),
+        proposal("record_time", people=list(BOTH), quoted_text=QUOTE, window=window).model_dump(),
+    ]
+    filler = LocalAssumptionFiller(
+        FakeModel(json.dumps({"assumptions": items})),
+        conn,
+        template="{claim} {paragraph} {templates} {channels}",
+    )
+    return TemplateAssumptionBuilder(filler).build(claim(text, ClaimType.COMMUNICATION))
 
 
 # -- messages: what the claim says beside the words, who wrote them and the day -------------------
@@ -217,6 +233,35 @@ def test_four_digits_that_are_no_year_give_a_date_none(said: str):
     assert _stated_years("On June 2, 2026, agents met. In 2025 they had not.") == {2026, 2025}
 
 
+@pytest.mark.parametrize(
+    "other",
+    [
+        "After the 2025 seizure, agents watched.",
+        "Agents seized a van on 2025-05-30.",
+        "On May 30, 2025 District Court Judge Kim signed a warrant.",
+        "On May 30, 2025 messages were seized.",
+        "The 2025 investigation went on.",
+    ],
+)
+def test_a_day_with_no_year_is_not_read_where_the_document_writes_two(other: str):
+    from core.audit.assumption_filler import _stated_years, stated_windows
+
+    para = f"{other} Agents arrested DIAZ on March 3, 2026."
+    assert _stated_years(para) == {2025, 2026}
+    assert stated_windows("On June 2, Marcus Reyes told DIAZ,", para) is None
+
+
+@pytest.mark.parametrize(
+    "other",
+    ["DIAZ lived at 2025 Elm Street.", "He was seen at 2025 hours.", "He paid $2025.",
+     "He used (646) 555-2025."],
+)  # fmt: skip
+def test_a_number_that_is_no_year_beside_one_that_is(other: str):
+    from core.audit.assumption_filler import _stated_years
+
+    assert _stated_years(f"{other} Agents arrested DIAZ on March 3, 2026.") == {2026}
+
+
 # -- absences and counts --------------------------------------------------------------------------
 
 
@@ -324,6 +369,22 @@ def test_a_record_in_the_last_minute_named_is_the_reason():
     assert NOT_READ not in why
 
 
+def test_a_claim_whose_records_were_searched_says_so():
+    text = f"{ON} the call between Marcus Reyes and DIAZ lasted two hours."
+    row = {"channels": ["call"], "duration": {"as_written": "two hours"}}
+    longer = ask(_call("duration_s = 8000"), text, ClaimType.TIMING, "record_time", **row)[1]
+    spoke = ask(_call("duration_s = 0"), SPOKE, ClaimType.COMMUNICATION, "record_time",
+                channels=["call"])[1]  # fmt: skip
+    asked = {"people": ["Marcus Reyes"], "quoted_text": QUOTE}
+    unread = ask(case(DAY, None), f"Marcus Reyes sent him {Q}.", ClaimType.COMMUNICATION,
+                 "sender", None, **asked)[1]  # fmt: skip
+    for why in (longer, spoke, unread):
+        said = pipeline.not_tested_reason(["no person", why])
+        assert said.startswith(f"{pipeline.UNSETTLED} Refused: {why}"), said
+        assert "no record was searched" not in said
+    assert pipeline.UNSETTLED in log_words._UNTESTED
+
+
 # -- a reply, a rounded length, a time that is about ---------------------------------------------
 
 
@@ -377,11 +438,20 @@ def test_about_is_said_of_the_end_that_says_it(said: str, at: str, hours, verdic
     assert (MANY_RANGES in got[1]) is (verdict is OPEN)
 
 
-def test_the_claim_says_why_a_reply_is_the_experts():
-    p = Proposal("event", {"person_ids": ["person:x"]}, unread=True, why=NO_EARLIER_MESSAGE)
-    text = from_proposal("c", p).text
-    assert NO_EARLIER_MESSAGE in text
-    assert is_unread_event("event", text)
+@pytest.mark.parametrize("change", ["ts_utc = NULL", "body = 'something else'"])
+def test_a_reply_says_nothing_of_messages_nobody_looked_for(change: str):
+    """The event's text is stored once under an id that does not change with the claim's words, so
+    it says nothing a changed claim, or a message without a time, would make untrue."""
+    conn = _earlier("2026-06-02T15:00:00Z")
+    conn.execute(f"UPDATE messages SET {change} WHERE id = 'm1'")
+    made = _made(conn, f"{ON} Marcus Reyes replied to DIAZ, {Q}.")
+    (event,) = [a for a in made if a.template_id == "event"]
+    assert "reply" not in event.text and "no message" not in event.text, event.text
+
+
+def test_a_reply_with_nothing_before_it_is_the_experts():
+    made = _made(_earlier(None), f"{ON} Marcus Reyes replied to DIAZ, {Q}.")
+    assert [is_unread_event(a.template_id, a.text) for a in made].count(True) == 1
 
 
 def test_a_reply_another_wrote_is_still_contradicted():
@@ -420,6 +490,54 @@ def test_a_time_that_is_about_fails_only_past_half_an_hour(raw, start, end, outc
     if outcome == "inconclusive":
         assert "m1" in r.record_ids
         assert "leave room for the time of m1, so it does not contradict the claim" in r.detail
+
+
+def test_a_time_that_is_about_beside_an_account_two_people_use():
+    """A record at the edge of the time settles nothing, also once the shared account's records
+    are left out."""
+    conn = case(DAY, None)
+    at = "2026-07-01T00:00:00Z"
+    conn.execute("INSERT INTO accounts VALUES ('a:two','s','x',NULL,'Signal','+12125557777',NULL)")
+    for i, who in enumerate(("person:reyes", "person:lee")):
+        conn.execute("INSERT OR IGNORE INTO persons VALUES (?,'LEE','expert:t')", (who,))
+        conn.execute(
+            "INSERT INTO identity_links VALUES (?,'a:two',?,'confirmed','confirmed','t',"
+            "'expert:t',?)",
+            (f"l:two{i}", who, at),
+        )
+    window = _window("between about 4:05 p.m. and 7:00 p.m.", "15:57", "19:00")
+    row = _row("no_contact", window=window, device_ids=("d",))
+    assert CHECKS["absence"].run(row, conn).outcome.value == "inconclusive"
+    conn.execute(
+        "INSERT INTO messages (id,source_id,locator,thread_id,sender_account_id,direction,ts_utc,"
+        "body) VALUES ('m2','s','x','t','a:two','incoming','2026-06-02T18:00:00Z','hello')"
+    )
+    conn.execute("INSERT INTO message_recipients VALUES ('m2','a:diaz',NULL)")
+    r = CHECKS["absence"].run(row, conn)
+    assert r.outcome.value == "inconclusive", r.detail
+
+
+def _near(conn: sqlite3.Connection, row: Assumption) -> list[CheckResult]:
+    conn.execute("UPDATE devices SET timezone = 'UTC'")
+    checks = run_checks(row, conn)
+    assert [r.outcome.value for r in checks if r.check_name == "time"] == ["inconclusive"]
+    return NearestRecordCheck().after([row], checks, conn)
+
+
+def test_a_message_the_words_leave_room_for_is_no_near_miss():
+    row = _row(quoted_text=QUOTE, window=_window("at about 4:20 p.m.", "16:12", "16:28"))
+    assert _near(case(DAY, None), row) == []
+
+
+def test_no_call_a_day_off_is_named_beside_one_the_words_leave_room_for():
+    conn = case(LATER, DAY)  # a call at 18:00 that day
+    conn.execute(
+        "INSERT INTO calls (id,source_id,locator,device_id,app,from_account_id,to_account_id,"
+        "direction,ts_utc,duration_s) VALUES ('c2','s','x','d','Signal','a:reyes','a:diaz',"
+        "'incoming','2026-06-03T18:20:00Z',90)"
+    )
+    w = _window("at about 6:20 p.m.", "18:12", "18:28")
+    assert _near(conn, _row(channels=("call",), window=w)) == []
 
 
 @pytest.mark.parametrize(

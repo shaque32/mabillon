@@ -490,8 +490,9 @@ def _elsewhere(
         return None
     # a claim may give the same words two times: a message at either is not at another time
     given = [x.params.window for x in _same_words(a, claim) if x.params.window is not None]
-    # nor one at a time the claim's words leave room for ("at midnight on March 12")
-    given = [x for w in given for x in (w, *loose_time.others(w))]
+    # nor one at a time the claim's words leave room for ("at midnight on March 12", "at about
+    # 9:00 p.m." and a message at 9:12)
+    given = [x for w in given for x in (w, *loose_time.others(w), _about(w))]
     other_time = bool(windows) and not any(_in_range(r, [w]) for w in given for r in exact)
     if not other_app and not other_time:
         return None
@@ -536,6 +537,12 @@ def _messages(data: CaseData, sources: list[str]) -> Iterable[Row]:
                 ],
             )
         yield from held[sid]
+
+
+def _about(w: TimeWindow) -> TimeWindow:
+    """The claim's range, or half an hour to each side of a time it calls approximate."""
+    said = loose_time.about(w)
+    return w if said is None else said[1]
 
 
 def _call(data: CaseData, a: Assumption) -> _Found | None:
@@ -592,7 +599,7 @@ def _call(data: CaseData, a: Assumption) -> _Found | None:
         began = data.time(sid, ts)
         named = [x for x in (frm, to) if x in data.accounts and not data.accounts[x].is_owner]
         on_app = not apps or app.strip().lower() in apps | {"unknown"}
-        if sid in sources and (in_window(began, w) if began else on_app and not named):
+        if sid in sources and (in_window(began, _about(w)) if began else on_app and not named):
             return None
     # So may an undated call on a number that may be one of theirs in another spelling, or that
     # names one line twice: the time check holds it open the same way.
@@ -835,7 +842,9 @@ class NearestRecordCheck:
     # on March 12") is no near miss (`loose_time`).
     # 1.1.7: an account the export shows by name only is that one account (`account_key`); an app
     # named beside every phone message service is named alone (`named_channels`)
-    version: ClassVar[str] = "1.1.7"
+    # 1.1.8: a record up to half an hour from a time the claim calls approximate is no near miss,
+    # and a call there keeps one on another day from being named (`loose_time.about`)
+    version: ClassVar[str] = "1.1.8"
 
     def applies_to(self, assumption: Assumption) -> bool:
         return False
