@@ -95,14 +95,12 @@ READ = re.compile(
             # claim pages and the report's claims: Totals.claim
             rf"Mabillon found {N} record",
             rf"{N} contradicting or complicating items? to review",
-            rf"supporting evidence: {N} item\(s\) accepted by the (?:local )?AI reviewer"
-            rf" and {N} not",
+            rf"supporting evidence: {N} item\(s\) accepted by the local AI reviewer and {N} not",
             rf"{N} retrieved records were labeled irrelevant",
             rf"{N} model rationale\(s\) withheld",
             rf"{N} to review\W*$",
             rf"{N} records? (?:complicates?|contradicts?) this",
-            rf"The phone records hold {N} (?:messages?|calls?)(?: and {N} (?:messages?|calls?))?"
-            r" in that window",
+            rf"The phone records hold {N} (?:messages?|calls?)(?: and {N} calls?)? in that window",
             rf"The phone records hold {N} [a-z]+ where the claim needs {N}",
             rf"; and {N} more\.",
             rf"[A-Z][a-z]+ the failed check cites \({N}\)",
@@ -164,7 +162,7 @@ READ = re.compile(
             # the Timeline and Gaps: Counts.timeline, Counts.gaps
             rf"Exported values for these {N} records",
             rf": {N} found\b",
-            rf"The phones hold {N} records? within {N} min of it",
+            rf"The phones (?:compared )?hold {N} records? within {N} min of it",
             rf"^\W*{N} more(?:, further from the stated time)?\W*$",
             rf"{N} records? in this series have no usable time",
             rf"holds {N} records? of any app",
@@ -261,9 +259,6 @@ class Tally:
     near_records: int = 0  # the records those name
     owner_only: bool = False  # only the rule on phone owners holds it unproven
     by_part: Counter[str] = field(default_factory=Counter)
-    # the records the open labels are on: one read for two parts of a claim is one record
-    support_on: set[str] = field(default_factory=set)
-    confirm_on: set[str] = field(default_factory=set)
 
     @property
     def undecided(self) -> int:
@@ -369,9 +364,8 @@ class Totals:
             )
         }
         self.withheld = self.acked = 0
-        for eid, rid, aid, cid, stance, why, kind, status in c.execute(
-            "SELECT e.id, e.record_id, e.assumption_id, a.claim_id, e.stance, e.rationale,"
-            " r.reviewer_kind,"
+        for eid, aid, cid, stance, why, kind, status in c.execute(
+            "SELECT e.id, e.assumption_id, a.claim_id, e.stance, e.rationale, r.reviewer_kind,"
             " r.status FROM evidence_items e JOIN assumptions a ON a.id = e.assumption_id"
             " LEFT JOIN evidence_reviews r ON r.evidence_id = e.id AND r.seq ="
             " (SELECT MAX(seq) FROM evidence_reviews x WHERE x.evidence_id = e.id)"
@@ -395,14 +389,10 @@ class Totals:
             if stance == "supports":
                 t.ai_accepted += status == "ai_accepted"
                 t.ai_dismissed += status == "dismissed"
-                if status not in ("ai_accepted", "dismissed"):
-                    t.open_support += 1
-                    t.support_on.add(rid)
+                t.open_support += status not in ("ai_accepted", "dismissed")
             elif status != "dismissed":
                 confirm = stance == "contradicts" and core[aid]
                 t.to_confirm += confirm
-                if confirm:
-                    t.confirm_on.add(rid)
                 t.open_against += not confirm
         self.coverage = {
             counts.file.get(s, s): json.loads(p)
@@ -583,21 +573,18 @@ class Totals:
             self.each(page, kind, rx, x, lambda _: true)
 
         say(
-            "support to review",
-            rf"Mabillon found {N} records? it reads as support",
-            len(t.support_on),
+            "support to review", rf"Mabillon found {N} records? it reads as support", t.open_support
         )
         say(
             "contradictions to confirm",
             rf"Mabillon found {N} record\(s\) it reads as contradicting a core",
-            len(t.confirm_on),
+            t.to_confirm,
         )
         against = t.open_against + (0 if t.held and t.to_confirm else t.to_confirm)
         say("items against", rf"{N} contradicting or complicating items? to review", against)
         say(
             "support found",
-            rf"supporting evidence: {N} item\(s\) accepted by the (?:local )?AI reviewer"
-            rf" and {N} not",
+            rf"supporting evidence: {N} item\(s\) accepted by the local AI reviewer and {N} not",
             (t.ai_accepted, t.open_support),
         )
         say("rationales withheld", rf"{N} model rationale\(s\) withheld", t.withheld)
@@ -828,42 +815,11 @@ class Totals:
             if len(sides) == 2:  # one sent it and the other received it
                 x, y = sides
                 fits = bool((a & x and b & y) or (a & y and b & x))
-                fits = fits or self._owners(r, params, sides)
             else:
                 fits = all((a | b) & s for s in sides)
             if fits and r.at:
                 out.append((r, r.at))
         return out
-
-    def _owners(self, r: Rec, params: dict[str, object], sides: list[set[str]]) -> bool:
-        """The record writes one side only, the statement's other party, and the phone that holds
-        it has one confirmed owner, the statement's first or second person. A call log may leave
-        the phone's own side blank, and so do the received texts of a LEAPP output."""
-        a, b = self.k.sides[r.id]
-        people = list(params.get("person_ids") or ())  # type: ignore[call-overload]
-        if bool(a) == bool(b) or len(a | b) != 1:
-            return False
-        c = self.k.c
-        if r.call:
-            phones = [d for (d,) in c.execute("SELECT device_id FROM calls WHERE id = ?", (r.id,))]
-        else:
-            (kind,) = c.execute("SELECT kind FROM sources WHERE id = ?", (r.source,)).fetchone()
-            (way,) = c.execute("SELECT direction FROM messages WHERE id = ?", (r.id,)).fetchone()
-            if (kind, way, r.app) != ("leapp", "incoming", "Native Messages") or not a:
-                return False
-            sql = "SELECT id FROM devices WHERE source_id = ?"
-            phones = [d for (d,) in c.execute(sql, (r.source,))]
-        if len(phones) != 1:
-            return False
-        sql = (
-            "SELECT DISTINCT person_id FROM stipulations WHERE kind = 'device_owner'"
-            " AND status = 'confirmed' AND subject_id = ?"
-        )
-        owners = [p for (p,) in c.execute(sql, (phones[0],))]
-        if len(owners) != 1 or people.count(owners[0]) != 1:
-            return False
-        at = people.index(owners[0])
-        return (a | b) <= sides[1 - at] and not (a | b) & sides[at]
 
     def _statements(self, cid: str, *kinds: str) -> Iterator[tuple[str, dict[str, object]]]:
         for tid, p in self.k.c.execute(

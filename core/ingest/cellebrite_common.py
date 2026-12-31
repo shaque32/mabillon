@@ -798,7 +798,10 @@ def _first_word(value: str) -> str:
 
 
 def _message_word(f: str, value: str) -> MessageDirection | None:
-    """The direction one value of a message's Direction, Type, Folder or Status is a word for."""
+    """The direction one value of a message's Direction, Type, Folder or Status is a word for. An
+    "Out Box" is an outbox, which states none."""
+    if _state_words(value)[:1] == ["outbox"]:
+        return None
     w = _first_word(value)
     words_in, words_out = (_STATUS_IN, _STATUS_OUT) if f == "status" else (_MSG_IN, _MSG_OUT)
     if w in words_in:
@@ -890,7 +893,7 @@ _KNOWN_STATES = frozenset(
         "unread", "seen", "unseen", "viewed", "opened", "played", "unknown", "default", "none",
         # what may stand beside them ("Sent Items", "Delivered to recipient", "Read by all")
         "message", "messages", "item", "items", "sms", "mms", "rcs", "i", "imessage", "text",
-        "texts", "mail", "box", "folder", "and", "by", "to", "from", "all", "recipient",
+        "texts", "mail", "folder", "and", "by", "to", "from", "all", "recipient",
         "recipients", "device", "phone",
     }
 )  # fmt: skip
@@ -901,12 +904,24 @@ _DRAFT_WORDS = frozenset({"draft", "drafts", "unsent", "outbox"})
 _UNSENT_TYPES = _DRAFT_WORDS | {
     "failed", "failure", "pending", "queued", "sending", "unsendable", "undelivered", "scheduled",
 }  # fmt: skip
+# Two words that are one, however a tool parts them ("OutBox", "Out Box", "un-sent"). "Box" is no
+# word of the list alone: beside "out" it is a folder of what has not been sent
+_ONE_WORD = {
+    ("out", "box"): "outbox", ("in", "box"): "inbox", ("sent", "box"): "sent",
+    ("un", "sent"): "unsent",
+}  # fmt: skip
 _CAMEL_RE = re.compile(r"(?<=[a-z])(?=[A-Z])")
 _LETTERS_RE = re.compile(r"[^\W\d_]+")
 
 
 def _state_words(value: str) -> list[str]:
-    return [w.casefold() for w in _LETTERS_RE.findall(_CAMEL_RE.sub(" ", value))]
+    words: list[str] = []
+    for w in (w.casefold() for w in _LETTERS_RE.findall(_CAMEL_RE.sub(" ", value))):
+        if words and (one := _ONE_WORD.get((words[-1], w))):
+            words[-1] = one
+        else:
+            words.append(w)
+    return words
 
 
 def says_unsent(value: str) -> bool:
@@ -953,6 +968,20 @@ def plain_state(value: str) -> str | None:
     that may name a person (an address, a number of four digits or more) or is no short state."""
     named = "@" in value or sum(ch.isdigit() for ch in value) > 3 or len(value) > 60
     return None if named else value
+
+
+_WAYS_DISAGREE = "direction_columns_disagree"
+
+
+def _both_ways(row: Row) -> list[list[str]]:
+    """Each [column, value] that states a direction, of a message whose columns say both sent and
+    received (row M1): which of them holds is not known, so nor is whether it went out."""
+    return [
+        [f.capitalize(), v]
+        for f in ("direction", "type", "folder", "status")
+        for v in row.texts(f)
+        if _message_word(f, v)
+    ]
 
 
 def not_shown_as_sent(
@@ -1177,7 +1206,7 @@ def message_sides_disagree(
     in M12: a tool may mark every party it has not identified false (Claude review, #325)."""
     stated, _ = stated_message_direction(row)
     if stated is MessageDirection.UNKNOWN:
-        return "direction_columns_disagree"
+        return _WAYS_DISAGREE
     of = app or row.text("app") or "unknown"
     if sides_written_twice(row, row.parties("from"), of):
         return _SIDES_TWICE
@@ -3345,7 +3374,17 @@ def _messages(
         notice = app_notice(senders)
         status_out = alone and direction is MessageDirection.OUTGOING
         pending: tuple[MessageDirection, str] | None = None
-        unsent = [] if disagree else not_shown_as_sent(r, direction, owner_said, to_owner)
+        # what a record says of a draft holds whatever its sides say; where they do not agree, no
+        # side shows it was received either
+        unsent = (
+            unread_states(r)[0] or (_both_ways(r) if why == _WAYS_DISAGREE else [])
+            if disagree
+            else not_shown_as_sent(r, direction, owner_said, to_owner)
+        )
+        if unsent:
+            cov.counters["messages_not_shown_as_sent"] += 1
+            if why != _WAYS_DISAGREE or unread_states(r)[0]:  # else its own flag says it
+                w.flag(tc, "not_shown_as_sent", r.locator)
         if not disagree and not unsent and unread_states(r)[0]:
             w.flag(tc, "status_not_read", r.locator)
         if disagree:
@@ -3359,8 +3398,6 @@ def _messages(
         elif unsent:
             # row MU: nobody is stored as having sent it, whoever wrote it; its receivers stay
             direction, sender_id = MessageDirection.UNKNOWN, None
-            cov.counters["messages_not_shown_as_sent"] += 1
-            w.flag(tc, "not_shown_as_sent", r.locator)
         elif direction is None or alone:
             # rows M7, M8, M11-M14: the phone's own accounts settle it, decided again once
             # every record is read (settle_owner_directions); a Status alone saying received

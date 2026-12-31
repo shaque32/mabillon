@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-import unicodedata
 from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -117,25 +116,6 @@ def length_words(s: int) -> str:
     h, m, x = s // 3600, s % 3600 // 60, s % 60
     out = ([f"{h} h"] if h else []) + ([f"{m} min"] if m else [])
     return " ".join(out + ([f"{x} s"] if x or not out else []))
-
-
-BY_NAME = " (shown by name only)"
-_NUMBER = re.compile(r"\+?[\d\s().-]+")
-_ADDRESS = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
-
-
-def by_name_only(aid: str, ident: str, shown: str | None) -> bool:
-    """The import gave the account a name for its id, as its file writes no identifier: a name
-    that is all a phone number or an address is an identifier, whichever column holds it."""
-    x = ident.strip()
-    number = _NUMBER.fullmatch(x) and len(re.sub(r"\D", "", x)) >= 7
-    return (
-        ":name:" in aid
-        and aid.endswith(ident)
-        and unicodedata.normalize("NFC", (shown or "").strip()) == unicodedata.normalize("NFC", x)
-        and not number
-        and _ADDRESS.fullmatch(x) is None
-    )
 
 
 class Facts:
@@ -287,15 +267,6 @@ class Facts:
             return f"{a[0]} {a[1]}"
         parts = aid.split(":", 3)
         return f"{parts[2]} {parts[3]}" if len(parts) == 4 else aid
-
-    def by_name(self, aid: str) -> bool:
-        """The file shows the account by a name and writes no identifier for it."""
-        return by_name_only(aid, *self.accounts[aid][1:3])
-
-    def labelled(self, aid: str) -> str:
-        """An account as a lead or the People page names it, which says so when a name is all the
-        file shows of it."""
-        return self.account(aid) + (BY_NAME if self.by_name(aid) else "")
 
     def name(self, token: str) -> str | None:
         """The name a page shows for a person, a phone or one or more joined accounts, by id;

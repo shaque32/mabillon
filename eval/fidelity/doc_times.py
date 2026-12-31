@@ -24,29 +24,7 @@ DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
 _NOON = r"[ap]\.?\s?m\.?(?![a-z])"
 _DATE = re.compile(
     rf"(?:\b(?P<wd>{'|'.join(DAYS)}),?\s+)?\b(?P<mon>{'|'.join(LONG_MONTHS)})\s+(?P<d>\d{{1,2}})"
-    rf"(?:st|nd|rd|th)?(?![\d:])(?!/(?!\d{{1,2}}(?![\d/])))(?!\s*{_NOON})"
-    r"(?:,?\s+(?P<y>\d{4})(?!\d))?",
-    re.I,
-)
-# more days of the same month: "March 17 and 18, 2026", "March 5, 7 and 9", "March 17/18"; or a
-# range of them, "March 17-18, 2026"
-_DAY = (
-    rf"\d{{1,2}}(?:st|nd|rd|th)?(?![\d:])(?!\s*{_NOON})(?!\s+(?:of\s+)?(?:{'|'.join(LONG_MONTHS)})\b)"
-    r"(?!\s+(?:minute|hour|day|week|month|year|message|call|text|time|other|more|people|men)s?\b)"
-)
-_AND = r"\s*(?:,\s*)?(?:\band/or\b|\band\b|\bor\b|&|/)\s*(?:the\s+)?"
-_MORE = re.compile(
-    rf"(?P<days>(?:\s*,\s*{_DAY})*(?:{_AND}{_DAY})+|(?:\s*,\s*{_DAY})+(?=,?\s+\d{{4}}(?!\d)))"
-    r"(?:,?\s+(?P<y>\d{4})(?!\d))?",
-    re.I,
-)
-_LAST = re.compile(
-    rf"\s*[-–—]\s*(?P<d>\d{{1,2}})(?![\d:/])(?!\s*{_NOON})(?:,?\s+(?P<y>\d{{4}})(?!\d))?", re.I
-)
-# the day first: "17 March 2026", "the 17th of March, 2026"
-_DAY_FIRST = re.compile(
-    rf"(?<![\w:/.,-])(?P<d>\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?(?-i:(?P<mon>{'|'.join(LONG_MONTHS)}))"
-    r"\b(?:,?\s+(?P<y>\d{4})(?!\d))?(?!\s+\d{1,2}(?!\d))",
+    rf"(?:st|nd|rd|th)?(?![\d:/])(?!\s*{_NOON})(?:,?\s+(?P<y>\d{{4}})(?!\d))?",
     re.I,
 )
 _CLOCK = re.compile(
@@ -62,13 +40,6 @@ _TO = re.compile(r"\s*(?:-|–|—|to|through|thru|until|till|(and))\s*", re.I)
 _OPEN = re.compile(
     r"\b(on or about|on or before|on or after|before|prior to|until|up to|after|since|from)\s+$",
     re.I,
-)
-# words a full stop shortens, which end no sentence: titles, ranks, the names of an exhibit's or a
-# law's parts, companies' endings
-SHORT = (
-    "Mr|Mrs|Ms|Dr|Prof|Hon|Rev|Sen|Rep|Gov|Det|Sgt|Lt|Col|Gen|Maj|Capt|Cmdr|Cpl|Ofc|Off|Insp|Supt"
-    "|Dep|Ex|Exs|Exh|Fig|Figs|No|Nos|Vol|Sec|Art|Para|Attach|App|pp|vs|v|cf|e\\.g|i\\.e|St|Ave|Blvd|Rd"
-    "|Jr|Sr|Inc|Co|Corp|Ltd|Dept|approx|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec"
 )
 _QUOTES = re.compile(r"\"[^\"]+\"|“[^”]+”")
 
@@ -111,19 +82,10 @@ class Said:
     def weekday_wrong(self) -> bool:
         return self.weekday is not None and DAYS[self.weekday[1].weekday()] != self.weekday[0]
 
-    def utc(self, zone: str, fold: int = 0) -> tuple[datetime | None, datetime | None]:
-        """fold: 1 for the second of the two hours a night the clocks go back holds."""
+    def utc(self, zone: str) -> tuple[datetime | None, datetime | None]:
         z = ZoneInfo(self.zone or zone)
-        ends = (self.start, self.end)
-        a, b = (t and t.replace(tzinfo=z, fold=fold).astimezone(UTC) for t in ends)
+        a, b = (t and t.replace(tzinfo=z).astimezone(UTC) for t in (self.start, self.end))
         return a, b
-
-    def skipped(self, zone: str) -> bool:
-        """Whether the clocks went forward past this time of day, so that no clock showed it."""
-        if self.kind != "moment" or self.about or self.start is None:
-            return False
-        t = self.start.replace(tzinfo=ZoneInfo(self.zone or zone))
-        return t.astimezone(UTC).astimezone(t.tzinfo).replace(tzinfo=None) != self.start
 
 
 @dataclass
@@ -146,10 +108,13 @@ def sentences(text: str) -> list[tuple[int, int]]:
         if (not before or before in " \t\n([") and (not after or after in " \t\n.,;:!?)]"):
             inside.append((m.start() + 1, m.end() - 1))
     out, at = [], 0
-    stop = re.compile(rf"(?:\b[ap]\.\s?m\.|\b(?:{SHORT})\.|\b[A-Z]\.)[\"”]?\s*$", re.I)
+    stop = re.compile(
+        r"(?:\b[ap]\.\s?m\.|\b(?:Mr|Mrs|Ms|Dr|No|St|Jr|Sr|Inc|Co|Ave|approx)\.|\b[A-Z]\.)[\"”]?\s*$",
+        re.I,
+    )
     for m in re.finditer(r"(?<=[.!?])[\"”]?\s+(?=[\"“(]?[A-Z0-9])", text):
         i = m.start()
-        if stop.search(text[max(at, i - 12) : i + 1]) or any(a <= i < b for a, b in inside):
+        if stop.search(text[max(at, i - 8) : i + 1]) or any(a <= i < b for a, b in inside):
             continue
         out.append((at, i + len(m[0].rstrip())))
         at = m.end()
@@ -274,19 +239,6 @@ def _read(parts: list[Paragraph], doc_years: set[int]) -> list[Said]:
         except ValueError:
             return None, "not a calendar date"
 
-    def plain_day(month: str, d: str, y: str | None) -> dict[str, object]:
-        """A day of its own, and why it is none."""
-        pool = {int(y)} if y else here or doc_years
-        if len(pool) != 1:
-            several = "no year beside it, and the paragraph names more than one"
-            return {"why": several if pool else "no year stated"}
-        k = [x.lower() for x in LONG_MONTHS].index(month.lower()) + 1
-        try:
-            on = date(next(iter(pool)), k, int(d))
-        except ValueError:
-            return {"why": "not a calendar date"}
-        return {"kind": "day", "start": _midnight(on), "end": _midnight(on, 1)}
-
     def said(a: int, b: int, **more: object) -> Said:
         over = [s for s in spans if s[0] < b and a < s[1]] or [(0, len(text))]
         at, page = 0, p.page
@@ -305,27 +257,6 @@ def _read(parts: list[Paragraph], doc_years: set[int]) -> list[Said]:
         join = nxt and _TO.fullmatch(text[m.end() : nxt.start()])
         a, b = m.start(), m.end()
         got: dict[str, object]
-        if not m["y"] and (more := _MORE.match(text, m.end())):
-            # each day the document writes is a time it states
-            y = more["y"]
-            out.append(said(a, b, **plain_day(m["mon"], m["d"], y)))
-            days = [*re.finditer(r"\d{1,2}", more["days"])]
-            for k, d in enumerate(days, 1):
-                to = more.end() if k == len(days) else more.start() + d.end()
-                out.append(said(more.start() + d.start(), to, **plain_day(m["mon"], d[0], y)))
-            continue
-        if not m["y"] and (last := _LAST.match(text, m.end())):
-            one, two = (plain_day(m["mon"], x, last["y"]) for x in (m["d"], last["d"]))
-            got = one
-            if "why" not in one:
-                ok = "why" not in two and one["start"] <= two["start"]
-                got = (
-                    {"kind": "range", "start": one["start"], "end": two["end"]}
-                    if ok
-                    else {"why": "the range does not read as dates"}
-                )
-            out.append(said(a, last.end(), **got))
-            continue
         if nxt and join and (not join[1] or lead):
             i += 1
             a, b = a - (len(lead[0]) if lead else 0), nxt.end()
@@ -382,10 +313,6 @@ def _read(parts: list[Paragraph], doc_years: set[int]) -> list[Said]:
                 }.get(word, (s, None))  # fmt: skip
                 a -= len(w[0])
         out.append(said(a, b, **got))
-    for m in _DAY_FIRST.finditer(text):
-        free = not any(m.start() < s.b and s.a < m.end() for s in out)
-        if free and not any(a <= m.start("mon") < b for a, b in quoted):
-            out.append(said(m.start(), m.end(), **plain_day(m["mon"], m["d"], m["y"])))
     out += [
         said(t.a, t.b, why="a time of day with no date beside it") for t in clocks if not t.used
     ]

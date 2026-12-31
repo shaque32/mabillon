@@ -146,6 +146,20 @@ def test_one_name_far_apart_is_not_joined() -> None:
     assert span_zone(spans, _t("2024-01-15T00:00:00Z")) == NY
 
 
+def test_a_stray_date_stretches_no_span_of_a_phone_that_changed_zone() -> None:
+    """The duet on #407: rows dated 1970 and 2099 stand for their own instants only."""
+    real = (
+        _run(NY, "2024-03-01T00:00:00Z", "2024-03-05T00:00:00Z"),
+        _run(CHI, "2024-03-06T00:00:00Z", "2024-03-10T00:00:00Z"),
+    )
+    strays = (_run(NY, "1970-01-01T00:00:00Z"), _run(CHI, "2099-01-01T00:00:00Z"))
+    known, spans = _spans(*real), _spans(*real, *strays)
+    assert [s for s in spans if s["from"] != s["to"]] == known
+    assert [s["from"][:4] for s in spans if s["from"] == s["to"]] == ["1970", "2099"]
+    for t in ("2020-06-05", "2024-02-29", "2024-03-11", "2024-04-05"):
+        assert span_zone(spans, _t(f"{t}T12:00:00Z")) is None
+
+
 def test_two_names_of_one_clock_keep_the_span_whole() -> None:
     kol, cal = "Asia/Kolkata", "Asia/Calcutta"
     spans = _spans(

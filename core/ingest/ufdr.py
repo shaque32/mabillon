@@ -100,6 +100,9 @@ IMPORTER_NAME = "ufdr"
 # 0.5.3: a second Type of Cancelled or Busy is no longer passed over (cellebrite 0.5.3).
 # 0.5.4: a field, From or To written twice is read in full, never the first (or last) alone
 # (shared mapper, cellebrite 0.5.4).
+# 0.5.5: a message not shown as sent has no sender (cellebrite 0.5.5); a forward is read from a
+# plain Label, the ForwardedMessageData model and OriginalSender too; every field not read is
+# listed by name.
 # 0.5.6: a file that states two different time zones for the phone sets neither, and the import
 # lists both (0.5.4 stored the first and dropped the second unsaid).
 IMPORTER_VERSION = "0.5.6"

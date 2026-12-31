@@ -15,7 +15,7 @@ FEW = 4  # words of a name printed on a line of its own
 
 _MONTH = (
     "(?:january|february|march|april|may|june|july|august|september|october|november|december"
-    r"|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.?"
+    r"|(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.?)"
 )
 _ZONE = r"(?:(?:utc|gmt)(?: ?[+−-]\d{1,2}(?::?\d{2})?)?|[ecmp][sd]t)"
 _CLOCK = re.compile(
@@ -34,16 +34,13 @@ _DAY = (
 _SPACE = r"[\s,.()\[\]|·•–—-]*"
 _AT = "\x00"  # where a time stood
 LABEL_END = re.compile(r"[:\])>|]\s+|\s[-–—]\s+")
-CUT = re.compile(r"\[\s*(?:…|\.\s?\.\s?\.)\s*\]|…|\.(?:\s?\.){2,}")
+CUT = re.compile(r"\[\s*(?:…|\.\s?\.\s?\.)\s*\]|…|\.(?:\.|\s\.(?!\d)){2,}")
 _PAIRS = frozenset(('""', "“”", "„“", "«»", "''", "‘’"))
 _WORD = re.compile(r"[^\W_]+")
 
 
 def words(text: str) -> list[str]:
-    """A text's words, letter case, the shape of a letter and every mark aside, and any character
-    nobody sees, which can stand inside a word."""
-    if not text.isascii():
-        text = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    """A text's words, letter case, the shape of a letter and every mark aside."""
     return _WORD.findall(unicodedata.normalize("NFKC", text).casefold().replace("’", "'"))
 
 
@@ -88,15 +85,26 @@ def opening(text: str, a: int, said: str) -> int:
     return text.index(unwrapped(said), a)
 
 
+def only_label(above: str) -> bool:
+    """Whether a text is no more than what is printed above a message: a time or a date, with a
+    name of a few words at most. A word in small letters is a sentence's."""
+    named = [w for w in without_times(above, days=True).split() if words(w)]
+    small = any(w.lstrip("([{<\"'“‘«*•·-–—")[:1].islower() for w in named)
+    timed = _CLOCK.search(above) or _DATE.search(above)
+    return timed is not None and len(named) <= FEW and not small
+
+
+def times(text: str) -> list[tuple[int, int]]:
+    """Where a text's times and dates stand."""
+    return [m.span() for rx in (_CLOCK, _DATE) for m in rx.finditer(text)]
+
+
 def cores(text: str) -> list[str]:
     """The words a part may quote: all of it, what follows each label it starts with, and
     each of those without the times after it."""
     starts = [0, *(m.end() for m in LABEL_END.finditer(text[:LABEL]))]
     for m in re.finditer("\n", text[:LABEL]):
-        above = text[: m.start()]
-        named = [w for w in without_times(above, days=True).split() if words(w)]
-        small = any(w.lstrip("([{<\"'“‘«*•·-–—")[:1].islower() for w in named)
-        if (_CLOCK.search(above) or _DATE.search(above)) and len(named) <= FEW and not small:
+        if only_label(text[: m.start()]):
             starts.append(m.end())
     return [text[a:] for a in sorted(set(starts))]
 

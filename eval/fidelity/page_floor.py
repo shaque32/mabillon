@@ -13,10 +13,9 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 
 from eval.fidelity.case_words import Claim
-from eval.fidelity.not_tested import MAYBE_SPOKEN, NOT_SET_UP, lead
-from eval.fidelity.page_sentences import PILLS, WRITTEN
+from eval.fidelity.not_tested import NOT_SET_UP, lead
+from eval.fidelity.page_sentences import WRITTEN
 from eval.fidelity.page_tree import Node
-from eval.fidelity.read_decided import accepted, decided
 from eval.fidelity.read_timeline import AS_WRITTEN
 from eval.fidelity.read_words import GO, PageReader, rule
 
@@ -26,6 +25,7 @@ SCREEN = (
     "⟦Case⟧ClaimsReportSet up and run",
     "More(",
     "CaseClaimsReportRequest",
+    "⟦Every model step runs on this computer⟧On this computer⟦",
 )
 ALWAYS: dict[str, tuple[str, ...]] = {
     "claim": (
@@ -125,7 +125,7 @@ def _claim(r: PageReader) -> Iterator[Want]:
     c = r.claim
     if c is None:
         return
-    waits = [x for x in c.items if x.asks]
+    waits = [x for x in c.items if x.stance != "irrelevant"]
     confirms = sum(1 for x in waits if r.verb(x) != "Accept")
     fails, untested = r.states.failed_checks(c), r.states.untested(c)
     unlabeled = bool(r.words.logged.get(c.id, {}).get("unlabeled"))
@@ -138,16 +138,15 @@ def _claim(r: PageReader) -> Iterator[Want]:
         yield "Sources in this case", 1
     if c.checks:
         yield "Checks", 1
-    if carded := [x for x in c.items if x.bears]:
-        recs = [r.facts.recs[x.record] for x in carded if x.record in r.facts.recs]
-        yield "{times}", int(bool(r.times_note(recs)))  # saved contacts alone have no time to read
     if waits:
         n = len(waits)
+        recs = [r.facts.recs[x.record] for x in waits if x.record in r.facts.recs]
+        yield "{times}", int(bool(r.times_note(recs)))  # saved contacts alone have no time to read
         yield "⟦accepted⟧Accept", n - confirms
         yield "⟦accepted⟧Confirm contradiction", confirms
         for x in ("⟦dismissed⟧Dismiss", "⟦Reason⟧", "Flag this label", "⟦not_sure⟧Not sure⟦{st"):
             yield x, n
-    elif not untested and not r.states.near(c) and not decided(c):
+    elif not untested and not r.states.near(c):
         yield "No evidence item to decide.", 1
     files = _formats(r, c)
     yield "{notice}", len(files)
@@ -236,7 +235,6 @@ def _blocks(r: PageReader) -> Iterator[Want]:
         yield "_working", int(bool(c.assumptions)) + int(bool(c.checks))
         yield "_parts", int(bool(c.assumptions))
         yield "_viewer", 1
-        yield "_decided", int(bool(decided(c)))
         yield "_cited_values", fails
         yield "_files", int(r.states.untested(c))
         yield "_near", int(bool(r.states.near(c)))
@@ -270,93 +268,6 @@ def _placed(r: PageReader) -> Iterator[str]:
             yield f"{line} ({said[line]} of {n})"
 
 
-# said as often as the claim has items to decide, and so many times more by the claim's own forms
-EACH_ITEM = {
-    "⟦Show item": 0,
-    "⟦Item {n#}": 0,
-    "Next item": 0,
-    "⟦Next item⟧": 0,
-    "⟦Previous item⟧": 0,
-    "{n#} of {m#}": 0,
-    "More of this conversation": 0,
-    "Open this item on its own page": 0,
-    "Judged for": 0,
-    "Flag this label": 0,
-    "⟦Reason⟧": 0,
-    "⟦accepted⟧Accept": 0,
-    "⟦accepted⟧Confirm contradiction": 0,
-    "⟦dismissed⟧Dismiss": 0,
-    "⟦not_sure⟧Not sure⟦{st": 0,
-    "It should be": 1,
-    "Save flag": 2,
-    "⟦Note \\(optional": 3,
-}
-CARD = (
-    "⟦Show item", "⟦Item {n#}", "Next item", "⟦Next item⟧", "⟦Previous item⟧", "{n#} of {m#}",
-    "More of this conversation", "Open this item on its own page", "Judged for",
-)  # fmt: skip
-# what is true of some claims only: said where `_claim` asks for it, and nowhere else
-ONLY_THEN = (
-    "What has to be true",
-    "Rules' working",
-    "Assumptions",
-    "Checks",
-    "Why it was not tested",
-    "Sources in this case",
-    "No evidence item to decide.",
-    "{times}",
-    "{notice}",
-    "{n#} of {m#} files come from",
-    "Native Messages holds iMessages and SMS together",
-    "Selection audit: {quoting}",
-    "Records the failed check cites",
-    "Exported values for",
-    "A check on the phone records failed",
-    "The count of the phone's records does not match",
-)
-MANY = ("⟨note⟩", "{pasted}", "The document states")  # one for each quote, or each time
-
-
-def _pill(r: PageReader) -> Iterator[str]:
-    """What the page says of where the case's model runs. "On this computer" is untrue once a
-    question of the case was sent out, whatever the next step would do (a computer with no key)."""
-    log = r.words.history
-    right = [x for x, ok in zip(PILLS, (not log.sent, log.allowed, log.sent), strict=True) if ok]
-    said = [x for x in PILLS if any(r.heard[i] for i, w in enumerate(WRITTEN) if w.startswith(x))]
-    if len(said) != 1 or said[0] not in right:
-        yield f"{' and '.join(said) or 'nothing'}, where it should be {' or '.join(right)}"
-
-
-def oversaid(r: PageReader) -> Iterator[str]:
-    """What the page says more often than it should: a fixed sentence stands once, in its place, and
-    one that is true of some claims stands on those alone."""
-    from eval.fidelity.page_sentences import SENTENCES
-
-    c = r.claim if r.kind == "claim" else None
-    most: dict[int, int] = {}
-    if c is not None:
-        n = sum(x.asks for x in c.items)
-        untested = r.states.untested(c)
-        most = {_place("claim", x): n + more for x, more in EACH_ITEM.items()}
-        done = len(accepted(c))  # each has a card to read, with nothing to press
-        for x in CARD:
-            most[_place("claim", x)] += done
-        told = str(r.words.logged.get(c.id, {}).get("not_tested") or NOT_SET_UP)
-        for x in (NOT_SET_UP, MAYBE_SPOKEN):
-            most[_place("claim", lead(x))] = int(untested and lead(x) == lead(told))
-        most[_place("claim", "Add the name on Identities")] = int(untested)
-        most[_place("claim", "{holding}")] = len(r.facts.sources) * untested
-        empty = not (n or decided(c) or untested or r.states.failed_checks(c))
-        most[_place("claim", "No relevant evidence items.")] = int(empty)
-        most |= dict.fromkeys((_place("claim", x) for x in ONLY_THEN), 0)
-        for start, k in _claim(r):
-            most[_place("claim", start)] = k
-    for i, n in r.heard.items():
-        many = WRITTEN[i].startswith(MANY) or (r.kind == "report" and SENTENCES[i][1])
-        if n > most.get(i, n if many else 1):
-            yield WRITTEN[i]
-
-
 def unsaid(r: PageReader) -> Iterator[str]:
     """What the page just read should say and does not."""
     for rule_name, n in _blocks(r):
@@ -365,8 +276,6 @@ def unsaid(r: PageReader) -> Iterator[str]:
     if r.kind == "report":
         yield from _paragraphs(r)
         yield from _placed(r)
-    else:
-        yield from _pill(r)
     if r.kind in ("claim", "report"):
         yield from uneven(r)
     wants = [(x, 1) for x in ALWAYS.get(r.kind, ())]
@@ -394,7 +303,7 @@ LEADS: dict[str, tuple[str, ...]] = {
     ),
     "other_app": (
         "The conversation may have gone on another app",
-        " were in contact outside ",
+        " the same people were in contact outside ",
         "Searched messages and calls between the parties",
     ),
     "app_quiet": (

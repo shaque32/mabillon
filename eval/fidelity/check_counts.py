@@ -22,6 +22,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from eval.fidelity.levelled import number_in_front
 from eval.fidelity.near_misses import BAR, texts_in
 from eval.fidelity.other_numbers import with_another
 from eval.fidelity.printed_beside import cores, several, words
@@ -172,13 +173,6 @@ class Counts:
         for i, x, y in c.execute("SELECT id, from_account_id, to_account_id FROM calls"):
             self.sides[i][0].update([x] if x else [])
             self.sides[i][1].update([y] if y else [])
-        # who sent each message its phone sent, by the account's own id
-        self.sent_by = dict(
-            c.execute(
-                "SELECT m.id, a.identifier FROM messages m JOIN accounts a ON"
-                " a.id = m.sender_account_id WHERE m.direction = 'outgoing'"
-            )
-        )
         self.at_place = {(r.source, r.place): r for r in self.recs.values()}
         self.messages = [r for r in self.recs.values() if not r.call]
         # each message's words, one after the other, for each text its record writes
@@ -206,11 +200,6 @@ class Counts:
 
     def close(self) -> None:
         self.c.close()
-
-    def two_senders(self, a: str, b: str) -> bool:
-        """Two phones each sent one, from two accounts: two messages, however alike."""
-        x, y = self.sent_by.get(a), self.sent_by.get(b)
-        return x is not None and y is not None and x != y
 
     # ---- one count
 
@@ -258,30 +247,31 @@ class Counts:
         looked for where the whole is not found, unless a message holds the whole, or a longer part
         of it, but for a number."""
         found: set[str] = set()
-        cut: dict[str, bool] = {}  # held but for a number, and whether that is of the whole quote
+        cut: dict[str, int] = {}  # held but for a number, and how long the part held so is
         whole, *tails = cores(quote)
         said = whole
         looked: list[str] = []
         for x in (whole, *(t for t in tails if several(t))):
             for y in looked:
                 for i in self.numbered(y, len(y) - len(x)):
-                    cut.setdefault(i, y == whole)
-            if cut:
-                break
+                    cut.setdefault(i, len(y))
+            if any(words(whole[len(whole) - n : len(whole) - len(x)]) for n in cut.values()):
+                continue
             said = x
             looked.append(x)
             there = self.holding(said)
-            found = {i for i in there if holds(self.recs[i].text, said)}
-            short = {i for i in there - found if holds_cut(self.recs[i].text, said)}
-            cut |= dict.fromkeys(short, said == whole)
-            if found or cut:
+            front = number_in_front(quote, len(quote) - len(said))
+            found = {i for i in there if holds(self.recs[i].text, said, front)}
+            short = {i for i in there - found if holds_cut(self.recs[i].text, said, front)}
+            cut = dict.fromkeys(short, len(said)) | cut
+            if found:
                 break
         other = self.holding(quote) - found
         near = {i for i in other if not same_signs(self.recs[i].text, quote)}
-        near |= {i for i, of_whole in cut.items() if of_whole and i not in other}
+        near |= {i for i, n in cut.items() if n == len(whole)} - found - other
         late = {*cut} - found - other - near
-        front = words(quote[: len(quote) - len(said)])
-        return Quoted(found, other - near, near, late, bool(front if found else late))
+        above = words(quote[: len(quote) - len(said)])
+        return Quoted(found, other - near, near, late, bool(above if found else late))
 
     def just(self, quote: str) -> set[str]:
         """Messages whose whole text is a quote's words, or, for a mark, just that mark."""
@@ -445,8 +435,6 @@ class Counts:
                     if not (x.at and y.at) or y.at - x.at > COPY:
                         break
                     a, b = root(x.id), root(y.id)
-                    if self.two_senders(x.id, y.id):
-                        continue
                     if a != b and x.source != y.source and not holds[a] & holds[b]:
                         head[max(a, b)] = min(a, b)
                         holds[min(a, b)] |= holds.pop(max(a, b))
@@ -615,7 +603,6 @@ class Counts:
             and a.at
             and b.at
             and abs(a.at - b.at) <= COPY
-            and not self.two_senders(a.id, b.id)
         )
 
     def pauses(self, page: str, line: str, th: list[Rec], a: int, b: int) -> None:
@@ -752,8 +739,7 @@ class Counts:
         return self._stretches.setdefault(hours, out)
 
     def series(self) -> dict[tuple[str, str, str | None, str | None], list[Rec]]:
-        """Records by phone, by app (the call log is one) and by conversation, in time order; one
-        with no usable time (usable.py) after them."""
+        """Records by phone, by app (the call log is one) and by conversation, in time order."""
         if not hasattr(self, "_series"):
             last = datetime.max.replace(tzinfo=UTC)
             got: dict[tuple[str, str, str | None, str | None], list[Rec]] = defaultdict(list)
@@ -824,7 +810,9 @@ class Counts:
             None if v == "open" else datetime.fromisoformat(v).replace(tzinfo=UTC)
             for v in (m.groups() if m else ("open", "open"))
         )
-        n = re.search(r"The phones hold ([\d,]+) records? within (\d+) min of it", line)
+        n = re.search(
+            r"The phones (?:compared )?hold ([\d,]+) records? within (\d+) min of it", line
+        )
         if n and m:
             pad = timedelta(minutes=int(n[2]))
             held = self.between(t0 and t0 - pad, t1 and t1 + pad)

@@ -2,8 +2,8 @@
 what its files are and what they cannot show. Case overview and Report both say it.
 
 Part of the citation tracer (trace_citations.py); imports nothing from core/ or ui/ on purpose. It
-knows a case whose audit has finished, before, during and after an examiner's review of it, with the
-verdicts run again since; the words of any other case stay unread, and fail.
+knows a case whose audit has finished and in which nothing has been reviewed yet; the words of any
+other case stay unread, and fail.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from urllib.parse import unquote
 from eval.fidelity.case_facts import MONTHS, utc
 from eval.fidelity.case_people import counted, listed
 from eval.fidelity.case_words import Claim, by_name
-from eval.fidelity.claim_state import CHECKED, CONFIRM, EXPERT, SUPPORT, UNTESTED
+from eval.fidelity.claim_state import CONFIRM, SUPPORT, UNTESTED
 from eval.fidelity.page_tree import Node
 
 if TYPE_CHECKING:
@@ -33,16 +33,9 @@ STEPS = (
     "Confirm each verdict",
     "Save the report",
 )
-# the steps that can be next once an audit has finished; the audit again, once a question about a
-# phone's time zone that a result waits for is answered
-AUDIT, REVIEW, CONFIRM_STEP, SAVE = 5, 6, 8, 9
-GROUPS = ("contradicted", "unproven", "supported")
-# what a contradicted verdict of the rules can rest on
-GROUNDS = (
-    "a check of the phone records",
-    "a near miss an expert confirmed",
-    "records an expert accepted",
-)
+# the steps that can be next in a case with nothing reviewed; the audit again, once a question
+# about a phone's time zone that a result waits for is answered
+AUDIT, REVIEW, CONFIRM_STEP = 5, 6, 8
 NOUN = {"message": "message", "call": "call", "contact": "contact"}
 UNPROVEN = "Not established either way. It does not mean the claim is false."
 
@@ -80,38 +73,11 @@ class Standing:
         self.zones = r.zones.waits()
         # an answer about a phone's zone given since: the one change after an audit known here
         self.overtaken = r.zones.now != r.zones.at_audit
-        # the verdicts an examiner has neither confirmed nor set
-        self.unsigned = sorted(
-            (c for c in self.judged if c.verdict and c.verdict.confirmed_by is None),
-            key=lambda c: (GROUPS.index(c.verdict.verdict), by_name(c.id)),  # type: ignore[union-attr]
-        )
-        last = CONFIRM_STEP if self.unsigned else SAVE
-        self.step = AUDIT if self.zones else REVIEW if self.waiting else last
-        self.next = (self.waiting or self.unsigned or self.judged or [None])[0]
+        self.step = AUDIT if self.zones else REVIEW if self.waiting else CONFIRM_STEP
+        self.next = (self.waiting or self.judged or [None])[0]
         self.phones = sorted(
             (s for s in r.facts.sources.values() if s.kind != "govdoc"), key=lambda s: s.id
         )
-
-    @property
-    def signed(self) -> int:
-        return len(self.judged) - len(self.unsigned)
-
-    @property
-    def did(self) -> str:
-        """What the examiner did with the verdicts: one they gave themselves is set."""
-        own = any(c.verdict and c.verdict.note is not None for c in self.judged)
-        return "confirmed or set" if own else "confirmed"
-
-    @property
-    def undecided(self) -> int:
-        """The records nobody has decided, on whichever claim, one that waits for nothing too."""
-        return len({x.record for c in self.claims for x in self.open(c)})
-
-    @property
-    def all_decided(self) -> str:
-        if k := self.undecided:
-            return f"({counted(k, 'record')} not decided)"
-        return "Every record is decided"
 
     # ---- the question about a phone's time zone
 
@@ -133,21 +99,7 @@ class Standing:
 
     @staticmethod
     def open(c: Claim) -> list:
-        return [x for x in c.items if x.asks]
-
-    def grounds(self, c: Claim) -> list[str]:
-        """What a contradicted verdict of the rules rests on, by what it cites."""
-        v = c.verdict
-        if v is None or v.verdict != "contradicted" or v.note is not None:
-            return []
-        cited = {i for ids in v.cited.values() for i in ids}
-        near = any(k.id in cited for g in self.s.near(c) for k in g)
-        so = (
-            any(k.outcome == "fail" and k.id in cited for k in c.checks),
-            near,
-            any(x.id in cited and x.settled == "accepted" for x in c.items),
-        )
-        return [words for words, is_ in zip(GROUNDS, so, strict=True) if is_]
+        return [x for x in c.items if x.stance != "irrelevant"]
 
     def ask(self, c: Claim) -> str:
         """What waits on the examiner, in a few words."""
@@ -160,7 +112,7 @@ class Standing:
         near = f"{counted(n, 'near miss', 'near misses')} to answer" if n else ""
         if self.s.untested(c):
             return f"Not tested: {near or 'check it yourself'}"
-        if held := sum(self.s.unread(x) for x in c.items):
+        if held := sum(self.s.withheld(x) is not None for x in items):
             return f"{counted(held, 'withheld rationale')} to acknowledge"
         if items:
             kinds = {self.r.facts.recs[i].kind for i in records}
@@ -189,23 +141,16 @@ class Standing:
     def named(self) -> list[tuple[str, list[Claim]]]:
         """Every name with its claims: Contradicted, what an expert has to settle, Unproven, not
         tested, Supported, not audited."""
-        own = "(expert override)"  # a verdict of the examiner's own after the rules' of its kind
-        rows = sorted(self.by_label("contradicted").items(), key=lambda x: own in x[0])
+        rows = [*self.by_label("contradicted").items()]
         first = (CONFIRM, SUPPORT)
         rows += sorted(
             self.by_label("unproven").items(),
-            key=lambda x: (x[0] not in first, x[0] == UNTESTED, own in x[0], x[0]),
+            key=lambda x: (x[0] not in first, x[0] == UNTESTED, x[0]),
         )
-        rows += self.supported()
+        rows += self.by_label("supported").items()
         if none := [c for c in self.claims if c.verdict is None]:
             rows.append(("Not audited", none))
         return rows
-
-    def supported(self) -> list[tuple[str, list[Claim]]]:
-        """The kinds of support, the strongest first."""
-        kinds = (EXPERT, CHECKED)
-        by = self.by_label("supported").items()
-        return sorted(by, key=lambda x: kinds.index(x[0]) if x[0] in kinds else len(kinds))
 
     @cached_property
     def withheld(self) -> list[tuple[Claim, str]]:

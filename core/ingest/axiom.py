@@ -101,6 +101,7 @@ IMPORTER_NAME = "axiom"
 # 0.4.3: a Call Type of Cancelled or Busy is no longer passed over (cellebrite 0.5.3).
 # 0.4.4: a hit that writes one field twice, or under two names, is read in full (shared mapper,
 # cellebrite 0.5.4).
+# 0.4.5: a message not shown as sent has no sender (shared mapper, cellebrite 0.5.5).
 # 0.4.6: an export that states two different time zones for the phone sets neither, and the
 # import lists both.
 IMPORTER_VERSION = "0.4.6"

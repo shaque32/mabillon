@@ -329,13 +329,7 @@ class CaseTimeline:
         zone = s.zone or self.zone_of(f)
         if f.utc is None or zone is None:
             return Beside(f, None)
-        if s.skipped(zone):
-            return Beside(f, None)
-        (off, _), (a, b) = min(
-            ((abs(x), k), at)
-            for k, at in enumerate((s.utc(zone), s.utc(zone, 1)))
-            for x in (_off(f.utc, *at),)
-        )
+        a, b = s.utc(zone)
         off = _off(f.utc, a, b)
         near = abs(off) <= self.pad.total_seconds()
         out = Beside(f, off, near, printed=self._printed(s, f, near))
@@ -561,8 +555,14 @@ class CaseTimeline:
             )
             k = row.around_total = len(row.around)
             row.around = row.around[:AROUND]
+            # only the phones whose zone the time can be read in were searched
+            phones = [i for i, x in self.facts.sources.items() if x.kind != "govdoc"]
+            on = phones if s.zone else [i for i in phones if self.placed.get(i)]
+            if not on:
+                return
+            which = "phones" if len(on) == len(phones) else "phones compared"
             row.summary += (
-                f" The phones hold {k} record{'' if k == 1 else 's'} within {self.minutes} min of"
+                f" The {which} hold {k} record{'' if k == 1 else 's'} within {self.minutes} min of"
                 " it."
             )
             return

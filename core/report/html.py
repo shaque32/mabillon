@@ -342,6 +342,11 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   (zone_hold.zone_lines).
 # 0.56.0: under an exhibit line not found, the messages holding the same words with another symbol
 #   or number are shown.
+# 0.58.0: a record dated outside 1990 to the import day plus two days is shown as one with no usable
+#   time, with what the file prints, and is in no gap, pace, span or chart (core/usable_time.py).
+# 0.59.0: beside a cited message whose file does not show it as sent (a draft, one that failed), a
+#   line says what its columns say, and that no sender is stored; beside a sent MMS from a LEAPP
+#   output, that it may have gone to more people than it names (`held_message_note`).
 # 0.60.0: the Timeline does not compare a phone the examiner said was in another zone, and says
 #   when a phone's zone is stated by its file alone, or in words Mabillon does not read; a zone
 #   given to such a phone is listed in Limitations with the file's words.

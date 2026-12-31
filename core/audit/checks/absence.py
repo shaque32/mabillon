@@ -89,6 +89,11 @@ class AbsenceCheck(TemplateCheck):
     # 1.4.3: a call written with two different lengths, both above 0, was answered, though no
     # length of it is stored (`CaseData.two_lengths`). A record stored with no side for what it
     # writes twice holds it open where it names both (`naming_both`).
+    # 1.4.4: a date outside 1990 to the import day plus two days is no usable time, and never
+    # widens the span of a phone's records (core/usable_time.py).
+    # 1.4.5: a message stored with no words and no attachment is never contact found; it leaves
+    # the absence open. So does a sent MMS that names another receiver, where its source may
+    # leave out others (`may_name_more`).
     # 1.4.6: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
     # where it stopped the audit (`tz_for`). A vague time ("at midnight on March 12") holds the
     # result open where another reading of it gives the other one (`base._loose_time`).

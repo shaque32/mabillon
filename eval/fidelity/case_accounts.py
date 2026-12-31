@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from eval.fidelity.case_facts import BY_NAME, Source
+from eval.fidelity.case_facts import Source
 from eval.fidelity.case_people import listed
 from eval.fidelity.case_words import Claim, by_name
 from eval.fidelity.page_tree import fold
@@ -117,12 +117,7 @@ class Account:
 
     @property
     def label(self) -> str:
-        return f"{self.app} {self.ident}{BY_NAME if self.by_name else ''}"
-
-    @property
-    def by_name(self) -> bool:
-        """The files show it by a name alone (case_facts.by_name_only)."""
-        return "\0" in self.key[1]
+        return f"{self.app} {self.ident}"
 
     @cached_property
     def handle(self) -> list[str]:
@@ -188,19 +183,8 @@ class Accounts:
             for a in by_ident.get(ident.strip(), ()):
                 a.raw.append((name, "contact", file, True))
 
-    def saved(self, person: str) -> str | None:
-        """An account whose own number a contact list holds under the whole of a person's name,
-        however the list and the account write the number."""
-        digits = {re.sub(r"\D", "", a.ident.split("@")[0])[-10:]: a for a in self.of.values()}
-        for name, ident in self.f.db.execute("SELECT name, identifier FROM contacts ORDER BY id"):
-            n = re.sub(r"\D", "", (ident or "").split("@")[0])[-10:]
-            if len(n) == 10 and n in digits and closeness(name_words(person), name_words(name)) > 3:
-                return digits[n].label
-        return None
-
     def _titles(self) -> None:
-        """The title of a conversation with one other account names it; a list of who is in the
-        conversation, which an import gives one that has no name, names nobody."""
+        """The title of a conversation with one other account names it."""
         there: dict[str, set[Key]] = defaultdict(set)
         for m in self.f.recs.values():
             if m.kind == "message" and m.thread:
@@ -209,8 +193,7 @@ class Accounts:
             "SELECT id, title, source_id FROM threads WHERE title IS NOT NULL ORDER BY id"
         ):
             others = [k for k in there[tid] if not self.of[k].phones]
-            own = [self.of[k].ident for k in there[tid] if self.of[k].phones]
-            if len(others) == 1 and "\n" not in title and not any(x in title for x in own):
+            if len(others) == 1:
                 self.of[others[0]].raw.append((title, "title", file, False))
 
     def _printed(self) -> None:

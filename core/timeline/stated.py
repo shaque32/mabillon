@@ -32,7 +32,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from typing import Literal
 
-from core.audit import document_zone
+from core.audit import document_zone, loose_time
 from core.ingest.govdoc import whole_paragraphs
 
 ABOUT_MINUTES = 8  # "at about 7:58 p.m." is 7:50 to 8:06 (case01 sheet, C09)
@@ -643,10 +643,13 @@ _UNREAD_DOCUMENT_ZONE = (
 def _unread_beside(text: str, t: _Time) -> bool:
     """Whether the document writes a zone right after this time that code does not read ("9:07
     p.m. UTC-5", "9:07 p.m. Central Park"): the claim's own rule (assumption_filler.unread_zone).
-    """
+    What a message says, or what stands beside the next time, is not this time's zone."""
     from core.audit.assumption_filler import unread_zone
 
-    return unread_zone(" ".join(text[t.s : t.e + 40].split())) is not None
+    after = document_zone.unquoted(text)[t.e : t.e + 40]
+    if (later := loose_time.next_clock(after)) is not None:
+        after = after[:later]
+    return unread_zone(" ".join((text[t.s : t.e] + after).split())) is not None
 
 
 def in_the_documents_zone(st: StatedTime, said: list[document_zone.Statement]) -> StatedTime:

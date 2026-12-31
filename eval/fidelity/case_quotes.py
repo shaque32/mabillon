@@ -29,9 +29,6 @@ NAME, NO_WORDS, ONE_WORD = (
 )
 BESIDE = "only a name, a time, or one word printed beside them"
 
-# in place of a line that says nothing was sent around a quote
-UNTIMED = "(what was sent around a quoted message that has no time is not known)"
-
 
 def pause(seconds: float) -> str:
     """ "16 days 17 h", "3 h 5 min"."""
@@ -185,17 +182,6 @@ class CaseQuotes:
         if self._marks is None:
             self._marks = Marks(self)
         return self._marks
-
-    @property
-    def blind(self) -> bool:
-        """Whether the document quotes a message that has no time, among others of its
-        conversation: nobody can say what was sent around it."""
-        return any(
-            x.run[0].utc is None and len(x.row) > len(x.picks)
-            for p in self.paragraphs
-            for e in self.exchanges[p.id]
-            for x in (e, *e.copies)
-        )
 
     def around(self, paragraphs: Iterable[Paragraph]) -> dict[str, int]:
         """How many messages these paragraphs quote, from how many exchanges, and how many around
@@ -382,9 +368,10 @@ class CaseQuotes:
         fs = [self.facts.recs[i] for i in ids]
         return all(self.copies(x, y) for k, x in enumerate(fs) for y in fs[k + 1 :])
 
-    def copies(self, x: Fact, y: Fact) -> bool:
-        """The same text on two phones at about one time, and not one that each of them sent from
-        an account of its own. Of a record that writes two texts, either one."""
+    @staticmethod
+    def copies(x: Fact, y: Fact) -> bool:
+        """The same text on two phones at about one time. Of a record that writes two texts,
+        either one."""
         one, two = ({" ".join(t.split()) for t in texts_in(f.words)} for f in (x, y))
         return (
             x.source != y.source
@@ -392,7 +379,6 @@ class CaseQuotes:
             and x.utc is not None
             and y.utc is not None
             and abs(x.utc - y.utc) <= COPY
-            and not self.counts.two_senders(x.id, y.id)
         )
 
     @cached_property

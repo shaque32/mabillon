@@ -184,10 +184,7 @@ def _head(k: Known) -> str:
             f"{out} Nothing to decide here No account beyond each phone's own carries the name of a"
             " person here."
         )
-    past = k.r.words.history
-    at = day(past.audited)
-    if any(past.since(x["decided_at_utc"] or "") for x in k.r.words.links):
-        return f"{out} (an answer on this page was given after the audit of {at})"
+    at = day(k.r.words.run[1])
     return (
         f"{out} Every question here is answered The audit of {at} used every answer on this page."
     )
@@ -488,8 +485,6 @@ def _none_found(k: Known, p: str) -> str:
     if k.own(p):
         return "No other account found with this name or a part of it."
     none = "No account found with this name or a part of it."
-    if a := k.a.saved(k.f.people[p]):
-        return f"(a saved contact holds this name with the number of {a})"
     if k.phones[p]:
         return f"The files list no account as this phone's own. {none}"
     if not naming(k.r, k.f.people[p]):

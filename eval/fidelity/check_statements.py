@@ -21,7 +21,6 @@ from functools import cached_property
 from pathlib import Path
 
 from eval.fidelity.case_facts import utc
-from eval.fidelity.check_accounts import AccountLines, Accounts
 from eval.fidelity.check_near import NearMiss, weekday
 from eval.fidelity.import_lines import several_on_a_side, two_lengths
 from eval.fidelity.near_misses import DATE, RECORD
@@ -114,13 +113,11 @@ class Statements:
         # records the import lists as possible copies, and as MMS that may have more receivers
         self.copies: set[str] = set()
         self.fewer: set[str] = set()
-        self.not_sent: set[str] = set()
         if "source_coverage" in held:
             for (x,) in self.c.execute("SELECT payload_json FROM source_coverage"):
                 p = json.loads(x)
                 self.copies |= {*(p.get("numbered_copy_records") or [])}
                 self.fewer |= {*(p.get("messages_that_may_have_more_receivers") or [])}
-                self.not_sent |= {*(p.get("messages_not_shown_as_sent") or {})}
         self.read: Counter[str] = Counter()
         self.bad: list[tuple[str, str]] = []
 
@@ -173,13 +170,7 @@ class Statements:
             if name in (RECORD, DATE):
                 self.near(f"{claim} {name}", json.loads(params), searched, detail, json.loads(ids))
                 continue
-            self.check(
-                f"{claim} {name}",
-                detail or "",
-                searched or "",
-                json.loads(ids or "[]"),
-                json.loads(params),
-            )
+            self.check(f"{claim} {name}", detail or "", searched or "", json.loads(ids or "[]"))
             self.zone(f"{claim} {name}", json.loads(params), detail or "", outcome, claim)
             self.loose(f"{claim} {name}", json.loads(params), detail or "", outcome)
         self.not_tested()
@@ -295,25 +286,8 @@ class Statements:
         self.read["the date a claim writes" if date else "near misses"] += 1
         self.bad += [(where, x) for x in (weekday(params, detail) if date else said)]
 
-    @cached_property
-    def accounts(self) -> Accounts:
-        return Accounts(self)
-
-    @staticmethod
-    def moment(at: str) -> datetime:
-        t = datetime.fromisoformat(at.replace("Z", "+00:00"))
-        return t if t.tzinfo else t.replace(tzinfo=UTC)
-
-    def check(
-        self,
-        where: str,
-        detail: str,
-        searched: str,
-        cited: list[str],
-        params: dict | None = None,
-    ) -> None:
-        about = AccountLines(self.accounts, where, params or {}, detail, searched, cited)
-        spans = about.run()
+    def check(self, where: str, detail: str, searched: str, cited: list[str]) -> None:
+        spans: list[tuple[int, int]] = []
 
         def each(kind: str, pattern: str, test: Callable[[re.Match[str]], list[str]]) -> None:
             for m in re.finditer(pattern, detail):
@@ -482,14 +456,6 @@ class Statements:
             ),
         )
         each(
-            "messages not shown as sent",
-            rf"(?P<id>{ID}) is not shown as sent by its source, so its time is not used",
-            lambda m: (
-                ([] if m["id"] in self.not_sent else ["the import does not list it as one"])
-                + ([] if m["id"] in cited else ["the check does not cite it"])
-            ),
-        )
-        each(
             "messages with no words",
             rf"{_WHAT} have no words and no attachment stored[^:]*: (?P<ids>{_IDS})",
             every(lambda i: "" if self.empty(i) else "holds words or an attachment"),
@@ -545,9 +511,7 @@ class Statements:
         # who sent it, how long it was, how it was logged
         def sent_by(m: re.Match[str]) -> list[str]:
             on = [self.account.get(x, "") for x in self.sides(m["id"])[0]]
-            said = m["who"].casefold()
-            by = set(self.sides(m["id"])[0]) & self.accounts.named.get(said, set())
-            return [] if by or said in on else [f"its sender is {on}"]
+            return [] if m["who"].casefold() in on else [f"its sender is {on}"]
 
         each(
             "senders",
@@ -561,8 +525,7 @@ class Statements:
         )
         each(
             "call lengths",
-            r"(?P<id>call:[^\s;]+)(?: on [^;]+? in \S+)? at [^;:]*(?::\d\d){1,2}[^;:.]*?,"
-            r" (?P<s>\d+) s(?=[;,.]|$)",
+            r"(?P<id>call:[^\s;]+) at [^;]+?, (?P<s>\d+) s(?=;|\.|$)",
             lambda m: (
                 []
                 if (d := self._one("duration_s", m["id"])) == int(m["s"])
@@ -702,10 +665,10 @@ class Statements:
         )
 
         def sent(m: re.Match[str]) -> list[str]:
-            listed = m["who"].casefold().split(", ")
-            who = {i for x in listed for i in self.accounts.named.get(x, ())}
-            who |= {i for i, x in self.account.items() if x in listed}
-            k = sum(bool(who & set(self.sides(i)[0])) for i in counted)
+            who = {x.casefold() for x in m["who"].split(", ")}
+            k = sum(
+                bool(who & {self.account.get(x, "") for x in self.sides(i)[0]}) for i in counted
+            )
             return [] if k == int(m["n"]) else [f"{k} are from those accounts"]
 
         each("counts by sender", r"\((?P<who>[^;]+?)\) sent (?P<n>\d+)(?: of them)?\b", sent)

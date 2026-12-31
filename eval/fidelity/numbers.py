@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
 from functools import lru_cache
 
 _LINE = "\n\r\v\f\x85\u2028\u2029"
@@ -233,6 +234,86 @@ def numbers(text: str) -> tuple[tuple[int, int], ...]:
     return tuple(out)
 
 
+# "1 500", "20 000 000": one to three digits, then a space and three more, once or several times,
+# which may be one number or several. In a phone number ("555 010 2233", "1 555-010-2233") or
+# behind a clock or a date they are no such thing.
+_IN_THREES = re.compile(
+    r"(?<!\d)(?<!\d[.,:/'-])\d{1,3}(?:[ \u00a0]\d{3})+"
+    r"(?!\d|[-/]\d|[.,]\d{3}|[ \u00a0]\d{3,4}(?!\d))"
+)
+# what parts the groups of a long number, and how many digits say which number it is
+_DASHED = "[-/‐-–−]"
+_PART = rf"(?:\)?(?:[^\S\r\n]+|{_DASHED})\(?|[()])"
+_ENOUGH = 7
+
+
+@lru_cache(maxsize=4096)
+def in_threes(text: str) -> tuple[tuple[int, int], ...]:
+    """The first and last place of each run of groups of digits that spaces may hold together."""
+    t, at = plain(text)
+    return tuple((at[m.start()], at[m.end() - 1] + 1) for m in _IN_THREES.finditer(t))
+
+
+def _decimals(text: str, dot: int) -> bool:
+    """Whether the dot at this place opens the last one or two digits of a number."""
+    m = re.compile(r"\d+").match(text, dot + 1)
+    return bool(m and len(m[0]) < 3 and not re.match(r"\.\d", text[m.end() :]))
+
+
+def count_digits(quote: str, behind: bool = False) -> int:
+    """How many digits a quote opens with, or with behind closes with, in groups parted by a space,
+    a dash, a slash, a bracket or a dot. Decimals at the end do not count for an opening one, but
+    for a number with two dots or more and nothing else in it."""
+    if behind:
+        m = re.search(rf"(?:\d+(?:{_PART}|\.))*\d+$", quote[-60:])
+        return sum(map(_digit, m[0])) if m else 0
+    if m := re.match(r"\d+(?:\.\d+){2,}(?!\.?\d)", quote):
+        return sum(map(_digit, m[0]))
+    group, end = re.compile(r"\d+"), 0
+    count, parted = 0, re.compile(rf"{_PART}(?=\d)|\.(?=\d)")
+    while m := group.match(quote, end):
+        count += len(m[0])
+        gap = parted.match(quote, m.end())
+        if not gap or gap[0] == "." and _decimals(quote, gap.start()):
+            break
+        end = gap.end()
+    return count
+
+
+@lru_cache(maxsize=4096)
+def _round(said: str) -> bool:
+    return re.search(rf"(?:^|\D)\d{{1,3}}(?:{_PART}\d{{3}})*(?:{_PART}000){{2}}$", said) is not None
+
+
+def parts_long(text: str, at: int, x: int, y: int) -> bool:
+    """Whether a place inside the number text[x:y] is a break between two groups of its digits. A
+    phone number is quoted without its first or last ones ("612 345 678" of "+34 612 345 678"), or
+    without its "+"; an amount is not: one that ends in two groups of 000 has no such break."""
+    said = text[x:y]
+    if said[-3:] == "000" and _round(said):
+        return False
+    front = text[max(0, x - 1, at - 60) : at]
+    if _digit(text[at : at + 1]) and re.search(rf"(?:\d{_PART}|\){_DASHED}|\+|[\d)]\.)$", front):
+        return True
+    if re.match(rf"{_PART}\d", text[at:y]):
+        return True
+    more = said.count(".") > 1 or not _decimals(text[:y], at)
+    return more and re.match(r"\.\d", text[at:y]) is not None
+
+
 def cuts(text: str, a: int, b: int) -> bool:
-    """Whether a run of a text starts or ends inside a number of it."""
-    return any(x < a < y or x < b < y for x, y in numbers(text))
+    """Whether a run of a text starts or ends inside a number of it, or between two groups of
+    digits that may be one. With seven digits of a long number or more, up to a break between two
+    of its groups, it does not cut that number."""
+    for x, y in (*numbers(text), *in_threes(text)):
+        for at, behind in ((a, False), (b, True)):
+            if x < at < y and not (
+                count_digits(text[a:b], behind) >= _ENOUGH and parts_long(text, at, x, y)
+            ):
+                return True
+    return False
+
+
+def enough(said: Sequence[str], behind: bool = False) -> bool:
+    """Whether the words and numbers of a quote open, or close, with so many digits."""
+    return count_digits(" ".join(said), behind) >= _ENOUGH

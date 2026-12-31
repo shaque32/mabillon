@@ -16,8 +16,8 @@ from dataclasses import dataclass, field
 from functools import cached_property
 
 from eval.fidelity.case_facts import Fact, Facts
-from eval.fidelity.check_counts import COPY, Counts
-from eval.fidelity.levelled import in_order, level, plain_marks
+from eval.fidelity.check_counts import Counts
+from eval.fidelity.levelled import in_order, level, number_in_front, plain_marks
 from eval.fidelity.near_misses import texts_in
 from eval.fidelity.numbers import cuts
 from eval.fidelity.printed_beside import (
@@ -253,7 +253,7 @@ class CaseExhibits:
         return False
 
     @staticmethod
-    def split(ex: Pasted) -> str:
+    def changed(ex: Pasted) -> str:
         """What is stored of an exhibit that its pasted text does not say: another text than the
         one its hash was taken of, or other parts than the text splits into."""
         if hashlib.sha256(ex.text.encode()).hexdigest() != ex.sha:
@@ -264,36 +264,9 @@ class CaseExhibits:
             else re.split(r"\n[ \t\f\v\r\xa0]*\n", ex.text)
         )
         parts = [x.strip() for x in whole if any(ch.isalnum() for ch in x)]
-        if [(p.number, p.text) for p in ex.parts] != [*enumerate(parts, 1)]:
+        if ex.parts and [(p.number, p.text) for p in ex.parts] != [*enumerate(parts, 1)]:
             return f"{len(ex.parts)} parts stored that are not the {len(parts)} it splits into"
         return ""
-
-    def changed(self, ex: Pasted) -> str:
-        """What is stored of an exhibit that is not what was pasted: by its own text, or by the
-        log's entry of the paste."""
-        if self.pasted.get(ex.id) != (ex.label, ex.sha, ex.split, ex.by, ex.at):
-            return "its name, text, split, author or time is not what the log says was pasted"
-        return self.split(ex)
-
-    @cached_property
-    def pasted(self) -> dict[str, tuple[str, ...]]:
-        """Each exhibit as it was pasted, by the log."""
-        out = {}
-        for at, by, p in self.facts.db.execute(
-            "SELECT at_utc, actor, payload_json FROM audit_log WHERE action = 'exhibit_add'"
-            " ORDER BY seq"
-        ):
-            d = json.loads(p)
-            out[d["exhibit_id"]] = (d["label"], d["sha256"], d["split"], by, at)
-        return out
-
-    def same_files(self, ex: Pasted) -> bool:
-        """Whether the files an exhibit was searched in are still the ones in the case, so that
-        what the search covered can be counted again."""
-        return all(
-            s in self.imported and self.imported[s] <= self.searched_at.get(ex.id, "")
-            for s in ex.parts[0].sources
-        )
 
     def due(self, ex: Pasted) -> str:
         """Why an exhibit is to be searched again."""
@@ -301,27 +274,9 @@ class CaseExhibits:
             return "This exhibit has not been searched yet."
         if any(p.matcher != MATCHER for p in ex.parts):
             return "It was searched with an older matcher version."
-        if set(ex.parts[0].sources) != {f.source for f in self._messages} or any(
-            self.imported[s] > self.searched_at.get(ex.id, "") for s in ex.parts[0].sources
-        ):  # a file that took another's place may have its name
+        if set(ex.parts[0].sources) != {f.source for f in self._messages}:
             return "Sources were imported or removed after it was searched."
         return ""
-
-    @cached_property
-    def imported(self) -> dict[str, str]:
-        """When each file came into the case."""
-        return dict(self.facts.db.execute("SELECT id, imported_at_utc FROM sources"))
-
-    @cached_property
-    def searched_at(self) -> dict[str, str]:
-        """When each exhibit was last searched, by the log."""
-        out: dict[str, str] = {}
-        for at, p in self.facts.db.execute(
-            "SELECT at_utc, payload_json FROM audit_log WHERE action IN ('exhibit_add',"
-            " 'exhibit_match') ORDER BY seq"
-        ):
-            out[json.loads(p).get("exhibit_id", "")] = at
-        return out
 
     @cached_property
     def _messages(self) -> list[Fact]:
@@ -356,39 +311,9 @@ class CaseExhibits:
         return before if words(left) and not self.is_name(left, sure=True) else ""
 
     def found(self, ex: Pasted) -> tuple[int, int]:
-        """How many quoted messages were found, of how many. A message is found once: an exhibit
-        that prints one again, or prints one over two lines, shows no second message."""
+        """How many quoted messages were found, of how many."""
         held = [p for p in ex.parts if not self.aside(p)]
-        return self.messages([self.every(p) for p in held if p.matches]), len(held)
-
-    def messages(self, held: list[set[str]]) -> int:
-        """How many of these parts can each be a message of its own, given the messages that hold
-        each one's words; one seen on two phones is one message."""
-        first: dict[str, str] = {}
-        for i in sorted({i for ids in held for i in ids}):
-            first[i] = next((k for k in first if first[k] == k and self._same(i, k)), i)
-        taken: dict[str, int] = {}
-
-        def place(k: int, tried: set[str]) -> bool:
-            for m in {first[i] for i in held[k]} - tried:
-                tried.add(m)
-                if m not in taken or place(taken[m], tried):
-                    taken[m] = k
-                    return True
-            return False
-
-        return sum(place(k, set()) for k in range(len(held)))
-
-    def _same(self, a: str, b: str) -> bool:
-        x, y = self.counts.recs[a], self.counts.recs[b]
-        return (
-            x.source != y.source
-            and self.counts.flat[a] == self.counts.flat[b]
-            and x.at is not None
-            and y.at is not None
-            and abs(x.at - y.at) <= COPY
-            and not self.counts.two_senders(a, b)
-        )
+        return sum(bool(p.matches) for p in held), len(held)
 
     def sentence(self, ex: Pasted) -> str:
         if not any(p.sources for p in ex.parts):
@@ -451,27 +376,37 @@ class CaseExhibits:
         nets = [(at, x) for at, x, timed in tries if not timed]
         out: dict[str, str] = {}
         cut: dict[str, int] = {}  # held but for a number, and where in the part those words start
+        behind: dict[str, int] = {}  # and those that hold words from there behind another number
         core = text
         for k, (at, said, timed) in enumerate(tries):
             for a, x, _ in tries[:k]:
-                if a < at and not any(y < at for y in cut.values()):
+                if a < at:
                     for i in self.counts.numbered(x, at - a):
-                        cut.setdefault(i, a)
-            if any(x < at for x in cut.values()):
+                        cut[i] = min(a, cut.get(i, a))
+            if any(words(text[x:at]) for x in cut.values()):
                 continue
+            front = number_in_front(text, at)
             for i in self.counts.holding(said):
-                how = self._as_written(i, said, timed)
-                if how == "cut":
+                how = self._as_written(i, said, timed, front)
+                if how in ("cut", "behind"):
                     cut.setdefault(i, at)
+                    if how == "behind":
+                        behind.setdefault(i, at)
                 elif how:
                     out[i] = how
             if out:
                 core = said
                 nets += [(at, said)] if timed else []
                 break
-        nets = [(at, net) for at, net in nets if at <= min(cut.values(), default=len(text))]
+        fullest = min(cut.values(), default=len(text))
+        if not out:  # one that holds more of the part leaves out those that hold less of it
+            cut = {i: at for i, at in cut.items() if at == fullest}
+        nets = [(at, net) for at, net in nets if at <= fullest]
         holding = [(at, self.counts.holding(net), net) for at, net in nets]
-        same = [(at, {i for i in there if self._signs(i, net)}) for at, there, net in holding]
+        same = [
+            (at, {i for i in there if at < behind.get(i, at + 1) and self._signs(i, net)})
+            for at, there, net in holding
+        ]
         every = [(at, there) for at, there, _ in holding]
         # a cut after marks alone is one of the whole part
         every += [(at if words(text[:at]) else 0, {i}) for i, at in cut.items()]
@@ -479,7 +414,8 @@ class CaseExhibits:
         near = {i for _, there in every for i in there if i not in out} - loose
         by = same if loose else every
         first = nets[0][0] if nets else 0
-        rest = (loose or near) - {i for at, there in by for i in there if at <= first}
+        compared = {i for i, at in behind.items() if at == cut.get(i)}
+        rest = (loose or near) - compared - {i for at, there in by for i in there if at <= first}
         before = next((text[:at].strip() for at, there in by if there & rest), "")
         out |= dict.fromkeys(sorted(loose), "loose") | dict.fromkeys(sorted(near), "near")
         return Look(out, core, before)
@@ -487,20 +423,21 @@ class CaseExhibits:
     def _signs(self, record: str, net: str) -> bool:
         return same_signs(self.facts.recs[record].words, net)
 
-    def _as_written(self, record: str, said: str, last: bool) -> str:
+    def _as_written(self, record: str, said: str, last: bool, front: str) -> str:
         """How a message holds these words: "exact", "tolerant", "cut" where it does only by
-        cutting a number of its own short, or "" for not as they are written."""
+        cutting a number of its own short, "behind" where it does only behind another number than
+        the one in front of them, or "" for not as they are written."""
         short = ""
         for shape in shapes(said):
             pieces = [x.strip() for x in CUT.split(shape) if words(x)]
             for how in ("exact", "tolerant") if pieces else ():
                 exact = how == "exact"
-                if self._in_order(record, pieces, exact, last):
+                if self._in_order(record, pieces, exact, last, front=front):
                     return how
-                if not self._in_order(record, pieces, exact) and self._in_order(
+                if not self._in_order(record, pieces, exact, front=front) and self._in_order(
                     record, pieces, exact, any_number=True
                 ):
-                    short = "cut"
+                    short = "behind" if self._in_order(record, pieces, exact) else "cut"
         return short
 
     def _in_order(
@@ -510,10 +447,11 @@ class CaseExhibits:
         exact: bool,
         last: bool = False,
         any_number: bool = False,
+        front: str = "",
     ) -> bool:
         """Whether a message, in one of its texts, holds these pieces in order."""
         texts = texts_in(self.facts.recs[record].words)
-        return any(in_order(x, pieces, exact, last, any_number) for x in texts)
+        return any(in_order(x, pieces, exact, last, any_number, front) for x in texts)
 
     def every(self, p: Part) -> set[str]:
         """Every message the words a part was matched on are in, matched the same way."""
@@ -522,7 +460,8 @@ class CaseExhibits:
         timed = bool(words(p.text[m.parts[-1][1] :]))
         exact = m.method == "exact"
         there = self.counts.holding(" … ".join(pieces))
-        return {i for i in there if self._in_order(i, pieces, exact, timed)}
+        front = number_in_front(p.text, m.parts[0][0])
+        return {i for i in there if self._in_order(i, pieces, exact, timed, front=front)}
 
     def exact(self, m: Match, p: Part) -> str:
         """What is wrong with a match, from the two texts alone; "" for nothing."""

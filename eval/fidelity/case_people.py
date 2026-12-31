@@ -35,10 +35,6 @@ class People:
             for s in words.stipulations
             if s["kind"] == "device_owner" and s["status"] == "confirmed"
         }
-        self.owners: dict[str, set[str]] = {}
-        for s in words.stipulations:
-            if s["kind"] == "device_owner" and s["status"] == "confirmed":
-                self.owners.setdefault(s["subject_id"], set()).add(s["person_id"])
         # a phone's own accounts, and what an examiner said of the others: status -> people
         self.phone_of: dict[tuple[str, str], str] = {}
         for aid, phone in facts.db.execute(
@@ -51,9 +47,7 @@ class People:
             by.setdefault(x["status"], []).append(x["person_id"])
 
     def one(self, aid: str) -> tuple[str, str]:
-        """What two rows of one account share, whichever phone each is on. An account the file
-        shows by a name alone is itself: two chats may each hold an "Alex". A call is in no chat
-        to tell two of them apart by, so a file's calls under one name are one account."""
+        """What two rows of one account share, whichever phone each is on."""
         app, ident, _name, _own = self.facts.accounts[aid]
         app = app.strip().lower()
         ident = unicodedata.normalize("NFC", ident.strip())
@@ -61,40 +55,7 @@ class People:
             return "a phone line", re.sub(r"[\s().\-]", "", ident)
         if app == "skype" and ident.startswith("8:live:"):
             ident = ident[2:]
-        if self.facts.by_name(aid):
-            alone = re.sub(r":name:(?:sms:)?row:.*", ":name:row:", aid, flags=re.DOTALL)
-            return app, f"{ident}\0{alone}"
         return app, ident.lower() if app in ("instagram", "email") else ident
-
-    def users(self, aid: str) -> set[str]:
-        """Everyone confirmed as a user of an account: by an examiner, or as its phone's owner."""
-        key = self.one(aid)
-        phones = [self.phone_of_account(a) for a in self.facts.accounts if self.one(a) == key]
-        owners = set().union(*(self.owners.get(p, ()) for p in phones))
-        return owners | set(self.links.get(key, {}).get("confirmed", ()))
-
-    def covers(self, aid: str) -> str:
-        """What a link on this account covers, where it stands for every call and message in no
-        chat that a file shows by one name: 'all 3 calls that Viber in a.xlsx shows only as
-        "Kay R"'."""
-        f, key = self.facts, self.one(aid)
-        if not key[1].endswith(":name:row:"):
-            return ""
-        held = [
-            x
-            for x in f.recs.values()
-            if x.kind in ("call", "message")
-            and any(self.one(a) == key for a in (x.sender, *x.to) if a)
-        ]
-        calls = sum(x.kind == "call" for x in held)
-        each = [(calls, "call"), (len(held) - calls, "message")]
-        much = " and ".join(counted(n, one) for n, one in each if n) or "records"
-        app, ident, _, _ = f.accounts[aid]
-        file = f.file(f.account_place[aid][0])
-        return (
-            f"{'the' if len(held) == 1 else 'all'} {much} that {app} in {file} shows only as"
-            f' "{ident}"'
-        )
 
     def ident(self, aid: str) -> str:
         return self.facts.accounts[aid][1]

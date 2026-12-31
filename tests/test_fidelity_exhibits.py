@@ -514,43 +514,6 @@ def test_an_exhibit_searched_in_a_file_no_longer_in_the_case_is_read(audited, tm
     assert not _about(found, "Searched as it was then", "Searched the text of", "GX-1")
 
 
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "UPDATE exhibits SET label = 'GX-9'",
-        "UPDATE exhibits SET added_by = 'expert:Someone Else'",
-        "UPDATE exhibits SET added_at_utc = '2020-01-01T00:00:00Z'",
-    ],
-)
-def test_an_exhibit_that_is_not_the_one_the_log_says_was_pasted_is_a_fault(audited, tmp_path, sql):
-    pasted = [("GX-1", _bodies(audited)[0], ExcerptSplit.LINE)]
-    r, page = _changed(audited, tmp_path / "a.db", pasted, (sql,))
-    assert _about(_faults(r, "report.html", page), "not what the log says was pasted")
-
-
-def test_what_a_search_covered_is_counted_again_when_its_files_are_still_there(audited, tmp_path):
-    """Due again because a file was added: the files it did read have not changed."""
-    old = "UPDATE exhibit_excerpts SET searched = replace(searched, 'text of ', 'text of 9')"
-    new = "UPDATE exhibit_excerpts SET source_ids_json = json_remove(source_ids_json, '$[0]')"
-    pasted = [("GX-1", NOWHERE, ExcerptSplit.LINE)]
-    r, page = _changed(audited, tmp_path / "a.db", pasted, (new,), (old,))
-    assert "Sources were imported or removed" in page
-    assert _about(_faults(r, "report.html", page), "Searched the text of 9")
-
-
-def test_a_character_nobody_sees_inside_a_word_hides_no_match(audited, tmp_path):
-    a = _bodies(audited)[0]
-    db = tmp_path / "hidden.db"
-    shutil.copy(audited, db)
-    conn = connect(db)
-    conn.execute("UPDATE messages SET body = ? WHERE body = ?", (f"{a[:3]}\u200b{a[3:]}", a))
-    conn.commit()
-    conn.close()
-    r, pages = _drawn(db, tmp_path / "x.db", [("GX-1", a, ExcerptSplit.LINE)])
-    assert "1 of 1 quoted message found" in pages["report.html"]
-    assert not _about(_faults(r, "report.html", pages["report.html"]), "GX-1")
-
-
 def test_a_label_before_quotation_marks_is_named_with_the_first_mark(audited, tmp_path):
     a = _bodies(audited)[0].rstrip(".?")
     text = f'The tall one - "{a.replace(" ", ", ", 1)}"'

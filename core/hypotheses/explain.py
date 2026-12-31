@@ -77,6 +77,8 @@ from core.zones import zone_info
 # 1.2.3: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's services
 # apart (`checks/_common.py`)
 # 1.2.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`)
+# 1.2.5: a date outside 1990 to the import day plus two days is no usable time
+# (`core/usable_time.py`)
 # 1.2.6: a call or a received text that names only the other side counts as the phone owner's, as
 # the checks read it: the count on other apps, the day boundary and the clock left them out
 VERSION = "1.2.6"

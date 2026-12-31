@@ -57,6 +57,7 @@ from core.audit.checks._common import (
     zone_notes,
 )
 from core.audit.checks._elsewhere import (
+    by_a_name,
     call_line,
     calls_elsewhere,
     far_from,
@@ -129,6 +130,11 @@ class TimeCheck(TemplateCheck):
     # 1.6.7: a record that holds two different texts is never the message found (`two_texts`). A
     # call that writes two different lengths was answered when both are above 0 (`length_fits`);
     # beside any other length it is named and stays open.
+    # 1.6.8: a date outside 1990 to the import day plus two days is no usable time
+    # (core/usable_time.py).
+    # 1.6.9: a message the source does not show as sent (a draft, one that failed) never dates a
+    # claim, and never fails one. A sent MMS with the words that names another receiver, where its
+    # source may leave out others, keeps it from failing (`may_name_more`).
     # 1.6.10: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
     # where it stopped the audit (`tz_for`). Words that leave room for the time ("shortly after 9
     # p.m.", "at midnight on March 12") hold a fail open where another reading passes
@@ -139,7 +145,8 @@ class TimeCheck(TemplateCheck):
     # a claim's "text message" reads any phone message service on the app (`any_service`); and
     # an account the export shows by name only is that one account, never every account shown so
     # (`account_key`), and one with two confirmed users never settles which of them it was
-    # (`_shared_accounts`).
+    # (`_shared_accounts`). A party written by a name the export shows may be on another number
+    # too, so a message or call with a number nobody is tied to keeps a fail away (`by_a_name`).
     # 1.6.12: a time the claim calls approximate holds a fail open where a record up to half an hour
     # from it passes (`base._about_a_time`), and a round length ("two minutes") where a call is
     # at most 5% short of it, at least 5 seconds (`base._rounded_length`).
@@ -331,13 +338,10 @@ class TimeCheck(TemplateCheck):
         # A call of the length on another day is another call: it settles nothing about those in
         # the window (policy P1 reads them alone). One on the day of a stated clock time may be
         # the claim's, its minute misstated (a redial after a call that dropped).
-        # Asked last: the days a window touches are read only for a claim that gives a length
-        # (a reading in another zone stands for others where they are not: zone_hold.judge).
         if (
-            length is not None
+            not (held or twice)
+            and length is not None
             and two_sides
-            and not held
-            and not twice
             and not any(r.ts_utc is None or _on_a_day_of(r.ts_utc, p.window) for r in rows)
         ):
             failed = self._wrong_length(
@@ -532,6 +536,8 @@ class TimeCheck(TemplateCheck):
             lines.append(f"Their times: {shown}{'; and more' if times[SIDELESS_SHOWN:] else ''}")
         others = {r.id for r in pool} - named - {r.id for r in maybe}
         if others and party_ids:
+            if not all(party_ids):  # what the files hold counts those named below too
+                others |= {r.id for r in maybe}
             n = f"{len(others)} message{'s' if len(others) > 1 else ''} with the words"
             sides = "both sides" if len(party_ids) > 1 else "the party"
             lines.append(
@@ -901,13 +907,16 @@ def _untied_calls(
     (c) a named side, not a party's own account (nor, with one party, a line of the phone
         searched), is tied to a person who is not a party;
     (d) no party the number could be is a person: a party given as a number or handle is that
-        account only, and with one party the row must be on the one phone searched.
+        account only, unless it is a name the export shows (`by_a_name`), and with one party the
+        row must be on the one phone searched.
     A blank side may be any line on the row's phone: a party who is a person, or a party given
     as an account the phone holds. A row that names one line twice (`_sides`) is read by the
     accounts in its `same_line` and one blank side (Claude duet on 43fa6ee)."""
     tied = _tied_people(data)
     people = set(p.person_ids)
-    persons = len(p.person_ids)
+    persons = set(range(len(p.person_ids)))
+    if by_a_name(data, p, calls=True):
+        persons.add(len(p.person_ids))
     lo, hi = length
     everyone = set().union(*party_ids) if party_ids else set()
     one_party = len(party_ids) == 1
@@ -932,8 +941,8 @@ def _untied_calls(
     def may_be(side: str | None, y: int, device: str | None) -> bool:
         """Whether one side of the row (an account, or None for a blank side) may be party y."""
         if side is None:  # any line on the row's phone
-            return y < persons or bool(device and party_ids[y] & on_phone.get(device, set()))
-        return side in party_ids[y] or (side in untied and y < persons)
+            return y in persons or bool(device and party_ids[y] & on_phone.get(device, set()))
+        return side in party_ids[y] or (side in untied and y in persons)
 
     def reason(r: Row) -> str | None:
         if r.ts_utc is not None and not in_window(r.ts_utc, window):
@@ -946,7 +955,7 @@ def _untied_calls(
                 return f"{side} is tied to {', '.join(sorted(who - people))}"
         if one_party:
             # the other side is the phone searched, and a row on its log is a call with it
-            return None if persons == 1 and devices.get(r.id) in phone else "not this phone's"
+            return None if persons and devices.get(r.id) in phone else "not this phone's"
         if len(party_ids) != 2:
             return "no two sides"
         device = devices.get(r.id)
@@ -958,7 +967,7 @@ def _untied_calls(
         for i, u in enumerate(sides):
             if u is None or u not in untied:
                 continue
-            for x in range(persons):  # the untied number is person party x
+            for x in persons:  # the untied number is person party x
                 if any(may_be(v, 1 - x, device) for j, v in enumerate(sides) if j != i):
                     return None
         return "no party it may be is a person"

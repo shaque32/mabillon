@@ -53,16 +53,24 @@ _TIMES = r"(?:dates?\s+and\s+times|times|time\s?stamps)"
 _ALL = re.compile(
     r"[\s(]*(?:unless\s+[^,]+,\s+)?(?:(?:I|your\s+affiant)\s+(?:have\s+)?converted\s+)?"
     rf"(?:all|the)\s+{_TIMES}(?:\s+(?:stated|listed|given|referenced|set\s+forth))?"
-    r"(?:\s+(?:in|throughout)\s+this\s+\w+|\s+herein|\s+below)?(?:\s+(?:are|were))?"
+    r"(?:\s+(?:in|throughout)\s+this\s+\w+|\s+herein)?(?:\s+(?:are|were))?"
     r"(?:\s+(?:given|stated|listed|shown|expressed|converted))?(?:\s+(?:in|to))?"
     rf"\s+(?P<a>{_NAME})(?:\s*\(\s*(?P<b>{_NAME})\s*\))?(?:,?\s+unless\s+[^,.]+)?[\s.)]*",
     re.I,
 )
-_SPEAKS = re.compile(rf"(?<!\bat all )(?<!\bseveral )(?<!\bmany )\b{_TIMES}\b", re.I)
+_SPEAKS = re.compile(
+    rf"(?<!\bat all )(?<!\bseveral )(?<!\bmany )(?<!\bother )\b{_TIMES}\b"
+    rf"|(?<!\bat )\ball other {_TIMES}\b|\btime (?:references|entries)\b"
+    r"|\btime (?:listed|stated|given|shown) for (?:each|every)\b"
+    r"|\b(?:calls|messages|texts|records)\b(?: \w+){0,4}? (?:listed|shown|given|recorded) in\b",
+    re.I,
+)
 _NAMED = re.compile(
     r"\b(?:UTC|GMT|AK[SD]T|HST|[ECMP][SD]T)\b|\b(?:in|to|are)\s+[ECMP]T\b"
     rf"|\b{_R}(?:\s+(?:Standard|Daylight))?\s+[Tt]ime\b"
-    r"|\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+[Tt]ime\b"
+    # "Springfield time." or "Springfield time unless", never "the Face Time calls"
+    r"|\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+[Tt]ime\b(?=\s*(?:$|[.,;)]|zone|unless|except|and|or))"
+    r"|\b(?:America|Asia|Australia|Europe|Pacific|US)/[A-Z]\w+"
 )
 _CLOCK = re.compile(r"(?:[ap]\.?\s?m\.?|noon|midnight|\d:\d\d)\s*[(\[]?\s*$", re.I)
 

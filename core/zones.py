@@ -464,13 +464,21 @@ def recorded_spans(conn: sqlite3.Connection) -> dict[str, list[dict[str, str]]]:
 SEVERAL_ZONES = "device_zones_stated"
 
 
+# From the earliest date a record can have (core/usable_time.py) to well past any import.
+_ANY_RECORD = (datetime(1990, 1, 1, tzinfo=UTC), datetime(2037, 12, 31, tzinfo=UTC))
+
+
 def stated_zones(values: Iterable[str]) -> list[str]:
     """The different zones a file states for one phone, each in the file's words, the first
     words of each. Two texts that name one zone ("America/New_York" and "(UTC-05:00) New_York
-    (America)") are one."""
-    first: dict[str, str] = {}
+    (America)") are one, and so are two names of one clock ("UTC" and "Etc/UTC"): names that keep
+    the same offset at every date a record can have (same_clock, as for a LEAPP phone)."""
+    first: dict[str, str] = {}  # the zone's name, or words not read -> the file's words
     for v in values:
-        first.setdefault(" ".join((resolve_zone(v) or v).split()).casefold(), v)
+        name = " ".join((resolve_zone(v) or v).split())
+        known = name.casefold() in {n.casefold() for n in first}
+        if not known and not any(same_clock([n, name], *_ANY_RECORD) for n in first):
+            first[name] = v
     return list(first.values())
 
 
@@ -501,8 +509,8 @@ def record_stretches(times: Iterable[datetime]) -> list[Stretch]:
 
 def stretches_cover(stretches: Iterable[Stretch], start: datetime, end: datetime) -> bool:
     """Whether the phone's zone records cover the time from start to end: one stands at most a
-    day before the start, one at most a day after the end, and no part of the window longer than a
-    day has no record in it."""
+    day before the start, one at most a day after the end, and no part of the window longer than
+    25 hours (_LONGEST_DAY) has no record in it."""
     before = after = False
     at, longest = start, timedelta(0)  # where the window is followed to; its longest empty part
     for first, last in sorted(stretches):

@@ -15,6 +15,7 @@ from core.casework import backup, cases, remove
 from core.casework.remove import ACTION, WIPED
 from core.contracts import GoldClaim
 from core.db import connect
+from core.ingest.cellebrite_excel import CellebriteExcelImporter
 from core.report.fmt import e
 from core.review import audit_log
 from core.review.audit_log import append as log
@@ -207,7 +208,11 @@ def test_a_file_leaves_only_together_with_its_log_entry(app, make_xlsx, monkeypa
     assert len(rows(app, "SELECT seq FROM audit_log WHERE action = ?", ACTION)) == 1
 
 
-def test_an_import_is_taken_back_only_together_with_its_log_entry(app, make_xlsx, monkeypatch):
+def test_a_refused_import_that_cannot_be_taken_back_says_so_and_stops_the_audit(
+    app, make_xlsx, monkeypatch
+):
+    """The page said "Not added" of a report that was in the case, its dates read in the order
+    Mabillon had just refused."""
     log_as_ever = audit_log.append
 
     def full(conn, at, actor, action, payload):  # noqa: ANN001, ANN202
@@ -215,13 +220,52 @@ def test_an_import_is_taken_back_only_together_with_its_log_entry(app, make_xlsx
             raise sqlite3.OperationalError("database or disk is full")
         return log_as_ever(conn, at, actor, action, payload)
 
+    def said() -> list[bool]:
+        shown = (("/", {}), ("/setup", {"open": "files"}))
+        return [
+            e(line) in app.handle(Request("GET", at, asked, dict(HOST))).text for at, asked in shown
+        ]
+
+    def waits() -> bool:
+        post(app, "/audit/start", owners_ok="1")
+        return line in app.flash[0]
+
+    line = (
+        "phone.xlsx is still in this case, though its dates contradict the date order chosen for "
+        "it: Mabillon could not take it out. No audit can start until it is out. Free some disk "
+        "space, close other programs and open the case again."
+    )
     path = report(make_xlsx, (0, 1, 2))  # 3/16 and 3/27 can only be read month first
     with monkeypatch.context() as m:
         m.setattr(audit_log, "append", full)
         send(app, path, "report", date_order="dmy")
-    held_now = rows(app, "SELECT id FROM sources")
-    assert held_now and rows(app, "SELECT id FROM messages")  # as its import entry says
-    assert not rows(app, "SELECT seq FROM audit_log WHERE action = ?", ACTION)
+        assert app.flash == (line, True)  # and not "Not added"
+        # the rows and the log agree: both hold the file
+        assert rows(app, "SELECT id FROM sources") == [("phone",)]
+        assert not rows(app, "SELECT seq FROM audit_log WHERE action = ?", ACTION)
+        assert said() == [True, True] and waits()
+        app.open_case(app.case)  # still full
+        assert said() == [True, True]
+    app.open_case(app.case)  # there is room again
+    assert not rows(app, "SELECT id FROM sources") and not list(app.case.inputs.iterdir())
+    ((logged,),) = rows(app, "SELECT payload_json FROM audit_log WHERE action = ?", ACTION)
+    assert "refused on import: its dates contradict the date order" in logged
+    assert held(app.case.folder) == 0
+    assert said() == [False, False] and not waits()
+    assert "Imported" in send(app, path, "report", date_order="mdy")
+    assert rows(app, "SELECT id FROM sources") == [("phone",)] and said() == [False, False]
+
+
+def test_a_report_the_command_line_imported_is_not_taken_out(app, make_xlsx):
+    """It has no copy in the case folder and no examiner's entry; its import kept it on purpose."""
+    path = report(make_xlsx, (0, 1, 2))
+    conn = connect(app.case.db)
+    CellebriteExcelImporter(source_id="phone", date_order="dmy").import_source(path, conn)
+    ready = cases.readiness(app.case, conn)
+    conn.close()
+    assert not any(r.held for r in ready)
+    app.open_case(app.case)
+    assert rows(app, "SELECT id FROM sources") == [("phone",)]
 
 
 def test_the_form_that_removes_a_file_says_what_a_backup_holds(app, make_xlsx):

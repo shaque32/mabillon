@@ -11,14 +11,10 @@ import re
 
 from eval.fidelity.case_accounts import unplaced
 from eval.fidelity.case_exhibits import Pasted
-from eval.fidelity.case_facts import utc
-from eval.fidelity.case_quotes import UNTIMED
 from eval.fidelity.case_standing import (
     AUDIT,
     CONFIRM_STEP,
-    GROUNDS,
     REVIEW,
-    SAVE,
     STEPS,
     UNPROVEN,
     Standing,
@@ -32,19 +28,17 @@ from eval.fidelity.case_standing import (
 )
 from eval.fidelity.case_timeline import FLAGGED
 from eval.fidelity.check_counts import Stretch
-from eval.fidelity.claim_state import CHECKED, EXPERT
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_case import COVERAGE, KINDS, words, zone_question
 from eval.fidelity.read_gaps import Gaps, long
 from eval.fidelity.read_words import GO, PageReader, rule
 
 COUNTED = 25_000  # messages and calls: a larger case leaves the counting to each check's own page
+CHECKED = "Supported by the records (code checks)"
 MEANS = {
     "Contradicted": "The phone records contradict a key part of the claim.",
     "Unproven": UNPROVEN,
     CHECKED: "Every key part passed Mabillon's code checks. Nobody has confirmed it.",
-    EXPERT: "An expert accepted the records that support the claim.",
-    "Supported (expert override)": "An expert set this verdict, with a reason.",
 }
 DATES = (
     ("has its record at another time", "have their record at another time"),
@@ -137,18 +131,15 @@ def _overview(r: PageReader, n: Node) -> object:
 def _head(s: Standing) -> str:
     n, k = len(s.claims), len(s.waiting)
     said = (
-        f"{s.zones_wait} Audited {day(s.w.history.audited)}."
+        f"{s.zones_wait} Audited {day(s.w.run[1])}."
         if s.zones
         else f"{k} of {counted(n, 'claim')} {'needs' if k == 1 else 'need'} you"
-        f" Audited {day(s.w.history.audited)}. The verdicts are up to date."
+        f" Audited {day(s.w.run[1])}. The verdicts are up to date."
         if k
-        else f"{len(s.unsigned)} of {counted(len(s.judged), 'verdict')}"
-        f" {'waits' if len(s.unsigned) == 1 else 'wait'} for you to confirm"
-        f" {'it' if len(s.unsigned) == 1 else 'them'}"
-        f" {s.all_decided}. The verdicts are up to date."
-        if s.unsigned
-        else f"Every verdict is confirmed Audited {day(s.w.history.audited)}. The verdicts are up"
-        " to date."
+        else f"{len(s.judged)} of {counted(len(s.judged), 'verdict')}"
+        f" {'waits' if len(s.judged) == 1 else 'wait'} for you to confirm"
+        f" {'it' if len(s.judged) == 1 else 'them'}"
+        " Every record is decided. The verdicts are up to date."
     )
     return f"{s.r.facts.case} Where this case stands, from the files to the saved report. {said}"
 
@@ -162,12 +153,6 @@ def _next(s: Standing) -> str:
             " need. Then run the audit again, once: an answer counts only in an audit."
             f" {s.go} See the claims After this: review the records, confirm each verdict, save the"
             " report."
-        )
-    if s.step == SAVE:
-        return (
-            "Next: step 9 of 9 Save the report One file for the lawyer: every claim, its verdict"
-            " and the records behind it, with your name and the time you confirmed each one."
-            f" Go to the report {see}"
         )
     at = f"{c.text} {c.id} is next: {s.r.place_of(c.paragraph)} of the government's document."
     if s.step == REVIEW:
@@ -187,30 +172,11 @@ def _next(s: Standing) -> str:
 
 
 def _rests(s: Standing) -> str:
-    by = s.grounds(s.next)
-    return s.s.label(s.next) + (f", by {listed(by)}" if by else "")
-
-
-def _against(s: Standing) -> str:
-    """What the contradicted claims rest on, in words true of every one that is counted."""
-    mine = [c for c in s.judged if c.verdict and c.verdict.verdict == "contradicted"]
-    ruled = [c for c in mine if c.verdict and c.verdict.note is None]
-    own = len(mine) - len(ruled)
-    if own and not ruled:
-        return "An expert set this verdict, with a reason." if own == 1 else (
-            "An expert set these verdicts, each with a reason."
-        )  # fmt: skip
-    rests = {x for c in ruled for x in s.grounds(c)}
-    out = MEANS["Contradicted"]
-    if GROUNDS[1] in rests:  # it can be the claim's own date, which no phone record speaks against
-        by = [x for x in GROUNDS if x in rests]
-        said = f"{', '.join(by[:-1])}, or {by[-1]}," if len(by) > 1 else by[0]
-        out = f"{said[0].upper()}{said[1:]} {'goes' if by[0].startswith('a ') else 'go'} against a"
-        out += f" key part of {'the' if len(ruled) == 1 else 'each'} claim."
-    if own:
-        rest = "verdict, with a reason" if own == 1 else f"{own:,} verdicts, each with a reason"
-        out += f" An expert set the other {rest}."
-    return out
+    c = s.next
+    checked = any(k.outcome == "fail" and k.id in c.verdict.cited.get("checks", ())
+                  for k in c.checks)  # fmt: skip
+    con = c.verdict.verdict == "contradicted" and checked
+    return s.s.label(c) + (", by a check of the phone records" if con else "")
 
 
 def _results(s: Standing) -> str:
@@ -218,35 +184,28 @@ def _results(s: Standing) -> str:
     out = "Results so far What the words mean"
     for group, name in (("contradicted", "Contradicted"), ("unproven", "Unproven")):
         by = s.by_label(group)
-        means = _against(s) if group == "contradicted" else MEANS[name]
-        out += f" {name} {means} {sum(map(len, by.values()))}"
+        out += f" {name} {MEANS[name]} {sum(map(len, by.values()))}"
         out += "".join(f" {label} {len(cs)}" for label, cs in by.items() if label != name)
-    kinds = dict(s.supported())
+    kinds = s.by_label("supported")
     for label, cs in kinds.items():
         out += f" {label} {MEANS.get(label, '(a verdict this tracer has no words for)')} {len(cs)}"
     if not kinds:
         out += " Supported None yet: records found as support count only once you accept them. 0"
     if none := len(s.claims) - len(s.judged):
         out += f" Not audited Not in the last audit: no verdict yet. {none}"
-    if not s.unsigned:
-        return out
     return (
-        f"{out} These can still change: you have {s.did} {s.signed} of"
+        f"{out} These can still change: you have confirmed 0 of"
         f" {counted(len(s.judged), 'verdict')} (step 8)."
     )
 
 
 def _withheld(s: Standing) -> str:
     k = len(s.withheld)
-    read = sum(i in s.w.history.read for _, i in s.withheld)
     return (
         f"{k} model rationale{'' if k == 1 else 's'} withheld: each uses a word Mabillon does not"
-        f" print, so the item shows a notice instead and needs expert review. {read} acknowledged"
-        f" by the expert, {k - read} not yet."
-        + "".join(
-            f" {c.id} {i}: {'' if i in s.w.history.read else 'not yet '}acknowledged"
-            for c, i in s.withheld
-        )
+        " print, so the item shows a notice instead and needs expert review. 0 acknowledged by the"
+        f" expert, {k} not yet."
+        + "".join(f" {c.id} {i}: not yet acknowledged" for c, i in s.withheld)
     )
 
 
@@ -256,7 +215,7 @@ def _withheld(s: Standing) -> str:
 def _done(s: Standing) -> int:
     """The steps that are done. Where the AI runs is a setting, not a record of the case, so its
     mark is taken as the page has it."""
-    return {AUDIT: 3, REVIEW: 4, SAVE: 7}.get(s.step, 6) + _ai_set(s.r)
+    return {AUDIT: 3, REVIEW: 4}.get(s.step, 6) + _ai_set(s.r)
 
 
 def _ai_step(r: PageReader) -> Node | None:
@@ -270,12 +229,6 @@ def _ai_set(r: PageReader) -> bool:
     return li is not None and r.said(li).startswith("Done")
 
 
-NO_KEY = (
-    "Fast is chosen, but it cannot run: cloud AI is allowed for this case, but no cloud key is"
-    " saved yet: paste it in Set up. Fix that, or choose on this computer."
-)
-
-
 def _ai(r: PageReader) -> str:
     """One of the lines the setting has."""
     li = _ai_step(r)
@@ -283,8 +236,6 @@ def _ai(r: PageReader) -> str:
     for line in ("On this computer", "In the cloud: Claude, by Anthropic"):
         if _ai_set(r) and (m := re.search(rf"{line}(?: \(claude-[\w.\-]+\))?$", said)):
             return m[0]
-    if r.words.history.allowed and said.endswith(NO_KEY):
-        return NO_KEY
     return "Not chosen yet. Needed only to propose claims or to run the audit again."
 
 
@@ -292,7 +243,7 @@ def _steps(s: Standing) -> list[tuple[str, str, str]]:
     """Each step's mark, name and what it holds."""
     n, k = len(s.claims), len(s.waiting)
     ready = {1, 3, 4} | ({2} if _ai_set(s.r) else set())
-    ready |= {AUDIT: set(), REVIEW: {5}, SAVE: {5, 6, 7, 8}}.get(s.step, {5, 6, 7})
+    ready |= {AUDIT: set(), REVIEW: {5}}.get(s.step, {5, 6, 7})
     which = f"All {counted(n, 'claim')}" if len(s.judged) == n else (
         f"{len(s.judged)} of {counted(n, 'claim')}"
     )  # fmt: skip
@@ -301,16 +252,16 @@ def _steps(s: Standing) -> list[tuple[str, str, str]]:
         _ai(s.r),
         f"{counted(n, 'claim')} from the document",
         _phones(s),
-        f"{which} audited {clock(s.w.history.audited)}"
+        f"{which} audited {clock(s.w.run[1])}"
         f"{' Something was added or changed after it' if s.overtaken else ''}"
         f"{f' {s.zones_wait}' if s.zones else ''}",
-        _review(s) if k else s.all_decided,
+        _review(s) if k else "Every record is decided",
         "After the new audit"
         if s.overtaken
         else "Up to date. A new decision changes a verdict only after the next update."
         if k
         else f"Up to date since {clock(s.w.run[1])}",
-        f"{s.signed} of {len(s.judged)} {s.did}",
+        f"0 of {len(s.judged)} confirmed",
         "One file for the lawyer. You can open it as it stands.",
     )
     return [
@@ -448,7 +399,7 @@ def _shows(r: PageReader, ex: Pasted) -> str:
     looked = [x for x in q.lines[ex.id] if not x.skipped]
     if not looked:
         return "only names and times are typed in, so there is no message to find."
-    found = q.pasted.messages([set(x.sure) for x in looked if x.sure])
+    found = sum(bool(x.sure) for x in looked)
     said = f"{found} of {counted(len(looked), 'message')} found in the phones."
     if n := q.left(ex.id)["left"]:
         said += (
@@ -479,8 +430,6 @@ def _quoted(s: Standing) -> str:
     if not any(x.sure for xs in s.r.quotes.quotes.values() for x in xs):
         return "No quote in the document is tied to one message."
     k = s.left_out()
-    if not k and s.r.quotes.blind:
-        return UNTIMED
     if not k:
         return "No message found around the document's quotes is left out."
     return (
@@ -520,24 +469,10 @@ def _who(r: PageReader, n: Node) -> str:
     return m[1] if m else "(a name)"
 
 
-def _ran(r: PageReader) -> str:
-    """When the records were looked up, and when the rules last ran over them."""
-    run, first = r.words.run, r.words.history.audited
-    out = f"Audited {clock(first)} ({in_utc(first)})"
-    if first == run[1]:
-        return f"{out}, {run[6] or 'full audit'}"
-    a, b = utc(first), utc(run[1])
-    past = int((b - a).total_seconds()) if a and b else -1
-    if 0 <= past < 3600:
-        some = counted(past, "second") if past < 60 else counted(past // 60, "minute")
-        return f"{out}, verdicts updated {some} later"
-    return f"{out}, verdicts updated {clock(run[1])} ({in_utc(run[1])})"
-
-
 def _record(r: PageReader, n: Node) -> str:
     run = r.words.run
     return (
-        f"For the record {_ran(r)}."
+        f"For the record Audited {clock(run[1])} ({in_utc(run[1])}), {run[6] or 'full audit'}."
         f" Rules {run[4]}. Audit log intact, {entries(r, n):,} entries."
         f" Decisions you record carry the name {_who(r, n)}. Change it in Settings"
     )
@@ -547,20 +482,12 @@ def _folds(r: PageReader, n: Node) -> None:
     run = r.words.run
     config = json.loads(run[5])
     build, k = config["build"], r.words.flags
-    how, made = run[6] or "full audit", f"{build['release']}, commit {str(build['commit'])[:12]}"
-    if first := config.get("from_run"):
-        how = f"the verdict rules run again after expert review, on the audit {first}"
-        was = config.get("evidence_build") or build
-        if was != build:
-            made += (
-                f"; its evidence and labels from {was['release']}, commit {str(was['commit'])[:12]}"
-            )
     facts = [
-        ("Latest run", f"{run[0]}, {how}. Its claims, one by one"),
+        ("Latest run", f"{run[0]}, {run[6] or 'full audit'}. Its claims, one by one"),
         ("Started (UTC)", run[1]),
         (
             "Versions",
-            f"Mabillon {made}, rule version"
+            f"Mabillon {build['release']}, commit {str(build['commit'])[:12]}, rule version"
             f" {run[4]}, quote check {config.get('quote_check', '')}, contracts {run[3]}",
         ),
         ("Audit log", f"{entries(r, n)} entries, hash chain verified"),
@@ -606,17 +533,14 @@ def _links(r: PageReader, n: Node, s: Standing) -> None:
     open_ = f"/claim?id={c.id}"
     see = f"See {'the claim' if all_ == 1 else f'all {all_:,} claims'}"
     first = "Review the next claim" if s.step == REVIEW else "Confirm the next verdict"
-    open_ += "" if s.step == REVIEW else "#verdict"
-    if s.step == SAVE:
-        first, open_ = "Go to the report", "/report"
-    want = [(first, open_), (see, "/claims")]
+    want = [(first, open_ if s.step == REVIEW else f"{open_}#verdict"), (see, "/claims")]
     want += [("open it as it stands", "/report/read")] if s.step == CONFIRM_STEP else []
     if s.zones:
         want = [(s.go, "#zone-question"), ("See the claims", "/claims")]
     want.append(("What the words mean", "/help#words"))
     want += [("Contradicted", "/claims#con")] if s.by_label("contradicted") else []
     want += [("Unproven", "/claims#unp")] if s.by_label("unproven") else []
-    want += [(label, "/claims#sup") for label, _ in s.supported()]
+    want += [(label, "/claims#sup") for label in s.by_label("supported")]
     places = [
         *("/setup?open=files#files", "/setup?open=model#model", "/setup?open=claims#claims"),
         *("/setup?open=owners#owners", "/setup?open=run#run" if s.zones else "/run"),

@@ -221,10 +221,59 @@ def test_the_claims_own_words_count_where_the_model_copied_less():
         "Two days after June 2, 2026",
         "On the night of June 2, 2026, at 9:30 p.m.",
         "before June 2, 2026: from the extraction's first dated record (May 1, 2026)",
+        # one day in two years is two dates
+        "From June 2, 2025 until June 2, 2026",
+        "Since June 2, 2025, until June 2, 2026",
+        # the second day has no month of its own
+        "Beginning on June 2 through 5, 2026",
+        "Starting on June 2-5, 2026",
+        "Since June 2 to 5, 2026",
+        "Commencing on June 2nd and 3rd, 2026",
+        "Beginning June 2, 2026 through the 5th",
     ],
 )
 def test_words_that_leave_no_room(words):
     assert loose_time.read(words) is None
+
+
+@pytest.mark.parametrize(
+    ("words", "kind"),
+    [
+        ("After Monday, June 2, 2026 (June 2)", "after"),  # one date written twice
+        ("After June 2, 2026, 5 messages", "after"),
+        ("Since June 2 and 5 calls later", "after"),
+        ("Before June 2, 2026 and at 5 Main Street", "before"),
+    ],
+)
+def test_a_number_after_a_date_is_not_always_a_second_day(words, kind):
+    got = loose_time.read(words)
+    assert got is not None and got.kind == kind
+
+
+@pytest.mark.parametrize(
+    ("lead", "at", "guess"),
+    [
+        ("From June 2, 2025 until June 2, 2026", "2025-01-10T10:00", ("2025-06-02T00:00", "2026-06-02T00:00")),  # noqa: E501
+        ("Since June 2, 2025 until June 2, 2026", "2026-06-20T10:00", ("2025-06-02T00:00", "2026-06-02T00:00")),  # noqa: E501
+        ("Beginning on June 2 through 5, 2026", "2026-06-20T10:00", ("2026-06-02T00:00", "2026-06-06T00:00")),  # noqa: E501
+    ],
+)  # fmt: skip
+def test_a_record_outside_a_range_with_both_ends_still_contradicts(lead, at, guess):
+    got, _ = _time(lead, at, guess)
+    assert got.outcome is FAIL, got.detail
+
+
+def test_words_added_to_the_range_hide_no_zone_the_claim_writes():
+    """The model copied less than the claim says, so the filler adds "(On the night of ...)"; the
+    claim's own EDT still stands right after the words the model copied."""
+    lead = "On the night of June 2, 2026, at 1:30 a.m."
+    raw = "June 2, 2026, at 1:30 a.m. (On the night of June 2, 2026)"
+    text = f'{lead} EDT, Marcus Reyes wrote to Owner on Viber: "{QUOTE}".'
+    assert zone_hold._written_zone(raw, text)
+    assert zone_hold._written_zone(f"{raw} (on or about June 2, 2026)", text)
+    assert not zone_hold._written_zone(raw, text.replace(" EDT", ""))
+    # words of the claim that stand in brackets there are still looked for as they are
+    assert not zone_hold._written_zone("June 2, 2026, at 1:30 a.m. (about)", "at 1:30 a.m. EDT")
 
 
 # ---------------------------------------------------------------- W27: "never", and time zones

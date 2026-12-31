@@ -99,6 +99,8 @@ class CallerCheck(TemplateCheck):
     # 1.2.4: a call that writes two different lengths, both above 0, was answered (`length_fits`);
     # beside any other length the line says that it writes two. A call stored with no side for what
     # it writes twice holds the check open where it names both (`naming_both`).
+    # 1.2.5: a date outside 1990 to the import day plus two days is no usable time
+    # (core/usable_time.py).
     # 1.2.7: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
     # where it stopped the audit (`tz_for`). Words that leave room for the time ("shortly after 9
     # p.m.", "at midnight on March 12") hold a fail open where another reading passes
@@ -107,7 +109,8 @@ class CallerCheck(TemplateCheck):
     # check settles; a call another phone's log holds keeps a fail away (`_elsewhere.py`); and
     # an account the export shows by name only is that one account, never every account shown so
     # (`account_key`), and one with two confirmed users never settles which of them it was
-    # (`_shared_accounts`).
+    # (`_shared_accounts`). A party written by a name the export shows is read as the time check
+    # reads it (`by_a_name`).
     # 1.2.9: as the time check 1.6.12: a time called approximate, and a round call length.
     version = "1.2.9"
 

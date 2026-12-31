@@ -18,8 +18,9 @@
      "Chicago time": without them 16 of its claims were not tested, 4 of them right
      Contradicted. The author of this change had earlier seen zone sentences from sealed test
      documents, opened by a search that was too wide. The reader of a document's zone was written
-     before that and changed since only for v5's practice affidavit and the city names; those
-     sealed documents are not used to test it.
+     before that and changed since only for v5's practice affidavit, the city names and the
+     sentences the code review of this PR made up (below); those sealed documents are not used to
+     test it.
   3. W17: the end that "before March 12", "since March 12" or "after 9 p.m." does not give was the
      model's guess, and a record past it contradicted the claim. An open date now runs to the
      phone's own first or last record, an open time to its day's edge. One older test held the
@@ -39,14 +40,21 @@
      five checks.
   9. Found on the way: a time marked HST, AKST or AKDT, or "Eastern Standard Time" in summer, was
      read on the Timeline in the phone's zone or an hour off.
+  10. Fixed in this PR's own code review: a range from a day in one year to the same day in
+     another, or "June 2 through 5", has both its ends; "the times below are in UTC" is one
+     table's zone, so it is not read as the document's; "all other times", "all time references",
+     "the time listed for each message" and "calls are listed in UTC" are no longer passed over
+     (dated claims are not tested); "Signal/Telegram" and "the Face Time calls" are no zones; a
+     claim's own "EDT" counts though the model copied less of the claim; the Timeline reads only
+     the zone right beside a time; "never" is tested whatever the document says of its times.
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
-- Where: local only
-- Verified: 197 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
-  before (the other 37 are neighbours that must not change). Replay of 513 practice claims (stored
-  model answers, no model run), 2026-12-30, cloud container: nothing moves, with the phone-zone
-  question answered or not. Of 92 claims with vague times, no verdict moves; two not tested before
-  give another reason. The 181 signed claims: nothing moves, 0 wrong. The
+- Where: PR #419, not merged
+- Verified: 243 new test cases; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
+  before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
+  them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
+  verdict moves, with the phone-zone question answered or not; two claims not tested before give
+  another reason. The 181 signed claims: nothing moves, 0 wrong. The
   150 claims of v5, replayed by the overseer on phones imported afresh: with the question answered
   nothing moves (23 decided with the examiner's accepted evidence, 14 without, 0 wrong). With it
   unanswered V005, which V-b1 made wait, is Contradicted again, rightly: its "7:52 p.m. Eastern"

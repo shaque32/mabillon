@@ -420,6 +420,8 @@ class Chat:
     call_notices: bool = False  # rows whose whole text is a call notice are calls
     state: tuple[str, str] | None = None  # (header, value) of a sent row that was sent
     system: tuple[str, str] | None = None  # (header, value) of a notice the app wrote
+    details: str | None = None  # the column whose lines give a message's flags and namespace
+    due: str | None = None  # the column holding the time a message was scheduled for
 
 
 CHATS: dict[tuple[str, str], Chat] = {
@@ -447,10 +449,11 @@ CHATS: dict[tuple[str, str], Chat] = {
     ("iLEAPP", "snapchatMessages"): Chat("Snapchat", "Sender Username", True,
                                          live=("Record Origin", "Live"),
                                          state=("Message State Type", "COMMITTED")),
-    ("iLEAPP", "telegramMessages"): Chat("Telegram"),
+    ("iLEAPP", "telegramMessages"): Chat("Telegram", details="Media and Action Details"),
     ("iLEAPP", "tiktok_messages"): Chat("TikTok", "Sender", True),
     ("iLEAPP", "viber_chats"): Chat("Viber", "Sender (Phone)"),
-    ("iLEAPP", "whatsAppMessages"): Chat("WhatsApp", "From ID"),
+    ("iLEAPP", "whatsAppMessages"): Chat(
+        "WhatsApp", "From ID", due="Metadata Field 226 (scheduled time, observed)"),
 }  # fmt: skip
 # the view's keys for the columns a chat table is read through
 _VIEW = {"text": "textColumn", "direction": "directionColumn", "time": "timeColumn",
@@ -505,6 +508,38 @@ def chat_ident(v: object) -> str | None:
     return s
 
 
+def not_gone(chat: Chat, r: dict[str, Any], ts: dict[str, Any]) -> bool:
+    """A sent row whose own columns say it did not go out: message flags with Unsent, Failed or
+    Sending, a namespace but Cloud, Local or SecretIncoming (0 to 2), or a time it was due that is
+    not reached (or not read)."""
+    in_flags = False
+    for part in (
+        re.split(r"[;\n]", (text(r.get(chat.details)) or "").lower()) if chat.details else ()
+    ):
+        name, colon, said = part.partition(":")
+        if colon:
+            in_flags = name.strip() == "message flags"
+        else:
+            said = name  # more of the part before
+        if in_flags and any(w in said for w in ("unsent", "failed", "sending")):
+            return True
+        if colon and name.strip() == "message namespace":
+            space = "".join(said.split())
+            if space not in ("0", "1", "2", "0(cloud)", "1(local)", "2(secretincoming)"):
+                return True
+    if chat.due is None or (due := text(r.get(chat.due))) is None:
+        return False
+    at = time(due)["ts_utc"]
+    if at is None:
+        try:
+            at = datetime.fromisoformat(due)
+        except ValueError:
+            return True
+        at = at if at.tzinfo else at.replace(tzinfo=UTC)
+    sent = ts["ts_utc"]
+    return sent is None or at > sent
+
+
 def chat_rows(chat: Chat, cols: dict[str, str | None], sent: object, table: str, rows: Rows
               ) -> Iterator[tuple[str, str, dict[str, Any]]]:  # fmt: skip
     """(kind, locator, want) for each row: a message, or a call for a call notice."""
@@ -521,8 +556,10 @@ def chat_rows(chat: Chat, cols: dict[str, str | None], sent: object, table: str,
         notice = _NOTICE.fullmatch(body) if chat.call_notices else None
         if notice is None:
             unsent = chat.state and direction == "outgoing"
-            if (unsent and text(r.get(chat.state[0])) != chat.state[1]) or (
-                chat.system and text(r.get(chat.system[0])) == chat.system[1]
+            if (
+                (unsent and text(r.get(chat.state[0])) != chat.state[1])
+                or (chat.system and text(r.get(chat.system[0])) == chat.system[1])
+                or (direction == "outgoing" and not_gone(chat, r, ts))
             ):
                 direction, sender = "unknown", None
             yield "message", loc, _message(sender, [], direction, ts, body, chat.app)

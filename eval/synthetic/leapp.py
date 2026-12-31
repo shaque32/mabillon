@@ -116,6 +116,10 @@ HEADERS: dict[str, tuple[Header, ...]] = {
         ("Attachment File", "media"), "Local User or Chat Name", "Receiver", "To ID", "Thumb",
         "Starred?", "Metadata Field 17 (forward count, observed)",
         "Metadata Field 21 (forwarder, observed)", "Latitude", "Longitude", "Chat ID",
+        "Metadata Field 226 (scheduled time, observed)",
+    ),
+    "telegramMessages": (
+        ("Timestamp", "datetime"), "Direction", "Message", "Chat ID", "Media and Action Details",
     ),
     "instagramDirectMessages": (
         ("Timestamp", "datetime"), ("Media Taken At", "datetime"), "Direction",
@@ -173,6 +177,11 @@ DATA_VIEWS: dict[str, dict[str, Any]] = {
         "directionSentValue": "Outgoing", "timeColumn": "timestamp", "senderColumn": "from_id",
         "mediaColumn": "attachment_file",
     },
+    "telegramMessages": {
+        "conversationDiscriminatorColumn": "chat_id", "textColumn": "message",
+        "directionColumn": "direction", "directionSentValue": "Outgoing",
+        "timeColumn": "timestamp",
+    },
     "instagramDirectMessages": {
         "conversationDiscriminatorColumn": "thread", "textColumn": "message",
         "directionColumn": "direction", "directionSentValue": "Outgoing",
@@ -218,6 +227,7 @@ NAMES = {
         "Samsung Digital Wellbeing - Timezone Changes",
     ),
     "whatsAppMessages": ("WhatsApp", "WhatsApp - Messages"),
+    "telegramMessages": ("Telegram", "Telegram - Messages"),
     "instagramDirectMessages": ("Instagram", "Instagram - Direct Messages"),
     "get_telegramMessages": ("Telegram", "Telegram - Messages"),
     "snapchatMessages": ("Snapchat", "Snapchat - Messages (arroyo.db)"),

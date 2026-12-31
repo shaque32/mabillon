@@ -21,12 +21,6 @@ from eval.fidelity.read_selection import COVERAGE
 from eval.fidelity.read_timeline import AS_WRITTEN, summary
 from eval.fidelity.read_words import PageReader, Step, steps
 
-# where the case's model runs, at the head of every page of the app
-HERE = "⟦Every model step runs on this computer⟧On this computer"
-FAST = "⟦One question at a time goes to Anthropic⟧Fast: Opus"
-USED = "⟦Questions from this case were sent to Anthropic\\.⟧Cloud AI used"
-PILLS = (HERE, FAST, USED)
-
 Check = Callable[[PageReader, Node, str], bool]
 
 
@@ -142,9 +136,10 @@ say(
     "More(Claims|Case|Report|Timeline|Gaps|Selection|Identities)?",
     "CaseClaimsReportRequest letterIdentitiesExhibitsSelectionTimelineGapsSet up and runAudit"
     " logActivityAll cases",
-    *PILLS,
+    "⟦Every model step runs on this computer⟧On this computer",
     "⟦Your name goes with every decision⟧",
-    *(f"{x}⟦Your name goes with every decision⟧{{expert}}Help" for x in PILLS),
+    "⟦Every model step runs on this computer⟧On this computer⟦Your name goes with every"
+    " decision⟧{expert}Help",
     "{expert}",
     "Help",
 )

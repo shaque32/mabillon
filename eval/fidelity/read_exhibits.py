@@ -8,12 +8,11 @@ compared with the page's. The app's own Exhibits screens are not among the pages
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator
+from collections.abc import Iterator
 from itertools import pairwise
 
 from eval.fidelity.case_exhibits import (
     AROUND,
-    MATCHER,
     RELATED,
     CaseExhibits,
     Match,
@@ -140,7 +139,7 @@ def _lines(r: PageReader, ex: Pasted) -> Iterator[Line]:
         yield "h4", f"Part {p.number}, not counted" if aside else f"Quoted message {p.number}"
         yield "blockquote", p.text
         if not p.matches:
-            yield from _missing(r, ex, p, aside, bool(due))
+            yield from _missing(r, p, aside, bool(due))
             continue
         found = {m.record for m in p.matches}
         there = x.every(p) if p.matches[0].method in ("exact", "tolerant") else found
@@ -152,7 +151,7 @@ def _lines(r: PageReader, ex: Pasted) -> Iterator[Line]:
         elif k > 1:
             yield "p", f"Found in {k} messages. Each is shown; check which one the exhibit means."
         if k >= TOO_MANY:
-            yield "p", _covered(r, ex, p, bool(due), there)
+            yield "p", p.searched if due else searched_words(r, p, len(there))
         for m in p.matches:
             yield from _match(r, p, m, k <= FULL)
         if k > FULL:
@@ -166,7 +165,7 @@ def _when(at: str) -> str:
     return f"{at[:10]} {at[11:19]} UTC"
 
 
-def _missing(r: PageReader, ex: Pasted, p: Part, aside: bool, due: bool) -> Iterator[Line]:
+def _missing(r: PageReader, p: Part, aside: bool, due: bool) -> Iterator[Line]:
     if aside:
         yield (
             "p",
@@ -204,7 +203,7 @@ def _missing(r: PageReader, ex: Pasted, p: Part, aside: bool, due: bool) -> Iter
         "Not found in the messages searched. This does not show that the message was never sent or"
         f" received.{left}",
     )
-    yield "p", _covered(r, ex, p, due)
+    yield "p", searched_words(r, p) if not due else p.searched
     if near := r.exhibits.other_signs(p):
         n = len(near)
         yield (
@@ -244,14 +243,6 @@ def _listed(r: PageReader, ids: list[str]) -> list[str]:
 
 
 _FULL_EXTRACTION = "full_extraction"
-
-
-def _covered(r: PageReader, ex: Pasted, p: Part, due: bool, there: Collection[str] = ()) -> str:
-    """What a search covered. The stored words stand for it only where it can't be counted again:
-    a file it read has gone or changed since, or an older matcher made it."""
-    if due and not (p.matcher == MATCHER and r.exhibits.same_files(ex)):
-        return p.searched
-    return searched_words(r, p, sum(r.facts.recs[i].source in p.sources for i in there))
 
 
 def searched_words(r: PageReader, p: Part, many: int = 0) -> str:

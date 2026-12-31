@@ -218,10 +218,19 @@ def with_window(a: Assumption, w: TimeWindow) -> Assumption:
 
 def _written_zone(raw: str, claim: str = "") -> bool:
     """Whether the window's words write a zone, or the claim writes one right after them (the
-    model's words may stop before it: "at 9:05 p.m." of "at 9:05 p.m. EDT", find W28)."""
-    from core.audit.assumption_filler import _written_zone_spans
+    model's words may stop before it: "at 9:05 p.m." of "at 9:05 p.m. EDT", find W28). Where the
+    claim holds the words more than once, a zone must follow each: which of them the window is
+    from is not known."""
+    from core.audit.assumption_filler import _nfc, _written_zone_spans
 
-    return bool(_written_zone_spans(raw, raw) or (claim and _written_zone_spans(raw, claim)))
+    if _written_zone_spans(raw, raw):
+        return True
+    text = _nfc(claim)
+    words = loose_time.copied(_nfc(raw.strip()), text)
+    if not words:
+        return False
+    times = sum(text.startswith(words, i) for i in range(len(text)))
+    return 0 < times <= len(_written_zone_spans(words, claim))
 
 
 def _parse(value: str | None) -> datetime | None:

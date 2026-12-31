@@ -41,7 +41,8 @@ decides.
   scheduled, undelivered, or not sent or delivered. The list is the words that fit a message sent or received: sent,
   outgoing, out, delivered, received, incoming, inbox, in, read, unread, seen, unseen, viewed,
   opened, played, unknown, default and none, and the plain words beside them ("Sent Items",
-  "Delivered to recipient"). So "Unsent", "Not sent", "Draft", "Failed", "Sent (failed)", a folder
+  "Delivered to recipient"). Outbox, inbox and unsent are one word however a tool parts them ("OutBox",
+  "Out-box", "un-sent"); "box" beside any other word but "sent" is outside the list. So "Unsent", "Not sent", "Draft", "Failed", "Sent (failed)", a folder
   such as "Recents" and a word of another language are all U: a word Mabillon does not know never
   reads as sent. Unknown and Default are the tool's words for a state it does not give. U is a
   **draft** when a word of it is draft, unsent or outbox, or it says not (or never) sent.
@@ -84,7 +85,7 @@ decides.
 
 | Row | S | O | R, other | Stored direction | Stored sides | Counter (attention line), flag |
 |---|---|---|---|---|---|---|
-| M1 | Both | any | any | unknown | none | `messages_direction_columns_disagree`, flag `direction_columns_disagree` |
+| M1 | Both | any | any | unknown | none | `messages_direction_columns_disagree`, flag `direction_columns_disagree`; listed as MU's are |
 | M1' | any | two senders that are not one, or a party written two ways ("Written twice") | any | unknown | none | `messages_sides_written_twice`, flag `sides_written_twice` |
 | M2 | any | Both; or, with S None, No while the sender is a known owner | any | unknown | none | `messages_owner_marks_disagree`, flag `owner_marks_disagree` |
 | M3 | any | any | sender also receiver | unknown | none | `messages_sender_also_receiver`, flag `sender_also_receiver` |
@@ -110,6 +111,11 @@ not say which way it went. Until cellebrite 0.5.1 these were stored incoming, so
 showed as received (fidelity run of 2026-12-22, public iOS 15 UFDR). For the same reason the marks
 do not back up a Status that alone says received (M8'). A direction the source states in any other
 column (M9, M10) is still read as stated.
+
+A message of rows M1 to M6 that also says U, draft or not, is stored with no direction and no sides
+as its row says, and is listed as MU's are too (counter `messages_not_shown_as_sent`, flag
+`not_shown_as_sent`); so is every M1 message, with each column that states a direction: whether it
+went out is not known. An owner mark that disagrees says nothing of the sending and lists nothing.
 
 MU (cellebrite 0.5.5): the sender's account is still recorded, but no one is stored as having sent
 the message, and what its columns say is kept in the coverage record

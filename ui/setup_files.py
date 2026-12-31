@@ -60,6 +60,7 @@ def step(page: Page, conn: sqlite3.Connection, s: Setup) -> Shown:
         "</p>"
     )  # fmt: skip
     out += k.limit(e(NOT_CLEARED)) if to_wipe(conn) else ""
+    out += "".join(k.limit(e(r.text)) for r in s.ready if r.held)
     out += f"<ul class='su-files'>{rows}</ul>" if rows else ""
     # asked right after the import: over the files until every phone has its answer
     ask = zone_question.section(conn, page, at(S.FILES), s.wait if s.locked else "")

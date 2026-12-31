@@ -376,6 +376,8 @@ MAX_PROPOSALS = 8
 #      that its party wrote the quoted words, and that nobody else did (`named_writer.py`): not
 #      REYES in "REYES, DIAZ asked, (quote)", and neither of "DIAZ and REYES wrote (quote)". The
 #      sender code adds from the claim (`stated_sender`) must pass the same reading.
+#  42: "no contact before May 1, 2023" runs from the phone's first record with a usable date
+#      (`core/usable_time.py`), as the absence check reads the phone's span.
 #  43: a region's word alone is a zone ("9:07 p.m. Eastern", "[UTC]"), and a claim with no zone
 #      beside its time is read in the one its document states for all its times
 #      (`document_zone.py`), never in the phone's. A zone code does not read, one the claim
@@ -13209,7 +13211,8 @@ class LocalAssumptionFiller:
             raise Reject("the phone holds no dated record to run an open range to")
         if stray_zones(text):
             raise Reject("the claim names a time zone, which an open range does not read")
-        doc_zone = self._document_zone(claim.paragraph_id)
+        # "never" states no date, so no zone moves its range (W27) and none is asked for
+        doc_zone = self._document_zone(claim.paragraph_id) if dates else None
         tz = "UTC" if doc_zone in ("utc", "gmt") else self._phone_zone(device_ids)
         zone = ZoneInfo(tz)
 

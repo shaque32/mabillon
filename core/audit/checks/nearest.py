@@ -828,6 +828,8 @@ class NearestRecordCheck:
     # that is close nothing is named (`two_texts`).
     # 1.1.3: two stored copies are one message only when everybody on either is matched, the copy
     # inside the claim's time is the one named, and a call that names neither side keeps it silent
+    # 1.1.4: a date outside 1990 to the import day plus two days is no usable time
+    # (core/usable_time.py).
     # 1.1.6: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
     # where it stopped the audit (`tz_for`). A time the claim's words leave room for ("at midnight
     # on March 12") is no near miss (`loose_time`).

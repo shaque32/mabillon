@@ -1449,8 +1449,12 @@ _STATUS_WORDS = {"received": "incoming", "incoming": "incoming", "sent": "outgoi
 
 
 def _ways(values: tuple[str, ...], words: dict[str, str]) -> set[str]:
-    """The directions these values, each by its first word, are words for."""
-    return {words[w] for v in values if (w := v.strip().lower().split(" ")[0]) in words}
+    """The directions these values, each by its first word, are words for; an outbox for none."""
+    return {
+        words[w]
+        for v in values
+        if (w := v.strip().lower().split(" ")[0]) in words and not re.match("outbox", _apart(v))
+    }
 
 
 def status_alone(x: MessageRec) -> bool:
@@ -1486,7 +1490,7 @@ def message_direction(x: MessageRec) -> str | None:
 _STATES = (
     "sent outgoing out delivered received incoming inbox in read unread seen unseen viewed opened"
     " played unknown default none message messages item items sms mms rcs i imessage text texts"
-    " mail box folder and by to from all recipient recipients device phone"
+    " mail folder and by to from all recipient recipients device phone"
 ).split()
 _NEVER_LEFT = re.compile(r"\b(?:drafts?|unsent|outbox)\b|\b(?:not|never)\b.*\bsent\b")
 
@@ -1499,8 +1503,11 @@ _TYPE_UNSENT = re.compile(
 
 
 def _apart(value: str) -> str:
-    """The words of a value in lower case, apart ("NotSent", "not_sent"), its digits left out."""
-    return re.sub(r"[\W\d_]+", " ", re.sub(r"([a-z])([A-Z])", r"\1 \2", value)).lower().strip()
+    """The words of a value in lower case, apart ("NotSent", "not_sent"), its digits left out. An
+    outbox, an inbox and "unsent" are one word each, however written ("OutBox", "Out-box")."""
+    said = re.sub(r"[\W\d_]+", " ", re.sub(r"([a-z])([A-Z])", r"\1 \2", value)).lower().strip()
+    return re.sub(r"\bsent box\b", "sent", re.sub(r"\b(?:(out|in) (?=box\b)|un (?=sent\b))",
+                  lambda m: m.group().strip(), said))  # fmt: skip
 
 
 def _state_fits(value: str) -> bool:
