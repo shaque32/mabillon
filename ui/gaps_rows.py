@@ -25,7 +25,13 @@ from core.selection.picks import Facts, folded_texts, same_message
 from core.timeline.check import fmt_delta
 from core.timeline.gaps import Gap, _stated_in
 from core.timeline.records import CaseRecords, Phone, Record, zone
-from core.timeline.stated import StatedTime, _years, in_the_documents_zone, read_paragraph
+from core.timeline.stated import (
+    StatedTime,
+    _years,
+    in_the_documents_zone,
+    phone_zones,
+    read_paragraph,
+)
 from ui import parts as k
 from ui import records as screen_records
 from ui.gaps_chart import day
@@ -153,12 +159,13 @@ def _dated_claims(conn: sqlite3.Connection) -> list[Dated]:
     }
     said = document_zone.by_document(conn)
     zones = {part: said.get(w.first.govdoc_id, []) for w in whole for part in w.part_ids}
+    phones = phone_zones(conn)
     out = []
     for c in sorted(pipeline.load_claims(conn), key=lambda c: claim_sort_key(c.id)):
         found = read_paragraph(c.id, 0, 0, None, c.text, years.get(c.paragraph_id, set()))
         zone = zones.get(c.paragraph_id, [])
         dates = tuple(
-            st for st in (in_the_documents_zone(x, zone) for x in found) if _to_a_week(st)
+            st for st in (in_the_documents_zone(x, zone, phones) for x in found) if _to_a_week(st)
         )
         if dates:
             out.append((claim_name(conn, c.id, c.paragraph_id), link("/claim", id=c.id), dates))

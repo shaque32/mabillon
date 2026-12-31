@@ -296,7 +296,7 @@ class CaseTimeline:
             s: z for s, z in facts.zone_names.items() if zones is None or not zones.denied(s)
         }
         self.pad = timedelta(minutes=tolerance)
-        self.said = read_times(words)
+        self.said = read_times(words, set(facts.zone_names.values()))
         self.text = {p.id: p.whole for p in words.paragraphs.values()}
         used = {self.placed.get(s.id) for s in facts.sources.values() if s.kind != "govdoc"}
         self.shared = next(iter(used)) if len(used) == 1 else None

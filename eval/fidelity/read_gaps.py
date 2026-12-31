@@ -135,7 +135,7 @@ class Gaps:
             c = w.claims[i]
             p = w.paragraphs[c.paragraph]
             found = times_in(i, c.text, years_of(p.whole) or by_doc[p.doc])
-            found = in_zone(found, zones[p.doc])
+            found = in_zone(found, zones[p.doc], set(self.f.zone_names.values()))
             if near := [s for s in found if to_a_week(s)]:
                 out[i] = near
         return out

@@ -19,6 +19,13 @@ Any other table the import stores records from is not covered, and the check lis
 A table that lacks a column its reader needs is not read by the importer (docs: "A table is read
 only when it has every column its reader uses"), so none of its records should be stored.
 
+Beside the fields of a message or a call, each expected record says (docs "Threads, attachments
+and marks"): the thread, by its key (iLEAPP SMS `chat:<Chat ID>`, titled Chat Name or Chat Contact
+ID; ALEAPP SMS and MMS `thread:<Thread ID>`, titled by the other number; Google Messages
+`bugle:<Conversation ID>` and an app chat `chat:<conversation>`, titled as the table names it; a
+row with none is a thread of its own, an SMS then by its number), the attachments' names, the
+record's state (only ALEAPP's call log says it) and which party is the phone's own.
+
 Each expected record is keyed by the importer's locator: `<table>/<column>=<value>`, or
 `<table>/rowid=<n>` when the value is empty, with the table as the database spells it.
 """
@@ -176,6 +183,11 @@ def _message(
     body: str,
     app: str = NATIVE_MESSAGES,
     service: str | None = None,
+    service_word: str | None = None,  # as the table writes it; none where the table itself says it
+    *,
+    thread: tuple[str, str | None],
+    files: Iterable[str | None] = (),
+    owner: str | None = None,
 ) -> dict[str, Any]:
     # a receiver that is the sender's own account is not stored as a receiver
     to = sorted({r for r in recips if r and r != sender})
@@ -186,13 +198,23 @@ def _message(
         "text": body,
         "app": app,
         "service": service,
+        "service_word": service_word if service else None,
+        "thread": {"app": app, "key": thread[0], "title": thread[1], "scope": thread[0]},
+        "attachments": [{"name": f, "type": None, "path": None} for f in dict.fromkeys(files) if f],
+        "state": None,
+        "marks": dict.fromkeys(
+            ("forwarded", "forwarded_from_raw", "sender_raw", "lang", "bookmarked")
+        ),
+        "owner": owner,
     }
 
 
 def _call(app: str, frm: str | None, to: str | None, direction: str, ts: dict[str, Any],
-          length: int | None, kind: str | None = None) -> dict[str, Any]:  # fmt: skip
+          length: int | None, kind: str | None = None, state: int | None = None,
+          owner: str | None = None, kind_word: str | None = None) -> dict[str, Any]:  # fmt: skip
     return {"party": {"caller": frm, "callee": to}, "direction": direction, **ts,
-            "duration": length, "app": app, "kind": kind}  # fmt: skip
+            "duration": length, "app": app, "kind": kind,
+            "kind_word": kind_word if kind else None, "state": state, "owner": owner}  # fmt: skip
 
 
 def _contact(name: str | None, idents: list[str]) -> dict[str, Any]:
@@ -230,6 +252,7 @@ def ios_sms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
         else:
             direction, sender, recips = "unknown", None, []
         body = str(r.get("Message") or "").replace(OBJECT_REPLACEMENT, "")
+        chat = text(r.get("Chat ID"))
         yield (
             loc,
             _message(
@@ -239,6 +262,17 @@ def ios_sms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
                 time(r.get("Message Timestamp")),
                 body,
                 service=IOS_SERVICES.get((text(r.get("Service")) or "").lower()),
+                service_word=text(r.get("Service")),
+                thread=(
+                    f"chat:{chat}" if chat else f"row:{loc}",
+                    text(r.get("Chat Name")) or text(r.get("Chat Contact ID")),
+                ),
+                files=[
+                    text(x.get("Attachment Name")) or text(x.get("Attachment Path"))
+                    for _, x in group
+                ],
+                # the phone's own line: the one a message names is its owner's account
+                owner=owner if from_me in ("0", "1") else None,
             ),
         )
 
@@ -257,8 +291,11 @@ def android_sms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
         other = ident(r.get("Address"))
         sender = other if direction == "incoming" else None
         recips = [other] if direction != "incoming" and other else []
+        chat = text(r.get("Thread ID"))
+        key = f"thread:{chat}" if chat else f"sms:{other}" if other else f"row:{loc}"
         yield loc, _message(sender, recips, direction, time(r.get("Date")),
-                            str(r.get("Body") or ""), service="sms")  # fmt: skip
+                            str(r.get("Body") or ""), service="sms",
+                            thread=(key, other))  # fmt: skip
 
 
 def android_mms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -275,10 +312,27 @@ def android_mms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
         # text parts joined in order; a part's file path ALEAPP wrote as Body is no text
         texts = [str(x["Body"]) for _, x in group
                  if (b := text(x.get("Body"))) and not _MMS_PART_PATH.match(b)]  # fmt: skip
+        files = []
+        for _, x in group:
+            files.append(text(x.get("Media")))
+            if (b := text(x.get("Body"))) and _MMS_PART_PATH.match(b):
+                files.append(b.rsplit("/", 1)[-1])
+        chat = text(r.get("Thread ID"))
+        other = frm if direction == "incoming" else ", ".join(to) or None
+        want = _message(sender, to, direction, time(r.get("Date")), "\n".join(texts),
+                        service="mms", files=files,
+                        thread=(f"thread:{chat}" if chat else f"row:{loc}", other))  # fmt: skip
+        # leapp 0.4.6 titles a thread that an MMS from the phone opens by that MMS's own From (the
+        # phone's line, or Android's placeholder for it): counted by the check, not passed over
+        if direction != "incoming":
+            want["thread"]["title_by_its_from"] = frm
         yield (
             loc,
-            _message(sender, to, direction, time(r.get("Date")), "\n".join(texts), service="mms"),
-        )
+            want
+            # Android writes the phone's own line as a sent MMS's From, which the importer takes
+            # only for a number nobody else is known by: the check accepts either
+            | {"may_own": sender if direction == "outgoing" else None},
+        )  # fmt: skip
 
 
 def google_messages(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -294,16 +348,32 @@ def google_messages(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any
         body = "\n".join(str(x["Message"]) for _, x in group if text(x.get("Message")))
         sender_id = ident(r.get("Message Sender"))
         convo = text(r.get("Other Participant/Conversation Name"))
+        owner = None
         if direction == "outgoing":
-            # the table never says whether a message was sent
-            direction, sender = "unknown", None
+            # the table never says whether a message was sent; who wrote it is the phone's own
+            direction, sender, owner = "unknown", None, sender_id
             recips = [ident(convo)] if convo and _HANDLE.match(convo) else []
         elif direction == "incoming":
             sender, recips = sender_id, []
         else:
             sender, recips = None, []
+        files = [
+            p.rsplit("/", 1)[-1] if (p := text(x.get("Attachment Location"))) else None
+            for _, x in group
+        ]
+        # a part with no file but a type that is no text is held by its type
+        files += [
+            kind
+            for _, x in group
+            if not text(x.get("Attachment Location"))
+            and (kind := text(x.get("Message Type")))
+            and not kind.startswith("text/")
+        ]
+        chat = text(r.get("Conversation ID"))
         yield loc, _message(sender, [r_ for r_ in recips if r_], direction,
-                            time(r.get("Message Timestamp")), body)  # fmt: skip
+                            time(r.get("Message Timestamp")), body,
+                            thread=(f"bugle:{chat}" if chat else f"row:{loc}", convo), files=files,
+                            owner=owner)  # fmt: skip
 
 
 def ios_calls(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -330,6 +400,7 @@ def ios_calls(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
                 time(r.get("Starting Timestamp")),
                 duration(r.get("Call Duration")),
                 IOS_CALL_KINDS.get((text(r.get("Call Type")) or "").lower()),
+                kind_word=text(r.get("Call Type")),
             ),
         )
 
@@ -359,6 +430,11 @@ def android_calls(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]
                 time(r.get("Call Date")),
                 whole_seconds(r.get("Duration in Secs")),
                 "voicemail" if text(r.get("Raw Call Type (as stored)")) == "4" else None,
+                None
+                if (gone := text(r.get("Deleted"))) is None
+                else int(gone not in ("0", "False", "false")),
+                owner,
+                text(r.get("Raw Call Type (as stored)")),
             ),
         )
 
@@ -540,6 +616,19 @@ def not_gone(chat: Chat, r: dict[str, Any], ts: dict[str, Any]) -> bool:
     return sent is None or at > sent
 
 
+_NO_NAME = {"signed-in account", "local user", "instagram user", "facebook user",
+            "deleted account", "deleted user"}  # fmt: skip
+
+
+def shown_name(r: dict[str, Any], chat: Chat, cols: dict[str, str | None]) -> str | None:
+    """The name a chat table writes beside a sender's id: its view's sender column, where that is
+    not the id itself. iLEAPP writes "Ann Lee (Local User)" for the phone's own side."""
+    if not cols["sender"] or cols["sender"] == chat.sender_id:
+        return None
+    name = re.sub(r"\s*\(local user\)$", "", text(r.get(cols["sender"])) or "", flags=re.I)
+    return None if name.lower() in _NO_NAME else name or None
+
+
 def chat_rows(chat: Chat, cols: dict[str, str | None], sent: object, table: str, rows: Rows
               ) -> Iterator[tuple[str, str, dict[str, Any]]]:  # fmt: skip
     """(kind, locator, want) for each row: a message, or a call for a call notice."""
@@ -554,6 +643,8 @@ def chat_rows(chat: Chat, cols: dict[str, str | None], sent: object, table: str,
         ts = time(r.get(cols["time"]))
         body = str(r.get(cols["text"]) or "")
         notice = _NOTICE.fullmatch(body) if chat.call_notices else None
+        names = {sid: shown_name(r, chat, cols)} if sid and direction != "unknown" else {}
+        owner = sender if direction == "outgoing" else None  # whether or not it was sent
         if notice is None:
             unsent = chat.state and direction == "outgoing"
             if (
@@ -562,7 +653,14 @@ def chat_rows(chat: Chat, cols: dict[str, str | None], sent: object, table: str,
                 or (direction == "outgoing" and not_gone(chat, r, ts))
             ):
                 direction, sender = "unknown", None
-            yield "message", loc, _message(sender, [], direction, ts, body, chat.app)
+            convo = text(r.get(cols["conversation"])) if cols["conversation"] else None
+            title = text(r.get(cols["label"])) if cols["label"] else None
+            media = text(r.get(cols["media"])) if cols["media"] else None
+            yield "message", loc, _message(
+                sender, [], direction, ts, body, chat.app,
+                thread=(f"chat:{convo}" if convo else f"row:{loc}", title or convo),
+                files=[media.rsplit("/", 1)[-1] if media else None],
+                owner=owner) | {"names": names}  # fmt: skip
             continue
         recovered = chat.live is not None and text(r.get(chat.live[0])) != chat.live[1]
         secs = notice["seconds"]
@@ -571,7 +669,8 @@ def chat_rows(chat: Chat, cols: dict[str, str | None], sent: object, table: str,
         sided = answered and not recovered and sender is not None and direction != "unknown"
         yield "call", loc, _call(chat.app, sender if sided else None, None,
                                  direction if sided else "unknown", ts,
-                                 whole_seconds(secs) if answered else None)  # fmt: skip
+                                 whole_seconds(secs) if answered else None,
+                                 owner=owner) | {"names": names}  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -634,8 +733,10 @@ def app_call_rows(spec: AppCalls, table: str, rows: Rows
                 dated = [t for t in starts if t["ts_utc"] is not None]
                 start = min(dated, key=lambda t: t["ts_utc"]) if dated else starts[0]
                 lengths = [n for _, x in group if (n := duration(x.get(spec.duration))) is not None]
-                yield "call", loc, _call(spec.app, None, None, "unknown", start,
-                                         max(lengths, default=None))  # fmt: skip
+                callers = {i: None for _, x in group if (i := ident(x.get(spec.other)))}
+                length = max(lengths, default=None)
+                want = _call(spec.app, None, None, "unknown", start, length)
+                yield "call", loc, want | {"names": callers}
             continue
         d = (text(r.get(spec.direction)) or "").lower()
         direction = d if d in ("incoming", "outgoing") else "unknown"
@@ -659,7 +760,7 @@ def app_call_rows(spec: AppCalls, table: str, rows: Rows
             end = time(r.get(spec.end))["ts_utc"]
             if end is not None and end >= start["ts_utc"]:
                 length = _held(int((end - start["ts_utc"]).total_seconds()))
-        yield "call", loc, _call(spec.app, frm, to, direction, start, length)
+        yield "call", loc, _call(spec.app, frm, to, direction, start, length, owner=owner)
 
 
 # ---------------------------------------------------------------- a package
@@ -690,12 +791,14 @@ def package_records(lava_dir: Path) -> dict[str, Any]:
     """Every record the covered tables should store, by kind and locator, and what was found of
     each covered table: {"tool", "records": {kind: {locator: want}} (the phone's own tables),
     "app_records": (the same, for the app tables), "tables": {table: {"key", "group" ("phone"
-    or "app"), "kind", "rows", "records", "read"}}}. "read" is False, with why, for a table the
+    or "app"), "kind", "rows", "records", "read"}}, "mentions": {locator: the handles its row's
+    cells hold}}. "read" is False, with why, for a table the
     importer does not read (missing from the database, lacking a column it needs, or a chat
     table whose view names no text, direction or time column)."""
     records: dict[str, dict[str, dict[str, Any]]] = {"message": {}, "call": {}, "contact": {}}
     app_records: dict[str, dict[str, dict[str, Any]]] = {"message": {}, "call": {}, "contact": {}}
     tables: dict[str, dict[str, Any]] = {}
+    mentions: dict[str, set[str]] = {}
     with dump_lava.connect(lava_dir) as conn:
         raw_tool, arts = dump_lava.artifacts(lava_dir, conn)
         tool = TOOLS.get(raw_tool.strip().lower(), raw_tool)
@@ -726,13 +829,32 @@ def package_records(lava_dir: Path) -> dict[str, Any]:
             rows = [r for r in dump_lava.table_rows(conn, art["table"], art["column_map"])
                     if r[0] not in copies]  # fmt: skip
             into = records if group == "phone" else app_records
+            named = _mentions(art["table"], rows)
             got = 0
             for k, loc, want in read(art["table"], rows):
                 into[k][loc] = want
+                mentions[loc] = named.get(loc, set())
                 got += 1
             tables[name] = {**info, "rows": len(rows), "records": got, "read": True,
                             "read_twice_copies": len(copies)}  # fmt: skip
-    return {"tool": tool, "records": records, "app_records": app_records, "tables": tables}
+    return {"tool": tool, "records": records, "app_records": app_records, "tables": tables,
+            "mentions": mentions}  # fmt: skip
+
+
+HANDLE_LONGEST = 200  # a longer cell is a text, not a list of handles
+
+
+def _mentions(table: str, rows: Rows) -> dict[str, set[str]]:
+    """The handles in each row's cells, under every locator a record of that row can have."""
+    out: dict[str, set[str]] = {}
+    for rowid, r in rows:
+        cells = [v for x in r.values() if (v := text(x)) and len(v) <= HANDLE_LONGEST]
+        held = {h for v in cells for h in split(v)}
+        ids = [locator(table, "msg_id", r.get("MSG ID"), rowid),
+               locator(table, "message_row_id", r.get("Message Row ID"), rowid)]  # fmt: skip
+        for loc in {f"{table}/rowid={rowid}", *ids}:
+            out.setdefault(loc, set()).update(held)
+    return out
 
 
 def _headers(conn: sqlite3.Connection, table: str, column_map: dict[str, str]) -> set[str]:

@@ -13,7 +13,11 @@ one public package: does Mabillon's importer store what the package holds?
   identifier); a Chat record is not counted, since it becomes a thread whose app is checked on
   every sampled message in it. The stored rows also equal the counts the import logged in its
   row digest (`import.rows`, core/ingest/rows_digest.py), and every table the digest logged
-  still hashes as logged.
+  still hashes as logged. A record under an earlier one's model id is left out only when it
+  says nothing the earlier one does not (rules.says); one that says anything else must be stored
+  too, flagged, and listed with the first, or I1 fails (`repeats_that_say_something_else`).
+  Record types the importer does not read are counted (`types_read_here_not_imported`), a fact
+  and never a failure.
 - I2, fields: each kind's records (messages, calls, contacts) in a seeded order drawn from the
   plain reader's rows and written to sample.json before any stored row is read; the check walks
   that order until N_PER_KIND records of the kind are compared field by field (all when fewer),
@@ -22,6 +26,13 @@ one public package: does Mabillon's importer store what the package holds?
   stored and does not count toward N_PER_KIND. Per kind and field the result gives checked,
   right, wrong and not checked; a field is met only when it was checked on every record compared
   and none was wrong, so a field the rules could not work out never passes quietly.
+  Beside the sample, `i2.every_row` compares every stored record on the same fields, and every
+  embedded message, thread (its records, app and title) and account (its name, and whether it is
+  the phone's own) (eval/validation/import_whole.py), the file's own row and its phone's, and
+  that the log holds an import's entries alone (eval/validation/import_file.py); I2 passes only
+  when all do. An account
+  marked the owner's only where the rules restate no outcome is counted
+  (`may_be_the_phones_own`), not judged.
 - I6, size: the import runs first, in a process of its own, timed, with its peak memory read
   from the operating system, and the machine's memory recorded.
 
@@ -79,10 +90,11 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from eval.validation import import_file, leapp_rules
 from eval.validation import import_rules as rules
-from eval.validation import leapp_rules
+from eval.validation import import_whole as whole
 
-VERSION = "1.4.5"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
+VERSION = "1.4.6"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
 # 1.3.1: import_rules restated from the sides table (docs/ingest/sides.md)
 # 1.3.2: LEAPP raw times with nothing added, and texts with the spaces at their ends
 # 1.4.0: a message's service and a call's kind join I2, and a listed copy must not state another
@@ -95,6 +107,10 @@ VERSION = "1.4.5"  # 1.3.0: LEAPP app chat and call tables join I1 by locator an
 # twice"); a sender the record marks not the owner's never makes a Status "Sent" outgoing
 # 1.4.5: a message not shown as sent has no direction and no sender (sides MU), in LEAPP's tables
 # too; a call LEAPP writes on several rows is one
+# 1.4.6: every stored row is compared, not only the sample, and on its thread, record state,
+# attachments and marks too; embedded messages, threads and accounts are checked (import_whole.py);
+# of two records under one model id that say different things both must be stored and flagged;
+# the types not read are counted
 N_PER_KIND = 300
 TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
 SEED_RULE = (
@@ -109,12 +125,18 @@ COMMON_MODE_LIMIT = (
 KINDS = ("message", "call", "contact")
 # What I2 compares, per kind, for either format.
 FIELDS = {
-    "message": ("party", "direction", "time", "text", "app", "service", "source_ref"),
-    "call": ("party", "direction", "time", "duration", "app", "kind", "source_ref"),
+    "message": (
+        "party", "direction", "time", "text", "app", "service", "thread", "state", "attachments",
+        "marks", "source_ref",
+    ),
+    "call": ("party", "direction", "time", "duration", "app", "kind", "state", "source_ref"),
     "contact": ("party", "source_ref"),
-}
+}  # fmt: skip
+MARKS = ("forwarded", "forwarded_from_raw", "sender_raw", "lang", "bookmarked")
 SOURCE_ID = "checked"
 HELD_TWICE_SECONDS = 2
+OTHER_RECORD = "same_id_says_something_else"  # the importer's flag on the second of two records
+MAX_LISTED = 50  # locators the importer lists per flag; its counts are whole
 LISTED = 20  # locators listed per problem in the result
 # records per package a person reads from report.xml, without import_rules.py: HAND_READ drawn
 # from the seeded order, then one more for each app and kind the package holds (hand_read)
@@ -286,11 +308,10 @@ def logged_rows(conn: sqlite3.Connection) -> dict[str, Any]:
             "logged": lt.get("rows"),
             "digest_matches": lt.get("sha256") == now["tables"][t]["sha256"],
         }
-    # every table the import logged (accounts, threads, recipients... too) still hashes the same
+    # every table (accounts, threads, recipients... too) still counts and hashes as logged
+    said = (logged or {}).get("tables", {})
     out["tables_differing"] = sorted(
-        t
-        for t, v in (logged or {}).get("tables", {}).items()
-        if t not in now["tables"] or v.get("sha256") != now["tables"][t]["sha256"]
+        t for t in {*said, *now["tables"]} if said.get(t) != now["tables"].get(t)
     )
     out["pass"] = (
         logged is not None
@@ -411,6 +432,9 @@ class Plain:
                 for r in _Stream(folder / f"{kind}.jsonl")
             ]
         self.small = {k: list(_Stream(folder / f"{k}.jsonl")) for k in ("chats", "accounts")}
+        self.tagged = {r["id"]: r["path"] for r in _Stream(folder / "files.jsonl")}
+        self.types: dict[str, int] = json.loads((folder / "types.json").read_text("utf-8"))
+        self.about: dict[str, Any] = json.loads((folder / "about.json").read_text("utf-8"))
         self.full = _Full(self)
 
     def __getitem__(self, kind: str) -> list[dict[str, Any]]:
@@ -429,18 +453,54 @@ def _type_of(locator: str) -> str:
     return locator.split("[", 1)[0]
 
 
-def repeats(rows: Plain) -> set[str]:
-    """Messages and calls whose model id an earlier one had, in file order: imported once."""
-    recs = [r for r in rows["messages"] + rows["calls"] if r.get("order")]
-    seen: set[str] = set()
-    out: set[str] = set()
-    for r in sorted(recs, key=lambda r: tuple(r["order"])):
-        mid = r.get("id")
-        if not mid:
+def repeats(rows: Plain) -> tuple[set[str], dict[str, str]]:
+    """Of the messages and calls whose model id an earlier one had, in file order: those that say
+    nothing one kept does not (imported once), and those that say something else, each with the
+    first record under its id (both imported, and flagged): docs/ingest/ufdr.md."""
+    recs = [r for r in rows["messages"] + rows["calls"] if r.get("order") and r.get("id")]
+    many = {i for i, n in Counter(r["id"] for r in recs).items() if n > 1}
+    alike = sorted((r for r in recs if r["id"] in many), key=lambda r: tuple(r["order"]))
+    if not alike:
+        return set(), {}
+    full = rows.at({r["locator"] for r in alike})
+    chats = {r["locator"]: r for r in rows["chats"]}
+    kept: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    again: set[str] = set()
+    others: dict[str, str] = {}
+    for r in alike:
+        loc, first = r["locator"], kept.setdefault(r["id"], [])
+        said = rules.says(full[loc], _chat_of(r, chats))
+        if first and not all(rules.says_more(f, said) for _loc, f in first):
+            again.add(loc)
             continue
-        if mid in seen:
-            out.add(r["locator"])
-        seen.add(mid)
+        if first:
+            others[loc] = first[0][0]
+        first.append((loc, said))
+    return again, others
+
+
+def other_record_problems(cov: dict[str, Any], others: dict[str, str]) -> list[dict[str, Any]]:
+    """Two records under one model id that say different things are both stored (`want_locs` holds
+    both); each second one must be flagged, and both listed as records no count may rest on."""
+    listed, flagged = set(cov.get("numbered_copy_records") or []), 0
+    named: set[str] = set()
+    for t in cov.get("tables", []):
+        flagged += (t.get("flag_counts") or {}).get(OTHER_RECORD, 0)
+        named |= set((t.get("flagged_locators") or {}).get(OTHER_RECORD, []))
+
+    def rid(loc: str) -> str:
+        return f"{'call' if _type_of(loc) == 'Call' else 'msg'}:{SOURCE_ID}:{loc}"
+
+    out: list[dict[str, Any]] = [
+        {"locator": loc, "same_id_as": first, "problem": "not listed with the record it repeats"}
+        for loc, first in others.items() if not {rid(loc), rid(first)} <= listed
+    ]  # fmt: skip
+    out += [{"locator": loc, "problem": "flagged, but it says nothing else"}
+            for loc in sorted(named - set(others))]  # fmt: skip
+    # the import lists the first locators of a flag, and counts them all
+    if flagged != len(others) or (flagged <= MAX_LISTED and named != set(others)):
+        out.append({"problem": "not each flagged", "flagged": flagged, "found": len(others),
+                    "first": sorted(set(others) - named)[:LISTED]})  # fmt: skip
     return out
 
 
@@ -505,6 +565,13 @@ def record_apps(rows: Plain) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- UFDR I1
+
+
+def _holds_the_import(conn: sqlite3.Connection) -> None:
+    """The case holds the file under the id it was imported as, or there is nothing to compare."""
+    for table, key in (("sources", "id"), ("source_coverage", "source_id")):
+        if not conn.execute(f"SELECT 1 FROM {table} WHERE {key} = ?", (SOURCE_ID,)).fetchone():  # noqa: S608
+            raise SystemExit(f"import_check: the case's {table} table has no row for the import")
 
 
 def _coverage(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -686,6 +753,7 @@ def ufdr_counts(
     conn: sqlite3.Connection,
     rows: Plain,
     rep: set[str],
+    others: dict[str, str],
     own: rules.Owners,
 ) -> dict[str, Any]:
     cov = _coverage(conn)
@@ -737,7 +805,9 @@ def ufdr_counts(
         )
         every = every and row["pass"]
         per_type[t] = row
-    extra = sorted(set(plain) - set(UFDR_TYPES))  # read here, not a type the importer reads
+    # top-level model types the file holds that the importer imports nothing from, with counts:
+    # a fact beside the verdict (docs/ingest/ufdr.md lists what is read), Email say
+    extra = {t: n for t, n in sorted(rows.types.items()) if t not in (*UFDR_TYPES, "UserAccount")}
     by_loc = rows.at(set(held) | set(held.values()))
     stored_locs = dict(conn.execute(
         "SELECT locator, direction FROM messages WHERE source_id = ?", (SOURCE_ID,)))  # fmt: skip
@@ -752,6 +822,9 @@ def ufdr_counts(
         "pass": want_emb == got_emb,
     }
     acc = account_counts(rows, tables)
+    unflagged = other_record_problems(cov, others)
+    unflagged += [{"locator": loc, "problem": "left out as a message held twice"}
+                  for loc in sorted(set(others) & set(held))]  # fmt: skip
     digest = logged_rows(conn)
     return {
         "types": per_type,
@@ -761,9 +834,15 @@ def ufdr_counts(
         "records_not_stored": {"count": len(missing), "first": missing[:LISTED]},
         "records_stored_not_expected": {"count": len(extra_locs), "first": extra_locs[:LISTED]},
         "repeats_listed_not_found_here": sorted(listed_repeats - rep)[:LISTED],
+        "repeats_that_say_something_else": {"count": len(others), "problems": unflagged[:LISTED]},
         "held_twice_problems": problems,
         "row_digest": digest,
-        "pass": every and not problems and emb["pass"] and acc["pass"] and digest["pass"],
+        "pass": every
+        and not problems
+        and not unflagged
+        and emb["pass"]
+        and acc["pass"]
+        and digest["pass"],
     }
 
 
@@ -957,21 +1036,23 @@ def _instant(v: str | None) -> datetime | str | None:
         return f"not a time: {v!r}"
 
 
-def _ident(conn: sqlite3.Connection, aid: str | None) -> str | None:
-    if aid is None:
-        return None
-    r = conn.execute("SELECT identifier FROM accounts WHERE id = ?", (aid,)).fetchone()
-    return r[0] if r else f"<no account {aid}>"
+def _stored_at(conn: sqlite3.Connection, table: str, columns: str, loc: str) -> list[tuple]:
+    """The rows stored at a locator (import_whole.index_locators)."""
+    return conn.execute(
+        f"SELECT {columns} FROM temp.at_locator i JOIN {table} m ON m.id = i.id"  # noqa: S608
+        " WHERE i.kind = ? AND i.locator = ?",
+        (table, loc),
+    ).fetchall()
 
 
-def _side_value(conn: sqlite3.Connection, record: str, rid: str) -> str | None:
-    """The stored service of a message or kind of a call, None when none is stored."""
+def _side_value(conn: sqlite3.Connection, record: str, rid: str) -> tuple[str | None, str | None]:
+    """The stored service of a message or kind of a call, and the source's own word kept beside
+    it (the audit reads both), None when none is stored."""
     sql = {
-        "message": "SELECT service FROM message_services WHERE message_id = ?",
-        "call": "SELECT kind FROM call_kinds WHERE call_id = ?",
+        "message": "SELECT service, raw FROM message_services WHERE message_id = ?",
+        "call": "SELECT kind, raw FROM call_kinds WHERE call_id = ?",
     }[record]
-    r = conn.execute(sql, (rid,)).fetchone()
-    return r[0] if r else None
+    return conn.execute(sql, (rid,)).fetchone() or (None, None)
 
 
 def _compare(name: str, want: Any, got: Any, out: dict[str, Any]) -> None:
@@ -1036,25 +1117,32 @@ def check_message(
     own: rules.Owners | None,
     sha: tuple,
     want: dict[str, Any] | None = None,
+    files: whole.Files | None = None,
 ) -> dict[str, Any]:
     """One stored message against what the plain row says (import_rules.py), or against `want`
-    when the plain side worked it out already (a LEAPP package, leapp_rules.py)."""
+    when the plain side worked it out already (a LEAPP package, leapp_rules.py). `files`: the
+    package's own files, for an attachment's hash (a UFDR)."""
     out: dict[str, Any] = {"right": [], "wrong": [], "not_checked": [], "notes": []}
     loc = row["locator"]
-    got = conn.execute(
-        "SELECT m.id, m.source_id, m.sender_account_id, m.direction, m.ts_utc, m.ts_offset_min,"
-        " m.ts_raw, m.body, t.app FROM messages m JOIN threads t ON t.id = m.thread_id"
-        " WHERE m.source_id = ? AND m.locator = ?",
-        (SOURCE_ID, loc),
-    ).fetchall()
+    got = _stored_at(
+        conn, "messages",
+        "m.id, m.source_id, m.sender_account_id, m.direction, m.ts_utc, m.ts_offset_min,"
+        " m.ts_raw, m.body, (SELECT t.app FROM threads t WHERE t.id = m.thread_id), m.thread_id,"
+        " m.deleted_flag, m.forwarded, m.forwarded_from_raw, m.sender_raw, m.lang, m.bookmarked",
+        loc,
+    )  # fmt: skip
     if len(got) != 1:
         out["wrong"].append({"field": "source_ref", "want": loc, "got": f"{len(got)} rows"})
         return out
-    mid, sid, sender, direction, ts_utc, off, ts_raw, body, app = got[0]
+    mid, sid, sender, direction, ts_utc, off, ts_raw, body, app, thread, state, *marks = got[0]
     if want is None:
         if own is None:
             raise ValueError("check_message: a plain row needs the owners (rules.owners)")
         want = rules.message(row, chat, own)
+        want["thread"] = rules.thread(row, chat, direction)
+        want["state"] = rules.state(row)
+        want["marks"] = rules.marks(row, EMBEDDED in loc)
+        want["attachments"] = rules.attachments(row, files.tagged if files is not None else {})
     alts = want.get("alternatives")
     if alts and direction in alts:
         # the owner only a mark elsewhere could name: any direction it allows is accepted
@@ -1063,20 +1151,31 @@ def check_message(
     elif alts:
         want = {**want, "direction": set(alts)}
     _compare("source_ref", (f"msg:{SOURCE_ID}:{loc}", SOURCE_ID, sha[0]), (mid, sid, sha[1]), out)
+
+    def shown(aid: str | None) -> str | None:
+        return whole.account_shown(conn, SOURCE_ID, aid, want["app"], want["thread"]["scope"])
+
     recips = sorted(
         {
-            _ident(conn, a)
-            for (a,) in conn.execute(
-                "SELECT account_id FROM message_recipients WHERE message_id = ?", (mid,)
+            # no importer read here writes a receiver's own text: any there came from nowhere
+            str(shown(a)) + (f" <raw: {raw}>" if raw is not None else "")
+            for a, raw in conn.execute(
+                "SELECT account_id, raw FROM message_recipients WHERE message_id = ?", (mid,)
             )
         }
     )
-    _compare("party", want["party"], {"sender": _ident(conn, sender), "recipients": recips}, out)
+    _compare("party", want["party"], {"sender": shown(sender), "recipients": recips}, out)
     _compare("direction", want["direction"], direction, out)
     _time_fields(want, {"ts_raw": ts_raw, "ts_utc": ts_utc, "ts_offset_min": off}, out)
     _compare("text", _Text(want["text"]), _Text(body), out)
     _compare("app", want["app"], app, out)
-    _compare("service", want["service"], _side_value(conn, "message", mid), out)
+    _compare("service", (want["service"], want["service_word"]),
+             _side_value(conn, "message", mid), out)  # fmt: skip
+    _compare("thread", whole.thread_id(SOURCE_ID, want["thread"]), thread, out)
+    _compare("state", want["state"], state, out)
+    _compare("attachments", whole.wanted_attachments(SOURCE_ID, loc, files, want["attachments"]),
+             whole.attachments_of(conn, mid), out)  # fmt: skip
+    _compare("marks", want["marks"], dict(zip(MARKS, marks, strict=True)), out)
     return out
 
 
@@ -1089,25 +1188,31 @@ def check_call(
 ) -> dict[str, Any]:
     out: dict[str, Any] = {"right": [], "wrong": [], "not_checked": []}
     loc = row["locator"]
-    got = conn.execute(
-        "SELECT id, source_id, app, from_account_id, to_account_id, direction, ts_utc,"
-        " ts_offset_min, ts_raw, duration_s FROM calls WHERE source_id = ? AND locator = ?",
-        (SOURCE_ID, loc),
-    ).fetchall()
+    got = _stored_at(
+        conn, "calls",
+        "m.id, m.source_id, m.app, m.from_account_id, m.to_account_id, m.direction, m.ts_utc,"
+        " m.ts_offset_min, m.ts_raw, m.duration_s, m.deleted_flag",
+        loc,
+    )  # fmt: skip
     if len(got) != 1:
         out["wrong"].append({"field": "source_ref", "want": loc, "got": f"{len(got)} rows"})
         return out
-    cid, sid, app, frm, to, direction, ts_utc, off, ts_raw, dur = got[0]
-    want = rules.call(row, own) if want is None else want
+    cid, sid, app, frm, to, direction, ts_utc, off, ts_raw, dur, state = got[0]
+    want = {**rules.call(row, own), "state": rules.state(row)} if want is None else want
+
+    def shown(aid: str | None) -> str | None:
+        return whole.account_shown(conn, SOURCE_ID, aid, want["app"], f"row:{loc}")
+
     _compare("source_ref", (f"call:{SOURCE_ID}:{loc}", SOURCE_ID, sha[0]), (cid, sid, sha[1]), out)
-    _compare("party", want["party"], {"caller": _ident(conn, frm), "callee": _ident(conn, to)},
+    _compare("party", want["party"], {"caller": shown(frm), "callee": shown(to)},
              out)  # fmt: skip
     _compare("direction", want["direction"], direction, out)
     _time_fields(want, {"ts_raw": ts_raw, "ts_utc": ts_utc, "ts_offset_min": off}, out)
     # NULL and 0 stay two values: None == 0 is False
     _compare("duration", want["duration"], dur, out)
     _compare("app", want["app"], app, out)
-    _compare("kind", want["kind"], _side_value(conn, "call", cid), out)
+    _compare("kind", (want["kind"], want["kind_word"]), _side_value(conn, "call", cid), out)
+    _compare("state", want["state"], state, out)
     return out
 
 
@@ -1116,10 +1221,7 @@ def check_contact(
 ) -> dict[str, Any]:
     out: dict[str, Any] = {"right": [], "wrong": [], "not_checked": []}
     loc = row["locator"]
-    got = conn.execute(
-        "SELECT id, source_id, name, identifier FROM contacts WHERE source_id = ? AND locator = ?",
-        (SOURCE_ID, loc),
-    ).fetchall()
+    got = _stored_at(conn, "contacts", "m.id, m.source_id, m.name, m.identifier", loc)
     want = rules.contact(row) if want is None else want
 
     def entry(r: tuple) -> tuple[int, str]:
@@ -1243,6 +1345,111 @@ def _shas(conn: sqlite3.Connection, sha: str) -> tuple[str, str]:
     return sha, stored_sha
 
 
+def ufdr_whole(
+    conn: sqlite3.Connection,
+    rows: Plain,
+    skip: set[str],
+    own: rules.Owners,
+    sha: str,
+    files: whole.Files,
+    file_name: str,
+) -> dict[str, Any]:
+    """Every record the import should store, compared on every field, the messages embedded in
+    them, every thread and account (import_whole.py), and the file and its phone
+    (import_file.py)."""
+    shas = _shas(conn, sha)
+    chats = {r["locator"]: r for r in rows["chats"]}
+
+    def kept(kind: str) -> Iterator[dict[str, Any]]:
+        return (r for r in rows.full[kind] if r["locator"] not in skip)
+
+    def message(row: dict[str, Any], chat: dict[str, Any] | None) -> dict[str, Any]:
+        return check_message(conn, row, chat, own, shas, files=files)
+
+    holders = (
+        (r, _chat_of(r, chats)) for r in kept("messages")
+        if r.get("embedded") and not rules.is_top_sms(r)
+    )  # fmt: skip
+    out: dict[str, Any] = whole.every_row(
+        {
+            "message": ((r["locator"], lambda r=r: message(r, _chat_of(r, chats)))
+                        for r in kept("messages")),
+            "embedded message": ((loc, lambda r=r, c=c: message(r, c)) for loc, r, c in
+                                 whole.embedded_rows(holders, _stored_embedded(conn))),
+            "call": ((r["locator"], lambda r=r: check_call(conn, r, shas, own=own))
+                     for r in kept("calls")),
+            "contact": ((r["locator"], lambda r=r: check_contact(conn, r, shas))
+                        for r in kept("contacts")),
+        }
+    )  # fmt: skip
+    # what a thread or an account points to, read in one pass
+    points = {loc for t in ("threads", "accounts") for (loc,) in conn.execute(
+        f"SELECT locator FROM {t} WHERE source_id = ?", (SOURCE_ID,))}  # noqa: S608  # fmt: skip
+    at = rows.at({loc.split(EMBEDDED, 1)[0] for loc in points})
+    at |= {a["locator"]: a for a in rows["accounts"]}
+    # an embedded message can open a thread of its own: another app's, or its holder's parties'
+    inside = {loc: (r, c) for loc, r, c in whole.embedded_rows(
+        ((at[h], _chat_of(at[h], chats)) for h in sorted(
+            {loc.split(EMBEDDED, 1)[0] for loc in points if EMBEDDED in loc} & set(at))),
+        points)}  # fmt: skip
+    directions = dict(conn.execute(
+        "SELECT locator, direction FROM messages WHERE source_id = ?", (SOURCE_ID,)))  # fmt: skip
+
+    def thread(loc: str) -> dict[str, str | None] | None:
+        row, chat = inside.get(loc) or (at.get(loc), None)
+        if row is None or _type_of(loc) in ("Call", "Contact", "UserAccount"):
+            return None
+        chat = chat or _chat_of(row, chats)
+        # a copy held twice, in a thread it alone made, has no stored direction
+        way = directions.get(loc) or rules.message(row, chat, own)["direction"]
+        return rules.thread(row, chat, way)
+
+    everywhere: dict[str, set[str]] = {}
+
+    def place(loc: str) -> tuple[str, str] | None:
+        """The app of the record at `loc`, and the scope of a party it knows by name alone."""
+        row = at.get(loc)
+        if row is not None and _type_of(loc) == "UserAccount":
+            return rules.text(row.get("fields") or {}, "source") or "unknown", ""
+        if row is not None and _type_of(loc) == "Call":
+            return rules.call(row, own)["app"], f"row:{loc}"
+        held = thread(loc)
+        return (str(held["app"]), str(held["scope"])) if held else None
+
+    def names(loc: str, ident: str, alone: bool) -> set[str | None]:
+        row = at.get(loc.split(EMBEDDED, 1)[0])
+        if row is None:
+            return set()
+        if alone:
+            return {ident} & rules.names_alone(row, _chat_of(row, chats))
+        if _type_of(loc) == "UserAccount":
+            said = {rules.text(row.get("fields") or {}, "name")}
+        else:
+            said = rules.names_beside(row, _chat_of(row, chats), ident)
+        if None not in said:
+            return said
+        # written there with no name: none, or the first a later record gives it
+        if not everywhere:
+            everywhere[""] = set()
+            for m in (*rows.full["messages"], *rows.full["calls"], *chats.values()):
+                for i, n in rules.named_parties(m):
+                    everywhere.setdefault(i, set()).add(n)
+        return said | everywhere.get(ident, set())
+
+    def owned(app: str, ident: str) -> bool | None:
+        if own.known((rules.slug(app), ident)):
+            return True
+        return None if ident in own.anywhere else False
+
+    out["threads"] = whole.thread_problems(conn, SOURCE_ID, thread, skip)
+    out["accounts"] = whole.account_problems(conn, SOURCE_ID, place, names, owned)
+    out["rows of no record"] = whole.orphans(conn, SOURCE_ID)
+    facts = import_file.ufdr_facts(rows.about, file_name)
+    out["the file and its phone"] = import_file.compare(conn, SOURCE_ID, sha, facts)
+    out["pass"] = all(v["pass"] for v in out.values())
+    return out
+
+
 def ufdr_sample(
     conn: sqlite3.Connection,
     rows: Plain,
@@ -1250,6 +1457,7 @@ def ufdr_sample(
     rep: set[str],
     own: rules.Owners,
     sha: str,
+    files: whole.Files,
     n: int = N_PER_KIND,
 ) -> dict[str, Any]:
     cov = _coverage(conn)
@@ -1263,7 +1471,7 @@ def ufdr_sample(
     def compare(kind: str, loc: str) -> dict[str, Any]:
         row = by_loc[loc]
         if kind == "message":
-            return check_message(conn, row, _chat_of(row, chats), own, shas)
+            return check_message(conn, row, _chat_of(row, chats), own, shas, files=files)
         if kind == "call":
             return check_call(conn, row, shas, own=own)
         return check_contact(conn, row, shas)
@@ -1297,7 +1505,7 @@ def check_ufdr(
             "format": "ufdr", "package_sha256": sha, "importer_version": None,
             "plain_python": plain_python(python), "i1": why, "i2": dict(why), "i6": i6,
         }  # fmt: skip
-    rep = repeats(rows)
+    rep, others = repeats(rows)
     order = draw(rows, seed)
     (out / "sample.json").write_text(
         json.dumps({"package_sha256": sha, "seed": seed, "n_per_kind": n, "order": order,
@@ -1307,15 +1515,19 @@ def check_ufdr(
     if after_import is not None:
         after_import(db, order)
     with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
+        _holds_the_import(conn)
+        whole.index_locators(conn, SOURCE_ID)
         held = (_coverage(conn).get("ufdr") or {}).get("held_twice") or {}
         # marks on repeats and listed copies are never the importer's (it takes them back)
         own = rules.owners(rows.full, frozenset(rep) | frozenset(held))
-        i1 = ufdr_counts(conn, rows, rep, own)
-        i2 = ufdr_sample(conn, rows, order, rep, own, sha, n)
+        i1 = ufdr_counts(conn, rows, rep, others, own)
+        with closing(whole.Files(package, rows.tagged)) as files:
+            i2 = ufdr_sample(conn, rows, order, rep, own, sha, files, n)
+            i2["every_row"] = ufdr_whole(conn, rows, rep | set(held), own, sha, files, package.name)
         # shapes no mapping can make right, over every stored row: part of I2, so a sampled
         # field check can never pass with one of them in the case
         i2["sweep"] = sweep(conn, ufdr_written_so(rows, own))
-        i2["pass"] = i2["pass"] and i2["sweep"]["pass"]
+        i2["pass"] = i2["pass"] and i2["sweep"]["pass"] and i2["every_row"]["pass"]
         i2["number_forms"] = number_forms(conn)  # a fact for the reader, not part of the pass
         version = _coverage(conn).get("importer_version")
     return {"format": "ufdr", "package_sha256": sha, "importer_version": version,
@@ -1419,6 +1631,89 @@ def leapp_sample(
     return walk(conn, order, {loc: "copy_skipped" for loc in copies}, compare, n)
 
 
+def leapp_whole(
+    conn: sqlite3.Connection,
+    phone: dict[str, Any],
+    copies: dict[str, str],
+    sha: str,
+    facts: import_file.Facts,
+) -> dict[str, dict[str, Any]]:
+    """The same over a LEAPP package's covered tables, one result per group ("phone", "app");
+    threads and accounts by the record they point to; the file and its phone (import_file.py) with
+    the phone's own tables. A record of a table the rules do not cover
+    is `not_covered`'s to list."""
+    shas = _shas(conn, sha)
+    out: dict[str, dict[str, Any]] = {}
+    for group, recs in GROUPS.items():
+        want = {k: {loc: w for loc, w in v.items() if loc not in copies}
+                for k, v in phone[recs].items()}  # fmt: skip
+
+        def message(loc: str, w: dict[str, Any]) -> dict[str, Any]:
+            return check_message(conn, {"locator": loc}, None, None, shas, want=w)
+
+        out[group] = whole.every_row(
+            {
+                "message": ((loc, lambda loc=loc, w=w: message(loc, w))
+                            for loc, w in want["message"].items()),
+                "call": ((loc, lambda loc=loc, w=w: check_call(
+                    conn, {"locator": loc}, shas, want=w)) for loc, w in want["call"].items()),
+                "contact": ((loc, lambda loc=loc, w=w: check_contact(
+                    conn, {"locator": loc}, shas, want=w)) for loc, w in want["contact"].items()),
+            }
+        )  # fmt: skip
+        out[group]["pass"] = all(v["pass"] for v in out[group].values())
+    wants = leapp_wants(phone)
+    stored = [w for k in ("message", "call") for loc, w in wants[k].items() if loc not in copies]
+    own = {(w["app"], w["owner"]) for w in stored if w["owner"]}
+    others = {(w["app"], p) for w in stored if w["direction"] in ("incoming", "missed")
+              for p in (w["party"].get("sender"), w["party"].get("caller"))}  # fmt: skip
+    others |= {(w["app"], p) for w in stored if w["direction"] == "outgoing"
+               for p in (*w["party"].get("recipients", ()), w["party"].get("callee"))}  # fmt: skip
+    may = {(w["app"], w.get("may_own")) for w in stored} - others - own
+
+    def owned(app: str, ident: str) -> bool | None:
+        return True if (app, ident) in own else None if (app, ident) in may else False
+
+    covered = set(phone["tables"])
+
+    def thread(loc: str) -> dict[str, str | None] | None:
+        want = wants["message"].get(loc)
+        return want["thread"] if want else None
+
+    out["phone"]["threads"] = whole.thread_problems(
+        conn, SOURCE_ID, thread, set(copies), lambda loc: leapp_rules.covered_table(loc) in covered
+    )
+
+    # only an app chat's table writes a name beside a party's id: any other name stored beside one
+    # came from nowhere
+    def names(loc: str, ident: str, alone: bool) -> set[str | None]:
+        want = wants["message"].get(loc) or wants["call"].get(loc)
+        if want is None or alone:  # a party LEAPP writes no id for has no account
+            return set()
+        party = want["party"]
+        sides = {party.get(k) for k in ("sender", "caller", "callee")} | {want["owner"]}
+        said = sides | {*party.get("recipients", ()), *want.get("names", ())}
+        if want["direction"] == "unknown" or not any(party.values()):
+            # one whose side is not stored (a draft's From) is still the record's own word
+            said |= phone["mentions"].get(loc, set())
+        if ident not in said:
+            return set()  # the record it points to does not name it
+        return {want.get("names", {}).get(ident)}
+
+    def place(loc: str) -> tuple[str, str] | None:
+        want = wants["message"].get(loc) or wants["call"].get(loc)
+        return (want["app"], want["thread"]["scope"] if "thread" in want else "") if want else None
+
+    out["phone"]["accounts"] = whole.account_problems(
+        conn, SOURCE_ID, place, names, owned,
+        lambda loc: leapp_rules.covered_table(loc) in covered,
+    )  # fmt: skip
+    out["phone"]["rows of no record"] = whole.orphans(conn, SOURCE_ID)
+    out["phone"]["the file and its phone"] = import_file.compare(conn, SOURCE_ID, sha, facts)
+    out["phone"]["pass"] = all(v["pass"] for k, v in out["phone"].items() if k != "pass")
+    return out
+
+
 def leapp_apps(phone: dict[str, Any]) -> dict[str, str]:
     """Each covered record's app, for the hand read's one record per app and kind."""
     return {loc: str(want.get("app") or "unknown") for recs in leapp_wants(phone).values()
@@ -1511,6 +1806,7 @@ def check_leapp(
             kinds_sha,
         )  # fmt: skip
         phone = leapp_rules.package_records(folder)
+        facts = import_file.leapp_facts(import_file.leapp_about(folder, package), package.name)
     except PLAIN_FAILURES as e:
         why = {"pass": None, "not_run": f"the plain reader failed: {type(e).__name__}: {e}"}
         return {"format": "leapp", "package_sha256": sha, "importer_version": None, "i6": i6,
@@ -1529,6 +1825,8 @@ def check_leapp(
     if after_import is not None:
         after_import(db, {k: sample_order[k] + app_order[k] for k in KINDS})
     with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as conn:
+        _holds_the_import(conn)
+        whole.index_locators(conn, SOURCE_ID)
         confirmed = score_leapp.confirm_skipped(conn, lava_phone)
         bar8 = score_leapp.import_counts(conn, {SOURCE_ID: lava_phone}, {SOURCE_ID: confirmed})
         copies = leapp_copies(conn, confirmed)
@@ -1536,6 +1834,7 @@ def check_leapp(
         digest = logged_rows(conn)
         i2 = leapp_sample(conn, phone, sample_order, copies, sha, n)
         apps_i2 = leapp_sample(conn, phone, app_order, {}, sha, n)
+        every = leapp_whole(conn, phone, copies, sha, facts)
         uncovered = not_covered(conn, phone)
         wants = leapp_wants(phone)
         written_so = leapp_written_so(phone)
@@ -1554,8 +1853,8 @@ def check_leapp(
         "row_digest": digest,
         "pass": bar8["pass"] and digest["pass"] and by_loc["pass"],
     }
-    phone_pass = i2.pop("pass") and by_group["phone"]["pass"]
-    app_pass = apps_i2["pass"] and by_group["app"]["pass"]
+    phone_pass = i2.pop("pass") and by_group["phone"]["pass"] and every["phone"]["pass"]
+    app_pass = apps_i2["pass"] and by_group["app"]["pass"] and every["app"]["pass"]
     read = hand_read_reach(to_read, phone)
     # never a plain I2 pass while a table that stored records is not covered; and a hand read
     # that misses an app and kind the package holds fails, since it is the only guard against
@@ -1566,7 +1865,7 @@ def check_leapp(
           # None only for a pass with a table not covered; a failure is False whatever is left
           # out (Claude review on #324)
           "pass": (None if uncovered else True) if both else False, "hand_read": read,
-          "not_covered": uncovered, "sweep": swept,
+          "not_covered": uncovered, "sweep": swept, "every_row": every,
           "sweep_by_group": {g: {k: v for k, v in r.items() if k != "outside_scope"}
                              for g, r in by_group.items()},
           "number_forms": forms, "not_imported_by_importer": unread}  # fmt: skip
