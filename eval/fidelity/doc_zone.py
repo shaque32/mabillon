@@ -763,34 +763,48 @@ def _kept_by(led: list[str]) -> bool:
     led = led[: len(led) - len(seen)]
     if led and led[-1] in _GIVEN | _SEEN:
         return led[-2:-1] == ["as"]
+    if led[-2:] == ["according", "to"] and not seen:
+        return True
     return led[-1:] == ["as"] or led[-1:] == ["per"] and not seen
 
 
-_A_KEEPER = rf"(?:{'|'.join(sorted(_KEEPERS))})"
-_ITS_KEEPER = rf"the (?:(?!the )[\w-]+ ){{0,2}}?{_A_KEEPER}(?!['\u2019]| bills?\b)"
-_DID = (
-    "|".join(sorted(_GIVEN | _SEEN))
-    + "|wrote|gave|showed|shows|records|keeps|has|had|received|sent"
-)
-_CLOCK_WORDS = (
-    rf"according to {_ITS_KEEPER}\b",
-    rf"according to the (?:(?!the )[\w-]+ ){{0,2}}?{_A_KEEPER}['\u2019]s\b",
-    rf"(?:(?!the )[\w-]+ ){{0,3}}?the (?:(?!the )[\w-]+ ){{0,2}}?{_A_KEEPER}(?:['\u2019]s)?"
-    r" (?:(?:own|internal|system|local) )?(?:clock|time|zone)\b",
-    rf"(?:(?!the )[\w-]+ ){{0,3}}?(?:the )?{_A_KEEPER} time"
-    r"(?= (?:[.,;)]|and|not|unless|rather)|$)",
-    rf"(?:what(?:ever)?|how|when|those|the ones) (?:that )?{_ITS_KEEPER} (?:{_DID})\b",
-)
+def _heads(rest: list[str], own: bool) -> bool:
+    """Whether a keeper followed by these words is what the phrase is about ("the server's own
+    clock", "the server in Dallas"), not a word that describes another ("the service agreement",
+    "the examiner's report")."""
+    if own and rest[:1] == ["own"] and (not rest[1:] or rest[1] in _PHRASE_ENDS):
+        return True
+    return not rest or rest[0] in _PHRASE_ENDS or _a_clock_of(rest)
 
 
-def _by_a_clock(said: str) -> bool:
-    """ "according to the server", "based on the phone's clock", "in carrier time", "what the server
-    recorded"; one or two words such as "given" may stand before."""
-    words = said.split(" ")
-    lead = 0
-    while lead < 2 and words[lead : lead + 1] and words[lead] in _GIVEN | _SEEN | {"written"}:
-        lead += 1
-    return any(re.match(c, " ".join(words[k:])) for c in _CLOCK_WORDS for k in range(lead + 1))
+def _a_clock_of(rest: list[str]) -> bool:
+    """ "clock", "own local time", never "time sheets"."""
+    k = 0
+    while k < 2 and rest[k : k + 1] and rest[k] in {"own", "internal", "system", "local"}:
+        k += 1
+    if rest[k : k + 1] and rest[k] in {"clock", "time", "zone", "setting", "one", "ones"}:
+        return not (rest[k + 1 : k + 2] and re.fullmatch(_TIME_THINGS, rest[k + 1]))
+    return False
+
+
+_TIME_THINGS = r"(?:sheet|card|table|log|line|record|report)s?|off|entries"
+_PHRASE_ENDS = set(
+    """. , ; : ) and or not unless rather itself in on at for when while which""".split()
+)
+_DID = _GIVEN | _SEEN | set("wrote written gave showed has had received sent".split())
+_DOES = set("keeps shows gives writes".split())
+_DOES_IT = set("records displays reports lists logs stores prints stamps states".split())
+
+
+def _did(rest: list[str]) -> bool:
+    """ "recorded", "wrote them", "records them": what a keeper does, never "records show"."""
+    if not rest:
+        return False
+    if rest[0] in {"set", "referred"}:
+        return rest[1:2] in (["forth"], ["out"], ["to"])
+    if rest[0] in _DOES_IT:
+        return rest[1:2] in (["it"], ["them"], ["each"])
+    return rest[0] in _DID | _DOES
 
 
 def _speaks_of_a_clock(w: list[str], k: int) -> bool:
@@ -809,24 +823,40 @@ def _speaks_of_a_clock(w: list[str], k: int) -> bool:
         return not here[1:] or here[1] in {"to", "and", ".", ",", ";", ")"}
     if here[0] in {"converted", "adjusted", "shifted", "translated"}:
         return True
-    if _by_a_clock(" ".join(here[:12])):
-        return True
-    led = _GIVEN | _SEEN | set("written taken in on to as from using those that of per by".split())
-    for i, x in enumerate(here[:9]):
+    led = _GIVEN | _SEEN | set("written taken in on to as from using those that of".split())
+    for i, x in enumerate(here[:10]):
         bare = re.sub(r"['\u2019]s$", "", x)
         if bare not in _KEEPERS:
             continue
-        j = next(
-            (j for j in range(i - 1, -1, -1) if here[j] in {"the", "its", "their", "each"}), -1
-        )
-        if j < 0 or i - j > 3 or j > 5 or any(y not in led for y in here[:j]):
+        own, rest = bare != x, here[i + 1 :]
+        if not own and rest[:1] == ["time"] and (not rest[1:] or rest[1] in _PHRASE_ENDS):
+            if i - (here[max(i - 1, 0)] == "the") < 4 and all(y != "the" for y in here[: i - 1]):
+                return True  # "in server time", "reflect carrier time"
+        whose = [j for j in range(i) if here[j] in {"the", "its", "their", "each"}]
+        if not whose or i - whose[-1] > 3:
             continue
-        if here[j] == "the" and _kept_by(here[:j]):
+        j = whose[-1]
+        before = here[:j]
+        if own and j < 4 and all(y in led for y in before) and _heads(rest, own):
             return True
-        after = here[i + 1] if here[i + 1 :] else "."
-        if bare != x and j < 4:
-            if after in {".", ",", ";", ")", "own", "local", "clock", "time", "zone", "setting"}:
+        if here[j] != "the":
+            continue
+        if (
+            j < 6
+            and _kept_by(before)
+            and all(y in led | {"per", "by", "according"} for y in before)
+        ):
+            if _heads(rest, own):
                 return True
+        if _a_clock_of(rest) and j < 4 and all(re.match(r"(?!the$)\w", y) for y in before):
+            return True
+        told = before[: len(before) - (before[-1:] == ["that"])]
+        if told[-2:] == ["the", "ones"]:
+            told = [*told[:-2], "ones"]
+        if told and told[-1] in {"as", "what", "whatever", "how", "when", "those", "ones"}:
+            if not own and _did(rest) and len(told) < 4:
+                if all(y in _GIVEN | _SEEN | {"written", "to", "from", "in"} for y in told[:-1]):
+                    return True
     return False
 
 
