@@ -99,7 +99,7 @@ def trap_package(path: Path) -> Path:
         _chat("s", "Signal", [OWNER, SAM], _msg("ok", T2, frm=SAM)),
         _chat("u", "Telegram", [ME_TG, JO_TG], _msg("by account", T2, frm=ME_TG, to=(JO_TG,))),
     ]  # fmt: skip
-    standalone = [_msg("again", T2, mid="repeated-id")]
+    standalone = [_msg("", None, Folder="Inbox", mid="repeated-id")]
     sms = [
         model("SMS", field("Body", "sms in"), ts_field("TimeStamp", T2), field("Folder", "Inbox"),
               many("Parties", [party(*OWNER), party(*SAM)]), id="s1"),
@@ -492,6 +492,12 @@ def _android_edges() -> Lava:
            "MSG ID": "8"})  # fmt: skip
     lv.add("get_sms_mms", **sms, **{"Date": "2024-03-01T12:09:00Z", "Type": "Outbox",
            "Body": "queued", "MSG ID": None})  # fmt: skip
+    for who in (A_ALICE, "+19195550199"):  # an SMS and a spam text, each with its table's id 9
+        lv.add("get_sms_mms", **{"Thread ID": "2", "Address": who, "MSG ID": "9", "Body": "nine",
+               "Date": "2024-03-01T12:10:00Z", "Type": "Received"})  # fmt: skip
+    lv.add("get_sms_mms_mms", **{
+        "Date": "2024-03-02T11:00:00Z", "Direction": "Draft", "From Address": A_OWNER,
+        "To Address": A_ALICE, "Body": "a draft", "MSG ID": "42", "Thread ID": "2"})  # fmt: skip
     for body in ("one", "two"):
         lv.add("get_sms_mms_mms", **{
             "Date": "2024-03-02T10:00:00Z", "Direction": "Sent", "From Address":
@@ -523,6 +529,9 @@ def _ios_edges() -> Lava:
 
     lv = _ios()
     row = {"Chat Participants": A_ALICE, "Chat ID": "3", "Service": "SMS"}
+    lv.add("sms", **row, **{"Message Timestamp": "2024-02-03T09:05:00Z", "From Me": "1",
+           "Message": "not delivered", "Message Row ID": "16", "Message Sent": "",
+           "Destination Caller ID": A_OWNER})  # fmt: skip
     lv.add("sms", **row, **{"Message Timestamp": "2024-02-03T09:00:00Z", "From Me": None,
            "Message": "no side", "Message Row ID": "14"})  # fmt: skip
     lv.add("sms", **row, **{"Message Timestamp": "2024-02-03T09:01:00Z", "From Me": "0",
@@ -613,14 +622,15 @@ def _ios_apps() -> Lava:
     ):
         lv.add("whatsAppMessages", **{"Timestamp": t, "Direction": d, "From ID": frm,
                "Message": body, "Chat ID": chat, "Chat Name": "Alice"})  # fmt: skip
-    for t, d, user, origin in (
-        ("2024-02-06T10:00:00Z", "Incoming", "al", "Live"),
-        ("2024-02-06T10:01:00Z", "Outgoing", "me", "Live"),
-        ("2024-02-06T10:00:00Z", "Incoming", "al", "Recovered"),
+    for t, d, user, origin, state in (
+        ("2024-02-06T10:00:00Z", "Incoming", "al", "Live", "COMMITTED"),
+        ("2024-02-06T10:01:00Z", "Outgoing", "me", "Live", "COMMITTED"),
+        ("2024-02-06T10:00:00Z", "Incoming", "al", "Recovered", "COMMITTED"),
+        ("2024-02-06T10:04:00Z", "Outgoing", "me", "Live", "FAILED"),
     ):
         lv.add("snapchatMessages", **{"Creation Timestamp": t, "Message Direction": d,
                "Sender Username": user, "Message Text": "yo", "Conversation ID": "c1",
-               "Record Origin": origin})  # fmt: skip
+               "Record Origin": origin, "Message State Type": state})  # fmt: skip
     for t, d, missed, group in (
         ("2024-02-05T10:00:00Z", "Incoming", "No", None),
         ("2024-02-05T10:05:00Z", "Incoming", "Yes", None),
@@ -631,6 +641,11 @@ def _ios_apps() -> Lava:
         lv.add("whatsAppCallHistory", **{"Starting Timestamp": t, "Direction": d,
                "Missed": missed, "Contact ID": "c1", "Duration H:M:S": "00:01:05",
                "Group JID": group})  # fmt: skip
+    # one group call: a row for each other party, all with its id
+    for who, d, length in (("c1", "Incoming", "00:01:05"), ("c2", "Outgoing", "00:00:40")):
+        lv.add("whatsAppCallHistory", **{"Starting Timestamp": "2024-02-05T10:30:00Z",
+               "Direction": d, "Missed": "No", "Contact ID": who, "Duration H:M:S": length,
+               "Call ID": "g-1"})  # fmt: skip
     for t, result in (("2024-02-05T11:00:00Z", "NORMAL"), ("2024-02-05T11:05:00Z", "CANCELED")):
         lv.add("lineCalls", **{"Call Started": t, "Direction": "Outgoing", "Account ID": "u1",
                "Contact MID": "u9", "Duration (seconds)": "12",

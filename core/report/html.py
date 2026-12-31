@@ -118,7 +118,9 @@ from core.ingest import forwarded, tested
 from core.ingest.account_codes import decoder
 from core.ingest.cellebrite_common import (
     LENGTHS_WRITTEN_KEY,
+    MORE_RECEIVERS_KEY,
     NO_SIDE_KEY,
+    NOT_SENT_KEY,
     SEVERAL_ON_A_SIDE_KEY,
     UNREAD,
 )
@@ -341,7 +343,10 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   or number are shown.
 # 0.58.0: a record dated outside 1990 to the import day plus two days is shown as one with no usable
 #   time, with what the file prints, and is in no gap, pace, span or chart (core/usable_time.py).
-REPORT_VERSION = "0.58.0"
+# 0.59.0: beside a cited message whose file does not show it as sent (a draft, one that failed), a
+#   line says what its columns say, and that no sender is stored; beside a sent MMS from a LEAPP
+#   output, that it may have gone to more people than it names (`held_message_note`).
+REPORT_VERSION = "0.59.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1306,6 +1311,38 @@ def group_call_note(conn: sqlite3.Connection, record_id: str) -> str:
     return f"{e(GROUP_CALL)} {everyone}."
 
 
+NOT_STATED = "The file does not say whether this message was sent or is a draft."
+NOT_SENT = "The file does not show this message as sent:"
+NOT_SENT_END = "No sender and no direction is stored for it."
+MORE_RECEIVERS = (
+    "LEAPP may leave out some of the people an MMS went to, so this one may have gone to more "
+    "people than it names."
+)
+
+
+def held_message_note(conn: sqlite3.Connection, record_id: str) -> str:
+    """Why a message is stored with no sender when its own record names one, or that it may have
+    gone to more people than it names, as HTML: what the import listed for it. "" for any other
+    record."""
+    if not record_id.startswith("msg:"):
+        return ""
+    payload = _import_payload(conn, record_id)
+    lines = []
+    said = (payload.get(NOT_SENT_KEY) or {}).get(record_id)
+    if said is not None:
+        each = " and ".join(
+            f"its {e(col)} "
+            + ("is empty" if v == "" else f'is "{q(v)}"' if v else "is not one Mabillon reads as "
+               "sent")
+            for col, v in said
+        )  # fmt: skip
+        lines.append(f"{e(NOT_SENT)} {each}." if said else e(NOT_STATED))
+        lines.append(e(NOT_SENT_END))
+    if record_id in (payload.get(MORE_RECEIVERS_KEY) or ()):
+        lines.append(e(MORE_RECEIVERS))
+    return " ".join(lines)
+
+
 def written_twice_note(conn: sqlite3.Connection, record_id: str) -> str:
     """What a record writes twice and Mabillon stores none of, as HTML: everyone it names, where
     it is stored with no side for that, and a call's two lengths. "" for any other record."""
@@ -1320,14 +1357,19 @@ def written_twice_note(conn: sqlite3.Connection, record_id: str) -> str:
 
 def _import_lists(conn: sqlite3.Connection, record_id: str, *keys: str) -> dict:
     """What the import listed for a record under each of these keys of its coverage."""
+    payload = _import_payload(conn, record_id)
+    return {k: v for k in keys if (v := (payload.get(k) or {}).get(record_id))}
+
+
+def _import_payload(conn: sqlite3.Connection, record_id: str) -> dict:
+    """The coverage of the import a message or call came from."""
     table = "calls" if record_id.startswith("call:") else "messages"
     row = conn.execute(
         f"SELECT s.payload_json FROM {table} r JOIN source_coverage s"  # noqa: S608
         " ON s.source_id = r.source_id WHERE r.id = ?",
         (record_id,),
     ).fetchone()
-    payload = json.loads(row[0]) if row else {}
-    return {k: v for k in keys if (v := (payload.get(k) or {}).get(record_id))}
+    return json.loads(row[0]) if row else {}
 
 
 def _accounts_named(conn: sqlite3.Connection, record_id: str, codes: Iterable[str]) -> str:
@@ -1364,14 +1406,16 @@ TWO_LENGTHS = "This call writes two different lengths, and none is stored:"
 
 
 def item_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
-    """What Mabillon says beside a cited record: as HTML: that it holds two different texts, that
-    it is a call naming several people, what it writes twice with none stored, or that it is from a
-    day near the claim's (`near_day_note`); "" for every other record."""
+    """What Mabillon says beside a cited record, as HTML: that it holds two different texts, that
+    it is a call naming several people, what it writes twice with none stored, that the file does
+    not show it as sent or may leave out receivers of it, or that it is from a day near the
+    claim's (`near_day_note`); "" for every other record."""
     text = invariants.record_text(conn, item.record_id) or ""
     two = TWO_TEXTS if item.record_id.startswith("msg:") and TEXTS_APART in text else ""
     several = group_call_note(conn, item.record_id) if item.record_id.startswith("call:") else ""
     twice = written_twice_note(conn, item.record_id)
-    return " ".join(x for x in (e(two), several, twice, e(near_day_note(conn, item))) if x)
+    held = held_message_note(conn, item.record_id)
+    return " ".join(x for x in (e(two), several, twice, held, e(near_day_note(conn, item))) if x)
 
 
 def record_line(

@@ -159,6 +159,24 @@ sender id read matched the UFDR's.
 | iLEAPP | `viber_chats` | Viber | Sender (Phone) (received only) |
 | iLEAPP | `whatsAppMessages` | WhatsApp | From ID (received only; a group's id is not a sender) |
 
+A row is not read as a message someone sent when its table says otherwise (importer 0.4.6). A sent
+Snapchat row (both tools) whose `Message State Type` is not `COMMITTED` has no direction and no
+sender (`not_shown_as_sent`); neither has any sent row of a table without that column
+(`sent_not_stated`). An ALEAPP WhatsApp row whose `Message Type` is `System Message` is a
+notice the app wrote, so it has neither either (`system_row`). An ALEAPP Snapchat row whose `Record
+Origin` is not `Live` is a recovered row, read as Telegram's are (below). A username or name beside
+an id is kept as the account's display name. A sent iLEAPP Telegram
+row has neither when a part of its `Media and Action Details` gives a message flag of Unsent, Failed
+or Sending, or a message namespace other than Cloud, Local or SecretIncoming (0 to 2): Telegram keeps
+scheduled messages and the texts saved as quick replies in namespaces of their own. A sent iLEAPP
+WhatsApp row has neither when its
+`Metadata Field 226 (scheduled time, observed)` holds a time later than the row's own, or one
+Mabillon cannot read. How iLEAPP writes these two columns was not checked against a real export.
+No other chat table is known to state a send state (ALEAPP's WhatsApp and Telegram, Signal, Viber,
+Facebook Messenger, GroupMe, Kik, TikTok, Instagram, Discord), so their sent rows are read as sent.
+A row of any message table whose direction cell is empty, or says neither sent nor received, is
+listed too (`messages_not_shown_as_sent`), and no check takes its time.
+
 A sender named only by display name gets no account (two people can share one display name),
 and is flagged `sender_name_only`; a sent message whose table does not state the owner's id has
 no sender. A direction other than the view's sent value or a plain received value is unknown
@@ -219,6 +237,13 @@ end).
 | ALEAPP | `get_line_calls` | Line | From ID | End Time less Start Time |
 | iLEAPP | `whatsAppCallHistory` | WhatsApp | Contact ID | Duration H:M:S |
 | iLEAPP | `lineCalls` | Line | Contact MID (the owner from Account ID) | Duration (seconds) |
+
+iLEAPP writes a WhatsApp group call on one row for each other person, all with one call id, where
+only the row of whoever started it is Incoming. Such rows are one call (importer 0.4.6): no
+direction, no caller or callee, everyone named listed beside it, the earliest start and the longest
+length (`rows_of_one_group_call`). Rows with one call id and the same other person may be one call
+held twice: each is imported with its sides and listed (`call_id_of_another_row`), and a count over
+them stays open.
 
 An incoming call goes from the other party to the owner, an outgoing one from the owner to the
 other party; the owner's own id is stated only by iLEAPP Line. iLEAPP WhatsApp's `Missed` Yes
@@ -284,13 +309,26 @@ Direction and parties:
   owner field is stored with no receivers (`received_without_own_account`): the phone's own line
   received it, so storing only the other members would hide it from a check between the sender
   and the owner.
+  A `From Me` 1 row whose `Message Sent` is not Yes is stored with no direction and no sender
+  (`message_sent_is_empty`, importer 0.4.6): iLEAPP leaves that column empty when the phone's own
+  record does not say the message was sent.
+- A Google Messages row marked outgoing with no SMS or MMS copy has no direction and no sender
+  (`sent_not_stated`, importer 0.4.6): the table writes a draft and a failed text as outgoing too,
+  and has no column that says which it is.
 - ALEAPP `Type` (SMS) or `Direction` (MMS) `Received` is incoming and `Sent` outgoing. Draft,
   Outbox, Queued, Failed and any other value are imported with direction unknown and flagged
-  (`not_sent_or_received`), so none counts as sent. A received SMS or MMS is stored with no
+  (`not_sent_or_received`), so none counts as sent. Such an MMS counts as written on the phone
+  (ALEAPP keeps Draft, Outbox and Failed as the phone's own side), unless its `From Address` names
+  someone, the phone's own number too: it is then listed
+  (`messages_with_no_direction_that_name_a_sender`) and may be that party's. A received SMS or MMS is stored with no
   receivers: ALEAPP names the phone's own line only as a sent MMS's `From Address` (marked as
   the owner's under the guards in the importer's module docstring: a number of 7 or more digits
   that no message names as a party, at most two such numbers, every messages table read), never
   on a received row, so the numbers an MMS names may leave it out.
+- An MMS written on the phone may name fewer people than it went to: ALEAPP writes one receiver of
+  an MMS sent to several. Each is listed (`mms_may_have_more_receivers`, importer 0.4.6), and no
+  check reads the people it names as all it went to: an absence, an "exactly" or an "at most"
+  about someone else stays open on it.
 - The time check reads a received phone message stored with no receivers (ALEAPP's received
   SMS and MMS, and iLEAPP's `received_without_own_account` rows) as to the phone's owner when
   the row is incoming, in Native Messages on a LEAPP source that holds one phone, that phone's
@@ -312,14 +350,18 @@ spaces at its ends included (importer 0.4.3; before it an MMS or Google Messages
 them). A part of only spaces is no text.
 
 A phone's store gives each message its own id. When one of the phone's own message tables gives
-an id to more than one message (two `get_sms_mms` rows; MMS rows that state different times,
+an id to more than one message (MMS rows that state different times,
 directions, threads or parties; iOS rows that state different times, directions, senders or
 texts), the output may hold two message stores: two users of one phone, or a store and a copy of
 it. Its message, chat and thread ids then name different things, and its calls may be two
 people's, so importer 0.4.3 refuses the output before storing anything, naming the table and the
 id. Run LEAPP again on one user's data only, with no copy of it, or import the phone's UFDR.
 Before it, a second SMS row stopped the import on a database error, and MMS or iOS rows were
-joined into one message.
+joined into one message. Two `get_sms_mms` rows with one id, read from one store file, are both
+imported (importer 0.4.6): ALEAPP writes the phone's messages and Samsung's spam messages,
+which have ids of their own, in one table. Each is then named by its place in the table (`message_id_of_another_row`), and two that
+repeat time, type, number and text are listed as possible copies (`same_text_under_one_id`). Rows
+from two store files are still refused.
 
 iOS writes U+FFFC (the object replacement character) in a message's text where an attachment
 sits; it is removed from the text, and the attachment is recorded on its own.
@@ -511,7 +553,7 @@ the file it names, and no other text is read as a path) is there a multiple of k
 keeps the lowest row ids, one per k rows, and sets the rest aside: `rows_skipped`
 `same_database_read_twice` on the coverage summary's attention line, and each copy mapped to the
 row kept in `leapp.rows_read_twice`. A table whose rows are not all held that multiple keeps
-every row (an SMS table refuses the output, see "What is read" above), and fails closed: each
+every row (an SMS table names such rows by their place, see "What is read" above), and fails closed: each
 message or call stored from any of its rows is flagged
 `may_be_read_twice` and listed as a possible copy (`numbered_copy_records`), so a count over it
 is inconclusive; a message built from several rows (an MMS's or an iOS message's parts, a
@@ -529,6 +571,10 @@ starts). Then the tables it read are whole for the databases it parsed, and the 
 still needs records on the named app in the source. A run whose manifest gives any other status
 is `unknown`, since a table may have been cut short. A profile run is a `curated_report`, and an
 iTunes backup is `unknown`; none of these can show absence.
+
+LEAPP's manifest also lists its modules and how each ended. One that ended with anything but
+`Complete` or `No files found` left no table to miss, so it is listed (`leapp_modules_stopped`), and
+the app it reads, or the phone's own messages or calls, is not read in full (importer 0.4.6).
 
 A table Mabillon reads counts as read only when it was read through. If the manifest lists it
 but its table is missing from the database, or a chat app's conversation view names no text,

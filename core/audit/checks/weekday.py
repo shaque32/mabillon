@@ -22,6 +22,7 @@ from core.audit.checks._common import (
     involves_all,
     local_str,
     messages_with_text,
+    not_shown_as_sent,
     parties,
     sentences,
     two_texts,
@@ -61,7 +62,10 @@ class WeekdayCheck(TemplateCheck):
     # 1.2.5: a record that holds two different texts leaves the day open (`two_texts`).
     # 1.2.6: a date outside 1990 to the import day plus two days is no usable time
     # (core/usable_time.py).
-    version = "1.2.6"
+    # 1.2.7: a sent MMS with the words that names another receiver, where its source may leave out
+    # others, keeps it from passing (`CaseData.more_receivers`).
+    # A message its source does not show as sent leaves the day open (`CaseData.not_sent`).
+    version = "1.2.7"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:
@@ -112,7 +116,8 @@ class WeekdayCheck(TemplateCheck):
             r
             for r in rows
             if party_ids
-            and incomplete(r)
+            # its source may leave out a receiver of a sent MMS
+            and (incomplete(r) or (r.more_receivers and not involves_all(r, party_ids)))
             # With one party named, a message from anyone may be to that party (CodeRabbit on
             # #264); with two, a known sender must be one of them.
             and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
@@ -141,6 +146,8 @@ class WeekdayCheck(TemplateCheck):
         if not rows:
             return inconclusive("None found. Not found does not mean the message was never sent")
 
+        if held := [r for r in rows if r.id in data.not_sent]:
+            return inconclusive([not_shown_as_sent(r) for r in held], tuple(r.id for r in held))
         if torn := [r for r in rows if two_texts(r)]:
             return inconclusive([str(two_texts(r)) for r in torn], tuple(r.id for r in torn))
 
