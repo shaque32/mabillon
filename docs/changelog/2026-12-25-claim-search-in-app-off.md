@@ -249,9 +249,13 @@
   ("ADEYEMI made two calls": this phone shows only those with its user). Checker 0.13.3. Replayed:
   none of the 2,327 ends another way; both sets of 200 as before (0 wrong, 60 and 68 right).
   Ninth review, 2026-12-31: other wordings of the same five kinds pass. Two were slips in the code
-  and are fixed: a wrong first name that opens a sentence or follows "from" ("Mario Diaz texted
-  QUILL", from Marco Diaz) and "ADEYEMI made two phone calls". The others are not closed one by one:
-  they are named under "Still open". Checker 0.13.4; the replays end as above.
+  and are fixed: most wrong first names that open a sentence or follow "from" ("Mario Diaz texted
+  QUILL", from Marco Diaz; not one that is also a plain word or a title, such as "Will Diaz") and
+  "ADEYEMI made two phone calls". The others are not closed one by one: they are named under "Still
+  open". Checker 0.13.4; the replays end as above.
+  Tenth review, 2026-12-31: three lines of this note said less passes than does. They are corrected
+  here and under "Still open", and the code is unchanged. Shayan chose on 2026-12-31 to merge the
+  step, switched off, with these known limits.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -290,13 +294,16 @@
   the 10", "asking for five" on "bring 4 or 5", "$200 by Friday" on "need 300 by friday, 200 by
   monday", "12 guys" on "room 12, 3 guys"); a named time or a clock that code does not know ("Saint
   Patrick's Day", "one weekend in March", "the second Wednesday in March", "the second quarter of
-  2026", "springtime", "10:00 WAT"); one text on two records when the sentence says it in two verbs
-  ("sent QUILL a text and asked for $300", "texted QUILL; the text asked for $300"), and what a call
-  is said to have asked ("phoned QUILL and asked for $300"); a month, a season or "Eve" as a name
-  before other words than "texted" or "called" ("June's text", "June reached out"), and "Ms. Diaz";
-  and a count of all somebody did in other wordings ("Two calls were made by ADEYEMI", "a couple of
-  calls", "dialed out twice", "was on five calls"). No list here is whole: each review that wrote
-  wordings against the code found others.
+  2026", "springtime", "10:00 WAT"); one text on two records, in many wordings
+  ("sent QUILL a text and asked for $300", "texted QUILL asking for $300 and where QUILL was", "in a
+  single text asked QUILL where QUILL was and asked for $300"), and what a call is said to have asked
+  ("phoned QUILL and asked for $300"); a wrong name that is also a plain word, a month, a season or a
+  title, before any verb, "texted" and "called" included, and wherever it stands ("Holly texted
+  QUILL", "Spring texted QUILL", "June reached out", "June's text", "Eve called QUILL", "QUILL got a
+  text from Eve"), also as a wrong first name before the right last one ("Will Diaz", "May Diaz",
+  "Eve Diaz" and "Guy Diaz" for Marco Diaz), and other titles ("Ms. Diaz", "Dr. Diaz"); and a count of all somebody did in other wordings ("Two calls were made by ADEYEMI", "a couple of
+  calls", "dialed out twice", "was on five calls"). The examples are not the whole of any kind: other
+  wordings of each pass too, and each review that wrote wordings against the code found others.
   Still open, right ones that are held back: a count split in two ("six by A and five by B"); an
   hour or weekday the message itself speaks of ("a ride on Monday"); "not", "last" and "came first"
   beside a record; a count with no days in its sentence in some wordings; "18 calls in total", "the
