@@ -114,16 +114,17 @@ demo to a clean copy.
       review as each one finishes.
 4. **Review.** For each claim, accept or dismiss the evidence, then confirm or override the
    verdict. Each decision goes into the hash-chained audit log under your name, with an
-   override's note. The reason you type for an evidence decision is stored with that decision but
-   is not itself covered by the chain.
+   override's note. The reason you type for an evidence decision is in the log too. If it is
+   changed outside Mabillon, the case is blocked.
 5. **Report.** Press **Save the report**. The saved report is a plain, unencrypted file: store it
    as you would any case work product.
 
 ## 5. When an import is unverified
 
-Mabillon's Cellebrite UFDR and Magnet AXIOM readers were built from documentation and synthetic
-samples and have **not been checked on a real export**. The screen and the report mark those
-sources "unverified".
+Mabillon's Cellebrite UFDR reader has been tested only on exports of public test phones (Reader
+7.48). Its Cellebrite Excel and PDF and Magnet AXIOM readers have **not been checked on a real
+export**, and iLEAPP and ALEAPP output is not in the tested set. The screen and the report say so
+for each file.
 
 1. On **Set up and run**, open step 1. Under each file it lists the records Mabillon skipped and
    the values it could not read, with the location in the report.
@@ -138,8 +139,9 @@ sources "unverified".
 4. Until the counts match, confirm any finding that rests on that source in the original tool
    before you rely on it.
 5. Forwarded or quoted messages fail closed: Mabillon warns on them and never lets them support or
-   contradict a claim, but their sender field still shows the forwarder and the original text is
-   not imported. Check authorship and content of any forwarded message in the
+   contradict a claim, but their sender field still shows the forwarder. Where the export holds the
+   original message, it is imported as a record of its own, and it never supports or contradicts a
+   claim either. Check authorship and content of any forwarded message in the
    original tool.
 
 Tell the Mabillon team about every mismatch. It is the most useful thing a pilot can send us.

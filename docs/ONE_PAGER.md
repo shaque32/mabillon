@@ -1,6 +1,7 @@
 # What Mabillon does and doesn't do
 
-One page for forensic examiners. Mabillon is alpha software, tested on synthetic cases only.
+One page for forensic examiners. Mabillon is alpha software, tested on
+synthetic cases and public test phones, never on a real case.
 
 ## In one line
 
@@ -39,7 +40,8 @@ the judgment.
 ## What it doesn't do
 
 1. **It doesn't decide for you.** No opinion, no conclusion about any person. Any opinion is
-   yours, and you can override any status.
+   yours, and you can override any status. To mark a claim supported, you first accept evidence for
+   it.
 2. **It doesn't replace your tools.** It does not extract phones, recover data, or replace
    Cellebrite, AXIOM or your own review of the source data.
 3. **It doesn't treat "not found" as "did not happen".** Each search says what it covered. A
@@ -47,8 +49,8 @@ the judgment.
 4. **It doesn't link identities on its own.** Links between a number, a handle and a person stay
    proposed until you confirm them.
 5. **It makes no speed or accuracy claim.** There is no accuracy figure for real cases: Mabillon has
-   been measured on synthetic cases only, and no figure is published until it is measured on real
-   extractions. UFDR is tested only on Cellebrite
+   been measured only on synthetic cases and public test phones, and no figure is published until it
+   is measured on real extractions. UFDR is tested only on Cellebrite
    Reader 7.48 exports of public test phones; Cellebrite Excel and AXIOM are not yet tested on
    real exports.
 
