@@ -39,6 +39,7 @@ from core.llm.runtime import GenerationParams
 from core.report.html import render_report
 from core.review import audit_log
 from core.review.actions import (
+    ReviewError,
     answer_zone_question,
     decide_claim_part,
     set_claim_status,
@@ -909,6 +910,33 @@ def test_verify_bundle_runs_the_searches_and_checks_again_without_a_model(audite
     assert not failed(findings), [f for f in findings if f.level == FAIL]
     (f,) = [f for f in findings if f.check == "claim search"]
     assert f.level == PASS and "2 rounds on 1 claims give the same searches" in f.detail
+    conn.close()
+
+
+def test_the_log_binds_the_search_s_model_run_and_one_of_an_earlier_audit(audited, tmp_path):
+    """Found by the free rehearsal of the v6 run, 2027-01-01: each round's entry covers its call
+    with the model run it names, yet a whole bundle noted the search's run as not bound, so no
+    case with the search on, or whose audit had stopped once, verified in full."""
+    conn = _copy(audited[0], tmp_path)
+    first = {
+        r[0] for r in conn.execute("SELECT id FROM model_runs WHERE purpose = ?", (cs.PURPOSE,))
+    }
+    comps = _components(conn, on=False)
+    comps.claim_search = cs.create(conn, cloud_model=_Cloud(conn, [ASK, GOOD]), template=PROMPT)
+    pipeline.run_audit(conn, comps, claim_ids=["C05"])
+    ids = [r[0] for r in conn.execute("SELECT id FROM model_runs WHERE purpose = ?", (cs.PURPOSE,))]
+    assert len(first) == 1 and len(ids) == 2
+    notes = [f.detail for f in verify_bundle(_export(conn, tmp_path / "b.zip")) if f.level == NOTE]
+    assert not any(i in n for i in ids for n in notes), notes
+    for n, i in enumerate(ids):  # and one that changed after its calls were logged fails
+        folder = tmp_path / f"edited{n}"
+        folder.mkdir()
+        edited = _copy(conn, folder)
+        edited.execute("UPDATE model_runs SET model_name = 'another' WHERE id = ?", (i,))
+        edited.commit()
+        with pytest.raises(ReviewError, match="model calls: a model call recorded by entry"):
+            _export(edited, folder / "b.zip")
+        edited.close()
     conn.close()
 
 

@@ -1119,7 +1119,14 @@ def _rows(conn: sqlite3.Connection, run: dict[str, Any], out: _Out, known: dict[
         if isinstance(e.get("rows_sha256"), str)
     }
     ev = [e for c in entries for e in run["manifest"][c]["evidence"]]
-    calls = [cid for e in entries.values() for cid in export.entry_calls(e)]
+    # every logged call, also the claim search's and an earlier or stopped audit's: its entry's
+    # digest covers the model run it names, and _calls fails one that changed
+    calls = [
+        cid
+        for _seq, _at, _actor, act, p in _log(conn)
+        if act in (pipeline.CLAIM_ACTION, claim_search.ROUND_ACTION)
+        for cid in export.entry_calls(p)
+    ]
     covered: set[str] = set()
     for sql, ids in (
         ("SELECT model_run_id FROM evidence_items WHERE id = ?", ev),
@@ -1135,8 +1142,8 @@ def _rows(conn: sqlite3.Connection, run: dict[str, Any], out: _Out, known: dict[
         out.add(
             NOTE,
             "rows",
-            f"{len(other)} model runs bundle.json lists are named by no audited row (e.g. an "
-            f"earlier audit's, or one whose answers were all reused), so their model, prompt, "
+            f"{len(other)} model runs bundle.json lists are named by no logged row or model call "
+            f"(e.g. one this bundle leaves the calls of out), so their model, prompt, "
             f"settings and start time are not bound to the log: {', '.join(other[:5])}"
             + (" ..." if len(other) > 5 else ""),
         )

@@ -227,7 +227,7 @@ something could not be checked, and 1 when anything failed:
 
 NOT VERIFIED lines say what could not be checked: a labeler that stored no model answers (the eval's
 stand-ins), cases audited before `cloud.received` or the run, claim and row digests existed,
-hosted answers no digest names, model runs no audited row names (an earlier audit's), claims
+hosted answers no digest names, model runs no logged row or call names, claims
 an older Mabillon proposed and no audit recorded, the
 government document's import (not logged), original files not supplied, and what a scoped
 bundle left out.
