@@ -29,6 +29,12 @@ NOT_CHECKED = (
     "All of these words are the claim's own, not findings. Mabillon did not check whether any of"
     " them is right or is in the files."
 )
+# where the claim search looked through the records after all
+SEARCHED = "The AI then searched the records for it: see What the AI found for this claim."
+NOT_SAID = (
+    "All of these words are the claim's own, not findings. This list does not say whether any of"
+    " them is right."
+)
 NOTHING = (
     "Mabillon could not pick out any name, phone number, date, time, app or quoted words in this"
     " claim. It may still name some."
@@ -77,6 +83,7 @@ _TIME = re.compile(
 _NUMBER = re.compile(
     r"(?<![\w+])(?:\+?1[\s.\-]?)?(?:\(\d{3}\)|\d{3})[\s.\-]?\d{3}[\s.\-]?\d{4}(?!\w)"
 )
+_LAST_FOUR = r"(?:\bending (?:in|with) {0}(?!\w)|(?<!\w){0} (?:number|line|phone)\b)"  # of a number
 _QUOTED = re.compile(r"[\"“]([^\"“”]+)[\"”]")
 _APPS = (
     "whatsapp telegram viber facetime skype zoom snapchat instagram facebook messenger kik wickr"
@@ -208,6 +215,8 @@ class Block:
         for part, marked in parts:
             if marked or names.has(part) or names.app(part) or _digits(part) or _TIME.search(part):
                 continue
+            if re.fullmatch(r"\d{4}", part) and re.search(_LAST_FOUR.format(part), self.text, re.I):
+                continue
             self.wrong(part, "a name, number, date, time, app or quoted words")
 
     def not_picked(self, parts: list[tuple[str, bool]], names: _Names) -> None:
@@ -233,8 +242,9 @@ class Block:
     def read(self) -> None:
         r = self.r
         picked, rest = self.listed(PICKED), self.listed(REST)
+        last = NOT_SAID if searched(r) else NOT_CHECKED
         want = [TITLE, PICKED if picked is not None else NOTHING]
-        want += [REST, NOT_CHECKED] if rest is not None else [NOT_CHECKED]
+        want += [REST, last] if rest is not None else [last]
         tags = ["summary", *["p"] * (len(want) - 1)]
         for k, tag, w in zip(self.kids, tags, want, strict=False):
             if not k.is_a(tag):
@@ -260,6 +270,12 @@ class Block:
         r.rest(self.n)
 
 
+def searched(r: PageReader) -> bool:
+    """Whether the claim search ran a search for the claim of this page."""
+    s = r.words.search.claims.get(r.claim.id) if r.claim is not None else None
+    return s is not None and any(a.get("ok") for a in s.asked)
+
+
 def _next(n: Node, step: int) -> Node | None:
     """The element right before or after this one."""
     kids = [k for k in n.parent.kids if isinstance(k, Node)] if n.parent else [n]
@@ -269,12 +285,12 @@ def _next(n: Node, step: int) -> Node | None:
 
 @rule("claim", "div.v-blocks>p")
 def _none_searched(r: PageReader, n: Node) -> object:
-    """The line above the lists, only there."""
-    if r.said(n) != NONE_SEARCHED:
+    """The line above the lists, only there: whether the records were searched for the claim."""
+    if r.said(n) not in (NONE_SEARCHED, SEARCHED):
         return GO
     below = _next(n, 1)
     if below is None or not below.is_a("details", "claim-words"):
-        r.fault("wrong text", n, NONE_SEARCHED, "this only above the lists of the claim's words")
+        r.fault("wrong text", n, r.said(n), "this only above the lists of the claim's words")
     r.whole(n)
     return None
 
@@ -285,9 +301,9 @@ def _own_words(r: PageReader, n: Node) -> object:
         r.fault("wrong text", n, TITLE, "nothing: only an untested claim has this block")
         return None
     r.claim_words += 1
-    above = _next(n, -1)
-    if above is None or r.said(above) != NONE_SEARCHED:
-        r.fault("missing text", n, "", NONE_SEARCHED)
+    above, said = _next(n, -1), SEARCHED if searched(r) else NONE_SEARCHED
+    if above is None or r.said(above) != said:
+        r.fault("missing text", n, "", said)
     if "open" in n.attrs:
         r.fault("wrong text", n, "open", "a closed fold")
     if r.claim_words > 1:

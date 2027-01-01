@@ -210,6 +210,26 @@ def wrong_not_sent(
 # ------------------------------------------------------------------ the stored record beside it
 
 
+def whole_in(party: str, cell: str) -> bool:
+    """Whether a cell names this person whole, beside other words or other people ("Ann Lee
+    (+15550002222)", "15550002222@s.whatsapp.net"): never by a part of a longer number, name or
+    address, so 5550002222 is not in +15550002222, nor in +1 (555) 000-2222."""
+    if len(party) < 5:
+        return False
+    for m in re.finditer(re.escape(party), cell):
+        before, after = cell[: m.start()], cell[m.end() :]
+        if re.search(r"[\w+@]$|\w[.\-]$", before) or re.match(r"\w|[.\-]\w", after):
+            continue
+        if party[0].isdigit() and re.search(r"[\d+][ ().\-]*$", before):
+            continue
+        if party[-1].isdigit() and re.match(r"[ ().\-]*\d", after):
+            continue
+        if after.startswith("@") and not party.lstrip("+").isdigit():
+            continue
+        return True
+    return False
+
+
 def wrong(
     said: Said,
     kind: str,
@@ -222,7 +242,7 @@ def wrong(
     """Each stored value the row's own field does not state: which, as stored, what it says."""
 
     def stated(party: str, by: frozenset[str]) -> bool:
-        return party in by or (not said.whole and len(party) > 4 and any(party in x for x in by))
+        return party in by or (not said.whole and any(whole_in(party, x) for x in by))
 
     if said.times is not None:
         # a source may write a time to the second beside one to the millisecond
@@ -324,9 +344,10 @@ class Head:
     @classmethod
     def of_leapp(cls, manifest: Mapping[str, object]) -> Head:
         """A LEAPP run over a whole file system with every module, and finished, is a full
-        extraction; one with a profile holds what the profile named."""
+        extraction; one with a profile holds what the profile named, and one on a single file what
+        that file holds, which is no extraction of a phone."""
         kind = str(manifest.get("param_type") or "").strip().lower()
-        files = kind in ("fs", "tar", "zip", "gz", "tgz", "file")
+        files = kind in ("fs", "tar", "zip", "gz", "tgz")
         types = frozenset({"file_system" if files else "logical" if kind == "itunes" else ""})
         done = manifest.get("processing_status") == "Complete"
         if not done or kind == "itunes":
@@ -398,6 +419,7 @@ _FOR = (
     re.compile(r"Rule 3: every core assumption is covered and "),
     re.compile(r"Rule 3: every core assumption is covered, and some of the support was accepted"),
     re.compile(r"Rule 3c': every core assumption passed its code checks "),
+    re.compile(r"Rule 5b: every part of the claim is shown by what it rests on, and was "),
 )
 _LATER = "Contradiction found, confirm to finalize"
 _AGAINST = (
@@ -405,6 +427,10 @@ _AGAINST = (
     re.compile(r"Rule 1b: "),
     re.compile(r"Rule 1c: contradicted on its date\."),
     re.compile(r"Rule 1c: an expert confirmed that "),
+    re.compile(
+        r"Rule 5a: .+ differs from .+ \((?:accepted by an expert|an expert's own finding)\)\.$",
+        re.S,
+    ),
 )
 
 

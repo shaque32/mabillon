@@ -17,11 +17,13 @@ from eval.fidelity.case_words import (
     Check,
     Claim,
     Item,
+    as_written,
     by_name,
     shown,
 )
 from eval.fidelity.count_left import dismissed, unsettled
 from eval.fidelity.near_misses import CLAIM_DATE, DATE, near, steps
+from eval.fidelity.search_log import asked_for
 
 R0, R1 = "\ufdd4", "\ufdd5"  # around a record's id that a link stands for
 LINKED = re.compile(f"{R0}(.*?)@?{R1}")  # "@" after the id: the link carries the record's time
@@ -89,6 +91,15 @@ NOTHING = "No check settles any part of this claim."
 NO_SUPPORT_YET = (
     "No expert or counsel has accepted supporting evidence on an observed phone record that"
     " counts for this claim yet. AI review sorts evidence but cannot make a claim supported."
+)
+PARTS_STEP = (
+    "The AI proposed a reading of the records for {} of this claim. Check each against its records"
+    " on the claim page, then accept it, reject it or decide it yourself."
+)
+PARTS_UNREAD = "The last verdict run did not read what was decided on its parts. Re-run verdicts."
+PARTS_WAIT = (
+    "The claim search read this claim part by part, and some parts wait for an expert's decision."
+    " A part counts for nothing until then."
 )
 WHOLE = {
     "3": "Every part of the claim that has to be true is backed, and an expert accepted the"
@@ -164,7 +175,19 @@ class ClaimStates:
         return v is not None and (
             any(x[4] > v.at for it in c.items for x in it.reviews)
             or c.id in self.words.history.answered
+            or self.parts_unread(c)
         )
+
+    def parts_unread(self, c: Claim) -> bool:
+        """What stands on the parts of the claim may change a verdict that was reached without
+        it. An examiner's own verdict waits for nothing."""
+        s, v = self.words.search.claims.get(c.id), c.verdict
+        return s is not None and s.unread and not (v is not None and v.note is not None)
+
+    def parts_waiting(self, c: Claim) -> int:
+        """The parts of the claim the search answered that no examiner has decided."""
+        s = self.words.search.claims.get(c.id)
+        return s.waiting if s is not None else 0
 
     @property
     def decided_after(self) -> int:
@@ -339,7 +362,9 @@ class ClaimStates:
         out: list[tuple[int, str]] = []
         if edited := self.words.history.edited.get(c.id):
             out.append((0, f"Claim {edited} changed after the audit. Run the full audit again."))
-        if self.untested(c) and not self.signed(c):
+        if (parts := self.parts_waiting(c)) and v.verdict == "unproven":
+            out.append((1, PARTS_STEP.format(plural(parts, "part"))))
+        elif self.untested(c) and not self.signed(c):
             out.append(
                 (
                     1,
@@ -386,7 +411,9 @@ class ClaimStates:
             out.append((2, OWNER_ONLY[1]))
         if against:
             out.append((3, f"{plural(against, 'contradicting or complicating item')} to review."))
-        if self.decided_since(c):
+        if self.parts_unread(c) and not self.needs_audit(c):
+            out.append((4, PARTS_UNREAD))
+        elif self.decided_since(c):
             step = "Run the full audit again." if self.needs_audit(c) else "Re-run verdicts."
             out.append((4, f"Something was decided after the last verdict run. {step}"))
         if not self.signed(c):
@@ -452,6 +479,10 @@ class ClaimStates:
             elif no == "1c":
                 line = self.near_line(c, reason) or line
                 if line in out:  # one record named on two parts is one line
+                    continue
+            elif no.startswith("5"):
+                line = self.part_line(c, no, reason)
+                if no == "5c" and line in out:  # the undecided parts are one line
                     continue
             elif no == "2" and a is not None and a.id in v.coverage:
                 covered, tier = v.coverage[a.id]
@@ -592,6 +623,54 @@ class ClaimStates:
             "Nearest record, which decides nothing until an expert says the claim is about it:"
             f" {shown(k.detail)}" + (f" Record: {self.links(k.records, 3)}." if k.records else "")
         )
+
+    def part_line(self, c: Claim, no: str, reason: str) -> str:
+        """What the parts of the claim rest on and who decided them (rule 5), each worked out from
+        the parts the rules were given, and why they do not carry the claim."""
+        said = reason.partition(": ")[2]
+        given = [
+            g
+            for g in self.words.search.given.get(c.id, ())
+            if said.startswith(as_written(repr(g.part.words), c.text))
+        ]
+        g = given[0] if given else None
+        x = g.part if g is not None else None
+        rest = said[len(as_written(repr(x.words), c.text)) :] if x is not None else ""
+        if no == "5c" and x is not None:
+            if rest == ": no expert or counsel has decided it." and x.stands is None:
+                return PARTS_WAIT
+            if (
+                rest
+                == " is open: the records found do not settle it (a model's reading, not reviewed)."
+                and (x.stands is None and x.finding == "open")
+            ):
+                return PARTS_WAIT
+        if not self.words.search.holds(c.id, no, said):
+            return f"{UNREADABLE} {reason}"
+        if no in ("5a", "5b") and x is not None and x.stands is not None:
+            how = {
+                "own": "An expert's own finding.",
+                "accept": "Accepted by an expert.",
+            }.get(x.stands.did, UNREADABLE)
+            ids = [i for i, _ in x.records]
+            ids = sorted(ids) if no == "5a" else ids
+            on = [self.links(ids, 5)] if ids else []
+            if no == "5a":
+                return (
+                    f"The records say something else than \u201c{x.words}\u201d: {on[0]}. {how}"
+                    if on and x.found == "differs"
+                    else f"{UNREADABLE} {reason}"
+                )
+            if x.found not in ("shown", "confirm"):
+                return f"{UNREADABLE} {reason}"
+            for y in x.searches:
+                on.append(f"{plural(y['found'], 'record')} found by a search ({asked_for(y)})")
+            if g is not None and g.held:
+                on.append(f"confirmed in the case by {g.held}")
+            none = "the expert's own word" if x.stands.did == "own" else "no record"
+            return f"\u201c{x.words}\u201d rests on {'; '.join(on) or none}. {how}"
+        said = shown(said)
+        return said[:1].upper() + said[1:]
 
     def group(self, key: tuple[str, ...], ids: list[str]) -> str:
         """The records a label sets against one part, as one line."""

@@ -257,7 +257,10 @@ def _says(r: PageReader, n: Node, s: Standing) -> None:
     head = f"What it says now {counted(len(s.claims), 'claim')} {_prepared(r, n)}"
     kids = stack(r, n, [("div.k-gh", head), ("ul.rep-tally", None)])
     if len(kids) == 2:
-        rows = [f"{len(cs)} {name} {_rests(s, name, cs)}" for name, cs in s.named()]
+        rows = [
+            f"{len(cs)} {name} {_before(_rests(s, name, cs), _behind(s, cs))}"
+            for name, cs in s.named()
+        ]
         stack(r, kids[1], [("li", x) for x in rows])
 
 
@@ -292,6 +295,25 @@ def _prepared(r: PageReader, n: Node) -> str:
         return f"Prepared by {me}. T{all_[1:]} {be} by {others[0][1]}."
     each = ", ".join(f"{who} {k:,}" for k, who in others)
     return f"Prepared by {me}. T{all_[1:]} are by others: {each}."
+
+
+def _before(said: str, then: str) -> str:
+    """What a group rests on ends in a full stop only where another sentence follows."""
+    return f"{said.removesuffix('.')}. {then}" if said and then else said or then
+
+
+def _behind(s: Standing, claims: list[Claim]) -> str:
+    """Those whose verdict was reached before what was decided on the parts of the claim. A
+    decision on a record that no verdict has read yet stays unread here."""
+    late = [c.id for c in claims if s.s.parts_unread(c)]
+    if not late:
+        return ""
+    which = listed(late) if len(late) <= LISTED else f"{len(late)} of these"
+    one = len(late) == 1
+    return (
+        f"{which} {'is' if one else 'are'} not current: the last update did not read what was"
+        f" decided on {'its' if one else 'their'} parts."
+    )
 
 
 def _rests(s: Standing, name: str, claims: list[Claim]) -> str:
