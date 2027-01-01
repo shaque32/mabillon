@@ -189,7 +189,7 @@ SAID: dict[str, tuple[str, list[str]]] = {
         ["saying that he had a .380", "saying that he had a .45", "saying that he had a .22"],
     ),
     "its a glock 43x": (
-        "saying it was a Glock 43X",
+        "",  # "saying it was a Glock 43X" is right, and held back: "it was" may name somebody
         ["saying it was a Glock 43", "saying it was a Glock 19", "offering a Glock 43"],
     ),
     "im at the corner of 3rd and main": (

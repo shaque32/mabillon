@@ -9,7 +9,7 @@ owner only
 Any other word there leaves the part open, as shown and as differs. So nobody has to decide whether
 a word is a name. What the record's text, an address, a handle, a chat's title or a saved contact
 spells is no link between a person and an account. What a message says of a third person is no such
-place.
+place, and only there, where the claim tells what was said, does a word of the message count.
 """
 
 from __future__ import annotations
@@ -115,6 +115,7 @@ _BETWEEN = re.compile(
     r"|message)(?= with (?!an? |no |the (?!\w+[,.;])))|spoke|talked|traffic"
     r"|conversations?|exchanges?|exchanged|originated|is|was|were) with"
     r"|signed|sender:|caller:|from:|to:) (?=\S)"
+    r"|(?<=[\0\x02\"”'’]) ?[-–—]{1,2} ?(?=\S)"
 )
 _PREDICATE = re.compile(
     r"\b(?:texts?|messages?|calls?|requests?|pleas?|words?) (?:was|were|is|are) (?=(?:the|an?|his"

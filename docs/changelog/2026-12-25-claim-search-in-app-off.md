@@ -338,7 +338,9 @@
   a closed list that names nobody ("the sender", "somebody", "the text"). Any other word there
   leaves the part open, as shown and as differing. A name of somebody tied to another account may be
   stated as differing where an expert tied every side of the record. What a message says of a third
-  person is no such place, except after "from", "by" and "as". A title before a tied last name ("Ms.
+  person is no such place, except after "from", "by" and "as". A word of the message itself counts
+  only there, where the claim tells what was said: on "its smoke need 300 asap", neither "Smoke
+  asked for 300" nor "The text asking for 300 was Smoke's" passes. A title before a tied last name ("Ms.
   Marsh" for a Toby Marsh) is open until an expert records it as that person's name.
   A time that ends the sentence ("asking for 300 on Thu") is the claim's own now unless the message
   says it ("at night" still passes on "need 300 tonight").
@@ -346,16 +348,27 @@
   lists before it. Tried on 2027-01-01 through one Accept to the verdict, on a number nobody is tied
   to: the review's sentences and variants of them (0 of 742 passed), and 378 places with each of 128
   words for somebody (96,768 tries: 6 passed, all "the prior" before "request", "text" or "number",
-  where it means the earlier one). The first run of that second list had let 361 of 48,384 through,
+  where it means the earlier one), and 423 places with each of 25 words the message itself holds
+  (21,150 tries, none passed). A second session's own lists, about 6,000 tries of wordings not shared
+  with whoever wrote the rule, let no untied name through but one nickname signed after a dash,
+  closed since; of the words for somebody only "the contact" and "the party" passed, which name
+  nobody. The first run of that second list had let 361 of 48,384 through,
   and the places it found were added, so these are figures for sentences the rule was fitted to.
   Tests: `tests/test_claim_doer.py`.
-  What it costs, both sets of 200: 0 wrong, 51 and 60 right (56 and 62 before); with the key 2 and
-  15. Run 3: 191 of 320 (206 before). Of the 1,387 right stored answers 1,110 pass (1,245 before).
+  What it costs, both sets of 200: 0 wrong, 47 and 53 of 100 right (56 and 62 on 0.15.0); with the
+  key 2 and 13 wrong ones pass. Run 3: 180 of 320 (206 before). Of the 1,387 right stored answers
+  1,055 pass (1,245 before). So about half of the right answers on sentences written by readers who
+  had not seen the code reach the examiner, and the rest are left open. Of the 160 made-up wrong
+  answers below, 67 still pass, after fixes made with them in hand.
   Right parts it holds back: a label the document gives a number ("CW-1", "the BUYER", "SUBJECT-2"),
   the name a phone saved for an account ("the contact saved as Mom"), a name the writer of a message
-  gives, a role in what a text tells ("the driver called"), and "Mr. Diaz". About 20 of our own test
-  sentences of these kinds are open now and their tests say so. The model may ask the examiner to
-  confirm whose a number is; such a part passes once the examiner has tied the two.
+  gives, a role in what a text tells ("the driver called"), "Mr. Diaz", a service, a street or a
+  group only the message or the chat's title names ("QUILL got a Lamp House code"), and an everyday
+  thing the message speaks of where somebody may stand ("The picnic was announced by", "With the
+  trailer stuck"). About 35 of our own test sentences of these kinds are open now and their tests
+  say so. An expert has to tie the account to a person first before a part that names them can
+  pass. The model may ask the examiner to confirm whose a number is; such a part passes once the
+  examiner has tied the two.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.

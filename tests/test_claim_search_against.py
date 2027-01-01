@@ -185,10 +185,6 @@ def test_a_plain_contradiction_does_not_pass(claim: str, texts: list[str]) -> No
             "QUILL gave ADEYEMI two prices, 200 for the lamp and 90 for the desk.",
             [">200 for the lamp, 90 for the desk"],
         ),
-        (
-            "The picnic was announced by ADEYEMI as taking place on Saturday, March 14.",
-            ["<picnic sat mar 14 at the park"],
-        ),
         ("QUILL told ADEYEMI that he had seen it on Facebook.", [">saw it on fb"]),
         (
             "ADEYEMI told QUILL that she had switched to Signal.",
@@ -228,16 +224,21 @@ def test_what_is_no_plain_contradiction_passes(claim: str, texts: list[str]) -> 
     assert _split(claim, texts) == ""
 
 
+def test_a_thing_the_message_speaks_of_is_held_back_where_somebody_may_stand() -> None:
+    claim = "The picnic was announced by ADEYEMI as taking place on Saturday, March 14."
+    assert "no expert tied it" in _split(claim, ["<picnic sat mar 14 at the park"])
+
+
 @pytest.mark.parametrize(
     ("claim", "texts", "ok"),
     [
-        # a code of another service
+        # a code of another service; a service only its message names is held back, right or wrong
         ("QUILL got a PayPal code, 254176.", ["<254176 is your Venmo code. Do not share"], False),
         ("QUILL got a Google verification code.", ["<Your Uber code is 4471."], False),
-        ("QUILL got a CashApp code, 254176.", ["<Your Cash App code is 254176"], True),
+        ("QUILL got a CashApp code, 254176.", ["<Your Cash App code is 254176"], False),
         # whose code it is stands in no message
         ("QUILL got a Lamp House code, 254176.", ["<Your Verification Code is 254176"], False),
-        ("QUILL got a Lamp House code, 254176.", ["<Your Lamp House code is 254176"], True),
+        ("QUILL got a Lamp House code, 254176.", ["<Your Lamp House code is 254176"], False),
         ("QUILL got an SMS code, 254176.", ["<Your Venmo code is 254176"], True),
         # a question quoted as a statement
         ('ADEYEMI told QUILL, "you were up there."', ["<odd. you were up there, right?"], False),
@@ -265,11 +266,11 @@ def test_what_is_no_plain_contradiction_passes(claim: str, texts: list[str]) -> 
         ("ADEYEMI told QUILL that the parcel had reached her.", ["<got the parcel"], True),
         ("QUILL told ADEYEMI that he had it himself.", ["<need the ladder", ">otto has it"], False),
         ("QUILL told ADEYEMI that he had it himself.", ["<otto has it?", ">no, i have it"], True),
-        # a number that counts what the claim then lists, and an hour of the message
+        # streets only the message names are held back, and an hour of the message
         (
             "ADEYEMI listed three shops for QUILL: Alder St, Main St and Oak St.",
             ["<shops are Alder St, Main St, Oak St"],
-            True,
+            False,
         ),
         (
             "ADEYEMI listed four shops for QUILL: Alder St, Main St and Oak St.",

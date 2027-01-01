@@ -223,3 +223,41 @@ def test_a_day_that_does_something_is_a_name(ask, day: str) -> None:
     for text in (f"{day} texted QUILL.", f"{day} asked QUILL for 300."):
         for finding in ("shown", "differs"):
             assert ask(text, finding) is Verdict.UNPROVEN, text
+
+
+NICKNAMES = ["Smoke", "smoke", "Tiny", "Ghost", "Primo", "Guerito", "the plug", "my cousin"]
+ENDS = [
+    "{w} asked QUILL for 300.", "{w} needed 300.", "The author of the text was {w}.",
+    "The text asking for 300 was {w}'s.", "The text that asked for 300 was {w}'s.",
+    "A text saying 300 was needed was {w}'s.", "The text asking for 300 had been {w}'s.",
+    "The text asking for 300 belonged to {w}.", "The text asking for 300 was that of {w}.",
+    "The text asking for 300 was one of {w}'s.", "The text asking for 300 was the work of {w}.",
+    "The text asking for 300 turned out to be {w}'s.", "The text asking for 300 was {w}.",
+    "QUILL, in a text with {w}, was asked for 300.", '"need 300 asap" ({w}).',
+    '"need 300 asap" - {w} to QUILL.', "QUILL got a text asking for 300 asap by {w}.",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("word", NICKNAMES)
+def test_what_the_message_itself_says_names_nobody_outside_what_it_says(ask, word: str) -> None:
+    case = Case(said=f"its {word.lower()} need 300 asap")
+    for place in ENDS:
+        text = place.format(w=word)
+        text = text[0].upper() + text[1:] if word[:3] in ("the", "my ") else text
+        for finding in ("shown", "differs"):
+            assert ask(text, finding, case) is Verdict.UNPROVEN, text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The text asking for 300 was QUILL's.", "The text asking for 300 was Toby's.",
+        "The text that asked for 300 was Toby Marsh's.", "The text asking for 300 came from Toby.",
+        "The text asking for 300 was sent by Toby.", "Toby told QUILL that smoke needed 300.",
+    ],
+)  # fmt: skip
+def test_the_same_ends_take_a_tied_name(ask, text: str) -> None:
+    """QUILL received the text, so it is hers only as a claim that differs."""
+    case = Case(said="smoke need 300 asap")
+    got = ask(text, "differs" if "QUILL's" in text else "shown", case, TIED)
+    assert got is not Verdict.UNPROVEN, text

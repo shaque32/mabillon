@@ -88,16 +88,17 @@ def test_two_known_names_in_a_row_say_who_called_whom(arrow: str):
 @pytest.mark.parametrize(
     ("claim", "right"),
     [
-        ("ADEYEMI to QUILL: no plans Sunday, mother's birthday; 6 March 2026, 9:15 a.m.", True),
+        ("ADEYEMI to QUILL: no plans Sunday, mother's birthday; 6 March 2026, 9:15 a.m.", False),
         (
             "ADEYEMI to QUILL: no plans Sunday, mother's birthday; 7 March 2026, 9:15 a.m.",
             False,
         ),
-        ("ADEYEMI told the group on 6 March of Sunday, 8 March, her mother's birthday.", True),
+        ("ADEYEMI told the group on 6 March of Sunday, 8 March, her mother's birthday.", False),
         ("ADEYEMI told the group on 6 March of Monday, 9 March, her mother's birthday.", False),
     ],
 )
 def test_a_day_that_a_message_tells_of_is_not_the_day_it_was_sent(claim: str, right: bool):
+    """The first and third are right, and held back: "mother" may stand for somebody."""
     p = _phone()
     m = p.message("03-06 09:15", "no plans sunday march 8 pls, its my mothers birthday")
     got = _says(p, claim, m)

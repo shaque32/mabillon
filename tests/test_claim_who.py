@@ -91,7 +91,6 @@ def test_a_party_who_is_not_on_the_side_the_claim_says_is_refused(claim: str) ->
         "The Samsung phone holds a text in which ADEYEMI told QUILL to bring the lamp.",
         "Special Agent Rowe reviewed the phone and found that ADEYEMI texted QUILL about a lamp.",
         "ADEYEMI, by way of a 10-word text on March 4, 2026, told QUILL to bring the lamp.",
-        "The text about the lamp was sent by the other party.",
     ],
 )
 def test_who_the_record_stores_is_shown(claim: str) -> None:

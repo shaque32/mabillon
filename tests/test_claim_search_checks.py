@@ -171,7 +171,8 @@ def test_what_a_word_meant_is_shown_only_with_both_sides_of_the_chat():
     for cited in ([ask], [tell], [ask, more]):  # one message, or two of one side
         assert "both cited" in p.refused(claim, part(claim, "shown", *cited))
     assert "that part is open" in p.refused(claim, part(claim, "differs", ask, tell))
-    assert p.refused(claim, part(claim, "shown", ask, tell)) == ""
+    # right, and held back since "brass" stands in no list of words that name nobody
+    assert "no expert tied it" in p.refused(claim, part(claim, "shown", ask, tell))
 
 
 def test_a_call_log_never_shows_that_two_people_spoke():

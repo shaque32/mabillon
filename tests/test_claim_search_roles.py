@@ -92,7 +92,6 @@ def test_a_role_in_a_message_of_the_claim_is_open(claim: str, text: str, out: bo
         ("Someone told QUILL to bring the lamp.", "bring the lamp", False),
         ("The other person texted QUILL to bring the lamp.", "bring the lamp", False),
         ("ADEYEMI sent QUILL a text about the driver side door.", "the driver side door", False),
-        ("QUILL texted ADEYEMI a picture of her brother.", "my brother", True),
         ("ADEYEMI wrote QUILL that the client wants two lamps.", "client wants two lamps", False),
         (
             'ADEYEMI texted QUILL, "my husband called the seller."',
@@ -114,6 +113,7 @@ def test_a_role_that_is_no_party_or_no_role_is_let_through(
         ("ADEYEMI wrote QUILL to thank her: the buyer called him.", "ty, buyer called me"),
         ("ADEYEMI's text to QUILL spoke of a call to the seller.", "called the seller"),
         ("The driver texted QUILL that he was outside.", "this is your driver, im outside"),
+        ("ADEYEMI texted QUILL a picture of her brother.", "my brother"),
     ],
 )
 def test_a_role_in_a_place_for_a_doer_or_a_receiver_is_open(claim: str, text: str) -> None:

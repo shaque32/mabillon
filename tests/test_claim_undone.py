@@ -44,12 +44,16 @@ def test_a_word_that_turns_the_message_round_is_not_left_out(said, body, why):
         ("that the shed cost $200 a month", "the shed is $200 monthly"),
         ("that he would be back in 3 days", "back in 3 days"),
         ("that Otto met Dana", "Dana met Otto"),
-        ("that Dana had been hit by Otto", "Otto hit Dana"),
         ("to drive him home", "drive me home"),
     ],
 )
 def test_and_a_fair_report_beside_it_stands(said, body):
     assert _answer(f"{TOLD}{said}.", body, "shown") == ""
+
+
+def test_who_did_it_after_by_is_held_back_though_the_message_says_so():
+    got = _answer(f"{TOLD}that Dana had been hit by Otto.", "Otto hit Dana", "shown")
+    assert "no expert tied it" in got
 
 
 @pytest.mark.parametrize(

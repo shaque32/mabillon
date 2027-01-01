@@ -245,7 +245,8 @@ def test_the_next_day_on_a_phone_of_no_known_zone():
 @pytest.mark.parametrize(
     ("claim", "texts", "ok"),
     [
-        ('ADEYEMI, asked how much it was, wrote "$75."', ("q: how much was it", "$75"), True),
+        # right, and held back: "much" stands where somebody may
+        ('ADEYEMI, asked how much it was, wrote "$75."', ("q: how much was it", "$75"), False),
         ('When asked how much it was, ADEYEMI wrote "$75."', ("q: how much was it", "$75"), True),
         ('When asked how much it was, QUILL wrote "$75."', ("q: how much was it", "$75"), False),
         (

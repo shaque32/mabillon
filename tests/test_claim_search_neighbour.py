@@ -184,7 +184,7 @@ def test_a_code_before_from_counts_nothing() -> None:
     )
     cited = (a, "Paywell: 525288 is your code")
     got = p.refused(f"{head} {tail}", part(head, "shown", cited), part(tail, "shown", cited))
-    assert got == ""
+    assert "Paywell" in got and "no expert tied it" in got  # only the message names the service
 
 
 # ---------------------------------------------------------------- numbers

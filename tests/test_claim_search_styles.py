@@ -85,12 +85,13 @@ def test_an_hour_that_the_message_names_and_the_day_it_names() -> None:
         assert (p.refused(claim, part(claim, "shown", quote)) == "") is fine
 
 
-def test_a_service_named_by_its_own_message() -> None:
+def test_a_service_named_only_by_its_own_message_is_held_back() -> None:
     p = Phone()
     m = p.message("03-04 10:00", "Lumidrop: 552913 is your code", far="44398")
-    for name, fine in (("Lumidrop", True), ("Quarzo", False)):
+    for name in ("Lumidrop", "Quarzo"):
         claim = f"On March 4, 2026, {name} sent QUILL a text message with the code 552913."
-        assert (p.refused(claim, part(claim, "shown", (m, "552913"))) == "") is fine
+        got = p.refused(claim, part(claim, "shown", (m, "552913")))
+        assert name in got, got
 
 
 def test_a_notice_does_not_say_that_its_reader_did_not_act() -> None:
