@@ -472,11 +472,13 @@ def untied_rows(
 
 
 def _spellings(data: CaseData, ids: tuple[set[str], set[str]]) -> list[set[str]]:
-    """For each side, the accounts of neither that may write one of its numbers another way
-    (`other_forms`), less those a confirmed fact makes someone else's."""
+    """For each side, the accounts not its own that may write one of its numbers another way
+    (`other_forms`), less those a confirmed fact makes someone else's. One may be the other side's:
+    a phone's line that is Reyes's may be the "2125550111" the claim names beside Reyes, and a
+    record that leaves that line blank says no less than one that writes it (`other_form_rows`)."""
     out = []
     for own in ids:
-        forms = other_forms(data, {data.accounts[x].key for x in own}) - ids[0] - ids[1]
+        forms = other_forms(data, {data.accounts[x].key for x in own}) - own
         out.append(forms - confirmed_others(data, forms, own))
     return out
 

@@ -748,6 +748,36 @@ def test_a_third_persons_number_is_still_passed_over_there(row: Any) -> None:
     assert count(conn, "le", 1, **WRITTEN).outcome is PASS
 
 
+@pytest.mark.parametrize("row", [*ROWS, (None, None)], ids=["received", "sent", "no receiver",
+                                                           "no sender", "no side"])  # fmt: skip
+@pytest.mark.parametrize("calls", [False, True])
+@pytest.mark.parametrize("who", [REYES, DIAZ])
+def test_the_other_partys_own_number_may_be_the_one_written_another_way(
+    row: Any, calls: bool, who: str
+) -> None:
+    """The phone's own number is confirmed as the person's the claim names beside "2125550111". A
+    side left blank says no less than the same side written out (Grok on #425)."""
+    rows = (rings if calls else texts)((HIS, BARE), row)
+    links = {MINE: (who,), HIS: (who,)}
+    given = {"person_ids": [who], "account_ids": [f"a:p1:Viber:{BARE}"]}
+
+    def conn(*some: Any) -> sqlite3.Connection:
+        if calls:
+            return nobodys_phone(calls=some, links=links)
+        chat = (LATER[0], SPARE, None, *LATER[3:])
+        made = nobodys_phone((*some, chat), links=links)
+        return in_chat(made, "msg:p1:2", "msg:p1:9") if row == (None, None) else made
+
+    for op in ("le", "eq"):
+        r = (call_count if calls else count)(conn(*rows), op, 1, **given)
+        assert r.outcome is OPEN
+        # a call with no side at all is told of, not cited, as before
+        assert rows[1][0] in r.record_ids or (calls and row == (None, None))
+    later = (*rows[0][:3], "2026-06-04T12:00:00Z", *rows[0][4:])
+    r = absent(conn(later, rows[1]), channels=["call"] if calls else ["Viber"], **given)
+    assert r.outcome is OPEN and rows[1][0] in r.record_ids and "Found none" not in r.detail
+
+
 def test_it_holds_for_any_partys_number_written_another_way() -> None:
     """Diaz and "2125550199", beside "+12125550199" that exchanged a message with such a number."""
     bare = HIS.removeprefix("+1")
