@@ -264,8 +264,8 @@ def test_a_draft_stored_as_something_else_is_named(draft, tmp_path, why, changes
 # ---- a LEAPP output, whose tables name their columns each in its own way
 
 
-def _lava(path: Path) -> Path:
-    lv = leapp.Lava(leapp="iLEAPP")
+def _lava(path: Path, kind: str = "fs") -> Path:
+    lv = leapp.Lava(leapp="iLEAPP", input_type=kind)
     for k, mine, body in ((1, "0", "hi Ann"), (2, "1", "hi Ben")):
         lv.add(
             "sms",
@@ -336,6 +336,10 @@ LAVA_FAULTS = {
         f"UPDATE message_recipients SET account_id = {OF.format(A[0])} WHERE message_id ="
         " (SELECT id FROM messages WHERE body = 'hi Ben')",
     ),
+    "sent by a part of the number": (
+        f"its row names {B[0]}",
+        f"UPDATE accounts SET identifier = '{B[0][2:]}' WHERE identifier = '{B[0]}'",
+    ),
     "a report with a profile": (
         "the file's own words make it full_extraction",
         "UPDATE sources SET fidelity = 'curated_report' WHERE id = 'p1'",
@@ -348,6 +352,44 @@ def test_a_value_stored_wrong_from_leapp_is_named(lava, tmp_path, name: str) -> 
     why, change = LAVA_FAULTS[name]
     found = _wrong(lava, tmp_path, change)
     assert any(why in detail for _, detail in found), found
+
+
+@pytest.mark.parametrize(
+    "party, cell, whole",
+    [
+        ("+15550002222", "Ann Lee (+15550002222)", True),
+        ("+15550002222", "+15550001111, +15550002222", True),
+        ("15550002222", "15550002222@s.whatsapp.net", True),
+        ("Ann Lee", "Ann Lee, Ben Roe", True),
+        ("5550002222", "+15550002222", False),
+        ("5550002222", "+1 5550002222", False),
+        ("555-000-2222", "+1 (415) 555-000-2222", False),
+        ("15550002222", "+15550002222", False),
+        ("+1555000", "+1555000 2222", False),
+        ("Annabel", "Annabella", False),
+        ("roe@example.com", "ben.roe@example.com", False),
+        ("ben.roe", "ben.roe@example.com", False),
+        ("Ann", "Ann, Ben", False),
+    ],
+)
+def test_a_cell_names_a_person_whole_or_not_at_all(party: str, cell: str, whole: bool) -> None:
+    assert of.whole_in(party, cell) is whole
+
+
+@pytest.mark.parametrize("kind", ["fs", "tar", "zip", "gz", "tgz", "itunes", "file"])
+def test_what_a_run_was_made_on_says_how_whole_it_is(tmp_path, kind: str) -> None:
+    """The tracer's own reading of each kind of run, and the importer's, which is stored: a run on
+    one file is no extraction of a phone (LEAPP importer 0.4.8)."""
+    path = _lava(tmp_path / "p1.zip", kind)
+    case, other = _audited(tmp_path, LeappImporter, path), tmp_path / "changed"
+    other.mkdir()
+    assert _wrong(case, other) == []
+    head = of.Head.of_leapp({"param_type": kind, "processing_status": "Complete"})
+    assert (head.fidelity == "full_extraction") is (kind not in ("itunes", "file"))
+    if kind == "file":
+        full = "UPDATE sources SET fidelity = 'full_extraction', extraction_type = 'file_system'"
+        found = _wrong(case, other, f"{full} WHERE id = 'p1'")
+        assert len([x for x in found if "fidelity" in x[0] or "type" in x[0]]) == 2, found
 
 
 def test_the_named_columns_of_a_row() -> None:
