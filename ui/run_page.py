@@ -29,6 +29,7 @@ from core.casework.cases import Ready
 from core.casework.cloud import CloudChoice
 from core.contracts import Stance
 from core.enrich.local_time import parse_utc
+from core.llm.cloud import NEEDS_NO_APPROVAL, NOT_APPROVED, model_name
 from core.report.fmt import e, q, typed, value
 from core.review.status import NO_ANSWER_SHOWN, ClaimState, claim_name, claim_sort_key
 from ui import parts as k
@@ -1055,6 +1056,10 @@ def _ask_again(v: View, audit: Audit, blocked: tuple[str, str] | None) -> str:
             "Needs",
             "A cloud key that works. <a href='/setup?open=model#cloud'>Change the key</a>"
             if key
+            else "Anthropic's approval of this account for this model, or <a "
+            f"href='/setup?open=model#claude'>choose {model_name(NEEDS_NO_APPROVAL)}"
+            "</a>"
+            if NOT_APPROVED in audit.note
             else "An internet connection",
         ),
         (

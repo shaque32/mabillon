@@ -9,8 +9,9 @@ this computer.** Nothing is pre-chosen, and Mabillon proposes claims or runs an 
 the examiner chooses. A case marked as concerning sexual material or conduct involving a minor
 (or someone presented as one), or whose protective order does not allow cloud AI, runs on this
 computer. Fast is gated on a model passing Mabillon's signed
-stance test. One has: Claude Opus 5.5 at medium effort with the cloud stance prompt, stance v1.2
-(`PROBE_PASSED` in `core/llm/cloud.py`, signed 2026-10-20). A Fast case sends one question at a
+stance test. Two have, at medium effort with the cloud stance prompt, stance v1.2 (`PROBE_PASSED`
+in `core/llm/cloud.py`): Claude Opus 5.6, the recommended one, and Claude Opus 5.5. The examiner
+chooses one of them for each case. A Fast case sends one question at a
 time to Anthropic for every model step, as below; a case on this computer sends nothing.
 Statements about what a Fast case sends are marked "Fast case".
 
@@ -36,8 +37,8 @@ Statements about what a Fast case sends are marked "Fast case".
  │  Report (plain HTML) ◀── saved only when the expert downloads it             │
  │                                                                             │
  └───────────────────────────────┬─────────────────────────────────────────────┘
-                                 │ Fast case only (Opus 5.5 at medium, the one model
-                                 │ that has passed the gate): one question per model
+                                 │ Fast case only (Opus 5.6 or 5.5 at medium, the models
+                                 │ that have passed the gate): one question per model
                                  │ step (claim proposal, assumption filling, stance
                                  │ label, AI review), sent up to 3 times on a network
                                  │ error, timeout, 408, 409, 429 or 5xx; each send
@@ -51,8 +52,8 @@ Statements about what a Fast case sends are marked "Fast case".
 |---|---|---|
 | Original evidence files | Stay on the computer, never modified | Same. Never sent |
 | Case database (all records, claims, decisions, audit log) | Stays on the computer | Same. Never sent |
-| Claim proposal, assumption filling, optional AI review | Local model | Claude Opus 5.5. Claim proposal sends the government document one paragraph at a time, with the earlier sentences or table rows it cites; assumption filling sends the claim, its paragraph, the check templates and the case's channel names; AI review sends the assumption, the quoted words and the messages around them. Each send logged before it goes |
-| Stance labels (does this record support, contradict or complicate this assumption?) | Local model | Claude Opus 5.5. Each request holds the filled-in stance prompt: the assumption, one record, its nearby messages, the claim text and, for a group chat, the member list. A send that fails on a network error, timeout, 408, 409, 429 or 5xx is sent again, up to 3 sends in all, each logged before it goes |
+| Claim proposal, assumption filling, optional AI review | Local model | The case's Claude model (Opus 5.6 or 5.5). Claim proposal sends the government document one paragraph at a time, with the earlier sentences or table rows it cites; assumption filling sends the claim, its paragraph, the check templates and the case's channel names; AI review sends the assumption, the quoted words and the messages around them. Each send logged before it goes |
+| Stance labels (does this record support, contradict or complicate this assumption?) | Local model | The same Claude model. Each request holds the filled-in stance prompt: the assumption, one record, its nearby messages, the claim text and, for a group chat, the member list. A send that fails on a network error, timeout, 408, 409, 429 or 5xx is sent again, up to 3 sends in all, each logged before it goes |
 | Report | Written only where the expert saves it | Same |
 | Telemetry, analytics, crash reports, accounts, license server | None | None |
 
@@ -188,10 +189,16 @@ hold; otherwise it waits with the reason, or runs on this computer if the examin
    minor or child sex trafficking must report it to NCMEC (18 U.S.C. 2258A), and Anthropic may
    keep a request its safety systems flag for up to 2 years. So a marked case never uses cloud,
    whatever the attestation says.
-3. An Anthropic key from an organization with zero data retention in writing is set up.
+3. An Anthropic key from an organization with zero data retention in writing is set up. For Claude
+   Opus 5.6, Anthropic must also have approved that organization to use it with zero data retention.
+   Without that approval Anthropic refuses the first question, the audit pauses, and Mabillon says
+   to choose Claude Opus 5.5 or this computer. Do not turn data retention on to get past this:
+   Anthropic would then keep what the key's workspace sends for 30 days. Mabillon cannot see an
+   account's retention setting.
 4. The model passed Mabillon's signed stance test at its configured effort with the cloud stance
-   prompt, and Arsh signed its entry. One has: Claude Opus 5.5 at medium effort with stance v1.2
-   (signed 2026-10-20). With the earlier prompt, v1.1, it scored 73% contradicts precision against
+   prompt, and Arsh signed its entry. Two have, at medium effort with stance v1.2: Claude Opus 5.6
+   (tested 2026-12-31: 11 of 11 contradicts right on the signed set and 14 of 14 on new items) and
+   Claude Opus 5.5 (signed 2026-10-20). With the earlier prompt, v1.1, Opus 5.5 scored 73% contradicts precision against
    a 90% bar (2026-10-15); with v1.2, 10 of 10 on the signed set, and no wrong contradicts on new
    items. Another model, another effort or a changed cloud prompt labels locally.
 

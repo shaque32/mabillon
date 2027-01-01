@@ -73,6 +73,7 @@ ALLOWED_PROMPT_DIRS = (ROOT / "core" / "audit" / "prompts", ROOT / "eval" / "pro
 # USD per million tokens (input, output), Anthropic first-party rates as of 2026-10-06.
 # Haiku 5.5 is priced for prompts up to 100K tokens; every prompt here is far shorter.
 PRICES_PER_MTOK: dict[str, tuple[float, float]] = {
+    "claude-opus-5-6": (4.00, 20.00),
     "claude-opus-5-5": (4.00, 20.00),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),

@@ -353,7 +353,7 @@ def test_saving_step_2_goes_on_to_the_step_the_case_needs_next(app):
     assert press(app, page, "/cloud/case", mode="fast", allowed="1", api_key=KEY) == (
         "/setup?open=claims"
     )
-    assert message(app).startswith("Saved: this case uses Claude, in the cloud.")
+    assert message(app).startswith("Saved: this case uses Claude Opus 5.6, in the cloud.")
 
 
 # ---------------------------------------------------------------- claims: a proposal
