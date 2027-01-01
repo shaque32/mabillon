@@ -7,14 +7,21 @@ one form with one button. The key's Remove and the model's check are forms of th
 cannot stand inside another, so the choice's fields name theirs (the form attribute).
 
 The texts the examiner states, and what is sent and kept, are signed (core/casework/cloud.py): they
-stand whole and word for word. Nothing is picked or ticked that was not saved before."""
+stand whole and word for word. Nothing is picked or ticked that was not saved before,
+except the Claude model, which starts on the recommended one."""
 
 from __future__ import annotations
 
 import re
 
-from core.casework.cloud import ATTESTATION, CSAM_NOTE, FAST_EXPLAINED, SENT
-from core.llm.cloud import NO_KEY, key_env_in_use
+from core.casework.cloud import ATTESTATION, CSAM_NOTE, FAST_EXPLAINED, SENT, models
+from core.llm.cloud import (
+    DEFAULT_MODEL,
+    NEEDS_NO_APPROVAL,
+    NO_KEY,
+    key_env_in_use,
+    model_name,
+)
 from core.report.fmt import e, typed
 from ui import parts as k
 from ui import records as screen_records
@@ -127,6 +134,7 @@ def _card(page: Page, s: Setup) -> str:
         + "</span></p>"
         + _here(page, s)
         + _means()
+        + _model(s, kept.get("model", ""), of, wrong.get("model", ""))
         + "<div class='su-sign' id='statement'><h2>Your statement, needed for the cloud</h2>"
         "<label class='su-tick'><input type='checkbox' name='allowed' value='1'"
         f"{' checked' if ticked else ''}{of}><span>{e(ATTESTATION)}"
@@ -215,6 +223,30 @@ def _means() -> str:
         "<div class='su-cloudy'><h2>What the cloud means for this case</h2><p class='muted'>In "
         "these sentences, \u201cFast\u201d is the cloud choice above.</p>"
         f"{k.facts(rows)}</div>"
+    )
+
+
+def _model(s: Setup, asked: str, of: str, wrong: str) -> str:
+    """Which Claude model the case uses: the one it has, else the recommended one."""
+    has = s.choice.get("model") or s.cloud.record().get("model") or DEFAULT_MODEL
+    new = model_name(DEFAULT_MODEL).removeprefix("Claude ")
+    small = {
+        DEFAULT_MODEL: "recommended",
+        NEEDS_NO_APPROVAL: "if Anthropic has not yet approved your key's account for "
+        f"{new} with zero data retention",
+    }
+    return (
+        "<div class='su-cloudy' id='claude' role='radiogroup' aria-labelledby='claude-h'>"
+        "<h2 id='claude-h'>Which Claude model?</h2>"
+        + "".join(
+            f"<label class='su-only'><input type='radio' name='model' value='{e(m)}'"
+            f"{' checked' if m == (asked or has) else ''}{of}><span>{e(model_name(m))}"
+            f"<small>{e(small.get(m, ''))}</small></span></label>"
+            for m in models()
+        )
+        + (k.refused(wrong) if wrong else "")
+        + "<p class='su-est'>A case uses one model for all its questions. If you change it after "
+        "an audit has started, the next audit asks every question again.</p></div>"
     )
 
 

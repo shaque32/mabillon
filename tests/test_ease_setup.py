@@ -371,7 +371,9 @@ def test_a_new_case_starts_with_the_files_and_walks_the_steps(tmp_path, monkeypa
     # what the examiner states about AI is on its own step, whole, with nothing ticked
     model = get(fresh, "/setup", open="model")
     assert "Step 2 of 5: choose where the AI runs" in _state(model)
-    assert " checked" not in opened(model)
+    # but the Claude model, which starts on the recommended one
+    ticked = re.findall(r"<input[^>]* checked[^>]*>", opened(model))
+    assert len(ticked) == 1 and "name='model' value='claude-opus-5-6'" in ticked[0]
     run = opened(get(fresh, "/setup", open="run"))
     assert "The audit can start when these are done." in run and "Start the audit" not in run
     for address in ("files", "model", "claims"):

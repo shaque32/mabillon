@@ -146,14 +146,14 @@ tests/
 
 Mabillon runs entirely on the expert's computer unless the expert opts a case in to cloud AI.
 
-Stance labels come from Claude (Opus 5.5, medium effort by default) for a case where all hold:
+Stance labels come from Claude (Opus 5.6 by default or Opus 5.5, as the case chose, at medium effort) for a case where all hold:
 the expert attested at case setup that its protective order allows cloud AI; the case is not
 marked as concerning sexual material or conduct involving a minor (or someone presented as one);
 an Anthropic key is set up (Mabillon's or the firm's own): `$MABILLON_ANTHROPIC_API_KEY`; or, in an
 encrypted case, the key saved for that case only (`case.cloud-key`, AES-256-GCM under the case key, so it is unreadable
 while the case is locked); or `~/.mabillon/cloud.json` (owner-only; `~/.baker/cloud.json` from before the rename), in that order; and the model
 passed the signed stance test at its configured effort with the cloud stance prompt (`PROBE_PASSED` in
-`core/llm/cloud.py`, which lists Opus 5.5 at medium effort, signed by Arsh 2026-10-20; an entry
+`core/llm/cloud.py`, which lists Opus 5.6 and Opus 5.5 at medium effort; an entry
 needs a recorded pass on the signed set and on new held-out items, and Arsh's sign-off). Only a cloud model reads that prompt,
 `core/audit/prompts/stance_cloud.md` (v1.2); the local model keeps `stance.md` (v1.1). Otherwise
 the local model labels the case, exactly as before. The choice is the latest `set_cloud` entry in the case's

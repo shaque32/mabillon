@@ -17,6 +17,8 @@ machine that will run Baker. Everything here is synthetic.
   (`scored`), first and second answer. Ids and labels only, no item text. `2026-10-15-opus-5-5-medium-stance-v1-2.jsonl`
   is Opus 5.5 at medium with stance v1.2 on the signed set (`eval/gold/probe/probe.jsonl`) and
   on the two new sets, from the preregistered runs of 2026-10-15.
+  `2026-12-31-opus-5-6-medium-stance-v1-2.jsonl` is Opus 5.6 with the same prompt on the signed
+  set and on 56 new items (one answer each), from the preregistered paid run of 2026-12-31.
 - `stance_v1_1_draft.md`: the signed stance wording, line for line, reordered so every fixed
   instruction comes before the case data. Consecutive calls on one assumption then share the
   whole prompt up to the record, which llama.cpp does not read again. On case01 (no model) the
