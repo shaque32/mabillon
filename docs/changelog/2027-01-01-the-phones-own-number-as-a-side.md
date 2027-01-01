@@ -15,7 +15,7 @@
   One line is new: messages stored with no side in the chat of such a spelling that a confirmed link
   ties to someone. The citation tracer reads it without a change. "At least", and a count that
   already fails, do not change. Versions: count 1.6.15, absence 1.4.12.
-- Where: PR #425
+- Where: PR #425, merged on its own, not carried by #377
 - Verified: 2027-01-01, cloud container, no model run. 28 of the 40 new tests in
   `tests/test_untied_counts.py` fail on main b19bd892; all pass now. Replay of 663 stored claims
   and 181 signed ones: no verdict moves. 5,400 made-up logs about such a number, each count compared
