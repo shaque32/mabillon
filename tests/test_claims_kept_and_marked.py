@@ -262,11 +262,16 @@ def test_a_long_run_of_the_same_words_is_read_in_time(unit):
     claim = "REYES called DIAZ for 5 minutes on May 5, 2026."
 
     def seconds(size: int) -> float:
-        para = (unit * (size // len(unit) + 1))[:size]
-        start = time.process_time()
-        names_not_in(claim, para)
-        limits.lost_limits(claim, para, ClaimType.COMMUNICATION, "")
-        return time.process_time() - start
+        """The fastest of three reads: a pause of the machine slows one of them. Each text ends in
+        its own letter, because a second read of the same text is answered from a cache."""
+        reads = []
+        for last in "bcd":
+            para = (unit * (size // len(unit) + 1))[: size - 1] + last
+            start = time.process_time()
+            names_not_in(claim, para)
+            limits.lost_limits(claim, para, ClaimType.COMMUNICATION, "")
+            reads.append(time.process_time() - start)
+        return min(reads)
 
     seconds(500)
     assert seconds(24_000) < 9 * seconds(6_000) + 0.3
