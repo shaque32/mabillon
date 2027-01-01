@@ -29,7 +29,7 @@ from eval.fidelity.case_timeline import (
 )
 from eval.fidelity.check_counts import Stretch
 from eval.fidelity.page_tree import Node
-from eval.fidelity.read_words import PageReader, bare, rule
+from eval.fidelity.read_words import GO, PageReader, bare, rule
 
 FIDELITY = {
     "curated_report": "an examiner-curated report: it holds only what the examiner chose to"
@@ -67,6 +67,18 @@ def _reading(r: PageReader, n: Node) -> object:
     return r.same(n, f"{TIERS} {r.phones_note(seen)}")
 
 
+@rule("timeline", "div.pg-timeline>p.muted")
+def _no_rows(r: PageReader, n: Node) -> object:
+    if r.timeline.rows:
+        return GO
+    if not r.words.docs:
+        return r.same(
+            n, "No date or time to show. Import the government document on Set up and run."
+        )
+    who = "The document states" if len(r.words.docs) == 1 else "The documents state"
+    return r.same(n, f"{who} no date or time Mabillon can read.")
+
+
 # under the summary, on the screen and in the report: the label says where the record is, no more
 AS_WRITTEN = (
     "Mabillon compares the date as written with the record. If the date belongs to another event"
@@ -80,7 +92,7 @@ def summary(r: PageReader) -> str:
     of = Counter(x.status for x in rows)
     k = len(rows)
     s = "" if k == 1 else "s"
-    compared = k - of["Not compared"] - sum(of[x] for x in NOT_READ)
+    compared = sum(x.said.compared and x.status not in NOT_READ for x in rows)
     out = [f"The document states {k} date{s} or time{s}; {compared} could be compared."]
 
     def verb(status: str, one: str, many: str) -> str:

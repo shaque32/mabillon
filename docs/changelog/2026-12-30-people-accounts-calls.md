@@ -36,7 +36,7 @@
   44, testability 0.7.0, quote check 1.2.2, other explanations 1.2.6, retriever 0.4.3, sender 1.4.8,
   time 1.6.11, count 1.6.10, absence 1.4.7, caller 1.2.8, weekday 1.2.9, nearest record 1.1.7,
   same_account 1.0.8, contact 1.1.4.
-- Where: PR #411
+- Where: main (#411, merged 2026-12-31)
 - Verified: `tests/test_people_accounts_calls.py` (151 tests, each fault beside a neighbour that
   must stay decided). Free replay (no model call, cloud container, 2026-12-30): 663 stored claims
   and 181 signed ones, no verdict moved. Made-up message and call logs compared with an answer
@@ -56,7 +56,4 @@
   phone app's account, where the model gives that account, is read as its number.
 - Affects: capabilities (fewer wrong "supported" and wrong "contradicted"; some plain wordings are
   now tested).
-- Status doc: pending: section 2, other versions: the numbers above. Filler 44: a phone's name or
-  number is no count; bounds such as "no more than" are read; "a text message" is any phone message
-  service. Checks: a claim that names no app is checked against calls on every app; an account two
-  people use decides nothing between them; an account shown by name only is one account per chat.
+- Status doc: applied 2027-01-01

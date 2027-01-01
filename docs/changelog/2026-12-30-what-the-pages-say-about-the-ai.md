@@ -68,7 +68,7 @@
       it. A claim's page gives back what was typed in a form it refused.
   - Versions: report 0.65.0, quote check 1.2.4, pipeline 0.2.4, citation tracer 0.21.0 (it reads
     each new line, fails a changed one, and holds the bar to the log).
-- Where: PR #408
+- Where: main (#408, merged 2026-12-31)
 - Verified: 2026-12-30, cloud container, $0, no network. `tests/test_ai_answers.py` (42 tests)
   builds synthetic cases with irrelevant, refused, broken and made-up answers; its tests of each
   fix fail without it. `tests/test_where_the_ai_ran.py` (13 tests): sent and no key; sent, then
@@ -94,7 +94,4 @@
   A model's quote in Thai or Lao may start right after a vowel that is written before its
   consonant, so "leg" can be cut out of "he"; the quote is still word for word in the message.
 - Affects: capabilities (quotes in scripts without spaces; which records to read by hand)
-- Status doc: pending: in the version lists, report 0.65.0, quote check 1.2.4, pipeline 0.2.4 and
-  citation tracer 0.21.0; in the pipeline table, step 9 (Quote check) add "an irrelevant answer
-  that quotes no words is valid and counted as irrelevant; a quote in a script without spaces may
-  start and end inside a run of letters; the claim names each record with no usable answer".
+- Status doc: applied 2027-01-01

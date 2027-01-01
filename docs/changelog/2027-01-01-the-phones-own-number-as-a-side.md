@@ -15,7 +15,7 @@
   One line is new: messages stored with no side in the chat of such a spelling that a confirmed link
   ties to someone. The citation tracer reads it without a change. "At least", and a count that
   already fails, do not change. Versions: count 1.6.15, absence 1.4.12.
-- Where: PR #425
+- Where: main (#425, merged 2027-01-01)
 - Verified: 2027-01-01, cloud container, no model run. 28 of the 40 new tests in
   `tests/test_untied_counts.py` fail on main b19bd892; all pass now. Replay of 663 stored claims
   and 181 signed ones: no verdict moves. 5,400 made-up logs about such a number, each count compared
@@ -26,6 +26,4 @@
   hold, is read as before.
 - Affects: capabilities (fewer wrong "supported", more "unproven"), customer-facing claims (none
   changed)
-- Status doc: pending: in the row on deterministic checks, after the count 1.6.14 edit of
-  2026-12-31-numbers-nobody-is-tied-to.md, add ", also where that side is the phone's own number or
-  may be written another way (count 1.6.15)"; set count 1.6.15 and absence 1.4.12.
+- Status doc: applied 2027-01-01

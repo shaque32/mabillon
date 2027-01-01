@@ -14,7 +14,7 @@
   `PROBE_PASSED` in `core/llm/cloud.py` gains ("claude-opus-5-6", "medium",
   "sha256:2863d8dbf66960f6") and keeps the Opus 5.5 entry. No prompt, rule or check changes.
   Arsh signed the entry and every new sentence on 2026-12-31 (11:01Z).
-- Where: PR #422
+- Where: main (#422, merged 2027-01-01)
 - Verified: paid check of Opus 5.6 at medium effort, 2026-12-31, on Arsh's Mac through the Anthropic
   API, synthetic data only, 915 of 915 requests answered by claude-opus-5-6, $12.79; all 19 marks set
   beforehand were met. Signed stance set: supports 33 of 33, contradicts 11 of 11, nothing
@@ -41,9 +41,4 @@
   Mabillon cannot see whether an account or its workspace keeps data. Claim proposal on Opus 5.6 has
   no paid measurement in this change.
 - Affects: capabilities, privacy, customer-facing claims
-- Status doc: pending: in the models table, change "Claude Opus 5.5, medium effort" to "Claude Opus
-  5.6 (default) or Opus 5.5, medium effort, chosen per case" and its "(signed 2026-10-20)" to "(Opus
-  5.5 signed 2026-10-20; Opus 5.6 signed 2026-12-31)"; where the text says that `PROBE_PASSED` holds
-  one entry or lists Opus 5.5 at medium, say that it lists Opus 5.6 and Opus 5.5 at medium; in the
-  cloud benchmark table add "Opus 5.6 medium, cloud prompt v1.2 | 95% | 0 | 493 calls, 2.1 s each,
-  five at a time | $7.66 | Anthropic API | 2026-12-31".
+- Status doc: applied 2027-01-01

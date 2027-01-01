@@ -201,7 +201,8 @@ hold; otherwise it waits with the reason, or runs on this computer if the examin
    (tested 2026-12-31: 11 of 11 contradicts right on the signed set and 14 of 14 on new items) and
    Claude Opus 5.5 (signed 2026-10-20). With the earlier prompt, v1.1, Opus 5.5 scored 73% contradicts precision against
    a 90% bar (2026-10-15); with v1.2, 10 of 10 on the signed set, and no wrong contradicts on new
-   items. Another model, another effort or a changed cloud prompt labels locally.
+   items. With another model, another effort or a changed cloud prompt, the case waits and says why,
+   until you fix it or choose this computer.
 
 Further rules for a Fast case:
 
@@ -311,7 +312,7 @@ document is not legal advice.
 
 | Test | What it checks |
 |---|---|
-| `tests/test_govdoc.py::test_core_makes_no_network_imports` | No file in `core/` imports `socket`, `ssl`, `urllib`, `http`, `requests`, `httpx`, `aiohttp`, `ftplib` or `smtplib` |
+| `tests/test_govdoc.py::test_core_makes_no_network_imports` | No file in `core/` imports `socket`, `ssl`, `urllib`, `http`, `requests`, `httpx`, `aiohttp`, `ftplib` or `smtplib`, except that `core/llm/cloud.py` imports `ssl` to check the cloud provider's certificate |
 | `tests/test_llm_runtime.py::test_core_llm_has_no_network_imports` | No file in `core/` imports `requests`, `httpx`, `urllib`, `socket` or `huggingface_hub`, and only `core/llm/cloud.py` may import `anthropic` |
 | `tests/test_cloud.py::test_only_the_cloud_file_in_core_imports_a_network_client` | `core/llm/cloud.py` is the only file in `core/` that imports the Anthropic client |
 | `tests/test_review_screen.py::test_screen_code_imports_no_network_client` | The screen and report code import no network client |

@@ -278,7 +278,9 @@ class CountCheck(TemplateCheck):
     # alone.
     # 1.6.15: that other party may be the phone's own number, which its records leave blank, or a
     # number the phone's own may write another way ("2125550111"; merge lane on #422).
-    version = "1.6.15"
+    # 1.6.16: a side a record leaves blank may be a number in another spelling also where the
+    # phone's own line is the other party's (Grok on #425).
+    version = "1.6.16"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:

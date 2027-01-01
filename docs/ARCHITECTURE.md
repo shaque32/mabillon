@@ -1,18 +1,18 @@
 # Mabillon architecture
 
-Mabillon is a local-first desktop app. A Python core does the work on the expert's computer; a
-Tauri UI comes later, after the audit engine scores well on the eval set. A CLI comes first.
-One step may go to the cloud, per case: stance labeling (see "Local by default, cloud by opt-in").
+Mabillon runs on the expert's computer: a Python core, a command line (`cli/`) and a local browser
+screen (`ui/`). The model steps of a case run on that computer, or on Claude in the cloud when the
+expert opted the case in (see "Where the AI runs, per case").
 
 ## Pipeline
 
 ```
-1. INGEST     extraction report (UFDR, Cellebrite Excel/PDF/HTML, AXIOM XML/Excel, raw ZIP)
+1. INGEST     extraction report (UFDR, Cellebrite Excel/PDF, AXIOM XML/Excel, iLEAPP or ALEAPP output)
               + government document PDF -> SHA-256 every input, read-only
 2. NORMALIZE  importers write canonical rows (core/schema.sql); every row has source_ref,
               times are UTC + original offset + raw source value
-3. ENRICH     full-text search (FTS5, Russian lemmas), embeddings, translation (original kept),
-              derived stats, gap detection
+3. ENRICH     full-text search (FTS5, Russian lemmas), derived stats, gap detection
+              (no embeddings; core/audit/translation.py exists and nothing calls it)
 4. CLAIMS     govdoc -> paragraphs (page, para_no, char span) -> LLM proposes atomic claims
               -> expert edits the list
 5. AUDIT      per claim: assumptions -> identity resolution -> retrieval (+/-20 msg context)
@@ -28,12 +28,12 @@ One step may go to the cloud, per case: stance labeling (see "Local by default, 
 |---|---|---|
 | Claim extraction | Proposes claims | Expert edits the list; every claim keeps its page and paragraph |
 | Assumptions | Fills claim-type templates | Templates are fixed per claim type; tier starts at inferred |
-| Stance | Labels one evidence item against one assumption; the cloud model for a case the expert allowed, else the local model | Quote verified verbatim by code; label is input to rules, never a verdict; SUPPORTED needs the supporting label accepted by an expert (rules 0.2.0); a "contradicts" counts only once an expert accepts it ("Contradiction found, confirm to finalize", rules 0.3.0) |
-| Review | Local model accepts or dismisses one verified supporting item | Separate human-owned prompt; a sorting aid for the expert that never makes a claim SUPPORTED under rules 0.2.0; tier becomes ai_reviewed, never confirmed; a human decision overrides it; cloud models only in eval/ as benchmarks |
+| Stance | Labels one evidence item against one assumption | Quote verified verbatim by code; label is input to rules, never a verdict; a label never makes a claim SUPPORTED until an expert or defense counsel accepts it (code checks alone can carry a communication, timing or count claim, with no label used; rules 0.5.0); a "contradicts" counts only once an expert or counsel accepts it ("Contradiction found, confirm to finalize", rules 0.3.0) |
+| Review (off by default) | Accepts or dismisses one verified supporting item | Separate human-owned prompt; a sorting aid for the expert that never makes a claim SUPPORTED; tier becomes ai_reviewed, never confirmed; a human decision overrides it |
 | Claim search (off) | After an audit, searches the records for each claim the rules left unproven and proposes, part by part, what they show | Code runs its searches and quotes again and only refuses; it shows as inferred and decides nothing; a claim is SUPPORTED through its parts only once a person accepted every one (rule 5, rules 0.12.0), and accepting a part never says whose an account is |
-| Translation | ru -> en | Original text stays the citable text |
 
-The LLM never writes a verdict, an identity merge or a confirmation.
+Every step in this table runs on the case's model: the local one, or Claude for a case the expert
+opted in to cloud AI. The LLM never writes a verdict, an identity merge or a confirmation.
 
 ## Module boundaries
 
@@ -50,12 +50,12 @@ core/
                       ufdr_check.py: offline check of a UFDR import against its report.xml
                       tested.py: the one tested set (UFDR report version 7.48) and each
                       source's "Not tested" or tested notice (screen, claim page, report)
-  enrich/             search index, embeddings, translation, gap detection
+  enrich/             search index, gap detection
   claims/             ClaimExtractor
   audit/
     assumptions.py    AssumptionBuilder
     retrieval.py      Retriever
-    stance.py         StanceLabeler (wires the human-owned prompt to the local model)
+    stance.py         StanceLabeler (wires the human-owned prompt to the case's model)
     claim_search.py   the claim search: rounds with the case's model, each logged; claim_*.py and
                       record_search.py are its checks and searches (code, no model)
     parts_of_claim.py the parts of a claim search answer as rule 5 reads them, with the decisions
@@ -63,7 +63,7 @@ core/
     search_card.py    what the claim page shows of a search
     readable.py       names a model reads ("Daniel Petrov (the user of item1)"), never ids
     context.py        surrounding messages; for stance, sender lines and the chat's members
-    review.py         EvidenceReviewer (second local pass; ai_accepted or dismissed)
+    review.py         EvidenceReviewer (optional second pass; ai_accepted or dismissed)
     quotes.py         verify_quote
     checks/           DeterministicCheck implementations
     rules.py          decide_verdict (human-owned)
@@ -85,7 +85,7 @@ core/
   review/flags.py     optional expert flags (wrong label, missed record, verdict disagreement):
                       audit-log entries only, never touch verdicts; redacted summary and error log
   review/redecide.py  re-run the verdict rules after expert review, no model
-  llm/                runtime.py: the local GGUF runtime; cloud.py: the cloud stance model
+  llm/                runtime.py: the local GGUF runtime; cloud.py: the cloud model
                       (the only network call in core/), on the Anthropic key the expert saved
   bundle/             reproducibility bundle: export.py writes one for a case (the examiner's
                       choice, never automatic); verify.py checks one offline and re-derives
@@ -142,11 +142,13 @@ tests/
   settings; each cloud answer gets its own entry (`cloud.received`, refused answers too), so
   stored prompts, raw outputs and evidence are tied to the chain.
 
-## Local by default, cloud by opt-in
+## Where the AI runs, per case
 
-Mabillon runs entirely on the expert's computer unless the expert opts a case in to cloud AI.
+The expert chooses at setup, for each case. Cloud AI is the recommended choice for an ordinary case;
+nothing is chosen in advance. Input files and the case database stay on the expert's computer either way.
 
-Stance labels come from Claude (Opus 5.6 by default or Opus 5.5, as the case chose, at medium effort) for a case where all hold:
+Every model job (claim proposal, assumption filling, stance labels, the optional AI reviewer) runs on
+Claude (Opus 5.6 by default or Opus 5.5, as the case chose, at medium effort) for a case where all hold:
 the expert attested at case setup that its protective order allows cloud AI; the case is not
 marked as concerning sexual material or conduct involving a minor (or someone presented as one);
 an Anthropic key is set up (Mabillon's or the firm's own): `$MABILLON_ANTHROPIC_API_KEY`; or, in an
@@ -155,23 +157,24 @@ while the case is locked); or `~/.mabillon/cloud.json` (owner-only; `~/.baker/cl
 passed the signed stance test at its configured effort with the cloud stance prompt (`PROBE_PASSED` in
 `core/llm/cloud.py`, which lists Opus 5.6 and Opus 5.5 at medium effort; an entry
 needs a recorded pass on the signed set and on new held-out items, and Arsh's sign-off). Only a cloud model reads that prompt,
-`core/audit/prompts/stance_cloud.md` (v1.2); the local model keeps `stance.md` (v1.1). Otherwise
-the local model labels the case, exactly as before. The choice is the latest `set_cloud` entry in the case's
+`core/audit/prompts/stance_cloud.md` (v1.2); the local model keeps `stance.md` (v1.1). A case
+set to this computer runs every job on the local model. A case set to the cloud whose model cannot run
+(no key, or a model not in that list) waits with the reason; it does not move to the local model by
+itself. The choice is the latest `set_cloud` entry in the case's
 audit log (inside the case database, so an encrypted case keeps it encrypted).
 
-Only the filled-in stance prompt goes out (assumption, record, nearby messages, claim, and a
-group chat's member list). The
-answer is checked like the local model's: strict JSON, quote verified verbatim by code. The
-verdict rules, the signed prompt and the expert's review are unchanged.
+Only filled-in prompts go out: for stance the assumption, the record, nearby messages, the claim and a
+group chat's member list; for the other jobs the text their signed prompts name
+(docs/SECURITY_PRIVACY.md lists it). The answer is checked like the local model's: strict JSON, quote
+verified verbatim by code. The verdict rules and the expert's review are the same.
 
-No mixed labels (`core/audit/_local_model.py` CloudPort). In a case that opted in, every
-stance label comes from the cloud model. No network, a rejected key or the API down (after a
+No mixed models (`core/audit/_local_model.py` CloudPort). In a case that opted in, every
+answer comes from the cloud model. No network, a rejected key or the API down (after a
 120-second timeout and two retries) pauses the audit. The expert then resumes to retry the
-cloud model, or turns cloud AI off for the case and runs it again, which labels the whole case
-locally (stored outputs are keyed by model, so no cloud label is reused). A refusal or a
+cloud model, or turns cloud AI off for the case and runs it again, which runs the whole case
+locally (stored outputs are keyed by model, so no cloud answer is reused). A refusal or a
 cut-off answer drops that one label, as a local model's bad answer is. The report's "Stance
-labels" row and each item's "Labeled by" line name the model. Assumption filling and the
-optional AI reviewer stay local.
+labels" row and each item's "Labeled by" line name the model.
 
 What was sent (`SentLog`). Before each request, Mabillon writes it to the case's hash-chained
 audit log (action `cloud.sent`): the time, the endpoint, the attempt number and the request body
@@ -200,5 +203,4 @@ organization; Mabillon cannot turn it on.
 
 ## Not in scope
 Acquisition or extraction, deleted-file recovery, broad artifact coverage, automatic
-leader/follower labels, AI-written expert opinions, cloud processing beyond stance labeling,
-audio and video.
+leader/follower labels, AI-written expert opinions, audio and video.

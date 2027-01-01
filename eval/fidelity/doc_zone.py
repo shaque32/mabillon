@@ -13,6 +13,8 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 _FIXED = {
     "UTC": "UTC", "GMT": "UTC", "EST": "Etc/GMT+5", "EDT": "Etc/GMT+4", "CST": "Etc/GMT+6",
@@ -53,16 +55,28 @@ ODD = re.compile(
     r"(?:\s+[A-Z][a-z]+)?\s+time\b)"
 )
 _AREA = "|".join(_REGIONS.values())  # "America/New_York"
+# "CST/CDT", "EST or EDT": the clock of one region, in summer and winter
+_BOTH = "|".join(rf"{x}ST\s*(?:/|or|and)\s*{x}DT" for x in "ECMP")
 _NAME = (
-    rf"(?:(?:Coordinated\s+Universal|Greenwich\s+Mean)(?=\s+time\b)|{_AREA}|{ZONE})\b(?:\s+time\b)?"
+    rf"(?:(?:Coordinated\s+Universal|Greenwich\s+Mean)(?=\s+time\b)|{_AREA}|{_BOTH}|{ZONE})\b"
+    r"(?:\s+time\b)?"
 )
 _TIMES = r"(?:dates?\s*(?:and|/|&)\s*times|times|time\s?stamps)"
+_STATED = r"(?:\s+(?:stated|listed|given|referenced|set\s+forth))?"
+_HERE = r"(?:\s+(?:in|throughout)\s+this\s+\w+|\s+herein)"
+# all of the times, or those of this document
+_THEM = (
+    rf"(?:all\s+(?:{_TIMES}|(?:of\s+the\s+)?dates){_STATED}{_HERE}?"
+    rf"|(?:the\s+)?{_TIMES}{_STATED}{_HERE})"
+)
 _ALL = re.compile(
-    r"[\s(]*(?:unless\s+[^,]+,\s+)?(?:(?:I|your\s+affiant)\s+(?:have\s+)?converted\s+)?"
-    rf"(?:(?:all|the)\s+{_TIMES}|all\s+(?:of\s+the\s+)?dates)(?:\s+(?:stated|listed|given|referenced|set\s+forth))?"
-    r"(?:\s+(?:in|throughout)\s+this\s+\w+|\s+herein)?(?:\s+(?:are|were))?"
-    r"(?:\s+(?:given|stated|listed|shown|expressed|converted))?(?:\s+(?:in|to))?"
-    rf"\s+(?P<a>{_NAME})(?:\s*\(\s*(?P<b>{_NAME})\s*\))?(?:,?\s+unless\s+[^,.]+)?"
+    r"[\s(]*(?:unless\s+[^,]+,\s+)?"
+    r"(?P<who>(?:I|your\s+affiant)\s+(?:have\s+)?converted\s+)?"
+    rf"{_THEM}(?:\s+(?:are|were))?"
+    r"(?:\s+(?:given|stated|listed|shown|expressed|converted))?"
+    rf"(?:(?<=ted)\s+from\s+{_NAME}(?=\s+to\s)|(?(who)\s+from\s+{_NAME}(?=\s+to\s)|(?!)))?"
+    rf"(?:\s+(?:in|to)|\s*:)?\s+(?P<a>{_NAME})(?:\s*\(\s*(?P<b>{_NAME})\s*\))?"
+    r"(?:,?\s+unless\s+[^,.]+)?"
     r"(?:,\s+the\s+time\s+the\s+phones?(?:\s+themselves|\s+itself)?\s+(?:kept|used))?[\s.)]*",
     re.I,
 )
@@ -1311,16 +1325,51 @@ def plain(text: str) -> str:
 def odd_beside(text: str, zone_at: int, end: int) -> bool:
     """Whether the words after a clock time give it a zone in a form that is not read. The zone
     read there, if any, ends at `end`, where the clock time does without one."""
-    if ODD.match(_ascii(text), end):
+    named = re.search(rf"\b({_NAME})[)\]]?$", text[zone_at:end], re.I)
+    read = named[1] if named else ""
+    if re.fullmatch(r"[ecmp][sd]t", read):  # only in capitals
         return True
-    # "9:07 p.m. Central Park"
-    lone = re.search(rf"{_R}$", text[zone_at:end])
-    return lone is not None and re.match(r"\s+[A-Z][a-z]", text[end:]) is not None
+    if m := _OFFSET_TOO.match(_ascii(text), end):  # "EST (UTC-5)": the same clock, said twice
+        return not _keeps(read, m[1])
+    if ODD.match(_ascii(text), end) or not read and _elsewhere(text[end:]):
+        return True
+    # "9:07 p.m. Central Park", "9:07 p.m. Eastern (EST)"
+    lone = re.search(rf"{_R}(?:\s+(?:Standard|Daylight))?$", text[zone_at:end])
+    return lone is not None and re.match(r"\s+[A-Z][a-z]|\s*[(\[]", text[end:]) is not None
+
+
+_OFFSET_TOO = re.compile(r"(?<!UTC)(?<!GMT)\s*[(\[]\s*(?:UTC|GMT)\s*(-\s*\d{1,2})(?::?00)?\s*[)\]]")
+
+
+def _keeps(read: str, offset: str) -> bool:
+    """Whether a zone just read is ever this many hours from UTC."""
+    if not read:
+        return False
+    zone, hours = ZoneInfo(zone_called(read)), int(offset.replace(" ", ""))
+    year = (datetime(2026, month, 15, tzinfo=zone).utcoffset() for month in (1, 7))
+    return timedelta(hours=hours) in year
+
+
+def _elsewhere(after: str) -> bool:
+    """Whether what follows a clock time is the short name of a zone nobody reads: "CET", "(BST)",
+    "E.S.T.", "EST5EDT", "cet". In small letters some are words ("ist", "art") or a name."""
+    m = re.match(r"\s*,?\s*[(\[]?\s*((?:[A-Z]\.\s?){3}|[A-Z]{3}\d[A-Z]{3}|[A-Za-z]+)(?!\w)", after)
+    word = m[1] if m else ""
+    if re.search(r"[.\d]", word):
+        return True
+    codes = (_CAPS | _MAYBE) - {"UT", "MET", "TZ", "UCT"}  # these are left to the phone's clock
+    return word in codes or (word.islower() and word.upper() in _FAR)
+
+
+_FAR = set("CET CEST BST JST MSK AEST AEDT EET EEST NZST NZDT HKT PKT KST".split())
 
 
 def zone_called(words: str) -> str:
     """The zone these words name."""
-    return _ZONES[re.sub(r"\s+TIME$", "", " ".join(words.upper().split()))]
+    said = re.sub(r"\s+TIME$", "", " ".join(words.upper().split()))
+    if both := re.fullmatch(r"([ECMP])ST ?(?:/|OR|AND) ?\1DT", said):
+        said = f"{both[1]}T"
+    return _ZONES[said]
 
 
 def phones_in(sentences: Iterable[str]) -> set[str]:
@@ -1343,8 +1392,10 @@ def of_sentences(sentences: Iterable[str]) -> tuple[str | None, str]:
         # "9:07 p.m. EDT." can be broken into two sentences after "p.m."
         lead, before = s if s.endswith(" ") else f"{s} ", lead
         if m := _ALL.fullmatch(s):
-            found |= {zone_called(x) for x in (m["a"], m["b"]) if x}
-            why = why or (TWO if len(found) > 1 else "")
+            said = {zone_called(x) for x in (m["a"], m["b"]) if x}
+            found |= said
+            # "Eastern Time (EST)" is one clock in winter and another in summer: neither is read
+            why = why or (OTHER_WORDS if len(said) > 1 else TWO if len(found) > 1 else "")
         elif gives_a_zone(s, before):
             if re.search(r"\b(?:approximat|estimate)", s, re.I) and (
                 _of_its_times(s) or _of_its_dates(s)

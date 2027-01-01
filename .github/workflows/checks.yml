@@ -71,9 +71,11 @@ jobs:
             echo "TZ=America/Los_Angeles" >> "$GITHUB_ENV"
           fi
 
-      - name: Tesseract on Linux only (Windows checks the missing-Tesseract path)
+      # poppler-utils: the citation checker's tests read a PDF with pdftotext, which Git for
+      # Windows brings along.
+      - name: Tesseract on Linux only (Windows checks the missing-Tesseract path), and pdftotext
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y --no-install-recommends tesseract-ocr >/dev/null
+        run: sudo apt-get install -y --no-install-recommends tesseract-ocr poppler-utils >/dev/null
 
       - name: GNU make
         if: runner.os == 'Windows'
