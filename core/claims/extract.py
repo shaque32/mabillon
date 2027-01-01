@@ -50,6 +50,7 @@ from core.contracts import Claim, ClaimStatus, ClaimType, GovDocParagraph, Model
 if TYPE_CHECKING:
     from core.claims.days import DayFinder
     from core.claims.links import LinkFinder
+    from core.claims.whole.job import WholeReader
 
 PROMPT_FILE = "claims.md"
 PLACEHOLDERS = frozenset({"paragraph"})
@@ -826,6 +827,8 @@ class LocalClaimExtractor:
         # a paragraph's day from an earlier one (core/claims/days.py); None in the app
         self.day_finder: DayFinder | None = None
         self.link_finder: LinkFinder | None = None
+        # reads a document whole instead (core/claims/whole/job.py)
+        self.whole: WholeReader | None = None
         # the labels the whole document defines (safe_type.defined_labels); propose_claims sets them
         self.labels: frozenset[str] = frozenset()
         self.recorder = recorder if recorder is not None else CallRecorder()
@@ -982,4 +985,7 @@ def create(
         from core.claims import days  # noqa: PLC0415 - it reads this module
 
         extractor.day_finder = days.create(conn, reuse=reuse, cloud=cloud, cloud_model=cloud_model)
+    from core.claims.whole import job as whole  # noqa: PLC0415 - it reads this module
+
+    extractor.whole = whole.create(conn, reuse=reuse, cloud=cloud, cloud_model=cloud_model)
     return extractor

@@ -693,7 +693,7 @@ def not_made(f: Mapping[str, str], err: Exception) -> tuple[NotMade, str]:
 STEP_SAYS = {
     S.FILES: "The document and the phone reports",
     S.AI: "On this computer, or in the cloud",
-    S.CLAIMS: "The AI proposes, you check each one",
+    S.CLAIMS: "The AI suggests, you check each one",
     S.PHONES: "You name each person, as a stipulation",
     S.AUDIT: "Mabillon looks up the records behind each claim. You see a rough time first",
     S.REVIEW: "You accept or dismiss each, and say why",
@@ -750,8 +750,8 @@ def new_case_page(
         f"<div class='cs-side'><h2>Have these ready</h2>{HAVE_READY}{after}</div></div>"
         "<div class='k-read cs-foot'><p><b>Your files stay on this computer.</b> Mabillon works on "
         f"its own copies, in <span class='mono'>{value(home)}</span>. If you choose AI in the "
-        "cloud for a case, excerpts of its document and records go to Anthropic, never the files."
-        "</p></div></div>",
+        "cloud for a case, the text of its document and excerpts of its records go to Anthropic, "
+        "never the files.</p></div></div>",
     )
 
 

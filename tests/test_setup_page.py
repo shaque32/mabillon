@@ -1195,6 +1195,52 @@ def test_every_paragraph_gave_a_claim_is_said_only_when_every_one_was_read(app, 
     assert "Every paragraph gave a claim" in page and "Not read yet" not in page
 
 
+def read_whole(conn, unread=(), once=()) -> None:  # noqa: ANN001
+    """The log entry of a reading of the whole document (core/claims/whole/job.py)."""
+    ids = [r[0] for r in conn.execute("SELECT id FROM govdoc_paragraphs ORDER BY para_no")]
+    why = {i: "unread: no answer that could be read" for i in unread}
+    why |= {i: "read once only: the readings that check its claims gave no answer" for i in once}
+    doc = {
+        "claims": [],
+        "ask": [{"paragraph_id": i, "words": "The words", "what": w} for i, w in why.items()],
+        "apart": [],
+        "unread": list(unread),
+    }
+    entry = {"paragraphs": ids, "drops": [], "whole_document": doc}
+    audit_log.append(conn, datetime.now(UTC), "model", PROPOSE_ACTION, entry)
+    conn.commit()
+
+
+def test_a_request_that_failed_is_said_on_the_page_with_its_pages(app, conn):
+    propose(conn, ("4", "identity", GARAGE), ("6", "identity", GARAGE))
+    lost, once = paragraph(conn, "5"), paragraph(conn, "6")
+    read_whole(conn, unread=[lost], once=[once])
+    page_of = dict(conn.execute("SELECT id, page FROM govdoc_paragraphs"))
+    page = in_view(opened(step(app, "claims")))
+    assert "Not read yet: paragraph 5." in page
+    assert f"No usable answer came for it. It is on page {page_of[lost]}." in page
+    assert f"Read only once: paragraph 6. It is on page {page_of[once]}." in page
+    assert "1 paragraph not read yet" in words(beside(step(app, "run")))
+
+
+def test_the_step_says_the_claims_are_suggestions_and_some_can_be_missing(app, conn):
+    start = words(step(app, "claims"))
+    assert "suggests claims" in start and "It can miss some" in start
+    assert "Read the document yourself" in start
+    propose(conn, ("4", "identity", GARAGE))
+    line = (
+        "These are suggestions, and some can be missing: a sentence that gave one can hold more. "
+        "Read the document yourself"
+    )
+    assert line in in_view(opened(step(app, "claims")))
+    conn.execute("UPDATE claims SET status = 'accepted'")
+    conn.commit()
+    assert line in in_view(opened(step(app, "claims")))
+    conn.execute("UPDATE claims SET model_run_id = NULL")  # each one typed by the examiner
+    conn.commit()
+    assert "These are suggestions" not in step(app, "claims")
+
+
 # ---------------------------------------------------------------- the case's file
 
 

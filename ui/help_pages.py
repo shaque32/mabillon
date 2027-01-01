@@ -668,7 +668,7 @@ MORE = {
 _STEP = {
     S.FILES: "The government's document as a PDF, and a report for each phone.",
     S.AI: "On this computer, or in the cloud if the case allows it.",
-    S.CLAIMS: "The AI proposes claims from the document. Accept, reword or remove each one.",
+    S.CLAIMS: "The AI suggests claims from the document. Check each one, and add what it missed.",
     S.PHONES: "Your statement. Mabillon takes it as given.",
     S.AUDIT: "Mabillon looks up the records behind each claim, and fixed rules set its verdict.",
     S.REVIEW: "Accept or dismiss each record Mabillon found, with a short reason.",

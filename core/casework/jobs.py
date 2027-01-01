@@ -20,11 +20,13 @@ before any measurement, the 43 s per call measured on a 24 GB Mac with the 14B m
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from core import encryption, paths, pipeline
 from core.audit._llm_json import CloudPaused, ModelUnavailable
@@ -35,6 +37,9 @@ from core.casework.model_check import ModelCheck
 from core.db import connect_existing
 from core.review.actions import ReviewError
 from core.support import errors as support_errors
+
+if TYPE_CHECKING:
+    from core.claims.whole.job import WholeReader
 
 DEFAULT_SECONDS_PER_CALL = 43.0  # Qwen3-14B Q4 on a 24 GB Mac (Wave 3, PR #28)
 # Opus 5.5 at medium effort on case01: 493 calls in 1,558 s (cloud bench 2026-10-14c).
@@ -63,6 +68,7 @@ class Job:
     message: str = ""
     done: int = 0
     total: int = 0
+    stage: str = ""  # what a proposal that reads a document whole is doing now
     awake: str = ""
     finished_at: datetime | None = None
     check: ModelCheck | None = None
@@ -345,6 +351,9 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                 support_errors.note("propose", e)
                 job.end("failed", f"Claim proposal did not start: {e}.")
                 return
+            if (reader := getattr(extractor, "whole", None)) is not None:
+                _read_whole(job, conn, reader, every, unread)
+                return
             whole = whole_document(conn)
             proposed = dropped = cut = lost = 0
             no_days = long_days = no_links = False
@@ -378,8 +387,11 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
             )
         except ModelUnavailable as e:
             support_errors.note("propose", e)
-            read = f"{job.done:,} paragraph{'s' if job.done != 1 else ''}"
-            job.end("failed", f"Claim proposal stopped after {read}: {e}.")
+            read = f"after {job.done:,} paragraph{'s' if job.done != 1 else ''}"
+            if job.stage:
+                read = "before the document was read to its end"
+            go_on = " Its answers so far are kept: propose again to go on from there."
+            job.end("failed", f"Claim proposal stopped {read}: {e}.{go_on if job.stage else ''}")
         finally:
             conn.close()
             forget_names()
@@ -387,6 +399,57 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                 encryption.forget_kept()
 
     return run
+
+
+def _read_whole(
+    job: Job, conn: sqlite3.Connection, reader: WholeReader, every: list, unread: str
+) -> None:
+    """The proposal of a case whose documents are read whole (core/claims/whole/job.py): one
+    transaction per document. Each answer is stored as it comes, so starting again after a stop
+    goes on from there."""
+    from core.claims.whole import job as whole
+
+    docs = whole.to_read(conn, every)
+    if not docs:
+        job.end("done", f"The document has been read; nothing more to propose.{unread}")
+        return
+    claims = ask = lost = 0
+    with keep_awake() as how:
+        job.awake = how
+        for n, paragraphs in enumerate(docs, 1):
+
+            def tell(what: str, done: int, about: int, n: int = n) -> None:
+                which = f"Document {n} of {len(docs)}: " if len(docs) > 1 else ""
+                job.stage, job.done, job.total = f"{which}{what}", done, about
+
+            try:
+                r = whole.propose_document(
+                    conn, reader, paragraphs, stopped=job.stop.is_set, tell=tell
+                )
+            except whole.Stopped:
+                job.end(
+                    "stopped",
+                    "Stopped before the document was read to its end. Its answers so far are kept: "
+                    "propose again to go on from there.",
+                )
+                return
+            claims, ask, lost = claims + len(r.claims), ask + r.ask, lost + r.unread
+    who = "Claude" if job.cloud else "The AI"
+    what = "the whole document" if len(docs) == 1 else f"{len(docs):,} documents"
+    found = f"{claims:,} claim{'' if claims == 1 else 's'}" if claims else "no claim"
+    said = f"{who} read {what} and proposed {found}."
+    if ask:
+        one = ask == 1
+        said += (
+            f" {ask:,} place{' needs' if one else 's need'} your own reading: step 3 lists "
+            f"{'it' if one else 'them'}."
+        )
+    if lost:
+        said += (
+            f" No usable answer came for {lost:,} paragraph{'' if lost == 1 else 's'}: propose "
+            "again to read the document once more."
+        )
+    job.end("done", said + unread)
 
 
 def _proposed(job: Job, claims: int, dropped: int, cut: int, lost: int) -> str:

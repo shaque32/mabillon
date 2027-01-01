@@ -30,9 +30,11 @@ the locations of up to 50 per reason (a longer list is cut off, and the count sh
 The government PDF has no coverage record (the setup page shows "not applicable"): text the
 reader drops, such as page furniture, is not counted.
 
-**Claims.** The local language model proposes atomic claims, one paragraph at a time. The examiner
-accepts, edits or removes each one and may add their own. The audit cannot start while a proposal
-is undecided. The final claim list is the examiner's.
+**Claims.** The case's language model reads the document and suggests atomic claims. These are
+suggestions: the model can miss claims, so the examiner reads the document, accepts, edits or
+removes each suggestion, and adds what is missing. The claims step lists the paragraphs and
+sentences that gave no claim, and what was not read. A sentence that gave one can hold more. The
+audit cannot start while a proposal is undecided. The final claim list is the examiner's.
 
 **Assumptions.** Each claim is broken into the facts that must all be true for it to hold, using
 fixed templates per claim type (communication, identity, timing, content meaning, count, absence,

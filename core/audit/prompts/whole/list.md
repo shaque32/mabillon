@@ -1,0 +1,3 @@
+HOW THE LIST IS SHOWN
+
+Every entry of the document has a number, [P4], and so has every sentence, table row or line in it, P4.2. The columns of a table row are parted by " | ". An entry can be a heading, a table row, a footnote or half a paragraph. A digit or a sign stuck to a word or a stop ("found.1") can be the mark of a footnote. Beneath an entry stand its claims: number, type, the sentences each comes from, the claim, and after ⟵ the places in other entries it takes facts from. Then come sentences set apart or left open, and claims a reader has taken out. A "note" comes from a program that compares words and is often mistaken: look, and decide yourself. Only "must change" always holds: that claim cannot stay as it is.

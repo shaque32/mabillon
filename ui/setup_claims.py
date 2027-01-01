@@ -34,6 +34,7 @@ from core.claims.left_out import (
 )
 from core.claims.pointers import Pointer, pointers
 from core.claims.propose import PROPOSE_ACTION, load_paragraphs
+from core.claims.whole.reading import READ_ONCE
 from core.contracts import Claim, ClaimType
 from core.ingest.govdoc import WholeParagraph, whole_paragraphs
 from core.llm.cloud import is_cloud_sha
@@ -104,7 +105,8 @@ class Claims:
 
     def open_ends(self, id: str) -> tuple[Pointer, ...]:
         """Where the document gives what the claim leaves open (core/claims/pointers.py)."""
-        sent = {x.paragraph_id for x in self.why[id].places} if id in self.why else set()
+        why = self.why.get(id, Alone())
+        sent = {x.paragraph_id for x in (*why.places, *why.told)}
         claim = self.each[id]
         found = pointers(claim.text, claim.paragraph_id, *self._pointed)
         return tuple(p for p in found if p.paragraph_id not in sent)  # shown already
@@ -216,8 +218,9 @@ def step(page: Page, conn: sqlite3.Connection, s: Setup) -> Shown:
         card, folded = _paragraph(page, s, c, para), _none_fold(page, s, c, none)
     return Shown(
         says,
-        (_still_reading(s) if proposing else _unread_note(page, s, unread))
+        (_still_reading(s) if proposing else _unread_note(page, s, unread, left) + _once(c, left))
         + card
+        + _suggested(c)
         + k.folds(folded, _left_fold(c, left), _list(page, s, c), events(page, s, c)),
         act,
         f"{c.decided:,} of {n:,} decided" if c.waiting else "",
@@ -231,7 +234,7 @@ def fact(conn: sqlite3.Connection, s: Setup, now: bool) -> str:
     by = dict(conn.execute("SELECT status, COUNT(*) FROM claims GROUP BY status"))
     n = sum(by.values())
     if not n:
-        return "The AI proposes them, you accept each one"
+        return "The AI suggests them, you accept each one"
     if now or by.get("proposed"):  # beside the open step, which says how many were accepted
         return f"{n - by.get('proposed', 0):,} of {n:,} decided"
     gone = by.get("removed", 0)
@@ -251,7 +254,12 @@ def still_to_do(conn: sqlite3.Connection) -> str:
 def _read(conn: sqlite3.Connection) -> set[str]:
     """The paragraphs a proposal has read, as each one is logged (core/claims/propose.py)."""
     logged = conn.execute("SELECT payload_json FROM audit_log WHERE action = ?", (PROPOSE_ACTION,))
-    return {id for (entry,) in logged for id in json.loads(entry).get("paragraphs", ())}
+    out: set[str] = set()
+    for (payload,) in logged:
+        entry = json.loads(payload)
+        failed = entry.get("whole_document", {}).get("unread", ())  # sent, and no usable answer
+        out |= set(entry.get("paragraphs", ())) - set(failed)
+    return out
 
 
 def unread(conn: sqlite3.Connection) -> tuple[tuple[str, ...], int]:
@@ -296,7 +304,7 @@ def missed(s: Setup) -> list[str]:
 def _start(page: Page, s: Setup, c: Claims) -> Shown:
     left = left_out(c.conn)
     none, unread = _without(c, left)
-    tried = bool(left.unread or left.unclaimed or left.dropped)
+    tried = bool(left.unread or left.unclaimed or left.dropped or left.ask or left.apart)
     said = ""
     if tried:
         read_ = f"{len(none):,} of " if unread else ""  # it stopped before the last one
@@ -306,9 +314,9 @@ def _start(page: Page, s: Setup, c: Claims) -> Shown:
             "no claim that passed its checks. Add one yourself, or propose claims again.</p>"
         )
     foot = (
-        f"<p class='su-foot'>{e(first(s.ai))} reads the document one paragraph at a time and "
-        "proposes the claims it finds. You then check each claim beside its paragraph. Write "
-        "your own afterwards: once a paragraph has a claim, Mabillon proposes no others from it."
+        f"<p class='su-foot'>{e(first(s.ai))} suggests claims from the document. It can miss some. "
+        "Read the document yourself, check each claim beside its paragraph, and add what is "
+        "missing afterwards: once a paragraph has a claim, Mabillon proposes no others from it."
         "</p>"
     )
     return Shown(
@@ -351,9 +359,11 @@ def _propose(page: Page, s: Setup, words: str, lead: bool = False) -> str:
 
 
 def _progress(s: Setup) -> str:
-    """ "5 of 17 paragraphs read"."""
+    """ "5 of 17 paragraphs read", or what a reading of the whole document is doing."""
     if s.job is None or not s.job.total:
         return "Starting"
+    if s.job.stage:
+        return f"{s.job.stage} ({s.job.done + 1:,} of about {s.job.total:,})"
     return f"{s.job.done:,} of {k.count(s.job.total, 'paragraph')} read"
 
 
@@ -373,11 +383,14 @@ def _working(s: Setup, c: Claims) -> Shown:
     if so_far is not None:
         see = link("/setup", open=OPEN[S.CLAIMS], para=so_far.first.id)
         links += f"<a href='{e(see)}'>See the claims so far</a>"
+    whole = s.job is not None and bool(s.job.stage)
+    how = "It reads the document as a whole" if whole else "It works one paragraph at a time"
+    of = "Readings done" if whole else "Paragraphs read"
     return Shown(
         f"{e(s.ai)} is reading the document",
-        "<section class='k-card su-step' aria-label='Claims'><p>It works one paragraph at a time. "
-        "You then check each claim beside its paragraph.</p>"
-        f"<progress class='su-bar' max='{total or 1}' value='{done}' aria-label='Paragraphs read'>"
+        f"<section class='k-card su-step' aria-label='Claims'><p>{how}. "
+        "You then check each claim beside its paragraph, and add what it missed.</p>"
+        f"<progress class='su-bar' max='{total or 1}' value='{done}' aria-label='{of}'>"
         f"{done} of {total}</progress><p class='su-at'><b>{_progress(s)}</b>"
         "<span class='muted'>This page updates itself.</span></p>"
         + (f"<div class='su-go'>{links}</div>" if links else "")
@@ -668,7 +681,20 @@ def _claim_marks(why: Alone) -> str:
             "paragraph, or reword the claim to give the date with the time, number, account or "
             "exact words."
         )
+    marks += [f"{q(m[:1].upper() + m[1:])}." for m in why.marks]
     lines = [f"<span>{m}</span>" for m in marks]
+    for place in why.told:
+        what = (
+            "Its sentence goes on in"
+            if place.gives == "rest"
+            else f"\u201c{q(place.fact)}\u201d is from"
+            if place.fact
+            else "A detail is from"
+        )
+        lines.append(
+            f"<span>{what} {q(place.name)}:</span>"
+            f"<blockquote>{q(' '.join(place.words.split()))}</blockquote>"
+        )
     for place in why.places:  # last, each with its words right under it
         what = {"date": "Date", "row": "Row"}.get(place.kind, "Detail")
         lines.append(
@@ -677,9 +703,10 @@ def _claim_marks(why: Alone) -> str:
         )
     if len(lines) == 1:
         return f"<div class='su-you'>{icon('ring')}<div>{lines[0]}</div></div>"
+    source = "document" if why.told else "paragraph"
     return (
         f"<div class='su-you'>{icon('ring')}<div><span>Check {len(lines)} things against the "
-        f"paragraph:</span><ul>{''.join(f'<li>{x}</li>' for x in lines)}</ul></div></div>"
+        f"{source}:</span><ul>{''.join(f'<li>{x}</li>' for x in lines)}</ul></div></div>"
     )
 
 
@@ -907,8 +934,45 @@ def _finished(page: Page, s: Setup, c: Claims, none: list[WholeParagraph], partl
     )
 
 
-def _unread_note(page: Page, s: Setup, unread: list[WholeParagraph]) -> str:
-    """A proposal that stopped early, or a document added since: what was never read."""
+def _suggested(c: Claims) -> str:
+    """Under the claims of an AI, on every page of the step: they are not all there may be."""
+    if all(x.model_run_id is None for x in c.each.values()):
+        return ""
+    return (
+        "<p class='su-foot'>These are suggestions, and some can be missing: a sentence that gave "
+        "one can hold more. Read the document yourself, and add what is missing.</p>"
+    )
+
+
+def _on_pages(paras: list[WholeParagraph]) -> str:
+    """ "It is on page 3.", "They are on pages 2 and 3."."""
+    pages = sorted({n for p in paras for n in p.part_pages})
+    which = f"page {pages[0]}" if len(pages) == 1 else f"pages {k.listed(list(map(str, pages)))}"
+    return f"{'It is' if len(paras) == 1 else 'They are'} on {which}."
+
+
+def _once(c: Claims, left: LeftOut) -> str:
+    """The paragraphs whose claims no second reading checked, because its request failed."""
+    paras = [
+        c.by_id[a.paragraph_id]
+        for a in left.ask
+        if a.paragraph_id in c.by_id and any(why.startswith(READ_ONCE) for _, why in a.items)
+    ]
+    if not paras:
+        return ""
+    names = [value(label(p)) for p in paras]
+    which = f"paragraph {names[0]}" if len(names) == 1 else f"paragraphs {k.listed(names)}"
+    return k.note(
+        f"<p><b>Read only once: {which}.</b> {_on_pages(paras)} The reading that checks the claims "
+        f"gave no usable answer, so check {'its' if len(paras) == 1 else 'their'} claims with "
+        "care.</p>",
+        "you",
+    )
+
+
+def _unread_note(page: Page, s: Setup, unread: list[WholeParagraph], left: LeftOut) -> str:
+    """A proposal that stopped early, a document added since, or a request that failed: what was
+    never read."""
     if not unread:
         return ""
     main, _ = _counted(unread)
@@ -917,9 +981,17 @@ def _unread_note(page: Page, s: Setup, unread: list[WholeParagraph]) -> str:
     listed = f": {k.listed(names)}" if len(names) <= SHOWN_NUMBERS else ""
     which = f"paragraph {names[0]}" if one else f"{len(names):,} paragraphs{listed}"
     it, has = ("it", "it has") if one else ("them", "they have")
+    failed = {u.paragraph_id for u in left.unread if u.failed}
+    lost = [p for p in unread if p.first.id in failed]
+    if len(lost) == len(unread):
+        why = f"No usable answer came for {it}. {_on_pages(unread)}"
+        why += f" So {has} no proposed claim."
+    else:
+        why = f"The last proposal did not reach {it}, so {has} no proposed claim."
+        if lost:
+            why += f" For {len(lost):,} of them no usable answer came. {_on_pages(lost)}"
     return k.note(
-        f"<p><b>Not read yet: {which}.</b> The last proposal did not reach {it}, so {has} no "
-        "proposed claim.</p>"
+        f"<p><b>Not read yet: {which}.</b> {why}</p>"
         f"<div class='k-acts'>{_propose(page, s, f'Propose claims from {it}')}</div>",
         "you",
     )
@@ -943,7 +1015,8 @@ def _left_fold(c: Claims, left: LeftOut) -> str:
     the list of those (_none_fold), so its sentences are not listed a second time."""
     bare = {p.first.id for p in c.paras if p.first.id not in c.of}
     unclaimed = [u for u in left.unclaimed if u.paragraph_id not in bare]
-    if replace(left, unclaimed=tuple(unclaimed)) == LeftOut():
+    apart = [a for a in left.apart if a.paragraph_id not in bare]
+    if replace(left, unclaimed=tuple(unclaimed), apart=tuple(apart)) == LeftOut():
         return ""
 
     def place(paragraph_id: str) -> str:
@@ -958,7 +1031,11 @@ def _left_fold(c: Claims, left: LeftOut) -> str:
     n_said = sum(len(u.sentences) for u in unclaimed)
     n_part = sum(len(p.sentences) for p in left.partly)
     n_half = sum(len(w.sentences) for w in left.withheld)
+    n_ask = sum(len(a.items) for a in left.ask)
+    n_apart = sum(len(a.items) for a in apart)
     counts = [
+        *([f"{k.count(n_ask, 'place')} to read yourself"] if n_ask else []),
+        *([f"{k.count(n_apart, 'line')} set apart"] if n_apart else []),
         *([f"{k.count(n_drop, 'proposed claim')} left out"] if n_drop else []),
         *([f"{k.count(n_whole, 'paragraph')} with no usable answer"] if n_whole else []),
         *([f"{k.count(len(left.unread), 'paragraph')} not read"] if left.unread else []),
@@ -968,6 +1045,34 @@ def _left_fold(c: Claims, left: LeftOut) -> str:
         *([f"{k.count(n_part, 'sentence')} claimed in part"] if n_part else []),
     ]
     out = ""
+    for items, heading, intro in (
+        (
+            left.ask,
+            "Places to read yourself",
+            "The document leaves something open here, a claim was held back, or no claim gives "
+            "these words. Read them in the document, and add or reword a claim if one is needed.",
+        ),
+        (
+            apart,
+            "Set apart",
+            "The AI found nothing about phone evidence in these words, so no claim gives them.",
+        ),
+    ):
+        if items:
+            out += (
+                f"<h3>{heading}</h3><p class='muted'>{intro}</p><ul class='su-left'>"
+                + "".join(
+                    f"<li>{place(a.paragraph_id)}"
+                    + "".join(
+                        f"<blockquote>{q(words)}</blockquote>"
+                        f"<p class='unsaid'>{q(why[:1].upper() + why[1:])}</p>"
+                        for words, why in a.items
+                    )
+                    + "</li>"
+                    for a in items
+                )
+                + "</ul>"
+            )
     if left.dropped:
         out += (
             "<h3>Proposed claims left out</h3><p class='muted'>Each failed a check against the "
@@ -988,7 +1093,9 @@ def _left_fold(c: Claims, left: LeftOut) -> str:
                 f"<li>{place(u.paragraph_id)}: "
                 + (
                     "it already had a claim, so none was proposed."
-                    if u.has_claim
+                    if u.has_claim and not u.failed
+                    else "no usable answer came for it. Propose claims again to read it."
+                    if u.failed
                     else "the proposal did not reach it. Propose claims again to read it."
                 )
                 + "</li>"

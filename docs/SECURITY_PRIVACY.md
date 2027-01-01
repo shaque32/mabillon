@@ -51,7 +51,7 @@ Statements about what a Fast case sends are marked "Fast case".
 |---|---|---|
 | Original evidence files | Stay on the computer, never modified | Same. Never sent |
 | Case database (all records, claims, decisions, audit log) | Stays on the computer | Same. Never sent |
-| Claim proposal, assumption filling, optional AI review | Local model | Claude Opus 5.5. Claim proposal sends the government document one paragraph at a time, with the earlier sentences or table rows it cites; assumption filling sends the claim, its paragraph, the check templates and the case's channel names; AI review sends the assumption, the quoted words and the messages around them. Each send logged before it goes |
+| Claim proposal, assumption filling, optional AI review | Local model | Claude Opus 5.5. Claim proposal sends the full text of the government document, in several requests, with the claims and notes made so far; assumption filling sends the claim, its paragraph, the check templates and the case's channel names; AI review sends the assumption, the quoted words and the messages around them. Each send logged before it goes |
 | Stance labels (does this record support, contradict or complicate this assumption?) | Local model | Claude Opus 5.5. Each request holds the filled-in stance prompt: the assumption, one record, its nearby messages, the claim text and, for a group chat, the member list. A send that fails on a network error, timeout, 408, 409, 429 or 5xx is sent again, up to 3 sends in all, each logged before it goes |
 | Report | Written only where the expert saves it | Same |
 | Telemetry, analytics, crash reports, accounts, license server | None | None |
@@ -175,10 +175,11 @@ A case runs every model step on the cloud only when the examiner chose Fast and 
 hold; otherwise it waits with the reason, or runs on this computer if the examiner chose that:
 
 1. The expert attests, for this case, that "This case's protective order (or the court's or the
-   government's written consent) allows excerpts of its evidence to be sent to Anthropic for AI
-   processing. The Anthropic key used for it belongs to an organization with zero data retention
-   in writing. My client has given informed consent. This case does not concern sexual material
-   or conduct involving a minor, or someone presented as a minor." The attestation, who made it
+   government's written consent) allows excerpts of its evidence and the full text of the
+   government's document to be sent to Anthropic for AI processing. The Anthropic key used for it
+   belongs to an organization with zero data retention in writing. My client has given informed
+   consent. This case does not concern sexual material or conduct involving a minor, or someone
+   presented as a minor." The attestation, who made it
    and when go into the case's hash-chained audit log. A case attested under earlier words must
    choose again.
 2. The case is **not** marked as concerning sexual material or conduct involving a minor, or
@@ -231,9 +232,9 @@ the filled-in cloud stance prompt and nothing else (`core/audit/stance.py` `crea
   expert confirmed for an account;
 - the model name, effort, answer length limit and the answer's JSON schema.
 
-The other steps send only what their signed prompts name: claim proposal, one paragraph
-of the government document at a time with the earlier sentences or table rows it cites
-(`core/audit/prompts/claims.md`); assumption filling and the testability
+The other steps send only what their signed prompts name: claim proposal, the full
+text of the government document, in several requests, with the claims and notes made so far
+(`core/audit/prompts/whole/`); assumption filling and the testability
 step, the claim, its paragraph, the check templates, the case's channel names and, for the
 testability step, what the claim's words mean in the case (`assumptions.md`,
 `agent_testability.md`); the AI reviewer, the assumption, the quoted words and the messages

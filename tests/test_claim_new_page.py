@@ -292,9 +292,10 @@ def test_before_any_claim_the_first_offer_is_to_let_mabillon_propose_them(tmp_pa
     )
     page = _get(app)
     words = _words(page)
-    assert "Let Mabillon list the claims first Propose claims on Set up and run" in words
+    assert "Let Mabillon suggest claims first Propose claims on Set up and run" in words
     assert (
-        "It reads all 2 paragraphs and proposes the claims they make, for you to accept." in words
+        "It reads all 2 paragraphs and suggests claims from them, for you to accept. It can miss"
+        in words
     )
     assert "Once you add one by hand, it proposes no others from that paragraph." in words
     assert "Or by hand: choose the paragraph it comes from" in words
@@ -303,7 +304,7 @@ def test_before_any_claim_the_first_offer_is_to_let_mabillon_propose_them(tmp_pa
     after = _add(app, "para:0:1:1", "ROE called DOE at 9:15 a.m. on March 2, 2026.", id="C01")
     assert "It has no verdict until the first audit." in _words(after)
     listed = _words(_get(app))
-    assert "Step 1 of 2" in listed and "Let Mabillon list the claims first" not in listed
+    assert "Step 1 of 2" in listed and "Let Mabillon suggest claims first" not in listed
     assert "Claims from the one paragraph that has none." in listed
 
 

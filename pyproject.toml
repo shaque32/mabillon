@@ -63,7 +63,7 @@ include = ["core*", "eval*", "cli*", "ui*", "account*"]
 # `pip install .`) cannot create a case database or load a signed prompt.
 [tool.setuptools.package-data]
 core = ["schema.sql", "BUILD_COMMIT"]
-"core.audit" = ["prompts/*.md"]
+"core.audit" = ["prompts/*.md", "prompts/whole/*.md"]
 ui = ["**/*.css", "**/*.html", "**/*.js", "**/*.svg", "**/*.png", "**/*.ico", "**/*.woff2", "static/**/*.txt"]
 # The font eval/synthetic/govdocs.py draws non-Latin lines of the case01 affidavit in.
 "eval.synthetic" = ["fonts/*.ttf", "fonts/LICENSE"]
@@ -83,3 +83,4 @@ ignore = ["S105", "S106"]  # enum values like "pass" are not passwords
 "tests/**" = ["S101", "S608"]  # tests build SQL from constants only
 "eval/synthetic/xlsx.py" = ["E501"]  # OOXML namespace URLs
 "eval/probe/build_smoke.py" = ["E501"]  # probe item text
+"tests/test_whole_*.py" = ["E501", "S101", "S608"]  # made-up documents and claims, a line each

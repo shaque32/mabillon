@@ -2376,3 +2376,17 @@ Diff:
  CREATE TABLE contacts (
      id         TEXT PRIMARY KEY,
      source_id  TEXT NOT NULL REFERENCES sources(id),
+
+## 2026-12-30 claude/project-thread-hpp3hd: the prompts of the reader that reads the whole document
+File: core/audit/prompts/whole/ (new folder: write.md, facts.md, gaps.md, check.md, alone.md and the
+shared texts rules.md, faults.md, list.md)
+Why: the reader (core/claims/whole/, then switched off) sends only signed prompts and stays off while they
+are missing. SIGNED by Arsh on 2026-12-31 ("Approve texts, check and merge" at 01:24Z, "I sign off on claim
+extractions" at 01:25Z), to go in if the paid check held. It held its three conditions; its strict count was
+70.2%, under the 80% at which he was to be asked again, and on 2027-01-01 at 00:49Z he answered "Yes, switch
+them on". APPLIED on this branch, byte for byte (tests/test_whole_job.py holds the hashes).
+Diff:
+1. git mv docs/prompts/whole/*.md core/audit/prompts/whole/
+2. In pyproject.toml, so that the app ships them:
+-"core.audit" = ["prompts/*.md"]
++"core.audit" = ["prompts/*.md", "prompts/whole/*.md"]

@@ -46,34 +46,33 @@ ACTION = "set_cloud"
 # Approved by Arsh 2026-11-10 07:27Z, and its last sentence on 2026-11-10 19:12Z
 # (/mnt/project-files/baker/plans/minor-sexual-stay-local.md). A case attested under an earlier
 # text reads as not chosen (case_cloud), so the expert chooses again rather than drifting to
-# either side.
+# either side. The government's document in full: signed 2026-12-31 01:24Z, with sentence 2 below
+# (whole-document/paid-5-6/TO_SIGN.md, sentences 1 and 2).
 ATTESTATION = (
     "This case's protective order (or the court's or the government's written consent) allows "
-    "excerpts of its evidence to be sent to Anthropic for AI processing. The Anthropic key used "
-    "for it belongs to an organization with zero data retention in writing. My client has given "
-    "informed consent. This case does not concern sexual material or conduct involving a minor, "
-    "or someone presented as a minor."
+    "excerpts of its evidence and the full text of the government's document to be sent to "
+    "Anthropic for AI processing. The Anthropic key used for it belongs to an organization with "
+    "zero data retention in writing. My client has given informed consent. This case does not "
+    "concern sexual material or conduct involving a minor, or someone presented as a minor."
 )
 FAST = "Fast: Opus through Anthropic"
 LOCAL = "On this computer"
 # Approved by Arsh 2026-11-10 07:27Z, the setup page's explanation of Fast. Its opening, up to
 # "never leave this computer.", approved 2026-11-10 19:12Z (plans/minor-sexual-stay-local.md,
-# item 6): the earlier text left out that claim proposal sends each paragraph of the
-# government's document (core/audit/prompts/claims.md) and that assumption filling sends the
-# case's app names (assumptions.md), which docs/SECURITY_PRIVACY.md section 5 already lists.
-# The claim proposal sentence approved 2026-12-29 22:11Z
-# (plans/claims-prompt-v1.2/DAYS_OFF_WORDING.md).
+# item 6): the earlier text left out that claim proposal sends the government's document and that
+# assumption filling sends the case's app names (assumptions.md), which docs/SECURITY_PRIVACY.md
+# section 5 already lists. The claim proposal sentence signed 2026-12-31 01:24Z.
 FAST_EXPLAINED = (
-    "With Fast, Mabillon sends one question at a time to Anthropic. To propose claims, it sends "
-    "each paragraph of the government's document on its own, with the earlier sentences or table "
-    "rows it cites. To test a claim, it sends the claim and its "
-    "paragraph, the assumption being tested, one record and the messages around it, the names "
-    "of the case's apps, and for a group chat its member list. The phone extractions themselves "
-    "and the case database never leave this computer. Under a zero-retention account Anthropic "
-    "keeps no prompts or answers after it replies, except content its safety systems flag (kept "
-    "up to 2 years) or what the law requires, and it never trains on them. Every request is "
-    "recorded in the case's audit log before it is sent. If the cloud model stops answering, the "
-    "audit pauses and you choose to retry or run the whole case on this computer."
+    "With Fast, Mabillon sends one question at a time to Anthropic. To suggest claims, it sends "
+    "the full text of the government's document, in several requests, with the claims and notes "
+    "made so far. To test a claim, it sends the claim and its paragraph, the assumption being "
+    "tested, one record and the messages around it, the names of the case's apps, and for a "
+    "group chat its member list. The phone extractions themselves and the case database never "
+    "leave this computer. Under a zero-retention account Anthropic keeps no prompts or answers "
+    "after it replies, except content its safety systems flag (kept up to 2 years) or what the "
+    "law requires, and it never trains on them. Every request is recorded in the case's audit "
+    "log before it is sent. If the cloud model stops answering, the audit pauses and you choose "
+    "to retry or run the whole case on this computer."
 )
 # The stay-local box, approved by Arsh 2026-11-10 19:12Z (same plan as the attestation's last
 # sentence). It covers more than CSAM: enticement, sextortion and trafficking cases are mostly
