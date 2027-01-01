@@ -254,10 +254,10 @@ def test_a_length_cut_from_its_call_is_still_a_length():
 
 
 @pytest.mark.parametrize(
-    ("name", "right"), [("Sam from Brightwell", True), ("Bob from Brightwell", False),
+    ("name", "right"), [("Sam from Brightwell", False), ("Bob from Brightwell", False),
                         ("Sam from Dunmore", False)]
 )  # fmt: skip
-def test_a_name_somebody_gave_is_in_the_message(name: str, right: bool):
+def test_a_name_somebody_gave_is_no_link_to_the_account(name: str, right: bool):
     p = _phone()
     m = p.message("03-04 10:00", "Hello, this is Sam from Brightwell! your lamp is ready")
     claim = f'QUILL got a text in which a sender giving the name {name} wrote "your lamp is ready".'
@@ -455,7 +455,7 @@ def _by_document(document: str, claim: str, far: str, why: str) -> str:
 def test_a_document_that_gives_a_label_its_number():
     far = "+17185550147"
     for used_, number, right in (
-        ("used the phone number", "(718) 555-0147", True),
+        ("used the phone number", "(718) 555-0147", False),
         ("used the phone number", "(718) 555-0199", False),
         ("telephoned", "(718) 555-0147", False),
     ):

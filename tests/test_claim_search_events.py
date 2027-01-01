@@ -286,7 +286,8 @@ def test_a_name_of_the_document_reaches_a_record_through_its_own_number():
     c = p.call("03-04 10:00", far=BUYER)
     of = {"document": DOCUMENT}
     says = "The document says the BUYER used 646-555-0144."
-    assert _shown(p, "QUILL called the BUYER.", c, why=says, **of) == ""
+    assert "no expert tied it" in _shown(p, "QUILL called the BUYER.", c, why=says, **of)
+    assert _shown(p, "QUILL called (646) 555-0144.", c, **of) == ""
     # the refusal asks for the very sentence that lacks
     got = _shown(p, "QUILL called the BUYER.", c, **of)
     assert "say in the reason that the document says BUYER used (646) 555-0144" in got
@@ -300,7 +301,8 @@ def test_two_names_mapped_in_one_sentence_of_the_reason():
     p = _phone()
     c = p.call("03-04 10:00")
     why = "The document says SUBJECT-1 is QUILL and SUBJECT-2 is ADEYEMI."
-    assert _shown(p, "SUBJECT-1 called SUBJECT-2.", c, why=why, document=DOCUMENT) == ""
+    got = _shown(p, "SUBJECT-1 called SUBJECT-2.", c, why=why, document=DOCUMENT)
+    assert "no expert tied it" in got
     got = _shown(p, "SUBJECT-1 called SUBJECT-2.", c, document=DOCUMENT)
     assert "SUBJECT-1 is Vera QUILL and SUBJECT-2 is Noor ADEYEMI" in got
 

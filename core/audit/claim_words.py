@@ -272,7 +272,8 @@ class Words:
         self.held |= {w for w in re.findall(r"[^\W\d_]+", text)}  # "300cad"
         self.held |= {whole for w in self.held if (whole := _SHORT.get(w))}
         self.run = "".join(words_of(text))
-        for names in _persons(check).values():  # other names an expert gave one person
+        self.persons = _persons(check)
+        for names in self.persons.values():  # other names an expert gave one person
             if any(self.held.issuperset(words_of(n)) for n in names):
                 self.held |= {w for n in names for w in words_of(n)}
         self.sides = {w for o in self.on for a in o.of(EITHER) for w in a.words}
@@ -930,6 +931,8 @@ _SAYS = {
     "who:open": "what the claim has {0!r} do is not read here with certainty, and the records it"
     " cites have that one on a side",
     "who:other side": "the records it cites have {0!r} on the other side, or the claim is not read",
+    "doer": "{0!r} stands where the claim says who sent, received, used or owned something, and no"
+    " expert tied it to the account on the records it cites",
     "pair": "{0!r} names a person and a number together, and no expert tied the two",
     "deed": "{0!r} says what somebody did, and no message it cites has a word of it",
     "time": "a record it cites holds no usable time, and {0!r} may say when",
@@ -945,7 +948,10 @@ def problems(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> list[str]
 
 def problem(check: AnswerCheck, claim: str, p: Part, at: int, end: int) -> str:
     """Why a part that is not open must be, or ""."""
-    for h in Words(check, claim, p, at, end).hits():
+    from core.audit import claim_doer
+
+    w = Words(check, claim, p, at, end)
+    for h in (*w.hits(), *claim_doer.hits(w)):
         said = " ".join(claim[h.start : h.end].split())
         why = _SAYS.get(h.rule) or _SAYS[h.rule.split(":")[0]]
         return why.format(said[:80]) + ": make those words a part of their own, open"

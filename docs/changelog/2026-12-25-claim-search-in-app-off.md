@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
   part by part, what they show (`core/audit/claim_search.py` 0.7.0, on
-  `core/audit/record_search.py` 0.11.0 and `core/audit/claim_answer.py` 0.15.0). It runs after the
+  `core/audit/record_search.py` 0.11.0 and `core/audit/claim_answer.py` 0.15.1). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -269,9 +269,10 @@
   tests (`tests/test_claim_search_undated.py`). Checker 0.13.5; no stored answer changed by it. Refusals say "no usable time". Two lines under "Still open" that no longer pass are gone.
   The Claude duet's review of 2027-01-01 found two gaps, worked on in checker 0.14.1. The line just
   above was not true of times in capitals ("At 10 PM", "On SUNDAY"), nor of hours and days in words:
-  most words for a time, in any letters, kept such a part open from then on (not "thu", "3ish" or "in
-  the P.M."; see 0.15.0), and on a record that has a time
-  an hour or a day in words, a short weekday and a feast in capitals are compared with it. And a
+  many words for a time kept such a part open from then on, but not "thu", "3ish" or "in the P.M.",
+  and not one that ends the sentence after what the message asks ("asking for 300 on Thu"; see
+  0.15.1). On a record that has a time, an hour or a day in words, a short weekday and a feast in
+  capitals are compared with it where code reads them as the claim's own time. And a
   part that says whose a number, an account or a phone is ("the number was Toby's", "Toby is the
   user of ghost88") passed in most wordings; one Accept then made such a claim Supported.
   `core/audit/claim_whose.py` (new) keeps it open from the other side: a part that speaks of one and
@@ -293,14 +294,16 @@
   0.15.0 judges the words instead of the sentence around them (`core/audit/claim_words.py`, new),
   after every other check and never in place of one:
   a word for a person (WordNet's 7,816) keeps the part open unless it says nothing ("the user"),
-  stands in the cited text, or is what the case calls somebody tied to that record; who speaks of
+  stands in the cited text (that let a name through; see 0.15.1), or is what the case calls somebody
+  tied to that record; who speaks of
   the records ("the affiant", "an examiner") may do so and may not be a side of one; a capitalised
   word, also one that opens a sentence, or one in no English word list (SCOWL's 79,608) is a name,
   and is open unless it is a plain word, in the cited text, in the case's apps and phones, or on a
   side of that record; a name or number on a side passes only where the words beside it give it the
   side that the record has it on; a name and a number in one part pass only where an expert tied
   the two, a contact entry it cites holds both, or the record has them on opposite sides; and beside
-  a record with no usable time any word for a time, and any figure no other check read, is open.
+  a record with no usable time the words for a time that it knows, and any figure no other check
+  read, are open where they are the claim's own.
   The word lists are five local files in `core/audit/words/`, read when the check first runs; nothing
   is fetched. They come from WordNet 3.1 (Princeton University's WordNet license: words for a person,
   a time, and for telling), SCOWL sizes 10 to 60 (its own free license: English words) and the Moby
@@ -325,6 +328,34 @@
   1,245 pass. Eight of our own right test sentences stay open and their tests say so: a word for a
   person that the message does not hold ("saying the man turned 21", "to call a lawyer"), a name
   nobody tied in what was told ("to meet SOLL at 5"), and "met".
+  The duet's third review, 2027-01-01, broke that too: a name passed when its letters stood in the
+  record's email address, handle, saved contact name or text ("Toby" on toby.m88@gmail.com), and so
+  did a word that is also a thing ("QUILL saw the connect ask for 300"). Checker 0.15.1 no longer
+  asks whether a word is a name. `core/audit/claim_doer.py` (new) is one rule, run after every other
+  check. Each place for who sent, received, called, asked, used, owns or is behind something takes
+  only: a name an expert tied to that account, or what the case calls the phone and the person
+  stipulated to have had it; a whole number, handle or address as the record stores it; or a word of
+  a closed list that names nobody ("the sender", "somebody", "the text"). Any other word there
+  leaves the part open, as shown and as differing. A name of somebody tied to another account may be
+  stated as differing where an expert tied every side of the record. What a message says of a third
+  person is no such place, except after "from", "by" and "as". A title before a tied last name ("Ms.
+  Marsh" for a Toby Marsh) is open until an expert records it as that person's name.
+  A time that ends the sentence ("asking for 300 on Thu") is the claim's own now unless the message
+  says it ("at night" still passes on "need 300 tonight").
+  The rule names places, and a place nobody has thought of is not checked by it, only by the word
+  lists before it. Tried on 2027-01-01 through one Accept to the verdict, on a number nobody is tied
+  to: the review's sentences and variants of them (0 of 742 passed), and 378 places with each of 128
+  words for somebody (96,768 tries: 6 passed, all "the prior" before "request", "text" or "number",
+  where it means the earlier one). The first run of that second list had let 361 of 48,384 through,
+  and the places it found were added, so these are figures for sentences the rule was fitted to.
+  Tests: `tests/test_claim_doer.py`.
+  What it costs, both sets of 200: 0 wrong, 51 and 60 right (56 and 62 before); with the key 2 and
+  15. Run 3: 191 of 320 (206 before). Of the 1,387 right stored answers 1,110 pass (1,245 before).
+  Right parts it holds back: a label the document gives a number ("CW-1", "the BUYER", "SUBJECT-2"),
+  the name a phone saved for an account ("the contact saved as Mom"), a name the writer of a message
+  gives, a role in what a text tells ("the driver called"), and "Mr. Diaz". About 20 of our own test
+  sentences of these kinds are open now and their tests say so. The model may ask the examiner to
+  confirm whose a number is; such a part passes once the examiner has tied the two.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -356,7 +387,7 @@
   "A-" on "B+"; "a zip" on "two zips", "a few dollars" on "a few hundred", "five five two one" on
   "five five one two", "miles away" on "5 mins away", "all week" on "mon and wed", "3:15 a.m." on
   "3:15".
-  "Mrs. Diaz" passes on a record tied to Marco Diaz, since no record holds a title. The kinds the
+  The kinds the
   ninth review found, with examples: a number in another role than the message gives it ("asking for
   7" on "need 10 have 7", "had sent $300" on "paid 200 owe 300", "missing 7 of the 10" on "got 7 of
   the 10", "asking for five" on "bring 4 or 5", "$200 by Friday" on "need 300 by friday, 200 by
@@ -366,12 +397,11 @@
   ("sent QUILL a text and asked for $300", "texted QUILL asking for $300 and where QUILL was", "in a
   single text asked QUILL where QUILL was and asked for $300"), and what a call is said to have asked
   ("phoned QUILL and asked for $300");
-  another title before the right last name ("Ms. Diaz", "Dr. Diaz"); and a count of all somebody did in other wordings ("Two calls were made by ADEYEMI", "a couple of
+  and a count of all somebody did in other wordings ("Two calls were made by ADEYEMI", "a couple of
   calls", "dialed out twice", "was on five calls"). The examples are not the whole of any kind: other
   wordings of each pass too, and each review that wrote wordings against the code found others.
-  Who did it, and whose a number is, are read from word lists and from the words beside a name, so a
-  person called by a word that is also a thing ("the prior") can still pass, in wordings such as "A
-  plea for 300 from the longer landed on QUILL's phone". A general word for a side ("the writer",
+  Who did it, and whose a number is, are read at the places in a sentence that code knows (above), so
+  a word for somebody in a place it does not know can still pass. A general word for a side ("the writer",
   "a participant", "his caller") says of nobody who they are, and passes. What a side is said to have
   done in a word that the message does not hold passes for everyday words: "the sender confirmed",
   "promised", "settled on", "offered", "warned", "instructed", "apologized" or "thanked" on "need 300

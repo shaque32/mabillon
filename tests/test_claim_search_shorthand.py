@@ -114,6 +114,8 @@ def test_money_sent_is_no_message_sent() -> None:
     p.account("77145", "SMS")
     m = p.message("03-04 10:00", text, far="77145")
     claim = "03/04/26, 1000 hrs, payment app text: Otto Lind sent $40."
+    assert "no expert tied it" in p.refused(claim, part(claim, "shown", (m, text)))
+    claim = "03/04/26, 1000 hrs, payment app text: $40 sent."
     assert not p.refused(claim, part(claim, "shown", (m, text)))
     claim = "03/04/26, 1000 hrs, Otto Lind sent a text about $40."
     assert p.refused(claim, part(claim, "shown", (m, text)))

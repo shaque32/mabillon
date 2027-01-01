@@ -234,7 +234,10 @@ def test_mr_and_ms_belong_to_the_name() -> None:
     assert len(read.events) == 1
     assert [claim[x.start : x.end] for x in read.people] == ["Ms. Quill", "Mr. Adeyemi"]
     cited = (a, "move it behind the shed tonight")
-    assert p.refused(claim, part(claim, "shown", cited)) == ""
+    # "Mr. Adeyemi", of a Noor Adeyemi, may be somebody else: that is for an expert to say
+    assert "no expert tied it" in p.refused(claim, part(claim, "shown", cited))
+    bare = claim.replace("Ms. ", "").replace("Mr. ", "")
+    assert p.refused(bare, part(bare, "shown", cited)) == ""
     turned = claim.replace("Ms. Quill", "X").replace("Mr. Adeyemi", "Ms. Quill")
     turned = turned.replace("X", "Mr. Adeyemi")
     assert "went the other way" in p.refused(turned, part(turned, "shown", cited))

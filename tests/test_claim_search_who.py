@@ -117,7 +117,7 @@ def test_one_part_of_the_reasons_may_say_what_a_word_of_the_document_stands_for(
     words = ("The BUYER texted QUILL,", " and the BUYER asked about the lamp.")
     why = "The document says the BUYER used 646-555-0144."
     parts = (part(words[0], "shown", m, why=why), part(words[1], "shown", m))
-    assert _check(p, claim, *parts, document=document) == ""
+    assert "no expert tied it" in _check(p, claim, *parts, document=document)
     bare = (part(words[0], "shown", m), part(words[1], "shown", m))
     assert "the document says" in _check(p, claim, *bare, document=document)
 

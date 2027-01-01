@@ -78,10 +78,12 @@ _AT_FIGURE = re.compile(
 )
 _SMALL_HOURS = re.compile(r"\bin the (?:wee|small) hours\b", re.I)
 _MID_MONTH = re.compile(r"\bmid-?month\b", re.I)
+_SMALL = frozenset("on in at the a an by of and to around about after before over during".split())
 # Times that no clock settles here: the hour of dusk, of supper, of closing, of pay.
 _NO_CLOCK = re.compile(
     r"\b(?:(?:after|before|at|around|by|near|until|past|till|since) (?:the )?(?:dark|dusk|dawn"
     r"|nightfall|daybreak|sunrise|sunset|sundown|sunup|daylight|first light|last light)"
+    r"|(?:at|around|over|after|before|during) (?:lunch|dinner|supper|breakfast|tea)"
     r"|(?:at|around|by|near|after|before|past) (?:the )?(?:tea|dinner|lunch|supper|bed|breakfast"
     r"|closing|opening|quitting)[- ]?time|(?:late|early) in the day|pay-?day"
     r"|arvo|(?:on|by|around) the ides|first thing)\b",
@@ -208,12 +210,13 @@ _SAYS_WHEN = re.compile(
 
 def problems(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> list[str]:
     """Why an answer is refused for such a word, at most once for each part called shown."""
-    plain = _blanked(claim)
+    blanked = _blanked(claim)
     out = []
     for p in parts:
         if p.finding == "open":
             continue
         a, b = check._span(claim, p)
+        plain = _when_back(check, claim, blanked, p, a, b)
         if why := _no_time(check, plain, p, a, b):
             out.append(f"part {p.words[:60]!r}: {why}")
         if p.finding != "shown":
@@ -229,6 +232,22 @@ def _blanked(claim: str) -> str:
     for a, b in claim_told.regions(plain):
         plain = plain[:a] + re.sub(r"[^\s.;]", "~", plain[a:b]) + plain[b:]
     return plain
+
+
+def _when_back(check: AnswerCheck, claim: str, blanked: str, p: Part, a: int, b: int) -> str:
+    """The blanked claim with each word for a time put back that no cited message has: in "asking
+    for 300 on Thu." the day is the claim's own, and not what the message asked for."""
+    said = " ".join(r.text or "" for r in check._rows(p)[:200]).casefold()
+    said = said.replace("xmas", "xmas christmas")
+    whole = ca._blank(claim)
+    spans = [m.span() for m in _SAYS_WHEN.finditer(whole, a, b)]
+    spans += [(lo, hi) for lo, hi, _ in _named(check, whole, a, b)]
+    for lo, hi in spans:
+        words = [w for w in re.findall(r"[a-z]+|\d+", whole[lo:hi].casefold()) if w not in _SMALL]
+        known = any(re.search(rf"\b{w}\b" if w.isdigit() else rf"\b{w[:3]}", said) for w in words)
+        if blanked[lo:hi] != whole[lo:hi] and not known:
+            blanked = blanked[:lo] + whole[lo:hi] + blanked[hi:]
+    return blanked
 
 
 def _no_time(check: AnswerCheck, plain: str, p: Part, a: int, b: int) -> str:

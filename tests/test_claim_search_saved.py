@@ -54,7 +54,7 @@ def test_a_saved_name_alone_waits_for_an_expert_and_the_refusal_names_the_form_t
     assert p.refused(claim, part(claim, "shown", c)) == ""
 
 
-def test_a_claim_that_speaks_of_the_contact_or_of_a_shop_needs_no_expert():
+def test_what_a_phone_saved_an_account_as_says_of_nobody_that_they_called():
     p = Phone()
     c = p.call("03-04 10:00", far=DANA)
     _saved(p, "Dana Brill", DANA)
@@ -65,7 +65,7 @@ def test_a_claim_that_speaks_of_the_contact_or_of_a_shop_needs_no_expert():
         (f'QUILL called "Dana Brill" {DAY}.', c),
         ("QUILL called Hollis Garage on March 5, 2026.", d),
     ):
-        assert p.refused(claim, part(claim, "shown", record)) == "", claim
+        assert p.refused(claim, part(claim, "shown", record)), claim
 
 
 # ---------------------------------------------------------------- a contact entry
@@ -196,7 +196,8 @@ def test_a_number_somebody_used_belongs_to_them_and_to_its_label():
     document = 'BRILL used telephone number 646-555-0144 (the "SPARE"). QUILL called her there.'
     claim = f"QUILL called the SPARE {DAY}."
     why = "The document says the SPARE is 646-555-0144."
-    assert _refused(p, claim, document, part(claim, "shown", c, why=why)) == ""
+    got = _refused(p, claim, document, part(claim, "shown", c, why=why))
+    assert "no expert tied it" in got
     for name, fits in (("BRILL", True), ("HOLLIS", False)):  # a person's name is to be confirmed
         claim = f"QUILL called {name} {DAY}."
         ask = {

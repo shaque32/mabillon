@@ -135,7 +135,7 @@ def test_a_marked_quote_is_not_put_together_from_two_messages():
 def test_a_name_in_quotation_marks_is_no_quote():
     p, m, _ = _case()
     claim = 'QUILL (hereinafter "VQ") wrote to NOOR.'
-    assert _shown(p, claim, m) == ""
+    assert "no expert tied it" in _shown(p, claim, m)  # a name, and nobody's that is tied
     assert "the quoted words" in _shown(p, 'QUILL wrote "VQ" to NOOR.', m)
 
 

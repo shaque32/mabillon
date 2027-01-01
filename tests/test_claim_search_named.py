@@ -399,7 +399,7 @@ def test_a_label_with_a_number_is_no_word_a_log_lacks() -> None:
     c = p.call("03-05 09:00", 0, way="missed", far=IDA)
     claim = "On March 5, 2026, at 9:00 a.m., QUILL missed a call from CS-1."
     why = "The document says CS-1 used 312-555-0188."
-    assert p.asked(claim, part(claim, "shown", c, why=why)) == ""
+    assert "no expert tied it" in p.asked(claim, part(claim, "shown", c, why=why))
 
 
 @pytest.mark.parametrize(

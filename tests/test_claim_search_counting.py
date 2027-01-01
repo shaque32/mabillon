@@ -191,7 +191,10 @@ def test_a_name_of_the_documents_counts_by_the_number_it_gives(claim: str):
     why = "The document says CW-1 used (312) 555-0199."
     wide, search = used(p, "calls", **WEEK), used(p, "calls", **{"with": SOURCE}, **WEEK)
     three, five = (f"{claim.format(n)} {ALL}." for n in ("three", "five"))
-    assert _says(p, three, theirs, search, document=DOCUMENT, why=why) == ""
+    # a number's label in the document is no expert's word on whose the number is
+    got = _says(p, three, theirs, search, document=DOCUMENT, why=why)
+    assert "no expert tied it" in got
+    assert _says(p, three.replace("CW-1", SOURCE), theirs, search) == ""
     assert _says(p, five, theirs, wide, document=DOCUMENT, why=why)
     assert _says(p, three, theirs, search, document=DOCUMENT, why=why, finding="differs")
     got = _says(p, five.replace("CW-1", "CW-2"), every, wide, document="CW-2 met QUILL.")

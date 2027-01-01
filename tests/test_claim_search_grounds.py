@@ -239,7 +239,8 @@ def test_a_name_the_case_has_for_nobody_is_not_shown_as_the_sender():
     p = _phone()
     m = p.message("03-04 10:00", "its Marta, " + HI)
     assert "does not name 'Marta' as the sender" in _shown(p, "Marta texted QUILL.", m)
-    assert _shown(p, "Someone giving the name Marta texted QUILL.", m) == ""
+    got = _shown(p, "Someone giving the name Marta texted QUILL.", m)
+    assert "no expert tied it" in got
 
 
 # ---------------------------------------------------------------- reach

@@ -581,7 +581,8 @@ def test_who_called_whom_is_not_shown_by_a_call_the_other_way(way, said):
 
 
 def test_a_name_the_examiner_gave_a_number_finds_it_and_says_who_called():
-    """ "the BURNER" is the document's name for a number that no phone saved under it."""
+    """ "the BURNER" is the document's name for a number that no phone saved under it. It finds
+    the number's records, and says of nobody that they called."""
     p = Phone()
     burner = p.call("03-04 10:00", way="incoming", far=OTTO)
     p.call("03-04 12:00", way="incoming")
@@ -592,7 +593,7 @@ def test_a_name_the_examiner_gave_a_number_finds_it_and_says_who_called():
     s.called(next(iter(s.names.account_names)))  # this cache once stood where the names are read
     assert s.run("calls", {"with": "the BURNER"}).total == 1
     claim = "On March 4, 2026, at 10:00 a.m., Quill received a call from the BURNER."
-    assert p.refused(claim, part(claim, "shown", burner)) == ""
+    assert "no expert tied it" in p.refused(claim, part(claim, "shown", burner))
     head = "On March 4, 2026, at 10:00 a.m., Quill received a call"
     tail = " from the BURNER."
     got = p.refused(claim, part(head, "shown", burner), part(tail.strip(), "differs", burner))

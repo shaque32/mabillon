@@ -85,16 +85,12 @@ def test_a_role_in_a_message_of_the_claim_is_open(claim: str, text: str, out: bo
         ("ADEYEMI told QUILL the driver called and was late.", "driver called, he is late", False),
         ("ADEYEMI told QUILL that he was late and the driver was late.", "me and driver r late", 0),
         ("ADEYEMI asked QUILL to call the buyer.", "call the buyer", False),
-        ("According to ADEYEMI's text to QUILL, the driver called.", "driver called", False),
-        ("ADEYEMI wrote QUILL to thank her: the buyer called him.", "ty, buyer called me", False),
-        ("ADEYEMI's text to QUILL spoke of a call to the seller.", "called the seller", False),
         ("ADEYEMI texted QUILL about his wife.", "about my wife", False),
         ("QUILL asked ADEYEMI for the customer's address.", "send the customer's address", True),
         ("The sender told QUILL to bring the lamp.", "bring the lamp", False),
         ("The other party asked QUILL to bring the lamp.", "bring the lamp", False),
         ("Someone told QUILL to bring the lamp.", "bring the lamp", False),
         ("The other person texted QUILL to bring the lamp.", "bring the lamp", False),
-        ("The driver texted QUILL that he was outside.", "this is your driver, im outside", False),
         ("ADEYEMI sent QUILL a text about the driver side door.", "the driver side door", False),
         ("QUILL texted ADEYEMI a picture of her brother.", "my brother", True),
         ("ADEYEMI wrote QUILL that the client wants two lamps.", "client wants two lamps", False),
@@ -109,6 +105,19 @@ def test_a_role_that_is_no_party_or_no_role_is_let_through(
     claim: str, text: str, out: bool
 ) -> None:
     assert _text(claim, text, bool(out)) == ""
+
+
+@pytest.mark.parametrize(
+    ("claim", "text"),
+    [
+        ("According to ADEYEMI's text to QUILL, the driver called.", "driver called"),
+        ("ADEYEMI wrote QUILL to thank her: the buyer called him.", "ty, buyer called me"),
+        ("ADEYEMI's text to QUILL spoke of a call to the seller.", "called the seller"),
+        ("The driver texted QUILL that he was outside.", "this is your driver, im outside"),
+    ],
+)
+def test_a_role_in_a_place_for_a_doer_or_a_receiver_is_open(claim: str, text: str) -> None:
+    assert "no expert tied it" in _text(claim, text)
 
 
 def test_a_role_that_a_phone_saved_for_the_account_is_let_through() -> None:
@@ -149,7 +158,7 @@ def test_a_role_in_an_open_part_leaves_the_rest_shown() -> None:
         (f'QUILL received a call from "Shep", an alias of LIND, {DAY}.', SHEP, False),
         (f"Noor called QUILL {DAY}.", OTTO, False),
         (f"Noor called QUILL {DAY}.", NOOR, True),
-        (f'QUILL received a call from the contact saved as "Noor work" {DAY}.', OTTO, True),
+        (f'QUILL received a call from the contact saved as "Noor work" {DAY}.', OTTO, False),
         (f"LIND, ADEYEMI and QUILL all made calls {DAY}.", OTTO, False),
     ],
 )
@@ -162,10 +171,10 @@ def test_whom_the_claim_says_the_caller_was(claim: str, far: str, right: bool) -
     assert (got == "") == right, got
 
 
-def test_a_message_that_gives_the_name_of_its_writer() -> None:
+def test_a_message_that_gives_the_name_of_its_writer_ties_nobody_to_the_account() -> None:
     text = "hi this is Marta Voss from the lamp shop"
     claim = "The sender was Marta Voss."
-    assert _text(claim, text, far=SHEP) == ""
+    assert "no expert tied it" in _text(claim, text, far=SHEP)
     assert _text(claim, "hi from the lamp shop", far=SHEP) != ""
 
 
