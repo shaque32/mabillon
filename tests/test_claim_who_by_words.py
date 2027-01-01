@@ -208,6 +208,103 @@ def test_a_word_with_another_everyday_use_is_open_where_it_is_a_party(text: str)
     held(p, text, m)
 
 
+RECEIVED_IT = """the phone's user
+the user of this device
+the user of the phone
+Exhibit 4
+Device A
+Phone 1
+the Target Phone
+Target Phone 1
+the seized iPhone""".splitlines()
+
+
+@pytest.mark.parametrize("who", RECEIVED_IT)
+def test_the_phone_that_received_it_did_not_send_it(who: str):
+    p, m, c = phone()
+    said = who[0].upper() + who[1:]
+    for text in (
+        f"{said} asked for 300.",
+        f"{said} texted +16465550133.",
+        f"The text asking for 300 came from {who}.",
+        f"The sender was {who}.",
+    ):
+        held(p, text, m)
+    held(p, f"{said} placed a call.", c)
+    out = p.message("03-05 10:00", SAID, out=True, far=FAR)
+    assert verdict(p, f"{said} texted +16465550133.", "shown", out) is Verdict.SUPPORTED
+
+
+def test_which_way_the_phone_itself_was_on_a_record_is_the_records_own():
+    """The record says that this phone received it. So "the phone" as its sender differs from it,
+    and whoever used the phone may have asked from another one."""
+    p, m, _ = phone()
+    assert verdict(p, "The phone texted +16465550133.", "differs", m) is Verdict.CONTRADICTED
+    held(p, "The phone texted +16465550133.", m, ("shown",))
+
+
+UNDER_A_NAME = """the subscriber of +16465550133
+the registered user of +16465550133
+the person registered to +16465550133
+the account holder of +16465550133
+the subscriber
+Deft.
+Def.
+Vic.
+Resp.
+Wit.
+Susp.
+Unsub.""".splitlines()
+
+
+@pytest.mark.parametrize("who", UNDER_A_NAME)
+def test_whose_name_a_number_is_under_and_a_role_cut_short_are_open(who: str):
+    p, m, _ = phone()
+    said = who[0].upper() + who[1:]
+    for text in (f"{said} asked for 300.", f"{said} texted QUILL.", f"QUILL was texted by {who}"):
+        held(p, text, m)
+
+
+DEEDS = """paid
+sold 300 to
+owed
+threatened
+lied to
+conspired with
+negotiated with
+arranged a deal with
+coordinated with
+planned a deal with
+begged
+demanded 300 from
+agreed with""".splitlines()
+
+
+@pytest.mark.parametrize("did", DEEDS)
+def test_a_deal_or_a_crime_is_open_unless_the_message_has_a_word_of_it(did: str):
+    p, m, _ = phone()
+    out = p.message("03-05 10:00", SAID, out=True, far=FAR)
+    held(p, f"The sender {did} QUILL.", m)
+    held(p, f"QUILL {did} +16465550133.", out)
+
+
+def test_two_arranged_something_only_where_both_wrote():
+    p, m, _ = phone(TIED)
+    back = p.message("03-04 10:05", "ok, at the yard", out=True, far=FAR)
+    claim = "QUILL and Toby Marsh arranged a time by text."
+    both = part(claim, "shown", (m, SAID), (back, "ok, at the yard"))
+    assert p.refused(claim, both) == ""
+    held(p, claim, m, ("shown",))
+
+
+def test_a_deed_the_message_itself_names_is_read():
+    p, _, _ = phone()
+    m = p.message("03-05 10:00", "i beg you, 300", far=FAR)
+    for did, fine in (("begged", True), ("threatened", False)):
+        claim = f"The sender {did} QUILL for 300."
+        assert (p.refused(claim, part(claim, "shown", (m, "i beg you, 300"))) == "") is fine
+
+
 @pytest.mark.parametrize(
     "text",
     """According to the examiner, QUILL received a text asking for 300.

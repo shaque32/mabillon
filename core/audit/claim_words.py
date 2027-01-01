@@ -26,6 +26,7 @@ from core.audit.claim_who import (
     Sides,
     Someone,
     _is,
+    _other_way,
     words_of,
 )
 from core.audit.claim_whose import _NOBODY
@@ -40,6 +41,15 @@ _NOTHING_MORE = re.compile(
     r"['’]s?\b|[.,;:!?)]|$| (?:was|were|is|are|had|has|who|that|to|from|by|and|or|on|in|at|for"
     r"|with|over)\b"
 )
+_SHORT_ROLE = re.compile(
+    r"(?:co-?)?(?:deft|defs|dft|def|dfdt|vic|vict|susp|perp|plf|pltf|pltff|resp|respt|wit|compl"
+    r"|accd|decd|juv|inf|ofc|ofcr|unsub|um|uf)s?"
+)
+_CUT_DATES = frozenset(  # "on Wed., asking for 300"
+    "mon tue tues wed weds thu thur thurs fri sat sun jan feb mar apr jun jul aug sep sept oct nov"
+    " dec".split()
+)
+_A_MIN = re.compile(r"\d ?$")
 _SEASONS = frozenset("april august easter eve jan june mar may tuesday".split())
 _DONE_BY = re.compile(
     r"\b(?:sent|made|placed|written|typed|authored|asked|texted|called|phoned|messaged|attributed"
@@ -67,6 +77,27 @@ _PARTY_AFTER = re.compile(rf"['’]s? (?:[a-z]+ ){{0,2}}?{_HAS}\b")
 _NOUNS_TOO = frozenset(
     "call dial email message number phone ring text".split()
 )  # "the target phone"
+_REGISTERED = re.compile(  # whose name a number is under, which no message or call shows
+    r"(?:subscribers?\b|subscribed (?:user|owner|holder)|registered (?:user|owner|holder|subscriber"
+    r"|party|customer)|registrants?\b|account[- ]?holders?\b|customers?\b|lessees?\b"
+    r"|(?:person|party|one|name) (?:registered|on|under|billed) (?:to|for|with|on|as|number|the"
+    r"|\(?\+?\d))"
+)
+_DEEDS = frozenset(
+    "agree accuse arrange bargain beg betray blackmail bribe bully burgle cheat coerce collude con"
+    " confess conspire coordinate deceive defraud demand dupe employ entice extort finance"
+    " fund groom haggle harass hire insist intimidate kidnap launder lie lure menace negotiate"
+    " order organize orchestrate owe partner pester plan plead plot pressure purchase recruit"
+    " scam scheme smuggle solicit stalk swindle tempt threaten traffic trick"
+    " vow distribute rob assault attack abuse exploit enlist pimp loan repay refund".split()
+)
+_DEED_FORMS = {"paid": "pay", "sold": "sell", "bought": "buy", "dealt": "deal", "stole": "steal",
+               "lent": "lend", "swore": "swear", "lying": "lie", "met": "meet", "pled": "plead",
+               "paying": "pay", "selling": "sell", "buying": "buy", "dealing": "deal",
+               "stealing": "steal", "lending": "lend", "hid": "hide", "shot": "shoot",
+               "pay": "pay", "sell": "sell", "buy": "buy", "deal": "deal", "steal": "steal",
+               "lend": "lend"}  # fmt: skip
+_DEED_NOUNS = frozenset("threat threats bribe bribes blackmail extortion conspiracy".split())
 _GETTERS = frozenset("recipient recipients receiver receivers addressee callee".split())
 _OFFICIALS = frozenset(  # who speaks of the records, and may not be made a party of them
     "police agent agents investigator investigators detective detectives officer officers examiner"
@@ -86,7 +117,8 @@ _SAYS_SO_AFTER = re.compile(
     r"|determined|learned|observed|believes?|believed|identified|located|recovered|extracted"
     r"|examined|seized|obtained|analy[sz]ed|knows|review|extraction|reports?|records?|analysis"
     r"|examination|affidavit|findings|allege[sd]?|contends?|claims?|sa(?:ys?|id|w)"
-    r"|of (?:the |an? )?[^.;,]{0,60}\b(?:group|chat|thread|channel))\b"
+    r"|of (?:the |an? )?[^.;,]{0,60}\b(?:group|chat|thread"
+    r"|channel))\b"
 )
 _A_THING = frozenset(  # what these are beside a phone, unless they do something
     "alternate back butter calculator carrier cat chinese classic computer cookie date dog draw dry"
@@ -131,6 +163,20 @@ def _persons(check: AnswerCheck) -> dict[str, set[str]]:
         for pid, name in check.conn.execute(sql):
             out.setdefault(pid, set()).add(name)
     return out
+
+
+@cache
+def _deed(w: str) -> str:
+    """The plain form of a word for a deal or a crime, as it is told of somebody, or ""."""
+    if w in _DEED_FORMS:
+        return _DEED_FORMS[w]
+    if not w.endswith(("ed", "ing")):
+        return w if w in _DEED_NOUNS else ""
+    stem = re.sub(r"(?:ed|ing)$", "", w)
+    for x in (stem, stem + "e", stem[:-1] + "y" if stem.endswith("i") else stem, stem[:-1]):
+        if x in _DEEDS:
+            return x
+    return ""
 
 
 @cache
@@ -284,6 +330,26 @@ class Words:
         yield from self.who()
         yield from self.pairs()
         yield from self.times()
+        yield from self.deeds()
+
+    def deeds(self) -> Iterator[Hit]:
+        """ "The sender threatened QUILL": what somebody did by a message, in a word for a deal or a
+        crime that no cited text has."""
+        for a, b, w in self.tokens():
+            if (
+                not (lemma := _deed(w))
+                or (lemma == "shoot" and self.read.text.startswith(" back", b))
+                or (lemma != "agree" and any(_deed(x) == lemma or x == lemma for x in self.held))
+                or any(x <= a < y for x, y in self.read.told_at)
+                or (w == "arranged" and self.both_wrote())
+            ):
+                continue
+            yield Hit("deed", a, b)
+
+    def both_wrote(self) -> bool:
+        """ "ADEYEMI and QUILL arranged a time": cited texts of each of them to the other."""
+        rows = [o.row for o in self.on]  # a call is in no chat
+        return any(_other_way(x, y) for x in rows for y in rows)
 
     def times(self) -> Iterator[Hit]:
         """Beside a record with no usable time: a word for a time, or a figure nobody reads."""
@@ -334,6 +400,10 @@ class Words:
             if f & _GETTERS and after[:1] == " " and self.does(b) and self.p.finding == "shown":
                 yield Hit("person", a, b)  # "the recipient asked for 300"
                 continue
+            if _REGISTERED.match(self.read.text, a) and not f & self.held:
+                if not self.called(a, b):
+                    yield Hit("person", a, b)
+                continue
             if (
                 f & _OFFICIALS
                 and not f & self.held
@@ -344,6 +414,8 @@ class Words:
                 continue
             if w in self.case or f & _NOT_HERE or w == "couple" and after == " of ":
                 continue
+            if w == "subject" and re.match(rf" (?:{_KIND})\b", self.read.text[b:]):
+                continue  # "the subject phone"
             if (
                 after == " to "
                 and w == "subject"
@@ -436,6 +508,9 @@ class Words:
             if m[1] not in self.held:
                 yield Hit("name:number", m.start(1), m.end(1))
         for a, b, w in self.tokens():
+            if self.short_for(a, b, w):
+                yield Hit("person", a, b)
+                continue
             if any(x <= a < y for x, y in in_piece):
                 continue
             f = _forms(w)
@@ -477,6 +552,23 @@ class Words:
                 yield Hit("name:capital", a, b)
             elif not known:
                 yield Hit("name:small", a, b)
+
+    def short_for(self, a: int, b: int, w: str) -> bool:
+        """ "Deft. asked", "a text from Def.": a word cut short, as one of the two sides."""
+        if set(words_of(w)) <= self.held | self.sides | self.case or len(w) < 2:
+            return False
+        t = self.read.text
+        if _SHORT_ROLE.fullmatch(w):
+            return not _A_MIN.search(t[:a])
+        if (
+            t[b : b + 1] != "."
+            or w in _CUT_DATES
+            or not re.match(r"\.,? [a-z]", self.claim[b:])
+            or w in _SHORT
+            or len(w) > 6
+        ):
+            return False
+        return self.does(b + 1) or bool(_DONE_BY.search(t[:a]))
 
     def also_a_name(self, a: int, b: int, w: str) -> bool:
         """ "April's text", "texted by Jan", "attributed to My": a plain word, as a name."""
@@ -567,17 +659,17 @@ class Words:
         on = self.on
         if not on or self.p.finding == "confirm":
             return
-        if self.p.finding == "shown":  # "the phone sent a text" on one that the phone received
-            for x in self.read.people:
-                the = [y for y in x.pieces if y.kind == "anyone"]
-                if (
-                    the
-                    and _THE_PHONE.fullmatch(self.read.text[x.start : x.end])
-                    and self.at <= x.start < self.end
-                    and (s := self.side(x, the[0])) != EITHER
-                ):
-                    if s and not any(a.own for o in on for a in o.of(s)):
-                        yield Hit("who:other side", x.start, x.end)
+        for x, q in self.devices():  # "the phone's user asked" on a text that the phone received
+            s = self.side(x, q)
+            if s not in (SENT, GOT) or any(a.own or _is(q, a) for o in on for a in o.of(s)):
+                continue
+            if (
+                self.p.finding == "differs"
+                and self.itself(x, q)
+                and any(o.sent and o.got for o in on)
+            ):
+                continue  # the record itself says which side the phone was on
+            yield Hit("who:other side", x.start, x.end)
         for x, q in self.unread():  # "a list by QUILL", where the reader sees nobody
             s = self.side(x, q)
             if not s or s != EITHER and self.p.finding == "shown" and not any(
@@ -611,6 +703,28 @@ class Words:
                 all(a.tied for a in o.of(s)) and o.of(s) for o in on for s in out
             ):  # it differs only from a side somebody is known to be on
                 yield Hit("who:other side", q.start, q.end)
+
+    def devices(self) -> Iterator[tuple[Someone, Piece]]:
+        """ "The phone", "Item 1", "the user of this device": what an examined phone, and whoever
+        had it, is called, whether or not a reader took it up."""
+        t = self.read.text
+        for m in _DEVICE.finditer(t):
+            a, b = m.span()
+            if not self.at <= a < self.end or _A_NUMBER_NEXT.match(t[b:]):
+                continue
+            if re.search(r" [a-z]$", m[0]) and self.claim[b - 1].islower():
+                continue  # "sent the device a text"
+            one = _ONE_DEVICE.search(m[0])
+            name = re.sub(r"^(?:the|this|that) ", "", one[0]) if one else m[0]
+            q = Piece(a, b, "name", name) if name in self.phones else Piece(a, b, "anyone", m[0])
+            yield Someone(a, b, (q,)), q
+
+    def itself(self, x: Someone, q: Piece) -> bool:
+        """A phone of the case and not who had it: "the TARGET PHONE", "the phone"; not "Exhibit 4",
+        which the case does not know and which may be another phone."""
+        said = self.read.text[x.start : x.end]
+        whole = bool(_ONE_DEVICE.fullmatch(said))
+        return whole and (q.kind == "name" or bool(_THE_PHONE.fullmatch(said)))
 
     def unread(self) -> Iterator[tuple[Someone, Piece]]:
         """Names on a side of its records that stand in the part and that no reader took up."""
@@ -653,7 +767,7 @@ class Words:
         if _BY_THEIR_WORD.search(left):
             return SENT
         said = t[x.start : x.end]
-        phone = self.is_device(q) or _A_PHONE.search(said) or _THE_PHONE.fullmatch(said)
+        phone = self.is_device(q) or _A_PHONE.search(said) or _ONE_DEVICE.fullmatch(said)
         if phone and (_ON_IT.search(left) or re.match(r" (?:contact|traffic) with\b", right)):
             return EITHER
         if (m := _TO_DO.match(right)) and _USED_IT.search(left) and self.verb(m[1]):
@@ -817,6 +931,7 @@ _SAYS = {
     " cites have that one on a side",
     "who:other side": "the records it cites have {0!r} on the other side, or the claim is not read",
     "pair": "{0!r} names a person and a number together, and no expert tied the two",
+    "deed": "{0!r} says what somebody did, and no message it cites has a word of it",
     "time": "a record it cites holds no usable time, and {0!r} may say when",
 }
 
@@ -922,6 +1037,31 @@ _AND_ALSO = re.compile(
     r"(?:,|,? and|,? or|,? then)(?: then| also)? (?:the )?"
 )
 _THE_PHONE = re.compile(r"(?:the|this|that) (?:seized |same )?(?:phone|device|handset|cell)")
+_KIND = r"(?:phones?|devices?|handset|cell(?:phone)?|smartphone|iphone|ipad|tablet|android|mobile)"
+_A_DEVICE = (
+    r"(?:(?:the|this|that) "
+    r"(?:(?!(?:other|another|second|sending|caller|calling|unknown|user|same|the|an?|his|her|their"
+    r"|its|one|each|both|no|any|was|were|is|are|be|been|had|has|have|did|that|which|who|when|where"
+    r"|as|and|or|but|of|to|from|by|on|in|at|with|for|into|onto|via|sender|recipient|receiver|texter"
+    r"|messages?|texts?|calls?)\b)[a-z]+ ){0,2}?"
+    rf"{_KIND}(?: \d{{1,2}}\b)?"
+    r"|(?:item|exhibit|device) (?:no\.? ?|number |#)?(?:\d{1,3}[a-z]?|[a-z])\b"
+    rf"|(?:(?:target|subject) )?{_KIND} (?:no\.? ?|number |#)?\d{{1,2}}\b)"
+)
+_ONE_DEVICE = re.compile(_A_DEVICE)
+_HAD_IT = r"(?:users?|owners?|holders?|possessors?|operators?|carriers?|bearers?)"
+_DEVICE = re.compile(
+    rf"(?<![\w'’-])(?:(?:the )?{_HAD_IT} of {_A_DEVICE}"
+    rf"|(?:the (?:person|one|party|individual) |whoever |who(?:ever)? )(?:using|with|holding|behind"
+    rf"|had|used|held|carried|on) {_A_DEVICE}"
+    rf"|{_A_DEVICE}(?:['’]s? (?:\w+ )?(?:{_HAD_IT}|accounts?|lines?|numbers?)| users?| owners?)?)"
+    r"(?![\w’'-])"
+)
+_A_NUMBER_NEXT = re.compile(
+    r",? ?(?:numbers? |ending |at |with |using |account |line )?(?:in |the number )?\(?\+?\d{2}"
+    r"| (?:numbers?|calls?|records?|logs?|conversations?|bills?)\b"
+    r"|(?: \([^)]*\))?(?:,? (?:call |message |text )?(?:log|records?|extraction)\b|:)"
+)
 _JOINS = re.compile(rf"\b(?:connect|link|join)(?:s|ed|ing)? {_MID}$")
 _ON_WITH = re.compile(  # "QUILL stayed on the line with NOOR"
     r" (?:was|were|is|are|stayed|got|had been|remained) (?:on|in) (?:the|an?) (?:\w+ ){0,2}?"

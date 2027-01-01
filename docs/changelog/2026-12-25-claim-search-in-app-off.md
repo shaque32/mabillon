@@ -301,15 +301,28 @@
   side that the record has it on; a name and a number in one part pass only where an expert tied
   the two, a contact entry it cites holds both, or the record has them on opposite sides; and beside
   a record with no usable time any word for a time, and any figure no other check read, is open.
-  The lists are files in `core/audit/words/` with their licenses, and nothing is loaded from a
-  network. Tests: `tests/test_claim_who_by_words.py`, 117 from the model's answer over one expert's
+  The word lists are five local files in `core/audit/words/`, read when the check first runs; nothing
+  is fetched. They come from WordNet 3.1 (Princeton University's WordNet license: words for a person,
+  a time, and for telling), SCOWL sizes 10 to 60 (its own free license: English words) and the Moby
+  first names (public domain). `LICENSES.txt` beside them holds the texts and says how each list was
+  taken. Tests: `tests/test_claim_who_by_words.py`, 154 from the model's answer over one expert's
   Accept to the verdict, on a phone where the name is unknown, known and tied. One thing passes on
   purpose: "The text asking for 300 came from +16465550111", stated as differing from a text of
   another number, because the record holds the number. "3 days later" still passes on a record that
   has a date.
-  What it costs, both sets of 200: 0 wrong, 56 and 63 right (59 and 67 before); with the key 2 and
+  The overseer's own attack on that build (sentences this thread had not seen) got 4 of 107 wrong
+  ones through, and 5 of 113 of a second list; 16 of 16 right ones passed. Four kinds were closed
+  after it: a phone as the doer of a record that it received ("the phone's user asked", "Exhibit 4
+  texted"); the person a number is registered to ("the subscriber of +16465550133 asked"), which no
+  record here shows; a role cut short ("Deft. asked"); and a word for a deal or a crime ("paid",
+  "sold", "owed", "threatened", "negotiated", "begged" on "need 300 asap"), which is open unless a
+  cited message has a word of the same verb ("arranged" also where the cited texts go both ways),
+  and "agreed" is always open. One thing of the first kind stays
+  on purpose: that a phone of the case by its name, or "the phone", sent a text may be stated as
+  differing from a text it received, because the record itself says which side the phone was on.
+  What it costs, both sets of 200: 0 wrong, 56 and 62 right (59 and 67 before); with the key 2 and
   17 (4 and 21 before). Run 3: 206 of 320 (227 before). Of the 1,387 right stored answers of before
-  1,247 pass. Eight of our own right test sentences stay open and their tests say so: a word for a
+  1,245 pass. Eight of our own right test sentences stay open and their tests say so: a word for a
   person that the message does not hold ("saying the man turned 21", "to call a lawyer"), a name
   nobody tied in what was told ("to meet SOLL at 5"), and "met".
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
@@ -359,7 +372,11 @@
   Who did it, and whose a number is, are read from word lists and from the words beside a name, so a
   person called by a word that is also a thing ("the prior") can still pass, in wordings such as "A
   plea for 300 from the longer landed on QUILL's phone". A general word for a side ("the writer",
-  "a participant", "his caller") says of nobody who they are, and passes. 10,000 random sentences with
+  "a participant", "his caller") says of nobody who they are, and passes. What a side is said to have
+  done in a word that the message does not hold passes for everyday words: "the sender confirmed",
+  "promised", "settled on", "offered", "warned", "instructed", "apologized" or "thanked" on "need 300
+  asap" (refusing them turned away more right answers than were worth it; the person who reads the
+  message is the check). 10,000 random sentences with
   a word for a person, a first name or a made-up name in them were tried on 2027-01-01, each on a
   text and a call of an untied number: no name passed, and 6 sentences with such a word did ("QUILL
   saw the help ask for 300", "The user texted QUILL as the carrier"). A 10,000 before them had found
