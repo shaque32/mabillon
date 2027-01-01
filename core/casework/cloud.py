@@ -161,10 +161,22 @@ def case_cloud(conn: sqlite3.Connection) -> dict[str, Any]:
     if allowed:
         out["attested_by"] = row[1]
         out["attested_at"] = row[0]
-        model = payload.get("model") or _answered_by(conn)
-        if model:
-            out["model"] = str(model)
+    # kept while the case runs on this computer, so a way back to the cloud does not change it
+    model = payload.get("model") or _named(conn) or _answered_by(conn)
+    if model:
+        out["model"] = str(model)
     return out
+
+
+def _named(conn: sqlite3.Connection) -> str | None:
+    """The cloud model an expert chose last for the case."""
+    row = conn.execute(
+        "SELECT json_extract(payload_json, '$.model') FROM audit_log WHERE action = ?"
+        " AND actor LIKE 'expert:%' AND json_valid(payload_json)"
+        " AND json_extract(payload_json, '$.model') IS NOT NULL ORDER BY seq DESC LIMIT 1",
+        (ACTION,),
+    ).fetchone()
+    return row[0] if row is not None else None
 
 
 def _answered_by(conn: sqlite3.Connection) -> str | None:

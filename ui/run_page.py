@@ -983,9 +983,12 @@ def _go_on(v: View, audit: Audit) -> tuple[str, str]:
     if _moved(v, audit):
         seconds, source = _takes(len(v.order), _next_cloud(v, audit))
         where = "to Claude" if _next_cloud(v, audit) else "to this computer"
+        head = f"This case has moved {where} since."
+        if _next_cloud(v, audit) and _asks(audit.config) is not None:
+            head = "This case uses another Claude model now."  # as ui/setup_run.py says it
         takes = f"{jobs.duration(seconds)} by {_rough(source)}"
         moved = (
-            f"<p><b>This case has moved {where} since.</b> The audit reads all "
+            f"<p><b>{head}</b> The audit reads all "
             f"{k.count(len(v.order), 'claim')} again, {takes}: one case never mixes two AIs. Your "
             f"{S.KEPT}. They count where the two AIs agree.</p>"
         )
@@ -1048,6 +1051,7 @@ def _ask_again(v: View, audit: Audit, blocked: tuple[str, str] | None) -> str:
     seconds, source = _takes(n, True)
     over = f" {v.name(v.at.claim_id)} starts over." if v.at is not None else ""
     key = any(x in audit.note for x in _KEY_CAUSES) or (v.cloud is not None and not v.cloud.use)
+    other = model_name(NEEDS_NO_APPROVAL)
     facts = [
         ("Reads", f"{'The one claim' if n == 1 else f'The {n} claims'} left.{over}"),
         ("Takes", f"{_about(seconds)}, {_rough(source)}"),
@@ -1056,9 +1060,10 @@ def _ask_again(v: View, audit: Audit, blocked: tuple[str, str] | None) -> str:
             "Needs",
             "A cloud key that works. <a href='/setup?open=model#cloud'>Change the key</a>"
             if key
+            else "Anthropic's approval of this account for this model"
+            if f"{other} {NOT_APPROVED}" in audit.note  # the other model is the one refused
             else "Anthropic's approval of this account for this model, or <a "
-            f"href='/setup?open=model#claude'>choose {model_name(NEEDS_NO_APPROVAL)}"
-            "</a>"
+            f"href='/setup?open=model#claude'>choose {other}</a>"
             if NOT_APPROVED in audit.note
             else "An internet connection",
         ),

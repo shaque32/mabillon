@@ -604,6 +604,26 @@ def test_an_audit_that_cannot_resume_yet_says_what_is_missing(screen):
     wait(app.jobs.current)
 
 
+def test_a_case_moved_to_the_other_claude_model_says_so(screen):
+    with held(screen, "C05", claude=True) as app:
+        post(app, "/audit/stop", next="/run")
+    post(app, "/cloud/case", mode="fast", allowed="1", model=cloud.NEEDS_NO_APPROVAL)
+    page = run(app)
+    assert "This case uses another Claude model now." in page and "has moved" not in page
+    assert f"The audit reads all {CLAIMS} claims again" in words(page)
+
+
+def test_a_refused_opus_5_5_is_not_offered_again(screen):
+    app = ended(screen, Held("C02", 1, fails=CloudPaused(LOST)), claude=True)
+    refusal = Refused(400, "your organization or workspace must have data retention enabled.")
+    why = cloud.plain_failure(refusal, cloud.NEEDS_NO_APPROVAL)
+    note = f"{run_page.STOPPED_ANSWERING}: {why}"
+    change(app, "UPDATE pipeline_runs SET note = ?", note)
+    said = words(run(app))
+    assert "Anthropic's approval of this account for this model" in said
+    assert "or choose Claude Opus 5.5" not in said
+
+
 def test_a_case_moved_to_another_ai_reads_every_claim_again(screen):
     app = stopped(screen)
     assert "has moved" not in run(app)

@@ -1,8 +1,10 @@
 ## 2026-12-31: Claude Opus 5.6 by default, chosen per case, with Opus 5.5 beside it (#422)
 - Changed: a cloud case runs on Claude Opus 5.6 unless its examiner chooses Opus 5.5 in step 2 of
   Set up and run. The model is kept with the choice in the case's audit log, so a later default or a
-  setting on the computer never moves a case. A case from before the choice stays on the model that
-  answered it last. As before, one case uses one model, and a change asks every question again.
+  setting on the computer never moves a case, and neither does a time on this computer in between. A
+  case from before the choice stays on the model that answered it last. As before, an audit uses one
+  model for all its questions, and the next audit after a change asks every question again (claim
+  proposal does not: see Open).
   Why: Opus 5.6 passed the signed stance test (below), and an account with zero data retention that
   Anthropic has not approved for Opus 5.6 gets an error for every request, so it needs Opus 5.5.
   That error now pauses the audit at its first question with a plain sentence that says what to
@@ -27,7 +29,14 @@
   assumption. Opus 5.5 was not run on the new items, so they do not compare the two models.
   The refusal is tested against a stand-in API behind Anthropic's own client
   (`tests/test_case_model.py`), not against a real account.
-- Open: the time estimate on the screen still uses the 3.2 s per question measured on Opus 5.5.
+- Open: a claim proposal that stopped part way and is continued after the case's model changed keeps
+  the claims that the first model proposed, because a paragraph that has claims is skipped, so one
+  list then holds both models' claims. It was so before between the cloud and this computer. No
+  verdict rests on it, and every proposed claim waits for the examiner. To be fixed before the
+  launch: the paragraphs whose claims nobody has reviewed are proposed again.
+  Mabillon knows the refusal by Anthropic's own words for it; if they change, the audit still pauses
+  at its first question, but without the advice to choose Opus 5.5 or this computer.
+  The time estimate on the screen still uses the 3.2 s per question measured on Opus 5.5.
   Saving a key sends nothing, so a refused account shows only at the case's first question.
   Mabillon cannot see whether an account or its workspace keeps data. Claim proposal on Opus 5.6 has
   no paid measurement in this change.

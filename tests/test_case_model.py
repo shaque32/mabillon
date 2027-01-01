@@ -169,6 +169,29 @@ def test_a_form_that_names_no_model_keeps_the_case_s(screen):
     assert _models_of(app) == [OLD, OLD]
 
 
+@pytest.mark.parametrize("between", [{"mode": "local"}, {"mode": "local", "csam": "1"}])
+def test_a_time_on_this_computer_does_not_change_the_case_s_model(screen, between):
+    app, get, post = screen
+    post("/cloud/case", mode="fast", allowed="1", api_key=KEY, model=OLD)
+    post("/cloud/case", **between)
+    assert _models_of(app) == [OLD, None]
+    assert _picked(get("/setup", open="model").text) == [OLD]
+    post("/cloud/case", mode="fast", allowed="1")  # a form that names none
+    assert _models_of(app) == [OLD, None, OLD]
+
+
+def test_an_older_case_keeps_its_model_through_a_time_on_this_computer(case_db):
+    case_db.execute(
+        "INSERT INTO model_runs (id, purpose, model_name, model_sha256, prompt_version,"
+        " params_json, started_at_utc) VALUES ('mr:1', 'stance', ?, ?, 'v', '{}', ?)",
+        (OLD, f"api:{OLD}", "2026-12-01T00:00:00Z"),
+    )
+    cloud_policy.set_cloud(case_db, "expert:Ana", allowed=True, csam=False)
+    cloud_policy.set_cloud(case_db, "expert:Ana", allowed=False, csam=False)
+    assert cloud_policy.case_cloud(case_db)["model"] == OLD
+    assert not cloud_policy.choose(case_db, _key).use
+
+
 def test_a_model_the_page_does_not_list_is_refused_and_the_form_comes_back(screen):
     app, get, post = screen
     post("/cloud/case", mode="fast", allowed="1", api_key=KEY, model="claude-x-1-0")
