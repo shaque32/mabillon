@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from eval.fidelity.case_facts import Source
+from eval.fidelity.case_facts import BY_NAME, Source, entry_for, ways
 from eval.fidelity.case_people import listed
 from eval.fidelity.case_words import Claim, by_name
 from eval.fidelity.page_tree import fold
@@ -57,6 +57,12 @@ def nfc(text: str) -> str:
 def name_words(text: str | None) -> list[str]:
     """A name as its words, two letters or more; "SUBJECT-2" keeps its number."""
     return [w for w in _WORD.findall(nfc(text or "").casefold()) if len(w) >= 2]
+
+
+def same_name(a: str, b: str) -> bool:
+    """Two spellings of one name: case, spaces and stops aside."""
+    x, y = (re.sub(r"[\W_]+", "", nfc(n).casefold()) for n in (a, b))
+    return (x or a) == (y or b)
 
 
 def _starts(a: str, b: str) -> bool:
@@ -117,7 +123,12 @@ class Account:
 
     @property
     def label(self) -> str:
-        return f"{self.app} {self.ident}"
+        return f"{self.app} {self.ident}{BY_NAME if self.by_name else ''}"
+
+    @property
+    def by_name(self) -> bool:
+        """The files show it by a name alone (case_facts.by_name_only)."""
+        return "\0" in self.key[1]
 
     @cached_property
     def handle(self) -> list[str]:
@@ -139,6 +150,14 @@ class Account:
         for n in found.values():
             n.seen.sort(key=lambda x: (order.index(x[0]), x[1]))
         return sorted(found.values(), key=lambda n: (n.unsure, order.index(n.seen[0][0])))
+
+
+def _apps_number(title: str, there: Sequence[str]) -> bool:
+    """A conversation's title of no letter that holds the number of one who is in it, or one
+    longer than a telephone's: its app wrote it, nobody chose it."""
+    if re.search(r"[^\d\s:;,._|+/()-]", title) or not title:
+        return False
+    return re.search(r"\d{16}", title) is not None or any(x in title for x in there)
 
 
 class Accounts:
@@ -164,27 +183,38 @@ class Accounts:
     # ---- the names
 
     def _contacts(self) -> None:
-        """A saved number is every phone app's; any other contact names the account that is exactly
-        that, for an app the list does not state."""
-        by_ident: dict[str, list[Account]] = defaultdict(list)
+        """A saved number is every app's that uses it, however either writes it; any other entry
+        names the account that is exactly that, for an app the list does not state."""
+        by: dict[str, list[tuple[Account, str]]] = defaultdict(list)
         for a in self.of.values():
-            if a.key[0] != "a phone line":
-                by_ident[a.key[1]].append(a)
+            for x in {self.f.accounts[i][1] for i in a.ids}:
+                for k in ways(x):
+                    by[k].append((a, x))
         for name, ident, file in self.f.db.execute(
             "SELECT name, identifier, source_id FROM contacts ORDER BY id"
         ):
             if not (name or "").strip():
                 continue
-            if ident.strip().startswith("+"):
-                line = ("a phone line", re.sub(r"[\s().\-]", "", nfc(ident.strip())))
-                if line in self.of:
-                    self.of[line].raw.append((name, "contact", file, False))
-                continue
-            for a in by_ident.get(ident.strip(), ()):
-                a.raw.append((name, "contact", file, True))
+            told: dict[Key, bool] = {}
+            for a, x in (y for k in ways(ident or "") for y in by.get(k, ())):
+                if how := entry_for(ident or "", a.app, x):
+                    told[a.key] = how == "id" or told.get(a.key, False)
+            for k, unsure in told.items():
+                self.of[k].raw.append((name, "contact", file, unsure))
+
+    def saved(self, person: str) -> str | None:
+        """An account whose own number a contact list holds under the whole of a person's name,
+        however the list and the account write the number."""
+        digits = {re.sub(r"\D", "", a.ident.split("@")[0])[-10:]: a for a in self.of.values()}
+        for name, ident in self.f.db.execute("SELECT name, identifier FROM contacts ORDER BY id"):
+            n = re.sub(r"\D", "", (ident or "").split("@")[0])[-10:]
+            if len(n) == 10 and n in digits and closeness(name_words(person), name_words(name)) > 3:
+                return digits[n].label
+        return None
 
     def _titles(self) -> None:
-        """The title of a conversation with one other account names it."""
+        """The title of a conversation with one other account names it; a list of who is in the
+        conversation, or a number its app gave it, names nobody."""
         there: dict[str, set[Key]] = defaultdict(set)
         for m in self.f.recs.values():
             if m.kind == "message" and m.thread:
@@ -193,7 +223,10 @@ class Accounts:
             "SELECT id, title, source_id FROM threads WHERE title IS NOT NULL ORDER BY id"
         ):
             others = [k for k in there[tid] if not self.of[k].phones]
-            if len(others) == 1:
+            own = [self.of[k].ident for k in there[tid] if self.of[k].phones]
+            if len(others) != 1 or _apps_number(title, [*own, self.of[others[0]].ident]):
+                continue
+            if "\n" not in title and not any(x in title for x in own):
                 self.of[others[0]].raw.append((title, "title", file, False))
 
     def _printed(self) -> None:
@@ -346,13 +379,15 @@ def naming(r: PageReader, name: str) -> list[Claim]:
     return [c for i in r.words.order if names_person(person, (c := r.words.claims[i]).text)]
 
 
-def unplaced(r: PageReader) -> list[tuple[str, list[str]]]:
+def unplaced(r: PageReader, shared: bool = False) -> list[tuple[str, list[str]]]:
     """Every name the claims use that is neither a person of the case nor what the document calls
-    one of its phones, with its claims, the most used first."""
+    one of its phones, with its claims, the most used first. shared: also one that several people
+    of the case have, so that nobody knows whom it means."""
     uses: dict[str, set[str]] = {}
     said: dict[str, str] = {}
-    people = {" ".join(name_words(p)) for p in r.facts.people.values()}
-    people |= {p.split()[-1] for p in people if p}
+    each = [" ".join(name_words(p)) for p in r.facts.people.values()]
+    has = Counter(x for p in each if p for x in {p, p.split()[-1]})
+    people = {x for x, n in has.items() if n == 1 or not shared}
 
     def use(name: str, claim: str) -> None:
         left = [w for w in name.split() if w.strip("'’-").upper() not in _NOBODY]

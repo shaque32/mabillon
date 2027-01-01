@@ -23,6 +23,7 @@ from itertools import combinations
 from zoneinfo import ZoneInfo
 
 from eval.fidelity import no_answers
+from eval.fidelity.case_facts import entry_for
 from eval.fidelity.check_counts import Counts, Rec, number, plain, when, words
 from eval.fidelity.near_misses import CLAIM_DATE, is_date, near
 from eval.fidelity.usable import Usable
@@ -37,7 +38,6 @@ _KINDS = {
     "time": "Time",
     "completeness": "Search coverage",
 }
-_PHONE_APPS = {"sms", "mms", "phone", "call", "calls", "imessage", "rcs"}
 # A count of something: a number with one of these nouns within a few words after it.
 _NOUN = (
     r"(?:messages?|calls?|records?|record\(s\)|items?|item\(s\)|claims?|claim\(s\)|accounts?|texts?"
@@ -103,8 +103,10 @@ READ = re.compile(
             rf"{N} model rationale\(s\) withheld",
             rf"{N} to review\W*$",
             rf"{N} records? (?:complicates?|contradicts?) this",
-            rf"The phone records hold {N} (?:messages?|calls?)(?: and {N} calls?)? in that window",
+            rf"The phone records hold {N} (?:messages?|calls?)(?: and {N} (?:messages?|calls?))?"
+            r" in that window",
             rf"The phone records hold {N} [a-z]+ where the claim needs {N}",
+            rf"{N} records? found by a search|{N} found by the search",
             rf"; and {N} more\.",
             rf"[A-Z][a-z]+ the failed check cites \({N}\)",
             rf"and {N} more, listed under Rules' working",
@@ -181,7 +183,7 @@ READ = re.compile(
             rf"{N} (?:is|are) at the stated time, and {N} names? no record",
             rf"{N} puts? a record on the other side",
             rf"^\W*{N} dates or times: .*",
-            rf"The other {N} are not listed",
+            rf"The other {N} are not listed|{N} other is not listed",
             rf"{N} more stretches inside single threads",
             rf"would put at least {N} records",
         )
@@ -255,11 +257,9 @@ class Tally:
     ai_dismissed: int = 0
     open_against: int = 0
     to_confirm: int = 0
-    # the records of open_support and to_confirm: one can stand behind several parts of a claim
-    support_records: set[str] = field(default_factory=set)
-    confirm_records: set[str] = field(default_factory=set)
     dismissed: int = 0
     irrelevant: int = 0
+    accepted: int = 0  # by a person: the viewer shows these once nothing waits
     unanswered: int = 0  # the records the AI gave no usable answer about, as the log names them
     shown: int = 0
     withheld: int = 0
@@ -268,6 +268,15 @@ class Tally:
     near_records: int = 0  # the records those name
     owner_only: bool = False  # only the rule on phone owners holds it unproven
     by_part: Counter[str] = field(default_factory=Counter)
+    # the records the open labels are on: one read for two parts of a claim is one record
+    support_on: set[str] = field(default_factory=set)
+    confirm_on: set[str] = field(default_factory=set)
+
+    @property
+    def cards(self) -> int:
+        """The items the viewer beside a claim shows: what waits, or once nothing does, what a
+        person accepted."""
+        return sum(self.by_part.values()) or self.accepted
 
     @property
     def undecided(self) -> int:
@@ -281,7 +290,7 @@ class Tally:
     def needs(self) -> bool:
         waiting = self.ai_accepted + self.open_support
         return not self.signed and bool(
-            self.untested
+            (self.untested and self.held)  # one contradicted on the date it writes is settled
             or self.withheld
             or self.open_against
             or self.to_confirm
@@ -293,9 +302,11 @@ class Tally:
     @property
     def finding(self) -> str:
         """The line of the report's summary this claim is counted on."""
-        if self.group == "Supported" and not self.override:
+        if self.override:
+            return f"{self.group} (expert override)"
+        if self.group == "Supported":
             return _SUPPORTED.get(self.basis or "", "Supported (expert-confirmed)")
-        if self.override or self.group != "Unproven":
+        if self.group != "Unproven":
             return self.group
         if self.to_confirm:
             return "Contradiction found, confirm to finalize"
@@ -334,6 +345,7 @@ def unread_part(line: str) -> str:
 class Totals:
     def __init__(self, counts: Counts, held_words: re.Pattern[str]) -> None:
         self.k = counts
+        self.exact = ""  # the lines of the page its word reader held whole
         c = counts.c
         self.claims: dict[str, Tally] = {}
         core: dict[str, bool] = {}
@@ -378,10 +390,10 @@ class Totals:
             )
         }
         self.withheld = self.acked = 0
-        for eid, aid, rid, cid, stance, why, kind, status in c.execute(
-            "SELECT e.id, e.assumption_id, e.record_id, a.claim_id, e.stance, e.rationale,"
-            " r.reviewer_kind, r.status FROM evidence_items e"
-            " JOIN assumptions a ON a.id = e.assumption_id"
+        for eid, rid, aid, cid, stance, why, kind, status in c.execute(
+            "SELECT e.id, e.record_id, e.assumption_id, a.claim_id, e.stance, e.rationale,"
+            " r.reviewer_kind,"
+            " r.status FROM evidence_items e JOIN assumptions a ON a.id = e.assumption_id"
             " LEFT JOIN evidence_reviews r ON r.evidence_id = e.id AND r.seq ="
             " (SELECT MAX(seq) FROM evidence_reviews x WHERE x.evidence_id = e.id)"
         ):
@@ -399,6 +411,7 @@ class Totals:
             human = kind in ("expert", "counsel") and status != "open"
             if human:
                 t.dismissed += status == "dismissed"
+                t.accepted += status in ("accepted", "counsel_accepted")
                 continue
             t.by_part[aid] += 1
             if stance == "supports":
@@ -406,11 +419,12 @@ class Totals:
                 t.ai_dismissed += status == "dismissed"
                 if status not in ("ai_accepted", "dismissed"):
                     t.open_support += 1
-                    t.support_records.add(rid)
+                    t.support_on.add(rid)
             elif status != "dismissed":
                 confirm = stance == "contradicts" and core[aid]
                 t.to_confirm += confirm
-                t.confirm_records.update([rid] if confirm else [])
+                if confirm:
+                    t.confirm_on.add(rid)
                 t.open_against += not confirm
         self.coverage = {
             counts.file.get(s, s): json.loads(p)
@@ -422,6 +436,12 @@ class Totals:
 
     def _near(self, asked: dict[str, dict[str, tuple[str, dict | None]]]) -> None:
         """What each claim's checks almost matched and nobody has answered."""
+        said = {
+            json.loads(p).get("check_id")
+            for (p,) in self.k.c.execute(
+                "SELECT payload_json FROM audit_log WHERE action LIKE 'near_miss.%'"
+            )
+        }
         checks = [
             Named(*r[:4], json.loads(r[4]), r[5])
             for r in self.k.c.execute(
@@ -433,6 +453,7 @@ class Totals:
             t = self.claims[cid]
             if t.held:
                 groups = near([k for k in checks if k.assumption in core], core)
+                groups = [g for g in groups if not said.issuperset(k.id for k in g)]
                 t.near = len(groups)
                 t.near_records = len({tuple(g[0].records) for g in groups if not is_date(g)})
 
@@ -546,7 +567,7 @@ class Totals:
         for pos in re.findall(r"<span class='pos'[^>]*>([^<]*)</span>", text):
             at = re.fullmatch(rf"(?:({re.escape(cid)})|{N}) of {N}", pos)
             of = number(at and at[3])
-            true = len(self.claims) if at and at[1] else sum(t.by_part.values())
+            true = len(self.claims) if at and at[1] else t.cards
             self.k.same(page, "place in a list", of, true, pos)
             if at and at[2]:
                 places.append(number(at[2]))
@@ -559,10 +580,10 @@ class Totals:
             "items to review",
             rf"aria-label='Item {N} of {N}'",
             text,
-            lambda m: (min(number(m[1]), sum(t.by_part.values())), sum(t.by_part.values())),
+            lambda m: (min(number(m[1]), t.cards), t.cards),
         )
         if order:
-            true = list(range(1, sum(t.by_part.values()) + 1))
+            true = list(range(1, t.cards + 1))
             self.k.same(page, "items to review", order, true, "the items' numbers")
         self.checklist(page, cid, t, text)
         self.why(page, cid, text, x)
@@ -597,12 +618,12 @@ class Totals:
         say(
             "support to review",
             rf"Mabillon found {N} records? it reads as support",
-            len(t.support_records),
+            len(t.support_on),
         )
         say(
             "contradictions to confirm",
             rf"Mabillon found {N} record\(s\) it reads as contradicting a core",
-            len(t.confirm_records),
+            len(t.confirm_on),
         )
         against = t.open_against + (0 if t.held and t.to_confirm else t.to_confirm)
         say("items against", rf"{N} contradicting or complicating items? to review", against)
@@ -672,7 +693,7 @@ class Totals:
                     len(links) + number(more and more[1]),
                     line,
                 )
-                k = self._against(cid, stance)
+                k = self._against(cid, stance, "An expert accepted " in line)
                 if number(n[1]) not in k:
                     self.k.unread(page, line, f"records against a part: the rows give {sorted(k)}")
             elif held:
@@ -699,12 +720,17 @@ class Totals:
             ok = any(re.search(rf"\bCounted {m[1]}\b", d) for d in got)
             self.k.same(page, "records a count check counted", ok, True, m[0])
 
-    def _against(self, cid: str, stance: str) -> set[int]:
+    def _against(self, cid: str, stance: str, accepted: bool) -> set[int]:
+        """How many records of a part carry this label: those a person accepted, or all but those
+        one dismissed."""
+        kept = "r.status = 'accepted'" if accepted else "COALESCE(r.status, '') != 'dismissed'"
         return {
             n  # two statements in the same words read as one part
             for (n,) in self.k.c.execute(
-                "SELECT COUNT(*) FROM evidence_items e JOIN assumptions a ON a.id ="
-                " e.assumption_id WHERE a.claim_id = ? AND e.stance = ? GROUP BY a.text",
+                "SELECT COUNT(*) FROM evidence_items e JOIN assumptions a ON a.id ="  # noqa: S608
+                " e.assumption_id LEFT JOIN evidence_reviews r ON r.evidence_id = e.id AND r.seq ="
+                " (SELECT MAX(seq) FROM evidence_reviews x WHERE x.evidence_id = e.id)"
+                f" WHERE a.claim_id = ? AND e.stance = ? AND {kept} GROUP BY a.text",
                 (cid, stance),
             )
         }
@@ -806,8 +832,12 @@ class Totals:
         return out
 
     def _owner(self, person: str) -> set[str]:
-        m = re.fullmatch(r"person:(dev:.+):owner", person)
-        rows = self.k.c.execute("SELECT id FROM accounts WHERE device_id = ?", (m[1] if m else "",))
+        """The accounts of the phones an examiner said a person used."""
+        rows = self.k.c.execute(
+            "SELECT a.id FROM accounts a JOIN stipulations s ON s.subject_id = a.device_id"
+            " WHERE s.person_id = ? AND s.status != 'rejected'",
+            (person,),
+        )
         return {a for (a,) in rows}
 
     def _same_party(self, ids: set[str]) -> set[str]:
@@ -839,11 +869,42 @@ class Totals:
             if len(sides) == 2:  # one sent it and the other received it
                 x, y = sides
                 fits = bool((a & x and b & y) or (a & y and b & x))
+                fits = fits or self._owners(r, params, sides)
             else:
                 fits = all((a | b) & s for s in sides)
             if fits and r.at:
                 out.append((r, r.at))
         return out
+
+    def _owners(self, r: Rec, params: dict[str, object], sides: list[set[str]]) -> bool:
+        """The record writes one side only, the statement's other party, and the phone that holds
+        it has one confirmed owner, the statement's first or second person. A call log may leave
+        the phone's own side blank, and so do the received texts of a LEAPP output."""
+        a, b = self.k.sides[r.id]
+        people = list(params.get("person_ids") or ())  # type: ignore[call-overload]
+        if bool(a) == bool(b) or len(a | b) != 1:
+            return False
+        c = self.k.c
+        if r.call:
+            phones = [d for (d,) in c.execute("SELECT device_id FROM calls WHERE id = ?", (r.id,))]
+        else:
+            (kind,) = c.execute("SELECT kind FROM sources WHERE id = ?", (r.source,)).fetchone()
+            (way,) = c.execute("SELECT direction FROM messages WHERE id = ?", (r.id,)).fetchone()
+            if (kind, way, r.app) != ("leapp", "incoming", "Native Messages") or not a:
+                return False
+            sql = "SELECT id FROM devices WHERE source_id = ?"
+            phones = [d for (d,) in c.execute(sql, (r.source,))]
+        if len(phones) != 1:
+            return False
+        sql = (
+            "SELECT DISTINCT person_id FROM stipulations WHERE kind = 'device_owner'"
+            " AND status = 'confirmed' AND subject_id = ?"
+        )
+        owners = [p for (p,) in c.execute(sql, (phones[0],))]
+        if len(owners) != 1 or people.count(owners[0]) != 1:
+            return False
+        at = people.index(owners[0])
+        return (a | b) <= sides[1 - at] and not (a | b) & sides[at]
 
     def _statements(self, cid: str, *kinds: str) -> Iterator[tuple[str, dict[str, object]]]:
         for tid, p in self.k.c.execute(
@@ -885,7 +946,10 @@ class Totals:
         true, moved = set(), set()
         for tid, p in self._statements(cid):
             w = p.get("window")
-            if not isinstance(w, dict) or not w.get("tz") or not w.get("start_utc"):
+            # the line is said of a count and of a silence, not of an event nobody checked
+            if tid not in ("message_count", "no_contact") or not isinstance(w, dict):
+                continue
+            if not w.get("tz") or not w.get("start_utc"):
                 continue
             zone = next(iter(self.k.zone.values())) if w["tz"] == "" else _zone(str(w["tz"]))
             if zone is None:
@@ -1015,13 +1079,10 @@ class Totals:
         ).fetchall()
         mine = [r for r in rows if f"{r[1]} {r[2]}" == label]
         got = {r[0]: r[3] for r in mine}
-        idents = {r[2].strip() for r in mine}
-        # an entry in international form is taken as the phone's own contact, not another app's
-        phone = any(r[1].casefold() in _PHONE_APPS for r in mine)
         got |= {
             i: n
             for i, n, x in c.execute("SELECT id, name, identifier FROM contacts")
-            if (x or "").strip() in idents and (phone or not x.strip().startswith("+"))
+            if any(entry_for(x or "", r[1], r[2]) for r in mine)
         }
         owners = {r[0] for r in rows if r[4]}
         ids = {r[0] for r in mine}
@@ -1031,12 +1092,17 @@ class Totals:
             on[str(r.thread)] |= a | b
         for t, title in c.execute("SELECT id, title FROM threads"):
             if len(others := on[t] - owners) == 1 and others <= ids:
-                got[t] = title
-        # a number alone is no name
+                # a list of who is there is nobody's name
+                own = [r[2] for r in rows if r[0] in on[t] & owners]
+                if title and "\n" not in title and not any(x in title for x in own):
+                    got[t] = title
+        # a number alone is no name, nor is an address
         return {
             i
             for i, n in got.items()
-            if re.search(r"[^\W\d_]{2}", n or "") and not persons & {*words(n)}
+            if re.search(r"[^\W\d_]{2}", n or "")
+            and "@" not in (n or "")
+            and not {w for w in persons & {*words(n)} if not w.isdecimal()}
         }
 
     # ---- the case
@@ -1266,6 +1332,11 @@ class Totals:
             " ORDER BY seq DESC LIMIT 1"
         ).fetchone()
         last = json.loads(ran[0]) if ran else {}
+        now = c.execute(
+            "SELECT pipeline_run_id FROM verdicts ORDER BY decided_at_utc DESC, id DESC LIMIT 1"
+        ).fetchone()
+        # verdicts run again by the rules alone ask no model and store no evidence
+        redone = bool(now) and last.get("run_id", now[0]) != now[0]
         self.each(
             page,
             "what the audit run stored",
@@ -1273,7 +1344,7 @@ class Totals:
             rf" discarded; {N} reviewer failures?",
             x,
             lambda _: tuple(
-                last.get(k)
+                0 if redone else last.get(k)
                 for k in (
                     "stored_items",
                     "irrelevant_labels",
@@ -1305,10 +1376,23 @@ class Totals:
                 if self._stored(line, m):
                     self.k.read["counts repeated from a stored check"] += 1
                     continue
+                if self._exact(line, m):
+                    self.k.read["counts held with their whole line"] += 1
+                    continue
                 self.k.unread(page, line[max(0, m.start() - 60) :], "a count no check reads")
             left = _TAILS.sub("", left)
-            if (m := _TAIL.search(left)) and not self._stored(line, m):
+            m = _TAIL.search(left)
+            if m and not self._stored(line, m) and not self._exact(line, m):
                 self.k.unread(page, line[-90:], "a count no check reads")
+
+    def _exact(self, line: str, m: re.Match[str]) -> bool:
+        """The count, with the three words on each side of it, stands in a line the word reader
+        held whole to what the case gives."""
+        before = re.search(r"(?:\S+ ){0,3}$", line[: m.start()])
+        after = re.match(r"\S+(?: \S+){0,3}", line[m.start() :])
+        said = f"{before[0] if before else ''}{after[0] if after else ''}"
+        # a heading and what stands beside it are joined there without a space
+        return bool(after) and bool(re.search(rf"(?<![\d,.]){re.escape(said)}(?!\S)", self.exact))
 
     def _stored(self, line: str, m: re.Match[str]) -> bool:
         after = re.match(r"\S+(?: [^\s~]+){1,2}", line[m.start() :])

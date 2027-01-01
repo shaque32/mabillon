@@ -14,12 +14,27 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator
 
-from eval.fidelity.not_tested import MAYBE_SPOKEN, NOT_SET_UP
+from eval.fidelity.not_tested import ERRORED, MAYBE_SPOKEN, NOT_SET_UP, UNSETTLED
 from eval.fidelity.page_tree import Node, pattern
 from eval.fidelity.read_leads import summary_holds
 from eval.fidelity.read_selection import COVERAGE
 from eval.fidelity.read_timeline import AS_WRITTEN, summary
 from eval.fidelity.read_words import PageReader, Step, steps
+
+# where the case's model runs, at the head of every page of the app
+HERE = "⟦Every model step runs on this computer⟧On this computer"
+FAST = "⟦One question at a time goes to Anthropic⟧Fast: Opus"
+USED = "⟦Questions from this case were sent to Anthropic\\.⟧Cloud AI used"
+PILLS = (HERE, FAST, USED)
+
+LATE_AUDIT = (
+    "Verdicts are out of date\\. {changed} after the last audit\\. Re-running the verdicts is not"
+    " enough: only an audit looks up the records again\\."
+)
+LATE_RULES = (
+    "Verdicts are out of date\\. {decisions} after the last verdict run\\. Re-run the verdicts to"
+    " apply them\\. This runs the verdict rules only; no model is called\\."
+)
 
 Check = Callable[[PageReader, Node, str], bool]
 
@@ -101,6 +116,24 @@ SLOTS: dict[str, Check] = {
     "case": lambda r, n, v: v == r.facts.case,
 }
 
+STAYS = "Confirming an override keeps it one, with its note."
+
+
+def _overridden(r: PageReader, n: Node, v: str) -> bool:
+    """The form of an examiner's own verdict says what confirming it does, and no other does."""
+    on = r.claim.verdict if r.claim is not None else None
+    return v.strip() == (STAYS if on is not None and on.note is not None else "")
+
+
+SLOTS["overridden"] = _overridden
+SLOTS["changed"] = lambda r, n, v: bool(v) and v.lower() == r.words.history.changed.lower()
+SLOTS["edited"] = lambda r, n, v: (
+    r.claim is not None and v == r.words.history.edited.get(r.claim.id)
+)
+SLOTS["decisions"] = lambda r, n, v: (
+    bool(v) and v == r.states.decisions and not r.words.history.changes
+)
+
 Checks = Callable[[re.Match[str]], Iterator[tuple[Check, str]]]
 SENTENCES: list[tuple[frozenset[str], list[Step], re.Pattern[str], Checks]] = []
 WRITTEN: list[str] = []  # each sentence as written below, in the same order
@@ -136,8 +169,9 @@ say(
     "More(Claims|Case|Report|Timeline|Gaps|Selection|Identities)?",
     "CaseClaimsReportRequest letterIdentitiesExhibitsSelectionTimelineGapsSet up and runAudit"
     " logActivityAll cases",
+    *PILLS,
     "⟦Your name goes with every decision⟧",
-    "⟦Your name goes with every decision⟧{expert}Help",
+    *(f"{x}⟦Your name goes with every decision⟧{{expert}}Help" for x in PILLS),
     "{expert}",
     "Help",
 )
@@ -248,7 +282,7 @@ say(
     "Confirm or override the verdict",
     "A confirmation or override applies to this run's verdict. After re-running the verdicts,"
     " confirm again. Supported needs supporting evidence you accepted on this claim, which the"
-    " verdict then cites.",
+    " verdict then cites.{overridden}",
     "Confirm this verdict",
     "Your own verdict",
     "⟦supported⟧Supported⟦contradicted⟧Contradicted⟦unproven⟧Unproven",
@@ -271,6 +305,8 @@ say(
     "⟦not_sure⟧Not sure⟦{stance1}⟧{stance2}⟦{stance3}⟧{stance4}⟦{stance5}⟧{stance6}",
     NOT_SET_UP,
     MAYBE_SPOKEN,
+    UNSETTLED,
+    ERRORED,
     "Why it was not tested",
     "Sources in this case",
     "{holding}",
@@ -336,6 +372,20 @@ say(
 )
 
 # ---------------------------------------------------------------- the Claims page
+
+say(
+    "claim",
+    "Other explanations are worked out from the audited claim. The claim {edited} changed after"
+    " this audit, so they show again after the next one.",
+)
+say(  # what stands over the verdicts once something they rest on has changed
+    "claim claims evidence",
+    LATE_AUDIT,
+    "Go to Run the audit",
+    LATE_RULES,
+    "Re-run verdicts",
+    at="div.banner",
+)
 
 say(
     "claims",

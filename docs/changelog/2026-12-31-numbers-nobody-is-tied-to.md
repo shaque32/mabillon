@@ -62,6 +62,8 @@
   rest. A short code (22000) counts as such a number. The v5 phones were not imported afresh for
   this change; the overseer runs that replay on the last joined commit. An app
   call that the phone's own call log also holds is two records, so an "exactly one call" waits on it.
+  Left open here and closed in count 1.6.15 (2027-01-01-the-phones-own-number-as-a-side.md): a claim
+  about the phone's own number that nobody is tied to, where a record leaves that side blank.
 - Affects: capabilities (fewer wrong "supported", more "unproven"), customer-facing claims (none
   changed)
 - Status doc: pending: in the row on deterministic checks, after "a call that may fit with a number

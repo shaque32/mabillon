@@ -470,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--definitions", type=Path)
     ap.add_argument("--per-kind", type=int, default=25)
     ap.add_argument("--seed", type=int, default=20261215)
-    ap.add_argument("--only", choices=("words", "places"), help="one of the two planters")
+    ap.add_argument("--only", choices=("words", "places"), help="one of the planters")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("pages", type=Path, nargs="+")
     a = ap.parse_args(argv)
@@ -504,7 +504,7 @@ def main(argv: list[str] | None = None) -> int:
         if "report.html" in names:
             told("report.html", tracer._pages["report.html"], False, None)  # type: ignore[attr-defined]
         anywhere = Anywhere(a.case, tracer._pages)  # type: ignore[attr-defined]
-        for kind in pw.PLANTS if a.only != "places" else ():
+        for kind in pw.PLANTS if a.only in (None, "words") else ():
             done = 0
             for turn in range(a.per_kind * 4):
                 if done >= a.per_kind:
@@ -534,10 +534,13 @@ def main(argv: list[str] | None = None) -> int:
                 done += 1
             if not done:
                 none_planted.append(kind)
-        for kind, plant in PLANTERS.items() if a.only != "words" else ():
+        places = PLANTERS if a.only in (None, "places") else {}
+        for kind, plant in places.items():
             apps = kind == "app name changed"
             on = COUNT_PAGES.get(kind)
-            by = counts if on else None  # only a changed count needs the counts read again
+            by = (
+                counts if kind in COUNT_PAGES else None
+            )  # only a changed count needs the counts read again
             # only the pages this fault can be planted on (a Timeline fault: the Timeline)
             able = [
                 n

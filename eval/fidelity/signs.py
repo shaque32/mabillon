@@ -16,6 +16,7 @@ from eval.fidelity.levelled import in_order, level, placed
 from eval.fidelity.near_misses import BAR, texts_in
 from eval.fidelity.numbers import enough, in_threes, money, numbers, parts_long, written
 from eval.fidelity.printed_beside import CUT, shapes
+from eval.fidelity.word_numbers import spelled
 
 _JOINED = re.compile(r"[^\W_]+(?:(?<=\d)[.,:/⁄]\d[^\W_]*)*")  # "word", "b2.5"
 _DASH = re.compile(r"(?<=\w)-(?=\d)")  # "555-1234" may be printed "555 1234"
@@ -116,9 +117,10 @@ def _same_signs(body: str, quote: str) -> bool:
     held, at = [sign for sign, _, _ in every], 0
     spots_in = [(first[a], last[b - 1]) for _, a, b in every]
     inside: dict[int, bool] = {}  # the signs in one number with the sign before them, and whether
+    whole = (*numbers(body), *in_threes(body), *spelled(body))
     for k in range(1, len(every)):  # a quote with enough of its digits may begin or end there
         a, b = spots_in[k - 1][1], spots_in[k][0]
-        if both := [(x, y) for x, y in (*numbers(body), *in_threes(body)) if x < a and b < y]:
+        if both := [(x, y) for x, y in whole if x < a and b < y]:
             inside[k] = all(parts_long(body, b, x, y) for x, y in both)
     for part in (signs(x) for x in CUT.split(quote) if re.search(r"[^\W_]", x)):
         if not part:
