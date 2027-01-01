@@ -1,4 +1,4 @@
-## 2026-12-31: Documents that said more or less than the code does (#R3)
+## 2026-12-31: Documents that said more or less than the code does (#428)
 - Changed: documents only, no code.
   - Sixteen sentences in the README, METHODS, ONE_PAGER, PILOT_ONBOARDING and SECURITY_PRIVACY, in
     the wording Arsh approved on 2026-12-30, each read again against the code this merges into: which
@@ -12,7 +12,7 @@
   - IMPORT_CHECK_RUN names `leapp.device.zone_spans` among the coverage facts that bear on verdicts.
   - PRODUCT_STATUS: the pending edits of twelve entries applied. Line numbers that every change
     moves are replaced by the names of the functions they meant.
-- Where: PR #R3
+- Where: PR #428
 - Verified: each statement read against the code; versions read from their constants. The tests that
   read these documents pass. No model run, no timing re-measured.
 - Open: docs/MERGING.md lines 4 and 8 still name Greptile as the last review; new wording waits for

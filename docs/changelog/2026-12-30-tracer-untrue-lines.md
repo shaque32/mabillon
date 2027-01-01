@@ -24,7 +24,7 @@
   - reads the new lines of #408, #411, #413, #416, #417, the count fix and #425.
   Beside its result it lists each table of an extraction whose columns it does not know, with its
   number of rows ("held to its row only"), so a clean trace never hides a looser check.
-- Where: local only
+- Where: main (#427, merged 2027-01-01)
 - Verified: 2027-01-01, cloud container, $0, no model call, stored answers, on #425 at f3d66e71
   (main b19bd892 with #425). The practice cases of the public phones, iOS 15, Android 13 and v5,
   have 0 mismatches each, with seven pasted exhibits in each; so has iOS 15 after a made-up
@@ -45,4 +45,4 @@
   its row only, and listed. An Excel report's places are not read. A clean trace says that what it
   reads agrees with the records, not that every line of a page is true.
 - Affects: none (evaluation only)
-- Status doc: pending: in the version list, the citation tracer's version becomes 0.22.2.
+- Status doc: applied 2027-01-01

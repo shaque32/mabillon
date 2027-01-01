@@ -112,7 +112,7 @@
      the phone bill" stop nothing.
   Citation tracer 0.16.1 (eval/fidelity) reads a document's zone, the zones beside its times and
   the two new sentences of the checks without the tool's code.
-- Where: PR #419, not merged
+- Where: main (#419, merged 2026-12-31)
 - Verified: 1,834 test cases in four new test files; 34 of the first 71 in `tests/test_loose_time.py` fail on the code
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims, 92 of
   them with vague times (stored model answers, no model run), 2026-12-30, cloud container: no
@@ -195,9 +195,4 @@
   "In September and October 2026" is not read as one range (another fix's find).
 - Affects: capabilities (more ways to write a time are read; fewer wrong Contradicted), customer-facing
   claims (none changed)
-- Status doc: pending: in "Phone time zone", add "a zone the document states for all its times, or
-  beside a time, comes before the phone's; one Mabillon does not read means the claim is not
-  tested"; in the row on time checks add "words that leave room for a time (before, after, shortly
-  after, midnight, the night of) never contradict a record they can mean"; set report 0.60.1, claim
-  filler 43, zone hold 1.1.1, testability 0.6.0, citation tracer 0.16.1, checks absence 1.4.6,
-  caller 1.2.7, count 1.6.9, time 1.6.10, weekday 1.2.8, nearest record 1.1.6.
+- Status doc: applied 2027-01-01

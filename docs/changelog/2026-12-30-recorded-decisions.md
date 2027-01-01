@@ -27,7 +27,7 @@
   6. A curated report's records that the larger file holds under another app name are no longer
      called left out (I38). Two messages from two senders, on two apps, or sent to other people are
      never copies of one, so a quote found in both is no longer placed on both (I39).
-- Where: PR #416, joined with #413's head a6d91f67 (which holds #411, #419 and main a9d43164)
+- Where: main (#416, merged 2026-12-31)
 - Verified: Intel Xeon @ 2.10GHz, 4 cores, Linux, Python 3.12.3, no AI call. Each fix has a test
   that failed without it. On the joined code (fc112d2b and 6097007b, 2026-12-31): the whole test
   suite but the held-out case's own files, 29,191 passed, 6 skipped, 1 expected failure. `make
@@ -70,21 +70,4 @@
   claim changed from outside the app while an audit runs is shown as changed, but only the next
   audit asks about its records again.
 - Affects: capabilities, customer-facing claims (fewer verdicts stand after a change; none is new)
-- Status doc: pending: (1) Header, "Report version": 0.63.0 (this PR), what is decided after an
-  audit. (2) Header, "Other versions": identity proposer 1.1.1, absence 1.4.9, caller 1.2.10, count
-  1.6.12, sender 1.4.10, time 1.6.13, weekday 1.2.11, same_account 1.0.10, assumption filler 46,
-  alternatives 1.2.7, pipeline 0.2.3, bundle format 1.7.0. (3) Section 2, stage 13, add: "A
-  confirmed override stays an override, with its note. A form that is out of date is refused. A
-  record decided for other words of its claim is asked about again (this PR)." (4) Section 8, item
-  3, add: "Where a name could mean somebody already named in the case, Set up asks who it is;
-  another person is always somebody new, and one person can be named for two phones (this PR)." (5)
-  Section 8, item 4, after "Selection audit (what the document left out)", add: "; messages of two
-  senders, on two apps or sent to other people are never copies of one, and an app that another
-  tool names otherwise is not called left out (this PR)". (6) Section 8, item 5, replace "re-run
-  verdicts keeps an expert's confirmation or override when the verdict is unchanged (logged as
-  verdict.carry)" with "re-run verdicts keeps an expert's confirmation or override when the verdict
-  is unchanged (logged as verdict.carry, shown with the time it was made), and since this PR is
-  refused after a change to something the audit reads (a phone's user, a person, a name, an
-  account, a time zone, an event, an added report), which needs a full audit". (7) Section 8, item
-  6: bundle format 1.7.0, a verdict.confirm names the override it confirmed and a
-  stipulation.confirm its person
+- Status doc: applied 2027-01-01
