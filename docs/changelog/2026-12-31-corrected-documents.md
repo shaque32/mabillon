@@ -10,7 +10,7 @@
     screen; iLEAPP and ALEAPP input; what counsel's acceptance does; no automatic move to the local
     model. docs/demo.md: the measured case01 times.
   - IMPORT_CHECK_RUN names `leapp.device.zone_spans` among the coverage facts that bear on verdicts.
-  - PRODUCT_STATUS: the pending edits of twelve entries applied. Line numbers that every change
+  - PRODUCT_STATUS: the pending edits of thirteen entries applied. Line numbers that every change
     moves are replaced by the names of the functions they meant.
 - Where: PR #428
 - Verified: each statement read against the code; versions read from their constants. The tests that

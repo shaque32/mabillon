@@ -8,7 +8,7 @@
   joined or counted that was not before. A confirmed fact that gives the two spellings to two people
   still tells them apart. Found by Grok on #425; main had it before #425 too.
   Versions: count 1.6.16, absence 1.4.13.
-- Where: local only
+- Where: main (#428, merged 2027-01-01)
 - Verified: 2027-01-01, cloud container, no model run, on #428's 663caf58. 20 new cases in
   `tests/test_untied_counts.py`, 10 of which fail without the fix. Replay of 663 stored claims and
   181 signed ones: no verdict moves. 3,000 made-up logs in which a record leaves a side blank or
@@ -23,4 +23,4 @@
   there, rightly. That was so before.
 - Affects: capabilities (fewer wrong "supported", more "unproven"), customer-facing claims (none
   changed)
-- Status doc: pending: in the row on deterministic checks, set count 1.6.16 and absence 1.4.13.
+- Status doc: applied 2027-01-01
