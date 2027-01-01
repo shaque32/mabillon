@@ -53,6 +53,7 @@ Statements about what a Fast case sends are marked "Fast case".
 | Original evidence files | Stay on the computer, never modified | Same. Never sent |
 | Case database (all records, claims, decisions, audit log) | Stays on the computer | Same. Never sent |
 | Claim proposal, assumption filling, optional AI review | Local model | The case's Claude model (Opus 5.6 or 5.5). Claim proposal sends the government document one paragraph at a time, with the earlier sentences or table rows it cites; assumption filling sends the claim, its paragraph, the check templates and the case's channel names; AI review sends the assumption, the quoted words and the messages around them. Each send logged before it goes |
+| Claim search (what do the records show for each part of this claim?) | Does not run: its prompt does not fit the local model's window | The same Claude model. Each request holds the claim, the document's paragraphs that explain it, an outline of the case and the results of the searches asked so far, up to 100,000 characters of them; up to 9 requests a claim. Each send logged before it goes |
 | Stance labels (does this record support, contradict or complicate this assumption?) | Local model | The same Claude model. Each request holds the filled-in stance prompt: the assumption, one record, its nearby messages, the claim text and, for a group chat, the member list. A send that fails on a network error, timeout, 408, 409, 429 or 5xx is sent again, up to 3 sends in all, each logged before it goes |
 | Report | Written only where the expert saves it | Same |
 | Telemetry, analytics, crash reports, accounts, license server | None | None |
@@ -247,8 +248,26 @@ testability step, what the claim's words mean in the case (`assumptions.md`,
 `agent_testability.md`); the AI reviewer, the assumption, the quoted words and the messages
 around them (`reviewer.md`).
 
-It never carries an input file, the case database, a record's locator in its source, a file
-hash, the case's name, the examiner's name or any other case's data. Each request's body is in
+The claim search sends more than any other step, because the model reads search results. For each
+claim the rules left unproven it sends up to nine requests (`core/audit/claim_search.py`,
+`core/audit/prompts/claim_search.md`). Each holds:
+
+- the claim, and up to ten paragraphs of the government document that explain it (its own, the one
+  before it, and those that define its names), each up to 1,500 characters;
+- an outline of the case: each phone's label, model, system, time zone and source file name; each
+  app with its message and call counts and first and last times; the people the case names, with
+  other names and the accounts an expert tied to them; numbers and accounts the examiner entered
+  under the document's names; dated case events; and up to 12 messages, in full, whose words suggest
+  that somebody other than the phone's owner was writing;
+- the results of the searches the model asked for so far, up to 100,000 characters. A line holds a
+  message's text, sender, receiver, chat, time, app and attached file names, or a call's or a
+  contact's details, for any record in the case that matches, not only those near a quote. It also
+  holds the record's id, which names its place in the source file (such as `Chats!948`);
+- the model's last answer, when code refused it, and why.
+
+No request carries an input file, the case database, a file hash, the case's name, the examiner's
+name or any other case's data. Only the claim search's requests carry records' ids, which name their
+place in the source, and source file names. Each request's body is in
 the case's audit log exactly as sent (`cloud.sent`), so the examiner can show what went out, and
 each answer's API request id, message id and the model the API says answered are logged with it
 (`cloud.received`).

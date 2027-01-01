@@ -23,7 +23,7 @@ from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import GO, PageReader, bare, rule
 
 TITLE = "What Mabillon picked out of this claim"
-NONE_SEARCHED = "No record was searched for this claim, so none is shown here."
+NONE_SEARCHED = "No record settles this claim, so none is shown here."
 PICKED = "Names, phone numbers, dates, times, apps and quoted words:"
 NOT_CHECKED = (
     "All of these words are the claim's own, not findings. Mabillon did not check whether any of"

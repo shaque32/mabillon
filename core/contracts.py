@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from datetime import datetime
 from enum import StrEnum
@@ -19,7 +20,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Bump on every change to this file or core/schema.sql. pipeline_runs records it.
-CONTRACTS_VERSION = "0.10.0"
+CONTRACTS_VERSION = "0.12.0"
 
 # ---------------------------------------------------------------- enums
 
@@ -178,6 +179,24 @@ class MatchMethod(StrEnum):
 class ExcerptSplit(StrEnum):
     LINE = "line"  # each non-blank line is one quoted message
     BLOCK = "block"  # blank lines separate quoted messages (keeps multi-line bodies whole)
+
+
+class PartFinding(StrEnum):
+    """What the claim search says its records show about one part of a claim. A proposal only."""
+
+    SHOWN = "shown"  # the cited records plainly show the part as the claim states it
+    DIFFERS = "differs"  # the cited records are the ones it is about, and hold something else
+    CONFIRM = "confirm"  # shown once one thing outside the records is confirmed in the case
+    OPEN = "open"  # the records do not settle it
+
+
+class PartAction(StrEnum):
+    """What a person did with one part of a claim."""
+
+    ACCEPT = "accept"  # the finding is right, on the records shown
+    REJECT = "reject"  # the finding is wrong; the part has none until it is decided again
+    OVERRULE = "overrule"  # the finding is another one, which they name, for the reason they write
+    REOPEN = "reopen"  # takes back their decision
 
 
 class CheckOutcome(StrEnum):
@@ -585,6 +604,153 @@ class Stipulation(Model):
         return self
 
 
+class PartRecord(Model):
+    """A record one part of a claim rests on."""
+
+    record_id: str
+    quote: str = ""  # copied from the record; "" for a call, a contact or a blank message
+    tier: ProvenanceTier  # the record's own tier
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")  # of the record as stored: text, time, sides
+
+    @model_validator(mode="after")
+    def _record_tier(self) -> PartRecord:
+        if self.tier not in RECORD_TIERS:
+            raise ValueError("a part's record keeps the record's tier")
+        return self
+
+
+class PartSearch(Model):
+    """A search one part of a claim rests on, as code ran it again."""
+
+    search: str
+    filters: tuple[tuple[str, str], ...]  # (name, value), sorted by name
+    found: int = Field(ge=0)
+    # found, less the records that may be a second entry of another, or an app's note of a call
+    least: int = Field(ge=0)
+    record_ids: tuple[str, ...] = ()  # every record it returned, sorted
+    # Code says the files can carry the answer: it returned records, or it is empty and the
+    # files would hold such a record (the bar of the absence check).
+    can_carry: bool
+
+
+class PartConfirm(Model):
+    """The one thing outside the records a "confirm" part waits for."""
+
+    subject: str  # accounts.id, or devices.id for a time zone
+    value: str  # persons.id, or an IANA zone name
+    # What holds it in the case now: the identity link an expert confirmed, or the log entry
+    # where an expert stated the zone. None: nobody has confirmed it. No decision on the part
+    # sets this.
+    held_by: str | None = Field(default=None, min_length=1)
+
+
+class PartDecision(Model):
+    """One person's decision on one part of a claim. Append-only: a later one is a new entry.
+
+    part_id is the part exactly as that person saw it (ClaimPart.id), so a decision never carries
+    over to a part that changed. Counsel only accepts, or takes back their own acceptance. An
+    expert also rejects, or overrules: says what the finding really is, and writes why in their
+    own words. A page never writes the reason for them.
+    """
+
+    part_id: str
+    reviewer_kind: ReviewerKind
+    reviewer: str  # 'counsel:<name>' or 'expert:<name>'
+    action: PartAction
+    finding: PartFinding | None = None  # what an overruling expert says it is; never confirm
+    reason: str = ""  # required to overrule; shown in the report as the expert's own words
+    decided_at_utc: datetime
+
+    @model_validator(mode="after")
+    def _who_may_do_what(self) -> PartDecision:
+        _aware(self.decided_at_utc, "decided_at_utc")
+        if self.reviewer_kind is ReviewerKind.AI:
+            raise ValueError("no AI reviewer decides a part of a claim")
+        if not re.match(rf"{self.reviewer_kind.value}:\s*\w", self.reviewer):
+            raise ValueError("a part's reviewer is named 'expert:<name>' or 'counsel:<name>'")
+        if self.reviewer_kind is ReviewerKind.COUNSEL and self.action not in (
+            PartAction.ACCEPT,
+            PartAction.REOPEN,
+        ):
+            raise ValueError("counsel only accepts a part, or takes that back")
+        if (self.action is PartAction.OVERRULE) != (self.finding is not None):
+            raise ValueError("a finding is named exactly when an expert overrules a part")
+        if self.finding is PartFinding.CONFIRM:
+            raise ValueError("an account's owner or a phone's zone is confirmed in its own step")
+        if self.action is PartAction.OVERRULE and len(re.findall(r"\w+", self.reason)) < 3:
+            raise ValueError("an expert who overrules a part writes why, in a sentence")
+        return self
+
+
+class SameEvent(Model):
+    """An expert's answer to "Are these records about the same event?", asked once every part of a
+    claim is accepted and only that its parts rest on separate records holds it back. Append-only.
+
+    It is about exactly these parts, whose ids hash every record and search they rest on, so it
+    never carries over when one of them changes. Counsel cannot answer it.
+    """
+
+    claim_id: str
+    part_ids: tuple[str, ...] = Field(min_length=2)  # every part of the claim
+    same: bool  # False also takes back an earlier yes
+    reviewer: str  # 'expert:<name>'
+    reason: str = ""  # shown in the report as the expert's own words
+    decided_at_utc: datetime
+
+    @model_validator(mode="after")
+    def _an_expert(self) -> SameEvent:
+        _aware(self.decided_at_utc, "decided_at_utc")
+        if self.reviewer[:7] != "expert:" or not self.reviewer[7:].strip():
+            raise ValueError("only an expert, named 'expert:<name>', links a claim's records")
+        return self
+
+
+class ClaimPart(Model):
+    """One part of a claim as rules.py rule 5 reads it: words copied from the claim, what the
+    claim search proposed about them, and what people decided on exactly that.
+
+    id is claim_part_id(...), which hashes the claim's text, the words, the finding, every
+    record (with its content), every search (with what it returned) and what must be confirmed.
+    A decision names the id, so a part that changes in any of these is a new part and an old
+    decision never carries over to it.
+    """
+
+    id: str
+    claim_id: str
+    claim_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")  # of the claim text it was read from
+    words: str = Field(min_length=1)
+    finding: PartFinding
+    records: tuple[PartRecord, ...] = ()
+    searches: tuple[PartSearch, ...] = ()
+    confirm: PartConfirm | None = None  # set iff finding is confirm
+    # Worked out by code on every call, so not part of the id:
+    problems: tuple[str, ...] = ()  # why code refuses the answer now; () when it passes
+    untied_people: tuple[str, ...] = ()  # people the part names, by name or by role ("CW-1"),
+    #                                      in the case or not, whom nothing an expert confirmed
+    #                                      ties to a record it rests on
+    zones_unknown: tuple[str, ...] = ()  # when the part rests on a time of day or a day: the phones
+    #                                      it was read on whose time zone is not settled. Nobody
+    #                                      states it, or only the phone's file does and no examiner
+    #                                      has answered that the phone kept that zone
+    decisions: tuple[PartDecision, ...] = ()  # in the order they were made
+
+    @model_validator(mode="after")
+    def _bound(self) -> ClaimPart:
+        if (self.finding is PartFinding.CONFIRM) != (self.confirm is not None):
+            raise ValueError("confirm is set exactly when the finding is confirm")
+        if self.id != claim_part_id(
+            self.claim_id,
+            self.claim_sha256,
+            self.words,
+            self.finding,
+            self.records,
+            self.searches,
+            self.confirm,
+        ):
+            raise ValueError("a part's id is the hash of what the reviewer decided on")
+        return self
+
+
 class AssumptionCoverage(Model):
     """rules.py's finding for one core assumption. Computed per verdict; never stored back."""
 
@@ -606,6 +772,7 @@ class VerdictDecision(Model):
     cited_evidence_ids: tuple[str, ...] = ()
     cited_check_ids: tuple[str, ...] = ()
     cited_stipulation_ids: tuple[str, ...] = ()
+    cited_part_ids: tuple[str, ...] = ()  # rule 5: the accepted parts of the claim it rests on
     decided_at_utc: datetime
     confirmed_by: str | None = None
     override_note: str | None = None
@@ -617,9 +784,9 @@ class VerdictDecision(Model):
             if self.supported_basis is None:
                 raise ValueError("SUPPORTED needs a supported_basis")
             if self.supported_basis is SupportedBasis.CHECKED:
-                if self.cited_evidence_ids or not self.cited_check_ids:
+                if self.cited_evidence_ids or self.cited_part_ids or not self.cited_check_ids:
                     raise ValueError("a checked SUPPORTED cites passed checks and no evidence")
-            elif not self.cited_evidence_ids:
+            elif not self.cited_evidence_ids and not self.cited_part_ids:
                 raise ValueError("SUPPORTED needs cited evidence")
         elif self.supported_basis is not None:
             raise ValueError("supported_basis is only for SUPPORTED")
@@ -851,6 +1018,31 @@ def assumption_id(claim_id: str, template_id: str, params: AssumptionParams) -> 
 
 def evidence_id(assumption_id: str, record_id: str, stance: Stance, quote: str) -> str:
     return f"ev:{assumption_id}|{record_id}|{short_hash([stance.value, quote])}"
+
+
+def text_sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def claim_part_id(
+    claim_id: str,
+    claim_sha256: str,
+    words: str,
+    finding: PartFinding,
+    records: tuple[PartRecord, ...],
+    searches: tuple[PartSearch, ...],
+    confirm: PartConfirm | None,
+) -> str:
+    """The whole hash, not the first 12 characters: a person's decision rests on it."""
+    seen = [
+        claim_sha256,
+        words,
+        finding.value,
+        [[r.record_id, r.quote, r.tier.value, r.sha256] for r in records],
+        [[s.search, s.filters, s.found, s.least, s.record_ids, s.can_carry] for s in searches],
+        [confirm.subject, confirm.value] if confirm else None,
+    ]
+    return f"part:{claim_id}|{text_sha256(canonical_json(seen))}"
 
 
 def check_id(assumption_id: str, check_name: str, check_version: str) -> str:

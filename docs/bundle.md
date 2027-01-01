@@ -33,10 +33,18 @@ not show a claim, which it names.
 By default a bundle holds what the latest audit's verdicts rest on: the claims; the
 assumptions, check results and evidence items behind each verdict; the records they cite, with
 the thread and accounts shown beside them; the model calls behind those items and their AI
-reviews (prompt and answer); the expert's decisions and reasons on them; the verdicts;
+reviews (prompt and answer); the parts of each claim the claim search answered, when the verdicts
+were re-run on them (rule 5, rules 0.12.0), with the text of the records they cite; the expert's decisions and reasons on them; the verdicts;
 stipulations, identity links, persons, devices, sources, coverage records, models, the
 government document and exhibits; and the audit log. Each part below is left out unless you
 include it:
+
+The parts of a claim go out whether anybody accepted them or not, since the rules read every one.
+Before you confirm the export, and again in `METHOD.md`, Mabillon says so with counts: "Whether
+anybody accepted them or not, the bundle holds the parts of N claim(s) the claim search answered,
+with the text of the records they cite: A accepted, R rejected, O settled by an expert's own
+finding, U not decided." It also counts the decisions on parts that no verdict in the bundle read.
+A case the claim search never ran on says nothing of it.
 
 | Part | What it adds |
 |---|---|
@@ -44,7 +52,7 @@ include it:
 | `irrelevant` | Evidence items the model labelled irrelevant, likewise |
 | `prompts` | Every other model call (prompt and answer), and every `cloud.sent` entry (each holds the prompt sent) |
 | `records` | The rest of the phone: records (with each message's service and call's kind), threads, accounts, recipients, translations and locations no shipped row cites |
-| `history` | Earlier audit runs' assumptions, checks, evidence, reviews and verdicts |
+| `history` | Earlier audit runs' assumptions, checks, evidence, reviews, verdicts and parts of claims |
 | `feedback` | The expert's flags about Mabillon (`flag.add`, `flag.withdraw`) |
 
 The coverage records ship whole, so they tell a little about records left out. Of a call that names
@@ -201,7 +209,13 @@ something could not be checked, and 1 when anything failed:
    Confirmations and overrides in the log replay to the stored outcome. Each verdict's reasons,
    coverage and citations are stored exactly as the pipeline writes them. Each pasted exhibit's
    excerpts and matches are what matching it gives again on the bundle's messages.
-12. **Report.** The report rendered from the tables is byte for byte the one in the bundle. A
+12. **Claim parts.** Where the verdicts were re-run on what the claim search proposed, each claim
+   it answered has one entry of its parts in the log, each part's id still matches its words, its
+   finding, its records and its searches, and each cited record holds what the part quotes from it.
+   The decisions on the parts are the ones logged before the re-run, each by a named expert, and
+   check 11 reads both. A bundle that holds `records` also builds the parts again, searches
+   included, and they must be the same; without it a NOT VERIFIED line says that was not done.
+13. **Report.** The report rendered from the tables is byte for byte the one in the bundle. A
    scoped bundle's report says what it left out, counts each claim's left-out items, and leaves
    out the sections that read the whole phone (timeline, restore, selection, holdings, other
    explanations) unless the bundle holds `records`. A bundle exported with another report
@@ -213,7 +227,7 @@ something could not be checked, and 1 when anything failed:
 
 NOT VERIFIED lines say what could not be checked: a labeler that stored no model answers (the eval's
 stand-ins), cases audited before `cloud.received` or the run, claim and row digests existed,
-hosted answers no digest names, model runs no audited row names (an earlier audit's), claims
+hosted answers no digest names, model runs no logged row or call names, claims
 an older Mabillon proposed and no audit recorded, the
 government document's import (not logged), original files not supplied, and what a scoped
 bundle left out.

@@ -15,7 +15,7 @@ from itertools import groupby, pairwise
 from typing import NamedTuple
 
 from core import pipeline
-from core.audit import challenge
+from core.audit import challenge, claim_search
 from core.audit.testability import ACCEPT_ACTION
 from core.casework import remove
 from core.claims.propose import PROPOSE_ACTION
@@ -32,7 +32,7 @@ from ui.pages import link
 ROOM = 200  # the entries of one step a page prints before the rest of them is a link
 LONG = 1500  # characters of data before they get a frame that scrolls
 LINKED = 12  # claims in a sentence that are each a link; more are told by their runs
-JOBS = ("audit", "proposed", "cloud")  # the entries of others stand between a job's own
+JOBS = ("audit", "proposed", "search", "cloud")  # the entries of others stand between a job's own
 
 
 def printed(s: Step) -> list[Entry]:
@@ -220,6 +220,7 @@ class Rows:
             "exhibit": self.exhibit,
             "matched": self.matched,
             "proposed": self.proposed,
+            "search": self.searches,
             "rerun": self.rerun,
             "claim.add": self.claims_added,
             "claim.move": self.claims_moved,
@@ -475,6 +476,18 @@ class Rows:
             self.job(s, two=True),
         )
 
+    def searches(self, s: Step) -> _Told:
+        """The claim search of one audit, an entry for each reply and each claim's answer."""
+        ended = [x for x in s.entries if x.action == claim_search.ANSWER_ACTION]
+        got = [x for x in ended if x.text("outcome") == "answered"]
+        claims = dict.fromkeys(W.claim_of(x.p) for x in s.entries)
+        return _Told(
+            f"<p>Searched the records for {k.count(len(claims), 'claim')} the rules left Unproven "
+            f"and proposed what they show for {len(got)}.</p>"
+            + _quiet("It changes no verdict.", _models(self.jobs.get(s.of))),
+            self.job(s, two=False),
+        )
+
     def exhibit(self, s: Step) -> _Told:
         added, looked = s.entries[0], s.entries[-1]
         found = W.exhibit_searched(looked.p, self.names.of(looked), "its messages")
@@ -504,7 +517,7 @@ class Rows:
         )
         return _Told(
             self.one(run).words + _quiet(kept_ if kept else ""),
-            self.inside(s, lambda x: self.claim(x) if x in kept else "All claims"),
+            self.inside(s, lambda x: self.claim(x) if W.claim_of(x.p) else "All claims"),
             run.actor,
         )
 

@@ -24,15 +24,26 @@ from collections.abc import Collection, Iterable, Sequence
 from urllib.parse import quote as urlquote
 
 from core import pipeline
-from core.audit import challenge, invariants, near_miss, testability, zone_hold
+from core.audit import (
+    challenge,
+    claim_answer,
+    invariants,
+    near_miss,
+    search_card,
+    testability,
+    zone_hold,
+)
 from core.audit.context import ContextLine, build_context
+from core.audit.record_search import RecordSearch
 from core.casework.cloud import SENT
 from core.contracts import (
     Assumption,
     AssumptionKind,
     CheckOutcome,
+    ClaimPart,
     EvidenceItem,
     EvidenceStatus,
+    PartAction,
     ProvenanceTier,
     Stance,
     Verdict,
@@ -42,7 +53,7 @@ from core.contracts import (
 from core.enrich.records import KIND_BY_PREFIX
 from core.hypotheses import explain
 from core.ingest import forwarded, tested
-from core.report import why
+from core.report import claim_words, why
 from core.report.fmt import e, q, typed
 from core.report.html import (
     STANCE_LABEL,
@@ -2153,6 +2164,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
     claim_flags = F.active_flags(conn, c.id)
     flagged = {f.evidence_id for f in claim_flags if f.evidence_id}
     groups = _groups(st)
+    searched = search_card.shown(conn, pipeline.view_run(conn), c.id)  # None: it did not run
     decided_items = dict(groups).get(DECIDED_GROUP, [])
     by_assumption = {a.id: a for a in st.assumptions}
     # the lines as "What has to be true" lists them: core ones first, and among those the
@@ -2234,6 +2246,9 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         ev.append(_no_answer_block(conn, st))
     if st.untested:
         ev.append(_not_tested_block(conn, st))
+        ev.append(
+            _claim_words(conn, st, bool(searched) and any(x["ok"] for x in searched.searches))
+        )
         if "matches no person" in (st.not_tested or ""):
             ev.append(
                 "<p><a href='/identities'>Add the name on Identities</a>; the next audit can then "
@@ -2371,7 +2386,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
     head.append(truths if truths else "".join(lead))
 
     # ---- under the checklist: the decided items, then the rest of the claim as labeled folds
-    rest = [decided_html, note]
+    rest = [_claim_search_card(page, conn, st, searched, sources, back), decided_html, note]
     if any(ev):
         rest.append("<h2 id='evidence'>Evidence</h2>")
         rest.extend(ev)
@@ -2455,6 +2470,53 @@ def _coverage_lines(conn: sqlite3.Connection, st: ClaimState) -> str:
         and ch.outcome is not CheckOutcome.PASS
     ]
     return "".join(out)
+
+
+def _claim_words(conn: sqlite3.Connection, st: ClaimState, searched: bool = False) -> str:
+    """For an untested claim: the parts Mabillon picks out of its words, and the rest
+    (core/report/claim_words.py). Display only: no record is searched and nothing is stored.
+    With searched, the claim search looked through the records, and its card says what it found."""
+    words = claim_words.read(conn, st.claim)
+
+    def parts(of: tuple[str, ...]) -> str:
+        return "; ".join(
+            f'"{q(x[1:-1])}"' if len(x) > 2 and x[0] == x[-1] == '"' else q(x) for x in of
+        )
+
+    out = []
+    if words.picked:
+        out.append(
+            f"<p><b>Names, phone numbers, dates, times, apps and quoted words:</b> "
+            f"{parts(words.picked)}</p>"
+        )
+    else:
+        out.append(
+            "<p>Mabillon could not pick out any name, phone number, date, time, app or quoted "
+            "words in this claim. It may still name some.</p>"
+        )
+    if words.rest:
+        out.append(
+            f"<p><b>Other words in the claim, which it did not pick out:</b> {parts(words.rest)}"
+            "</p>"
+        )
+    out.append(
+        "<p>All of these words are the claim's own, not findings. "
+        + (
+            "This list does not say whether any of them is right.</p>"
+            if searched
+            else "Mabillon did not check whether any of them is right or is in the files.</p>"
+        )
+    )
+    return (
+        (
+            "<p>The AI then searched the records for it: see <a href='#claim-search'>What the AI "
+            "found for this claim</a>.</p>"
+            if searched
+            else "<p>No record settles this claim, so none is shown here.</p>"
+        )
+        + "<details class='why-tech claim-words'><summary>What Mabillon picked out of this claim"
+        f"</summary>{''.join(out)}</details>"
+    )
 
 
 def _not_tested_block(conn: sqlite3.Connection, st: ClaimState) -> str:
@@ -2764,7 +2826,7 @@ def _why_tech(conn: sqlite3.Connection, st: ClaimState, d: VerdictDecision) -> s
     names = _case_names(conn, st)
     return (
         "<ul>"
-        + "".join(f"<li>{names.cite(r)}</li>" for r in d.reasons)
+        + "".join(f"<li>{why.reason_html(names.cite, r)}</li>" for r in d.reasons)
         + f"</ul><p class='muted'>Rule version {e(d.rule_version)}, run "
         f"{e(d.pipeline_run_id)}.</p>"
     )
@@ -2922,6 +2984,322 @@ def _near_miss_card(page: Page, conn: sqlite3.Connection, st: ClaimState, back: 
     return (
         "<section class='agent' id='near-miss'><h2>Close, but not the same</h2>"
         f"<ul class='proposed'>{''.join(rows)}</ul></section>"
+    )
+
+
+_IN_QUOTES = re.compile(r"[\"“]([^\"“”]+)[\"”]")
+
+
+def _model_words(text: str) -> str:
+    """The claim search's own sentence. The words it quotes, which code found in the claim or a
+    record, are cited text; the rest is the model's."""
+    out, at = [], 0
+    for m in _IN_QUOTES.finditer(text):
+        out += [e(text[at : m.start()]), f"&ldquo;{q(m[1])}&rdquo;"]
+        at = m.end()
+    return "".join([*out, e(text[at:])])
+
+
+def _finding_words(part: claim_answer.Part, accepted_by: str = "") -> str:
+    """What the search found of a part, as HTML: the AI's reading until an examiner accepts it,
+    then their finding, under their name (`accepted_by`, HTML)."""
+    c, once = part.confirm, ""
+    if part.finding == "confirm" and c is not None:
+        if c.account:
+            once = f", once you confirm that {q(c.account)} is {q(c.person)}"
+        else:
+            once = f", once you confirm that {q(c.phone)} was on {q(c.zone)} time"
+    differs = part.finding == "differs"
+    if part.finding == "open":
+        return "The AI did not settle this from these files"
+    if accepted_by:
+        now = "The records say something else" if differs else "The records show this"
+        return f"{now}{once}. Accepted by {accepted_by}"
+    return f"The AI reads this as {'different' if differs else 'shown'}{once}"
+
+
+# Why a claim that was searched has no parts to show (core/audit/claim_search.py Outcome).
+NO_ANSWER = {
+    "refused": "The model gave no answer that passes code's checks, so there is nothing to read.",
+    "no room": "This claim and the case's phones, people and apps leave the model no room to read "
+    "a search, so it was not searched to an end.",
+    "unfinished": "The search of this claim has no answer: it is still running, or it stopped "
+    "before it ended.",
+}
+
+
+def _claim_search_card(
+    page: Page,
+    conn: sqlite3.Connection,
+    st: ClaimState,
+    x: search_card.Shown | None,
+    sources: screen_records.Sources,
+    back: str,
+) -> str:
+    """What the claim search proposed for this claim, part by part, for the examiner to decide
+    one at a time (rule 5, rules 0.12.0). The card shows no verdict of its own: the rules give one
+    from the decisions. Each record is drawn by code from the case, never from the model's words."""
+    if x is None:
+        return ""
+    by = f" by {e(x.model)}" if x.model else ""
+    parts = "".join(_claim_part(page, conn, st, x, p, sources, back) for p in x.parts)
+    n = sum(bool(a["ok"]) for a in x.searches)  # one that could not run searched nothing
+    lead = (
+        f"<p>Proposed{by} after {n} search{'' if n == 1 else 'es'} of the phone records. Read the "
+        "records, then decide each part. Check who did it, every number and every &ldquo;not&rdquo;"
+        ": Mabillon&#x27;s own checks do not catch every misreading. <strong>Nothing counts until "
+        "you decide it, and the claim needs every part shown and accepted.</strong></p>"
+        if x.parts
+        else f"<p>{e(NO_ANSWER.get(x.outcome, NO_ANSWER['unfinished']))}</p>"
+    )
+    if x.stopped:
+        lead += (
+            "<p class='warn'><strong>This answer no longer counts.</strong> The claim or a record "
+            "it cites changed since, or code's checks now refuse it. The next audit searches "
+            "again.</p>"
+        )
+    asked = "".join(f"<li>{search_card.search_words(a, q)}</li>" for a in x.searches)
+    files = "".join(f"<li>{q(sources.get(sid)[0])}: {e(holds)}.</li>" for sid, holds in x.files)
+    return (
+        "<section class='agent' id='claim-search'>"
+        "<h2>What the AI found for this claim</h2>"
+        "<p><span class='badge b-agent'>inferred: the model's proposal</span></p>"
+        f"{lead}"
+        + (f"<ol class='cs-parts'>{parts}</ol>" if parts else "")
+        + _same_event_form(page, st, x, back)
+        + f"<details class='more'><summary>What was searched ({n} "
+        f"search{'' if n == 1 else 'es'})</summary><ul>{asked or '<li>nothing</li>'}</ul>"
+        "<p>The files searched. A record that is not in them may still have existed:</p>"
+        f"<ul>{files}</ul></details></section>"
+    )
+
+
+def _kept_under(conn: sqlite3.Connection, ids: list[str]) -> list[tuple[str, str]]:
+    """The cited messages whose recipient is known by the id of their chat alone, each with that
+    account."""
+    sql = (
+        "SELECT 1 FROM messages m WHERE id = ? AND direction = 'outgoing' AND NOT EXISTS"
+        " (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id)"
+    )
+    blank = any(conn.execute(sql, (i,)).fetchone() for i in ids)
+    return RecordSearch(conn).kept_under(ids) if blank else []
+
+
+def _claim_part(
+    page: Page,
+    conn: sqlite3.Connection,
+    st: ClaimState,
+    x: search_card.Shown,
+    p: search_card.ShownPart,
+    sources: screen_records.Sources,
+    back: str,
+) -> str:
+    part, anchor, d = p.part, f"claim-part-{p.n}", p.decided
+    accepted = d is not None and d.action is PartAction.ACCEPT
+    found = _finding_words(part, typed(screen_records.by(d.reviewer)) if accepted else "")
+    reason = f" Reason: {said(d.reason)}" if accepted and d.reason else ""
+    why = f"{'The AI&#x27;s reason: ' if accepted else ''}{_model_words(part.why)}"
+    out = [
+        f"<li id='{anchor}'><h3>{q(part.words)}</h3>",
+        f"<p><strong>{found}.</strong>{reason}</p><p>{why}</p>"
+        if accepted
+        else f"<p><strong>{found}.</strong> {why}</p>",
+    ]
+    if part.confirm is not None:
+        out.append(f"<p>What points to it: {_model_words(part.confirm.because)}</p>")
+    ids = [r.id for r in part.records]
+    kept = _kept_under(conn, ids) if part.finding != "open" else []
+    if ids:
+        # beside every part, also where the part above cites the same records: reading them there
+        # is the check on the AI's reading. Each row says its own file, tier and place: nothing is
+        # said once above the table
+        rows = screen_records.record_rows(conn, ids, sources=sources)
+        same = screen_records.Shared(None, None, None)
+        out.append(screen_records.table(rows, sources, same=same))
+    for rid, account in kept if ids else ():
+        out.append(
+            f"<p class='muted'>{q(rid)} names no recipient. It stands in the chat stored under "
+            f"this account: {q(account)}. That shows it was sent to that account, not that anyone "
+            "received or read it.</p>"
+        )
+    if part.searches:
+        used = "; ".join(
+            search_card.search_words(
+                {"search": s.search, "filters": s.filters, "found": s.found}, q
+            )
+            for s in part.searches
+        )
+        out.append(f"<p class='muted'>Rests on what code found for {used}.</p>")
+    if part.finding == "open" and not ids and not part.searches:
+        out.append(
+            "<p class='muted'>No record the search found settles this. If it is an opinion, a "
+            "conclusion or an argument, no phone record could show it.</p>"
+        )
+    out += _part_waits(conn, p.read)
+    if p.outdated and not x.stopped:
+        out.append(
+            "<p><strong>This part needs a new decision.</strong> One was made before something it "
+            "rests on, or waits for, changed in the case. That one no longer counts.</p>"
+        )
+    out += _part_decided(p)
+    if not x.stopped:
+        out.append(_part_forms(page, st, x, p, back, anchor))
+    return "".join(out) + "</li>"
+
+
+ZONES_AT = "/setup?open=files#files"
+
+
+def _part_waits(conn: sqlite3.Connection, p: ClaimPart) -> list[str]:
+    """What an expert still has to settle elsewhere in the case before this part can count, and
+    where. Accepting the part settles none of it."""
+    names, out = Names(conn), []
+    if p.confirm and p.confirm.held_by is None:
+        phone = q(names.name(p.confirm.subject))
+        if p.confirm.subject in {d for (d,) in conn.execute("SELECT id FROM devices")}:
+            out.append(
+                f"<p><strong>Waits for the phone's time zone.</strong> Give {phone} its "
+                f"zone on <a href='{ZONES_AT}'>Set up and run</a>.</p>"
+            )
+        else:
+            out.append(
+                "<p><strong>Waits for you to confirm whose account it is.</strong> Accepting the "
+                "part does not do that. Link the account to the person on "
+                "<a href='/identities'>Identities</a>.</p>"
+            )
+    if p.untied_people:
+        who = ", ".join(q(x) for x in p.untied_people)
+        out.append(
+            f"<p><strong>Waits for a confirmed link.</strong> It names {who}, and nobody has tied "
+            "that name to an account or phone on these records. Do it on "
+            "<a href='/identities'>Identities</a>; a person the case lacks is added on "
+            "<a href='/setup'>Set up and run</a>.</p>"
+        )
+    if p.zones_unknown:
+        from ui import zone_question  # it imports this module
+
+        at = f"/#{ZONE_QUESTION}" if zone_question.unanswered(conn) else ZONES_AT
+        on = ", ".join(q(names.name(d)) for d in p.zones_unknown)
+        out.append(
+            f"<p><strong>Waits for a time zone.</strong> It names a time or a day, and the zone of "
+            f"{on} is not settled. <a href='{at}'>Settle it</a>.</p>"
+        )
+    return out
+
+
+SAYS = {
+    "shown": "The records show this",
+    "differs": "The records say something else",
+    "open": "The records do not settle this",
+}
+
+
+def _part_decided(p: search_card.ShownPart) -> list[str]:
+    """The decision that stands on a part, with the expert's own words as theirs. An acceptance
+    is told beside the finding it accepts (_finding_words)."""
+    d = p.decided
+    if d is None or d.action is PartAction.ACCEPT:
+        return []
+    did = "Rejected"
+    if d.action is not PartAction.REJECT and d.finding is not None:
+        did = f"&ldquo;{SAYS[d.finding.value]}&rdquo;, decided"
+    why = f" Reason: {said(d.reason)}" if d.reason else ""
+    return [f"<p><strong>{did} by {typed(screen_records.by(d.reviewer))}.</strong>{why}</p>"]
+
+
+def _part_forms(
+    page: Page,
+    st: ClaimState,
+    x: search_card.Shown,
+    p: search_card.ShownPart,
+    back: str,
+    anchor: str,
+) -> str:
+    """The decisions an expert can make on a part. A part the search left open has nothing to
+    accept: only the expert's own finding, with their reason, closes it."""
+    d, finding = p.decided, p.part.finding
+    hidden = (
+        f"<input type='hidden' name='claim' value='{e(x.claim_id)}'>"
+        f"<input type='hidden' name='part' value='{e(p.read.id)}'>"
+        f"{_seen(as_shown.of_part(st, p))}"
+    )
+
+    def button(value: str, words: str) -> str:
+        return (
+            f"<button type='submit' name='decision' value='{value}' "
+            f"aria-label='{words}: part {p.n}'>{words}</button> "
+        )
+
+    def form(fields: str) -> str:
+        return page.form("/claim-search/decide", hidden + fields, back=back, anchor=anchor)
+
+    quick = ""
+    if finding != "open":
+        quick = (
+            "<input type='text' class='wide' name='reason' maxlength='500' "
+            f"placeholder='Reason (optional)' aria-label='Reason for part {p.n} (optional)'><br>"
+        )
+        if d is None or d.action is not PartAction.ACCEPT:
+            quick += button("accept", "Accept")
+        if d is None or d.action is not PartAction.REJECT:
+            quick += button("reject", "Reject")
+        quick = form(quick)
+    cited = dict.fromkeys(r.id for y in x.parts for r in y.part.records)
+    says = "".join(
+        f"<option value='{v}'>{e(words)}</option>" for v, words in SAYS.items() if v != finding
+    )
+    on = "".join(
+        f"<option value='{e(r)}'>{e(_kind_word(r))} {e(r.rsplit(':', 1)[-1])}</option>"
+        for r in cited
+    )
+    own = form(
+        f"<label>What the records say <select name='says'>{says}</select></label> "
+        + (
+            f"<label>Record it rests on <select name='on_record'><option value=''>none"
+            f"</option>{on}</select></label><br>"
+            if on
+            else "<br>"
+        )
+        + "<input type='text' class='wide' name='reason' required maxlength='500' "
+        f"placeholder='Your reason, in at least three words' aria-label='Your reason for part "
+        f"{p.n}'><br>" + button("overrule", "Record my own finding")
+    )
+    own = f"<details><summary>Decide it yourself</summary>{own}</details>"
+    if d is None:
+        return quick + own
+    return (
+        "<details><summary>Change this decision</summary>"
+        f"{form(button('reopen', 'Take it back'))}{quick}{own}</details>"
+    )
+
+
+def _same_event_form(page: Page, st: ClaimState, x: search_card.Shown, back: str) -> str:
+    """Rule 5's one question, asked only when nothing but the link between the parts' records is
+    missing, or to change the answer."""
+    if not x.asks_same_event:
+        return ""
+    ids = " ".join(p.read.id.rsplit("|", 1)[1] for p in x.parts)
+    fields = (
+        f"<input type='hidden' name='claim' value='{e(x.claim_id)}'>"
+        f"<input type='hidden' name='parts' value='{e(ids)}'>{_seen(as_shown.of_question(st, x))}"
+        "<input type='text' class='wide' name='reason' maxlength='500' "
+        "placeholder='Reason (optional)' aria-label='Reason (optional)'><br>"
+        "<button type='submit' name='same' value='yes'>Yes, the same event</button> "
+        "<button type='submit' name='same' value='no'>No</button>"
+    )
+    form = page.form("/claim-search/same-event", fields, back=back, anchor="same-event")
+    told, a = "", x.same_event
+    if a is not None:
+        why = f" Reason: {said(a.reason)}" if a.reason else ""
+        told = (
+            f"<p><strong>{'Yes' if a.same else 'No'}, by {typed(screen_records.by(a.reviewer))}."
+            f"</strong>{why}</p>"
+        )
+        form = f"<details><summary>Change the answer</summary>{form}</details>"
+    return (
+        "<div id='same-event'><h3>Are these records about the same event?</h3>"
+        "<p>The parts rest on separate records, and no record says that they belong together.</p>"
+        f"{told}{form}</div>"
     )
 
 

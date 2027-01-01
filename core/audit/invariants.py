@@ -43,6 +43,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Mapping, Sequence
 
 from core.contracts import (
     Assumption,
@@ -50,9 +51,12 @@ from core.contracts import (
     CheckOutcome,
     CheckResult,
     Claim,
+    ClaimPart,
     ClaimType,
     EvidenceItem,
     EvidenceStatus,
+    PartAction,
+    PartFinding,
     ProvenanceTier,
     ReviewerKind,
     Stance,
@@ -343,8 +347,10 @@ def check_decision(
     stipulations: list[Stipulation],
     decision: VerdictDecision,
     pipeline_run_id: str,
+    claim_parts: Sequence[ClaimPart] = (),
 ) -> None:
-    """Raise InvariantViolation if the decision or its inputs break a rule."""
+    """Raise InvariantViolation if the decision or its inputs break a rule. claim_parts: what
+    rule 5 (0.12.0) was given."""
     if decision.claim_id != claim.id:
         raise InvariantViolation(f"decision for {decision.claim_id} returned for {claim.id}")
     if decision.pipeline_run_id != pipeline_run_id:
@@ -362,8 +368,11 @@ def check_decision(
     unknown = [i for i in decision.cited_evidence_ids if i not in by_id]
     unknown += [i for i in decision.cited_check_ids if i not in {c.id for c in checks}]
     unknown += [i for i in decision.cited_stipulation_ids if i not in {s.id for s in stipulations}]
+    parts = {p.id: p for p in claim_parts if p.claim_id == claim.id}
+    unknown += [i for i in decision.cited_part_ids if i not in parts]
     if unknown:
         raise InvariantViolation(f"{claim.id}: decision cites ids it was not given: {unknown}")
+    by_expert = _check_parts(claim, decision, parts)
     # Only a run that records no quote-check version holds its evidence to the pre-#76 check.
     check_evidence(conn, evidence, before_76=pre_76_run(conn, pipeline_run_id))
 
@@ -377,7 +386,7 @@ def check_decision(
         _check_checked(claim, decision, assumptions, checks)
         _check_open_labels_on_checked(claim, assumptions, evidence, checks)
         return
-    if not cited_support:
+    if not cited_support and not decision.cited_part_ids:
         raise InvariantViolation(f"{claim.id}: SUPPORTED cites no supporting item")
     weak = [
         e.id
@@ -392,7 +401,7 @@ def check_decision(
     statuses = {e.status for e in cited_support}
     basis = (
         SupportedBasis.CONFIRMED
-        if statuses == {EvidenceStatus.ACCEPTED}
+        if statuses <= {EvidenceStatus.ACCEPTED} and by_expert
         else SupportedBasis.AI_REVIEWED
         if EvidenceStatus.AI_ACCEPTED in statuses
         else SupportedBasis.COUNSEL_REVIEWED
@@ -403,10 +412,10 @@ def check_decision(
             f"{basis.value}; AI-reviewed never shows as confirmed"
         )
     core = [a for a in assumptions if a.is_core]
-    if not core:
+    if not core and cited_support:
         raise InvariantViolation(f"{claim.id}: SUPPORTED with no core assumptions")
     uncovered = [a.id for a in core if not covered(a, evidence, checks, stipulations)]
-    if uncovered:
+    if uncovered and cited_support:  # rule 5b rests on the parts of the claim, not on these
         raise InvariantViolation(
             f"{claim.id}: SUPPORTED with uncovered core assumptions {uncovered}"
         )
@@ -426,6 +435,58 @@ def check_decision(
         raise InvariantViolation(
             f"{claim.id}: SUPPORTED with contradicting or complicating items open: {against}"
         )
+
+
+def _check_parts(claim: Claim, decision: VerdictDecision, parts: Mapping[str, ClaimPart]) -> bool:
+    """Rule 5 (0.12.0): a verdict rests only on parts that a named person decided, exactly as they
+    stand. SUPPORTED needs every part of the claim shown and none waiting; CONTRADICTED needs an
+    observed record that differs. Returns whether an expert decided every part it cites."""
+    cited = [parts[i] for i in decision.cited_part_ids]
+    if not cited:
+        return True
+
+    def bad(why: str) -> InvariantViolation:
+        return InvariantViolation(f"{claim.id}: {decision.verdict.value.upper()} by parts: {why}")
+
+    if decision.verdict == Verdict.UNPROVEN:
+        raise bad("an unproven claim rests on none")
+    if any(p.problems for p in parts.values()):
+        raise bad("code refuses the answer as it stands")
+    if any(
+        p.untied_people or p.zones_unknown or (p.confirm and not p.confirm.held_by)
+        for p in parts.values()
+    ):
+        raise bad("a part still waits for an expert to confirm something")
+    want = PartFinding.SHOWN if decision.verdict == Verdict.SUPPORTED else PartFinding.DIFFERS
+    experts = True
+    for p in cited:
+        on = [d for d in p.decisions if d.part_id == p.id]
+        mine = [d for d in on if d.reviewer_kind is ReviewerKind.EXPERT]
+        last = mine[-1] if mine else None
+        if last is None or last.action is PartAction.REOPEN:
+            experts = False
+            after = on[on.index(last) + 1 :] if last else on
+            last = after[-1] if after else None
+        found = p.finding
+        if found is PartFinding.CONFIRM and p.confirm and p.confirm.held_by:
+            found = PartFinding.SHOWN  # what it waited for is confirmed in the case
+        if last is not None and last.action is PartAction.OVERRULE and last.finding:
+            found = last.finding
+        elif last is None or last.action is not PartAction.ACCEPT:
+            raise bad(f"nobody accepted {p.words!r}")
+        if found is not want:
+            raise bad(f"{p.words!r} is {found.value}")
+    observed = [p for p in cited if any(r.tier is ProvenanceTier.OBSERVED for r in p.records)]
+    if decision.verdict == Verdict.SUPPORTED:
+        if len(cited) != len(parts):
+            raise bad("it cites some parts of the claim and not the others")
+        if not (observed or decision.cited_evidence_ids) and not any(
+            s.can_carry for p in cited for s in p.searches
+        ):
+            raise bad("no part rests on an observed record or a search the files can carry")
+    elif len(observed) != len(cited):
+        raise bad("a part that differs cites no observed record")
+    return experts
 
 
 # What a person reads in a tag; every other attribute is for the browser.

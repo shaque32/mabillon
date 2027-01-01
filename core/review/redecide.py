@@ -17,6 +17,10 @@ reviews evidence, so this re-decides instead:
   (core/review/status.py changed_since_audit). The filler, the searches and the checks read all of
   these, so a re-run that reuses what they gave could decide a claim on a check that no longer
   holds. It is refused then, and says that only a full audit brings the verdicts up to date.
+- What the audit's claim search answered on a claim is built again from the case
+  (core/audit/parts_of_claim.py), with what experts decided on its parts, for rule 5 of the rules
+  (0.12.0). The parts as the rules read them are logged. A claim it did not answer has none, and
+  the claim search is off by default.
 - core/audit/rules.py decides every verdict and core/audit/invariants.py re-checks each one,
   exactly as in a full run. A violation rolls back and marks the run failed.
 - A run audited under rules older than one in INPUTS_CHANGED_AT is refused: its assumptions
@@ -41,17 +45,21 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core import build, db, pipeline
-from core.audit import checks, invariants, near_miss, rules, testability
+from core.audit import checks, invariants, near_miss, parts_of_claim, rules, testability
 from core.audit._local_model import CODE_VERSION_PARAM
 from core.audit.assumption_filler import FILLER_VERSION
 from core.contracts import (
     CONTRACTS_VERSION,
+    Claim,
+    ClaimPart,
     PipelineRunStatus,
+    SameEvent,
+    Stipulation,
     SupportedBasis,
     Verdict,
     VerdictDecision,
@@ -156,14 +164,7 @@ def _same_decision(prior: _Prior, d: VerdictDecision) -> bool:
     return (
         canonical_json(list(d.reasons)) == prior.reasons
         and canonical_json([cv.model_dump(mode="json") for cv in d.coverage]) == prior.coverage
-        and canonical_json(
-            {
-                "evidence": list(d.cited_evidence_ids),
-                "checks": list(d.cited_check_ids),
-                "stipulations": list(d.cited_stipulation_ids),
-            }
-        )
-        == prior.cited
+        and pipeline.cited_json(d) == prior.cited
     )
 
 
@@ -335,6 +336,10 @@ def redecide(
             if not conn.in_transaction:
                 conn.execute("BEGIN IMMEDIATE")
             stipulations = pipeline.load_stipulations(conn)
+            logged = parts_of_claim.logged(conn, src)  # rule 5: what the claim search proposed
+            reader = (
+                parts_of_claim.Reader(conn) if any(x.answered for x in logged.values()) else None
+            )
             for claim in pipeline.load_claims(conn):
                 items = manifest_in.get(claim.id)
                 if items is None:
@@ -349,32 +354,27 @@ def redecide(
                 if claim.id in retyped:  # another type asks for other assumptions
                     result.skipped[claim.id] = "type changed after the audit; run the full audit"
                     continue
-                assumptions = pipeline.load_assumptions(conn, items["assumptions"])
-                checks = pipeline.load_checks(conn, items["checks"])
                 reworded.ask_again(conn, claim, items["evidence"], now)
-                evidence = pipeline.load_evidence(conn, items["evidence"])
-                decision = rules.decide_verdict(
-                    claim,
-                    assumptions,
-                    evidence,
-                    checks,
-                    stipulations,
-                    result.run_id,
-                    **testability.verdict_inputs(conn, accepted, claim.id, checks),
-                    confirmed_near=near_miss.confirmed(conn, claim.id, assumptions, checks),
-                    expert_dismissed=pipeline.expert_dismissed(conn, items["evidence"]),
-                    counted=pipeline.counted_records(conn, checks),
-                ).model_copy(update={"decided_at_utc": now})  # the run's clock, not rules.py's
-                invariants.check_decision(
+                found = logged.get(claim.id)
+                parts = reader.parts(claim, found) if reader and found else ()
+                if parts:  # what the rules read, for core/bundle/verify.py
+                    audit_log.append(
+                        conn,
+                        now,
+                        "system",
+                        parts_of_claim.PARTS_ACTION,
+                        parts_of_claim.entry(result.run_id, claim.id, parts),
+                    )
+                decision = _decide(
                     conn,
                     claim,
-                    assumptions,
-                    evidence,
-                    checks,
+                    items,
+                    accepted,
                     stipulations,
-                    decision,
                     result.run_id,
-                )
+                    parts,
+                    found.same_event if found else (),
+                ).model_copy(update={"decided_at_utc": now})  # the run's clock, not rules.py's
                 _store(conn, decision)
                 prior = priors.get(claim.id)
                 if prior is not None and prior.confirmed_by is not None:
@@ -445,6 +445,66 @@ def redecide(
     return result
 
 
+def _decide(
+    conn: sqlite3.Connection,
+    claim: Claim,
+    items: Mapping[str, list[str]],
+    accepted: Mapping[str, tuple[list[str], str]],
+    stipulations: list[Stipulation],
+    run_id: str,
+    parts: Sequence[ClaimPart],
+    same_event: Sequence[SameEvent],
+) -> VerdictDecision:
+    """One claim's verdict from what the audit stored, the reviews as they stand and the parts of
+    its claim-search answer, checked by core/audit/invariants.py."""
+    assumptions = pipeline.load_assumptions(conn, items["assumptions"])
+    checks = pipeline.load_checks(conn, items["checks"])
+    evidence = pipeline.load_evidence(conn, items["evidence"])
+    decision = rules.decide_verdict(
+        claim,
+        assumptions,
+        evidence,
+        checks,
+        stipulations,
+        run_id,
+        **testability.verdict_inputs(conn, accepted, claim.id, checks),
+        confirmed_near=near_miss.confirmed(conn, claim.id, assumptions, checks),
+        expert_dismissed=pipeline.expert_dismissed(conn, items["evidence"]),
+        counted=pipeline.counted_records(conn, checks),
+        claim_parts=parts,
+        same_event=same_event,
+    )
+    invariants.check_decision(
+        conn, claim, assumptions, evidence, checks, stipulations, decision, run_id, parts
+    )
+    return decision
+
+
+def preview(
+    conn: sqlite3.Connection,
+    run: dict,
+    claim: Claim,
+    parts: Sequence[ClaimPart],
+    same_event: Sequence[SameEvent],
+) -> VerdictDecision | None:
+    """What a re-run would give one claim now. Writes nothing, and no page shows it as a verdict:
+    the claim page asks the one question of rule 5 by it, and the app re-runs the verdicts when a
+    decision on a part changes one. None for a claim a re-run leaves out."""
+    items = run["manifest"].get(claim.id)
+    if items is None or claim.id in edited_after(conn, run["started_at_utc"]):
+        return None
+    return _decide(
+        conn,
+        claim,
+        items,
+        testability.accepted_in(conn, run),
+        pipeline.load_stipulations(conn),
+        run["run_id"],
+        parts,
+        same_event,
+    )
+
+
 def _store(conn: sqlite3.Connection, d: VerdictDecision) -> None:
     """The same verdicts row a full run writes (core/pipeline.py, _Run.claim)."""
     conn.execute(
@@ -460,13 +520,7 @@ def _store(conn: sqlite3.Connection, d: VerdictDecision) -> None:
             d.rule_version,
             canonical_json(list(d.reasons)),
             canonical_json([cv.model_dump(mode="json") for cv in d.coverage]),
-            canonical_json(
-                {
-                    "evidence": list(d.cited_evidence_ids),
-                    "checks": list(d.cited_check_ids),
-                    "stipulations": list(d.cited_stipulation_ids),
-                }
-            ),
+            pipeline.cited_json(d),
             pipeline.iso(d.decided_at_utc),
         ),
     )

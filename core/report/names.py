@@ -226,11 +226,10 @@ class Names:
         if not text:
             return ""
         cited = sorted(
-            (m.start(), -m.end(), m[0], words)
+            (m.start(), -m.end(), m[0], own)
             for pattern in (_QUOTED, _SINGLE)
             for m in pattern.finditer(text)
-            if self._cited(words := next(g for g in m.groups() if g))
-            or self._cited(_unrepr(words, m[0][0]))
+            if (own := self._own(next(g for g in m.groups() if g), m[0][0])) is not None
         )  # quoted words no claim holds stay Mabillon's own, checked whole
         out, at = [], 0
         for start, neg_end, whole, words in cited:
@@ -240,6 +239,11 @@ class Names:
             at = -neg_end
         out.append(rest(text[at:]))
         return "".join(out)
+
+    def _own(self, words: str, mark: str) -> str | None:
+        """Quoted words as the claim holds them: as printed, or with Python's escapes read back,
+        so a page quotes the document and never the backslash of \\'. None: no claim holds them."""
+        return next((w for w in (words, _unrepr(words, mark)) if self._cited(w)), None)
 
     def _ids(self, text: str) -> str:
         out, at = [], 0

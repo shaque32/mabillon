@@ -5,8 +5,9 @@ Its forms then ask about something that is no longer there. "Confirm this verdic
 verdict of a later re-run, which that page had never shown, and an Accept counted for the words
 the claim was given since (bug hunt of 2026-12-30).
 
-So every form that decides a verdict or a record carries, as `seen`, the hash of the claim and the
-verdict its page showed, and core/review/actions.py records nothing once they changed. The forms
+So every form that decides a verdict, a record or a part of a claim carries, as `seen`, the hash of
+the claim and the verdict its page showed, and core/review/actions.py records nothing once they
+changed. The forms
 about a failed check and a near miss carry a hash of their own (core/audit/testability.py,
 core/audit/near_miss.py). The forms that say who used a phone carry the user their page showed
 (`of_user`). A caller with no page, such as the command line, passes none."""
@@ -21,6 +22,7 @@ from core.audit import near_miss
 from core.contracts import canonical_json
 
 if TYPE_CHECKING:
+    from core.audit.search_card import Shown, ShownPart
     from core.review.status import ClaimState
 
 # Not what the expert read: a re-run that gives the same verdict on the same grounds changes none.
@@ -51,6 +53,21 @@ def of_item(conn: sqlite3.Connection, st: ClaimState, evidence_id: str) -> str:
         (evidence_id,),
     ).fetchone()
     return _sha(of_claim(st), evidence_id, last[0] if last else None)
+
+
+def of_part(st: ClaimState, part: ShownPart) -> str:
+    """The same as of_claim, with one part of what the claim search proposed and the decision that
+    stands on it."""
+    d = part.decided
+    return _sha(of_claim(st), part.read.id, d.model_dump(mode="json") if d else None)
+
+
+def of_question(st: ClaimState, card: Shown) -> str:
+    """The same as of_claim, with the parts that "Are these records about the same event?" asks
+    about and the answer that stands."""
+    a = card.same_event
+    ids = sorted(p.read.id for p in card.parts)
+    return _sha(of_claim(st), ids, a.model_dump(mode="json") if a else None)
 
 
 def of_user(conn: sqlite3.Connection, device_id: str) -> str:

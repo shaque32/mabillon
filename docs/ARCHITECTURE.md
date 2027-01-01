@@ -30,6 +30,7 @@ expert opted the case in (see "Where the AI runs, per case").
 | Assumptions | Fills claim-type templates | Templates are fixed per claim type; tier starts at inferred |
 | Stance | Labels one evidence item against one assumption | Quote verified verbatim by code; label is input to rules, never a verdict; a label never makes a claim SUPPORTED until an expert or defense counsel accepts it (code checks alone can carry a communication, timing or count claim, with no label used; rules 0.5.0); a "contradicts" counts only once an expert or counsel accepts it ("Contradiction found, confirm to finalize", rules 0.3.0) |
 | Review (off by default) | Accepts or dismisses one verified supporting item | Separate human-owned prompt; a sorting aid for the expert that never makes a claim SUPPORTED; tier becomes ai_reviewed, never confirmed; a human decision overrides it |
+| Claim search (off) | After an audit, searches the records for each claim the rules left unproven and proposes, part by part, what they show | Code runs its searches and quotes again and only refuses; it shows as inferred and decides nothing; a claim is SUPPORTED through its parts only once a person accepted every one (rule 5, rules 0.12.0), and accepting a part never says whose an account is |
 
 Every step in this table runs on the case's model: the local one, or Claude for a case the expert
 opted in to cloud AI. The LLM never writes a verdict, an identity merge or a confirmation.
@@ -55,6 +56,11 @@ core/
     assumptions.py    AssumptionBuilder
     retrieval.py      Retriever
     stance.py         StanceLabeler (wires the human-owned prompt to the case's model)
+    claim_search.py   the claim search: rounds with the case's model, each logged; claim_*.py and
+                      record_search.py are its checks and searches (code, no model)
+    parts_of_claim.py the parts of a claim search answer as rule 5 reads them, with the decisions
+                      from the log and what each still waits for (an identity link, a phone's zone)
+    search_card.py    what the claim page shows of a search
     readable.py       names a model reads ("Daniel Petrov (the user of item1)"), never ids
     context.py        surrounding messages; for stance, sender lines and the chat's members
     review.py         EvidenceReviewer (optional second pass; ai_accepted or dismissed)

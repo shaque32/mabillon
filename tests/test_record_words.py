@@ -1071,6 +1071,10 @@ IN_WORDS = {
         "Verdict confirmed by {}, 2026. Verdict overridden by {}. Verdict confirmed (kept from the "
         "earlier run: nothing it rests on changed) by {}, 2026-12-24 10:00 UTC."
     ),
+    ("core/audit/rules.py", "_name"): (
+        "Rule 5: an expert ({}) overruled the claim search. The decision of an expert ({}), who "
+        "was asked. An expert ({}) was asked"
+    ),
     ("ui/records.py", "by"): "",  # the name for the pages that call it, which mark it
     # the browser's title, which cannot cite: a name that holds a word Mabillon never prints of its
     # own stays out of it (`_wrap`)

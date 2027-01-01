@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import sqlite3
 
 import pytest
 
@@ -313,6 +314,12 @@ def test_the_examiner_disputes_a_count_from_the_page_to_the_bundle(tmp_path):
         assert not [f for f in verify_bundle(out) if f.level == FAIL]
 
 
+def _kept(conn: sqlite3.Connection) -> None:
+    """The examiner says that each phone kept its zone, or a count on a day waits."""
+    for did, *_ in zone_hold.asked(conn):
+        actions.answer_zone_question(conn, did, zone_hold.KEPT, WHO)
+
+
 class _Supports(PhraseLabeler):
     """Reads every record it is shown as support, as an eager model may."""
 
@@ -328,6 +335,7 @@ def test_the_extra_records_dismissed_reach_the_report_and_the_bundle(tmp_path):
     comps = rp.model_free_components(conn, rp.assumption_sheet("case04"), gold)
     comps.labeler = _Supports()
     comps.model_runs = (*comps.model_runs, FAKE_STANCE_RUN)
+    _kept(conn)
     pipeline.run_audit(conn, comps, claim_ids=["C27"])
     conn.commit()
     assert claim_state(conn, "C27").decision.verdict == Verdict.CONTRADICTED
@@ -374,6 +382,7 @@ def test_the_page_lists_the_counted_records_no_item_shows(tmp_path):
     comps = rp.model_free_components(conn, rp.assumption_sheet("case04"), gold)
     comps.labeler = PhraseLabeler()
     comps.model_runs = (*comps.model_runs, FAKE_STANCE_RUN)
+    _kept(conn)
     pipeline.run_audit(conn, comps, claim_ids=["C27"])
     page = claim_page(conn, Page("t", "expert:Dana Reyes"), "C27")
     basis = _basis(claim_state(conn, "C27"))

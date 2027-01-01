@@ -140,6 +140,8 @@ _TYPED = (
     "later rejected by {}",
     "for every model step, attested by {} on",
     "examiner ({})",
+    "an expert ({})",  # rule 5's reasons
+    "An expert ({}) was asked",
     "Reviewing as {}.",
     "Reviewing as {} (was",
     "(was {})",

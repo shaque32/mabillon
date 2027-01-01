@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import NamedTuple, Self
 
 from core import pipeline
-from core.audit import challenge, testability
+from core.audit import challenge, claim_search, parts_of_claim, testability
 from core.audit._local_model import RECEIVED_ACTION, SENT_ACTION
 from core.casework import remove
 from core.claims.propose import PROPOSE_ACTION
@@ -453,6 +453,10 @@ def _key(x: Entry) -> tuple[str, ...]:
         return ONE
     if a in (pipeline.CLAIM_ACTION, challenge.QUERY_ACTION, testability.REPAIR_ACTION):
         return "audit", text("run_id")
+    if a in claim_search.PROPOSALS:
+        return "search", text("run_id")
+    if a == parts_of_claim.PARTS_ACTION:
+        return "rerun", text("run_id")
     if a == pipeline.RUN_ACTION:
         return "rerun" if text("mode") == "rules_only" else "audit", text("run_id")
     if a == pipeline.HALT_ACTION:
@@ -481,6 +485,7 @@ def _key(x: Entry) -> tuple[str, ...]:
 APART = {
     "audit": (),
     "proposed": (),
+    "search": (),
     "rerun": (pipeline.RUN_ACTION, pipeline.HALT_ACTION),
     "file": ("case.import", remove.ACTION),
     "exhibit": ("exhibit_match",),
@@ -560,7 +565,7 @@ def steps(log: Iterable[Entry], known: dict[str, Job], apart: bool = False) -> l
                 continue
             if step is None:
                 step = held[key] = new(key)
-            if key[0] in ("audit", "proposed"):
+            if key[0] in ("audit", "proposed", "search"):
                 step.entries += requests(known[key[1]].started if key[1] in known else "")
             step.entries.append(x)
             if x.action in APART[key[0]]:

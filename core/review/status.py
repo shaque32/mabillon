@@ -138,6 +138,11 @@ ONE_SIDE_ONLY = (
     "sent."
 )
 NOT_SETTLED = "Its check did not settle it from the records."
+# what the claim search left for the expert on an unproven claim (rules 0.12.0, rule 5)
+PARTS_STEP = (
+    "The AI proposed a reading of the records for {n} of this claim. Check each against its "
+    "records on the claim page, then accept it, reject it or decide it yourself."
+)
 AGENT_STEP = (
     "Proposed by agent: the testability agent proposed assumptions that would make this claim "
     "testable. Accept or reject them on the claim page; nothing is used until you accept."
@@ -183,6 +188,8 @@ OWNER_ONLY = (
 # a verdict that a later change made out of date, by the step that puts it right: a decision on its
 # records or its checks needs only the rules again, anything an audit reads needs a full audit
 # (changed_since_audit)
+# rule 5: the page re-runs the verdicts after a decision, and a new audit keeps those that fit
+PARTS_UNREAD = "The last verdict run did not read what was decided on its parts. Re-run verdicts."
 STALE = (
     "Not current",
     "Something this verdict rests on changed after the run. Re-run the verdicts to see what is "
@@ -243,6 +250,11 @@ class ClaimState:
     # the testability step proposed assumptions for this untested claim and no expert has
     # accepted or rejected them yet (core/audit/testability.py; the claim page's card)
     agent_waiting: bool = False
+    # parts of the claim the audit's claim search answered that no expert has decided yet
+    # (core/audit/parts_of_claim.py)
+    parts_waiting: int = 0
+    # decisions on its parts that may change the verdict and that the shown run did not read
+    parts_unread: bool = False
     # failed checks on a core assumption the shown audit took from the testability step that no
     # expert has confirmed (rules 0.4.0, rule 1a): each keeps the claim unproven until confirmed
     agent_fails: list[CheckResult] = field(default_factory=list)
@@ -350,6 +362,7 @@ class ClaimState:
             and self.decision is not None
             and self.decision.verdict != Verdict.CONTRADICTED
             and self.decision.override_note is None
+            and not self.decision.cited_part_ids  # rule 5b: an expert decided every part of it
         )
 
     @property
@@ -490,7 +503,9 @@ class ClaimState:
             out.append((0, f"{changed} Run the full audit again."))
         if self.untested and self.agent_waiting:
             out.append((1, AGENT_STEP))
-        if self.untested and not self.verdict_reviewed:  # confirmed or overridden: it is done
+        if self.parts_waiting and self.decision.verdict == Verdict.UNPROVEN:
+            out.append((1, PARTS_STEP.format(n=_count(self.parts_waiting, "part"))))
+        elif self.untested and not self.verdict_reviewed:  # confirmed or overridden: it is done
             out.append(
                 (
                     1,
@@ -528,7 +543,9 @@ class ClaimState:
         against = self.open_against + (0 if self.contradiction_found else self.open_contradicts)
         if against:
             out.append((3, f"{_count(against, 'contradicting or complicating item')} to review."))
-        if self.decided_after_run:
+        if self.parts_unread and not self.needs_audit:
+            out.append((4, PARTS_UNREAD))
+        elif self.decided_after_run:
             step = "Run the full audit again." if self.needs_audit else "Re-run verdicts."
             out.append((4, f"Something was decided after the last verdict run. {step}"))
         if self.ai_dismissed:
@@ -788,10 +805,14 @@ class _Agent:
     confirmed_after: frozenset[str] = frozenset()
     # the claims an answer on a near miss after the run may change (rules 0.9.0, rule 1c)
     near_after: frozenset[str] = frozenset()
+    # the claim search's parts no expert has decided, by claim, and the claims whose verdict the
+    # last decision on a part after the run changes (rules 0.12.0, rule 5)
+    parts_waiting: dict[str, int] = field(default_factory=dict)
+    parts_after: frozenset[str] = frozenset()
 
 
 def _agent(conn: sqlite3.Connection, run: dict | None) -> _Agent:
-    from core.audit import testability
+    from core.audit import parts_of_claim, testability
 
     if run is None:
         return _Agent()
@@ -815,6 +836,7 @@ def _agent(conn: sqlite3.Connection, run: dict | None) -> _Agent:
         testability.accepted_in(conn, run),
         frozenset(later),
         near_miss.answered_after(conn, run),
+        *parts_of_claim.standing(conn, run),
     )
 
 
@@ -977,12 +999,18 @@ def _state(
             (run["started_at_utc"], *[e.id for e in st.evidence]),  # type: ignore[index]
         ).fetchone()[0]
         st.decided_after_run = later > 0
+    st.parts_unread = claim.id in agent.parts_after and not (
+        st.decision and st.decision.override_note is not None
+    )
     st.decided_after_run = (
-        st.decided_after_run or claim.id in agent.confirmed_after | agent.near_after
+        st.decided_after_run
+        or st.parts_unread
+        or claim.id in agent.confirmed_after | agent.near_after
     )
     st.type_changed = claim.id in retyped
     st.text_changed = claim.id in edited
     st.edited_after_run = st.text_changed or st.type_changed
+    st.parts_waiting = agent.parts_waiting.get(claim.id, 0)
     return st
 
 
