@@ -2,8 +2,8 @@
 the product say one is built here, and the tracer must name the line itself.
 
 It passed them because it worked the line out by the product's own rule. Where the product no
-longer prints a line, its test is skipped and says so; what the tracer works out is held as well,
-whatever the pages say.
+longer prints a line, its test puts it where the page has the words printed there now; what the
+tracer works out is held as well, whatever the pages say.
 """
 
 from __future__ import annotations
@@ -68,15 +68,18 @@ def _words(page: str) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", page)).split())
 
 
-def _named(db: Path, name: str, untrue: str, zones: dict[str, str] = ZONES) -> None:
-    """The untrue line is in what the tracer says is wrong with the page."""
-    page = _page(db, name)
-    if not re.search(untrue, _words(page)):
-        pytest.skip("the product no longer prints this line")
+def _named(db: Path, name: str, now: str, line: str, zones: dict[str, str] = ZONES) -> None:
+    """The untrue line is in what the tracer says is wrong with the page. Where the product no
+    longer prints it, it is put in place of `now`, the words the page has there today."""
+    page, untrue = _page(db, name), _words(line)
+    if untrue not in _words(page):
+        assert now in page, f"the page has neither {untrue!r} nor {now!r}"
+        page = page.replace(now, line, 1)
+        assert untrue in _words(page)
     r = _reader(db, zones)
     claim = name if name.startswith("C") else None
     found = r.read("claim" if claim else name, f"{name}.html", page, claim)
-    assert [f for f in found if re.search(untrue, f.shown) and not re.search(untrue, f.should)]
+    assert [f for f in found if untrue in f.shown and untrue not in f.should]
 
 
 @pytest.fixture(scope="module")
@@ -106,10 +109,15 @@ def changed(audited, tmp_path) -> Callable[[Change], Path]:
 
 # ---- what an examiner did after the audit
 
+NOT_READ = (
+    "The audit in this report ran before this was said, so it used only what had been said by then."
+)
+
 
 def test_a_phone_named_after_the_audit_was_not_audited_that_way(changed):
     db = changed(lambda c: actions.name_device(c, "dev:item1", ["TARGET PHONE"], ME))
-    _named(db, "report", r"was audited on that device")
+    line = "Every claim that names the phone this way was audited on that device."
+    _named(db, "report", NOT_READ, line)
 
 
 def test_a_zone_given_after_the_audit_read_nothing(changed):
@@ -117,7 +125,8 @@ def test_a_zone_given_after_the_audit_read_nothing(changed):
         c.execute("UPDATE devices SET timezone = NULL WHERE id = 'dev:item2'")
         actions.set_device_zone(c, "dev:item2", "America/Chicago", ME)
 
-    _named(changed(give), "report", r"Every time range on this phone was read in that zone")
+    line = "Every time range on this phone was read in that zone."
+    _named(changed(give), "report", NOT_READ, line)
 
 
 def test_a_withdrawn_stipulation_was_recorded(changed):
@@ -125,13 +134,16 @@ def test_a_withdrawn_stipulation_was_recorded(changed):
         for (s,) in c.execute("SELECT id FROM stipulations").fetchall():
             actions.withdraw_stipulation(c, s, ME)
 
-    _named(changed(withdraw), "report", r"No device-ownership stipulation was recorded")
+    now, line = (f"No device-ownership stipulation {x}." for x in ("stands", "was recorded"))
+    _named(changed(withdraw), "report", now, line)
 
 
 def test_verdicts_run_again_later_are_no_new_audit(changed):
     day = datetime.now(UTC) + timedelta(days=3)
     db = changed(lambda c: redecide(c, ME, lambda: day))
-    _named(db, "home", rf"Audited {day:%b} {day.day}, {day.year}")
+    now = re.search(r"Audited [A-Z][a-z]{2} \d+, \d{4}", _page(db, "home"))
+    assert now is not None
+    _named(db, "home", now[0], f"Audited {day:%b} {day.day}, {day.year}")
 
 
 def test_confirming_an_override_keeps_it_an_override_with_its_note(changed):
@@ -168,7 +180,8 @@ def test_a_link_stays_with_the_person_it_was_confirmed_for(changed):
         actions.link_account(c, free, "person:dev:item1:owner", ME, "His second number")
         actions.stipulate_device_owner(c, "dev:item1", "Marcus Webb", ME)
 
-    _named(changed(pass_on), "report", r"is used by Marcus Webb")
+    now, line = (f'is used by <span class="q">{x}</span>' for x in ("Daniel Petrov", "Marcus Webb"))
+    _named(changed(pass_on), "report", now, line)
 
 
 def test_anothers_decision_is_not_yours(changed):
@@ -177,7 +190,7 @@ def test_anothers_decision_is_not_yours(changed):
         ann = "expert:Ann Lee"
         actions.decide_evidence(c, one.id, EvidenceStatus.ACCEPTED, ann, "Read it.")
 
-    _named(changed(decide), "front", r"You made 1 decision")
+    _named(changed(decide), "front", "1 decision was made after", "You made 1 decision after")
 
 
 # ---- which reviewer it was
@@ -192,7 +205,7 @@ def test_the_ai_reviewer_of_a_cloud_case_is_not_local(audited, tmp_path, cloud):
         c.execute("UPDATE model_runs SET model_sha256 = 'api:made-up'")
         c.commit()
         c.close()
-        _named(db, "report", r"by the local AI reviewer")
+        _named(db, "report", "by the AI reviewer", "by the local AI reviewer")
         return
     r = _reader(db)
     page = _page(db, "report")
@@ -394,7 +407,9 @@ def test_nobody_knows_what_was_sent_around_a_message_with_no_time(tmp_path):
     texts = [(other, _at("2026-01-01T10:00")), (QUOTE, None), (other + " again", None)]
     db, r = _phone(tmp_path, f'On January 1, 2026, Me wrote "{QUOTE}".', texts)
     assert r.quotes.no_time()[1].startswith("1 quoted message has no time")
-    _named(db, "home", r"No message found around the document's quotes is left out", {"p1": NY})
+    now = "1 quoted message has no time, so what was sent around it is not known."
+    line = "No message found around the document's quotes is left out."
+    _named(db, "home", now, line, {"p1": NY})
     # alone in its conversation, there is nothing to leave out
     (tmp_path / "b").mkdir()
     _, r = _phone(tmp_path / "b", f'On January 1, 2026, Me wrote "{QUOTE}".', texts[1:2])
@@ -409,13 +424,23 @@ def test_an_hour_that_ran_twice_is_two_times_and_one_that_was_skipped_is_none(tm
         db, r = _phone(tmp_path / str(fold), said, texts)
         assert _row(r).status not in ("Time differs", "Record tied, time differs")
         assert all(x.near for t in _row(r).tied for x in t.shown)
-    _named(db, "timeline", r"No record the sentence names is within 5 min", {"p1": NY})
+    now = (
+        "Not compared: the clocks in America/New_York were set back that day, so this time came"
+        " twice and the document does not say which one it means."
+    )
+    line = "No record the sentence names is within 5 min of the stated time."
+    _named(db, "timeline", now, line, {"p1": NY})
     (tmp_path / "s").mkdir()
     said = f'On March 8, 2026, at 2:30 a.m., Me wrote "{QUOTE}".'
     db, r = _phone(tmp_path / "s", said, [(QUOTE, _at("2026-03-08T03:30:20"))])
     assert not _row(r).tied
     assert _row(r).summary.endswith("were set forward that day and never showed this time.")
-    _named(db, "timeline", r"Records the sentence names are at the stated time", {"p1": NY})
+    now = (
+        "Not compared: the clocks in America/New_York were set forward that day and never showed"
+        " this time."
+    )
+    line = "Records the sentence names are at the stated time (within 5 min)."
+    _named(db, "timeline", now, line, {"p1": NY})
 
 
 def test_a_phone_that_was_elsewhere_is_not_compared_in_its_files_zone(tmp_path):
