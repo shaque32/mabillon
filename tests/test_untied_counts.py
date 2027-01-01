@@ -52,6 +52,7 @@ from tests.test_people_accounts_calls import (
 
 NUMBER = {1: "one Viber message", 2: "two Viber messages"}
 FIFTH = "+13475550166"
+DIAL = "2026-06-02T18:00:00Z"
 LINKS = {MINE: (DIAZ,), HIS: (REYES,)}
 DAY = window(datetime(2026, 6, 2), datetime(2026, 6, 3))
 HIS_ID = f"a:p1:Viber:{HIS}"
@@ -756,6 +757,63 @@ def test_it_holds_for_any_partys_number_written_another_way() -> None:
         r = count(conn, op, 1, **given)
         assert (r.outcome, set(r.record_ids)) == (OPEN, {"msg:p1:1", "msg:p1:2"})
     assert count(conn, "le", 2, **given).outcome is PASS
+
+
+def test_a_spelling_an_expert_said_is_not_theirs_holds_nothing() -> None:
+    """Diaz is on "2125550111"; the phone's own number and the other are not (review of #425)."""
+    conn = nobodys_phone(texts((HIS, BARE), (SPARE, MINE)), links={BARE: (DIAZ,)})
+    assert count(conn, "le", 1).outcome is OPEN
+    for n, number in enumerate((MINE, SPARE)):
+        conn.execute(
+            "INSERT INTO identity_links VALUES (?, ?, ?, 'rejected', 'inferred', 't',"
+            " '2026-12-01T00:00:00Z', NULL)",
+            (f"l:no{n}", f"a:p1:Viber:{number}", DIAZ),
+        )
+        # the other number may be Diaz's until the expert says no to both
+        assert count(conn, "le", 1).outcome is (OPEN, PASS)[n]
+
+
+def traced(tmp_path: Path, conn: sqlite3.Connection, r: CheckResult) -> dict[str, int]:
+    """What the citation tracer read in a result, once it found nothing wrong there."""
+    conn.commit()
+    with sqlite3.connect(tmp_path / "case.db") as to:
+        conn.backup(to)
+    s = Statements(tmp_path / "case.db")
+    s.check("C1 x", r.detail, r.searched, list(r.record_ids))
+    assert s.bad == [], r.detail
+    s.close()
+    return dict(s.read)
+
+
+@pytest.mark.parametrize("op", ["le", "eq"])
+def test_a_line_never_says_no_link_ties_a_spelling_that_one_ties(op: str, tmp_path: Path) -> None:
+    """The party is "2125550199", tied to nobody; "+12125550199" is confirmed as Reyes's. A
+    message with no side in its chat may be the party's (review of #425)."""
+    bare = HIS.removeprefix("+1")
+    other = (LATER[0], HIS, None, *LATER[3:])
+    conn = in_chat(held((*texts((bare, MINE), (None, None)), other)), "msg:p1:2", "msg:p1:9")
+    r = count(conn, op, 1, person_ids=[DIAZ], account_ids=[f"a:p1:Viber:{bare}"])
+    assert r.outcome is OPEN and "msg:p1:2" in r.record_ids
+    assert "No confirmed link" not in r.detail and "People and accounts" not in r.detail
+    assert (
+        f"1 messages name no sender or no receiver and are in a chat with viber {HIS}, whose number"
+        " may be a party's in another form, so they may be between the two: msg:p1:2." in r.detail
+    )
+    assert traced(tmp_path, conn, r)["records with a side missing"] == 1
+
+
+def test_a_call_on_another_app_with_such_a_spelling_is_named_for_what_it_is(
+    tmp_path: Path,
+) -> None:
+    """The count names no app, so it reads the phone's own call log and holds open on the rest."""
+    bare = HIS.removeprefix("+1")
+    calls = (*rings((bare, MINE), app="unknown"), ("call:p1:2", HIS, MINE, DIAL, 60, "Viber"))
+    conn = held(calls=calls)
+    given = {"person_ids": [DIAZ], "account_ids": [f"a:p1:unknown:{bare}"]}
+    r = call_count(conn, "le", 1, channels=["call", "unknown"], **given)
+    assert r.outcome is OPEN and "call:p1:2" in r.record_ids
+    assert "No confirmed link" not in r.detail and f"viber {HIS}, which may write" in r.detail
+    traced(tmp_path, conn, r)
 
 
 def test_a_chat_with_no_side_may_be_the_phones_own_numbers() -> None:

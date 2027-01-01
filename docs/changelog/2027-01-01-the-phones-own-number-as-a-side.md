@@ -10,17 +10,18 @@
      spellings are still never joined. But a message or call between a number nobody is tied to and
      an account that may be a party's number in another spelling (`other_forms`) now holds "at
      most", "exactly" and "no contact" open. A confirmed fact that gives the two spellings to
-     two people tells them apart, as before. This holds for any party's number, not only the
-     phone's own.
-  The lines are those the report and the citation tracer already know. "At least", and a count that
+     two people tells them apart, as before, and a spelling an expert said is not that person's
+     holds nothing. This holds for any party's number, not only the phone's own.
+  One line is new: messages stored with no side in the chat of such a spelling that a confirmed link
+  ties to someone. The citation tracer reads it without a change. "At least", and a count that
   already fails, do not change. Versions: count 1.6.15, absence 1.4.12.
 - Where: PR #425
-- Verified: 2027-01-01, cloud container, no model run. 26 of the 36 new tests in
+- Verified: 2027-01-01, cloud container, no model run. 28 of the 40 new tests in
   `tests/test_untied_counts.py` fail on main b19bd892; all pass now. Replay of 663 stored claims
-  and 181 signed ones: no verdict moves. 5,700 made-up logs about such a number, each count compared
-  with every reading of who used the numbers and of whether the two spellings are one line: 128
-  passed that could be false on b19bd892, 0 now, and no more than before stay open though true in
-  every reading.
+  and 181 signed ones: no verdict moves. 5,400 made-up logs about such a number, each count compared
+  with every reading of who used the numbers and of whether the two spellings are one line: none
+  passes that could be false, and none fails that could be true. On b19bd892, 35 of 800 of them
+  passed that could be false, and as many stayed open though true in every reading.
 - Open: a number written with seven digits, or a claim that names an account the case does not
   hold, is read as before.
 - Affects: capabilities (fewer wrong "supported", more "unproven"), customer-facing claims (none

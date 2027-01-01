@@ -474,7 +474,7 @@ class AbsenceCheck(TemplateCheck):
                 for r in unplaced
                 + sideless[:SIDELESS_SHOWN]
                 + several[:SIDELESS_SHOWN]
-                + untied_cited(nobodys)
+                + untied_cited(data, nobodys, (a_ids, b_ids))
             ],
             sources,
         )

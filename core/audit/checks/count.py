@@ -704,7 +704,7 @@ class CountCheck(TemplateCheck):
             for r in counted
             + no_time
             + ((unknown_sender + unplaced + other_service) if held_open else [])
-            + untied_cited(untied, op)
+            + untied_cited(data, untied, (a_ids, b_ids), op)
         ]
         if twins_open:
             ids += [r.id for r in peers]
@@ -1025,7 +1025,7 @@ class CountCheck(TemplateCheck):
                 if held_open
                 else []
             )
-            + untied_cited(untied, op)
+            + untied_cited(data, untied, (a_ids, b_ids), op)
         ]
         return self.done(
             assumption_id,
