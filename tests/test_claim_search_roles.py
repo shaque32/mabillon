@@ -65,6 +65,7 @@ def test_a_role_that_no_record_holds_is_open(claim: str, way: str) -> None:
     ("claim", "text", "out"),
     [
         ("The supplier told QUILL to bring the lamp.", "bring the lamp", False),
+        ("ADEYEMI, the supplier, told QUILL to bring the lamp.", "bring the lamp", False),
         ("QUILL asked her partner to bring the lamp.", "bring the lamp", True),
         ("QUILL was told by his boss to bring the lamp.", "bring the lamp", False),
         ('Her husband wrote to QUILL, "bring the lamp."', "bring the lamp", False),
@@ -94,7 +95,6 @@ def test_a_role_in_a_message_of_the_claim_is_open(claim: str, text: str, out: bo
         ("Someone told QUILL to bring the lamp.", "bring the lamp", False),
         ("The other person texted QUILL to bring the lamp.", "bring the lamp", False),
         ("The driver texted QUILL that he was outside.", "this is your driver, im outside", False),
-        ("ADEYEMI, the supplier, told QUILL to bring the lamp.", "bring the lamp", False),
         ("ADEYEMI sent QUILL a text about the driver side door.", "the driver side door", False),
         ("QUILL texted ADEYEMI a picture of her brother.", "my brother", True),
         ("ADEYEMI wrote QUILL that the client wants two lamps.", "client wants two lamps", False),

@@ -355,7 +355,7 @@ def test_a_saved_name_is_the_one_the_contact_has():
             f'{said}"Otto Lind."',
             "is not the name the records it cites give",
         ),  # somebody the case knows
-        (f"{said}Uncle Bo.", "is not the name the records it cites give"),
+        (f"{said}Uncle Bo.", "no contact entry cited here holds that number under that name"),
     ):
         got = p.refused(claim, part(claim, "shown", "contact:p1:0"))
         assert why in got if why else got == ""

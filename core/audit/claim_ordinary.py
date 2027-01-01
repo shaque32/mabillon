@@ -22,6 +22,20 @@ if TYPE_CHECKING:
 
 Fits = Callable[[datetime], bool]
 
+_MONTH = (
+    r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+)
+_ONES_TO = "one two three four five six seven eight nine ten eleven twelve".split()
+_HOURS = "|".join(_ONES_TO)
+_MONTH_NAMES = re.sub(r"\W+|^\(\?:", " ", _MONTH).casefold().split()
+_NTHS = (
+    "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth"
+    " fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth"
+).split()
+_NTH = (
+    r"(?:(?:twenty|thirty)[- ])?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth"
+    r"|eleventh|twelfth|\w+teenth)|twentieth|thirtieth|\d{1,2}(?:st|nd|rd|th)"
+)
 _YEAR = r"(?:,? (?:of )?(?P<y>(?:19|20)\d\d))?"
 _FIXED = {  # the day of the year of a feast that has one
     "christmas eve": (12, 24), "christmas": (12, 25), "new year's eve": (12, 31),
@@ -37,10 +51,11 @@ _FEAST = re.compile(
     r"|Valentine['’]?s|St\.? Patrick['’]?s|Halloween|Independence|Fourth of July|Veterans['’]?"
     r"|Easter|Thanksgiving|Hanukkah|Ramadan|Eid|Passover|Memorial|Labor|Good Friday|Black Friday"
     r"|Mother['’]?s|Father['’]?s|Presidents?['’]?|Columbus|Martin Luther King|MLK|Super Bowl"
-    rf"|Mardi Gras|Diwali|Boxing|Juneteenth|Groundhog)(?: (?:Day|Sunday|Monday))?\b{_YEAR}"
+    rf"|Mardi Gras|Diwali|Boxing|Juneteenth|Groundhog)(?: (?:Day|Sunday|Monday))?\b{_YEAR}",
+    re.I,
 )
 _FEAST_IS_A_DAY = re.compile(r"(?:Memorial|Labor|Independence|Veterans|Presidents?|Columbus|Boxing"
-                             r"|Mother|Father|Martin|MLK|Groundhog)\S*")  # fmt: skip
+                             r"|Mother|Father|Martin|MLK|Groundhog)\S*", re.I)  # fmt: skip
 _WHEN = r"\b(?:on|over|at|during|in|that|this|last) "
 _WEEKEND = re.compile(rf"{_WHEN}(?:the |a |an? \w+ )?(?P<w>weekend|weekday|weeknight)s?\b", re.I)
 _SEASON = re.compile(
@@ -48,11 +63,28 @@ _SEASON = re.compile(
     rf"(?P<s>spring|summer|fall|autumn|winter)\b(?! (?:street|st|ave|avenue|road|rd)\b){_YEAR}",
     re.I,
 )
+# A weekday written short, a month in small letters, and an hour or a day of the month in words.
+_SHORT_DAY = re.compile(
+    r"\b(?:on|that|this|last|next) (?P<d>mon|tues?|weds?|thurs?|fri|sat|sun)\b(?! \w+ed\b)", re.I
+)
+_IN_MONTH = re.compile(
+    rf"\b(?:in|during|IN|DURING) (?P<m>{_MONTH.lower()}|{_MONTH.upper()})\b"
+    r"(?! ?\d| (?:and|or|to)\b)"
+)
+_AT_HOUR = re.compile(
+    rf"\bat (?:about |around |exactly )?(?P<h>{_HOURS})(?P<m>[ -](?:fifteen|thirty|forty-five))?"
+    r"(?: o['’]?clock)?(?P<ap>,? (?:[ap]\.? ?m\b\.?|in the (?:morning|afternoon|evening)"
+    r"|at night))?"
+    r"(?=[.,;]|$| (?:on|in|that|and|to|asking|saying)\b)",
+    re.I,
+)
+_ON_NTH = re.compile(
+    rf"\bon the (?P<n>{_NTH})(?=[.,;]|$| (?:at|of(?! {_MONTH})|in|around|asking"
+    r"|saying|and)\b)",
+    re.I,
+)
 _MONTHS_OF = {"spring": (3, 4, 5, 6), "summer": (6, 7, 8, 9), "fall": (9, 10, 11, 12),
               "autumn": (9, 10, 11, 12), "winter": (12, 1, 2, 3)}  # fmt: skip
-_MONTH = (
-    r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
-)
 _PART_OF = re.compile(
     r"\b(?P<head>\w+ )?(?P<said>(?:the )?(?:first|second|third|fourth|last|final|latter|other"
     r"|opening|closing|middle) (?:(?:full|whole|\d+|two|three|ten) )?"
@@ -69,11 +101,12 @@ _CLOSE = re.compile(
 )
 # A clock of another country: only the zones that claim_answer.py reads are turned into the phone's.
 _OTHER_ZONE = re.compile(
-    r"\d ?(?:[ap]\.?m\.?)?,? ?\(?(?P<z>CES?T|BST|IST|JST|KST|AK[SD]T|HS?T|A[SD]T|N[SD]T|MSK|EES?T"
-    r"|WES?T|AE[SD]T|AC[SD]T|AW[SD]T|NZ[SD]T|SGT|HKT|PHT|PKT|SAST|TRT|BRT|WIB|GST|Zulu|Z)"
+    r"\d ?(?:[apAP]\.?[mM]\.?)?,? ?\(?(?P<z>CES?T|BST|IST|JST|KST|AK[SD]T|HS?T|A[SD]T|N[SD]T|MSK"
+    r"|EES?T|WES?T|AE[SD]T|AC[SD]T|AW[SD]T|NZ[SD]T|SGT|HKT|PHT|PKT|SAST|TRT|BRT|WIB|GST|Zulu|Z)"
     r"(?=\)|,|\.|;| on\b| in\b|$)"
 )
-_TIME_THERE = re.compile(r"\d ?(?:[ap]\.?m\.?)?,? ?\(?(?:in )?(?P<z>[A-Z][a-z]+(?: [A-Z][a-z]+)?)"
+_TIME_THERE = re.compile(r"\d ?(?:[apAP]\.?[mM]\.?)?,? ?\(?(?:in )?"
+                         r"(?P<z>[A-Z][a-z]+(?: [A-Z][a-z]+)?)"
                          r" (?:[Ss]tandard |[Dd]aylight |[Ss]ummer )?[Tt]ime\b")  # fmt: skip
 _HERE = re.compile(
     r"(?:US |U\.S\. )?(?:Eastern|Central|Mountain|Pacific)|Greenwich|(?:Coordinated )?Universal",
@@ -117,17 +150,36 @@ _IN_THE_FILES = re.compile(  # or the other side is named: a word for it, or wha
     r"|exchanged|exchange|each other)\b",
     re.I,
 )
-# any word that says when: a record with no usable time shows none of them
+# what a number after "to" or "about" counts when it is no hour: "about three calls"
+_NO_HOUR = (
+    r"calls?|texts?|messages?|photos?|pictures?|images?|links?|voicemails?|people|persons?|others?"
+    r"|seconds?|minutes?|dollars?|times|numbers?|contacts?|accounts?"
+)
+# Any word that says when, in capitals or not: a record with no usable time shows none of them, so
+# every doubt ("may", "second") keeps the part open.
 _SAYS_WHEN = re.compile(
-    rf"\b(?:{_MONTH}|(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b\.?|(?:19|20)\d\d"
-    r"|(?:(?i:mon|tues?|wednes|thurs?|fri|satur|sun|to|yester|mid|birth|holi)day)s?"
-    r"|(?i:(?:week|month|year|day|night|evening|morning|afternoon|weekend|weekday"
-    r"|weeknight|moment|spring|summer|autumn|winter|fortnight|decade)s?|second|(?:the|that) hour"
-    r"|noon|midnight|dawn|dusk|sunrise|sunset|tonight|tomorrow|before|after(?:wards?)?|until|till|since|during|later|earlier"
-    r"|then|next|when|while|ago|recently|previously|subsequently|prior|following|first|last"
-    r"|early|late|daily|nightly|overnight|again|same time|at once|o['’]clock|lunch\w*|dinner\w*"
-    r"|breakfast))(?!\w)|\b\d{1,2}(?::\d\d|(?: ?[ap]\.?m\b)|[/-]\d{1,2}(?:[/-]\d{2,4})?\b)"
-    r"|\b(?:in|the|this|last|early|late) fall\b"
+    rf"(?<!\w)(?:{_MONTH}|(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)|(?:19|20)\d\d|{_NTH}"
+    r"|(?:mon|tues?|wednes|thurs?|fri|satur|sun|to|yester|mid|birth|holi|week|work|new year['’]s )"
+    r"days?|(?:mon|tues?|weds?|thurs?|fri|sat|sun)"
+    r"|(?:week|month|year|day|night|evening|morning|afternoon|weekend|weeknight|moment"
+    r"|spring|summer|autumn|winter|fortnight|decade|centur(?:y|ie)|quarter|semester|season|hour"
+    r"|daybreak|nightfall|nighttime|daytime|bedtime|date|eve|anniversary)s?|hrs|dated"
+    r"|christmas\w*|xmas|easter|thanksgiving|halloween|hanukkah|chanukah|passover|ramadan|eid"
+    r"|diwali|kwanzaa|juneteenth|valentine\w*|new year\w*"
+    r"|noon|midnight|dawn|dusk|sunrise|sunset|sundown|sunup|tonight|tomorrow|before|after(?:wards?)?"
+    r"|until|till|since|during|later|latest|earlier|earliest|then|next|when|while|ago|recent(?:ly)?"
+    r"|previous(?:ly)?|subsequent(?:ly)?|prior|following|last|early|late|daily|weekly|nightly"
+    r"|overnight|again|time|at once|at the same|o['’ ]?clock|lunch\w*|dinner\w*|breakfast"
+    r"|supper\w*|soon|shortly|immediately|promptly|already|meanwhile|simultaneously|now|within"
+    r"|half past|a\.m|p\.m|(?:\d|(?<=\d )|(?<=[a-z] ))[ap]m"
+    r"|(?:at|by|around|about|near|past|toward|towards|from|to)"
+    r" (?:about |around |exactly |nearly )?"
+    rf"(?:\d{{1,2}}|{NUMBER})(?! (?:\w+ )?(?:{_NO_HOUR}))"
+    r"|[0-2]?\d[0-5]\d ?(?:h|hours?)|\d{1,2}(?::\d\d| ?[ap]\.?m)"
+    r"|\d{1,4} ?\(?(?:UTC|GMT|BST|CES?T|Z|Zulu|[ECMP][SD]?T)"
+    r"|\d{1,4}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{1,2}\.\d{1,2}\.\d{2,4})(?!\w)"
+    r"|\b(?:in|the|this|last|early|late) fall\b",
+    re.I,
 )
 
 
@@ -204,8 +256,8 @@ def _named(
     """Each time that the words from a to b name, and what it asks of a record's local time, or
     None where code does not read it."""
     for m in _FEAST.finditer(plain, a, b):
-        name, how = m["f"].casefold().replace("’", "'"), (m["how"] or "").split(" ")[0]
-        a_day = " Day" in m[0] or " Eve" in m[0]
+        name, how = m["f"].casefold().replace("’", "'"), (m["how"] or "").casefold().split(" ")[0]
+        a_day = bool(re.search(r" (?:day|eve)\b", m[0], re.I))
         if _FEAST_IS_A_DAY.match(m["f"]) and not a_day:
             continue  # "Labor", "Columbus, Ohio"
         if how not in ("on", "at", "around", "about", "near", "by", "before", "after", "over",
@@ -229,6 +281,17 @@ def _named(
     for m in _WEEKEND.finditer(plain, a, b):
         off = m["w"].casefold() == "weekend"
         yield *m.span(), (_on_a_weekend if off else lambda t: t.weekday() < 5)
+    for m in _SHORT_DAY.finditer(plain, a, b):
+        yield *m.span(), _on_weekday("mo tu we th fr sa su".split().index(m["d"][:2].casefold()))
+    for m in _IN_MONTH.finditer(plain, a, b):
+        yield *m.span(), _in_season((_MONTH_NAMES.index(m["m"].casefold()) + 1,), 0)
+    for m in _AT_HOUR.finditer(plain, a, b):
+        past = {"": 0, "fi": 15, "th": 30, "fo": 45}[(m["m"] or "")[1:3].casefold()]
+        half = (m["ap"] or "").casefold().strip(" ,")
+        late = None if not half else not (half[0] == "a" and half != "at night" or "morn" in half)
+        yield *m.span(), _at_hour(_ONES_TO.index(m["h"].casefold()) + 1, past, late)
+    for m in _ON_NTH.finditer(plain, a, b):
+        yield *m.span(), _on_day(_day_of(m["n"].casefold()))
     for m in _SEASON.finditer(plain, a, b):
         yield *m.span(), _in_season(_MONTHS_OF[m["s"].casefold()], int(m["y"] or 0))
     for m in _PART_OF.finditer(plain, a, b):
@@ -268,6 +331,35 @@ def _of_the_year(day: tuple[int, ...], year: int, near: int) -> Fits:
 
 def _on_a_weekend(t: datetime) -> bool:
     return t.weekday() > 4 or t.weekday() == 4 and t.hour >= 17
+
+
+def _on_weekday(day: int) -> Fits:
+    return lambda t: t.weekday() == day
+
+
+def _on_day(day: int) -> Fits:
+    return lambda t: t.day == day
+
+
+def _day_of(nth: str) -> int:
+    """ "fifth", "5th" and "twenty-first" as the day of a month."""
+    if nth[0].isdigit():
+        return int(nth[:-2])
+    tens = 20 if nth.startswith("twenty") else 30 if nth.startswith("thirt") else 0
+    if nth in ("thirtieth", "thirteenth"):
+        return 30 if nth == "thirtieth" else 13
+    return tens + _NTHS.index(re.split(r"[- ]", nth)[-1]) + 1
+
+
+def _at_hour(hour: int, past: int, late: bool | None) -> Fits:
+    """Within a quarter of an hour of a time of day said in words, on either half of the day when
+    the claim does not say which."""
+
+    def fits(t: datetime) -> bool:
+        off = (t.hour % 12 * 60 + t.minute - hour % 12 * 60 - past + 30) % 720 - 30
+        return -15 <= off <= 15 and late in (None, t.hour >= 12)
+
+    return fits
 
 
 def _in_season(months: tuple[int, ...], year: int) -> Fits:

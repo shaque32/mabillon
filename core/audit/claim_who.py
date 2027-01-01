@@ -863,7 +863,8 @@ class Reading:
                 continue
             rx = r"\s+".join(re.escape(w) for w in n.split())
             for m in re.finditer(rf"(?<![\w.@-])(?:the )?({rx})(?![\w-]|\.\w)", t):
-                if claim[m.start(1)].islower() and n.isalpha():
+                the = t[m.start() : m.start(1)] == "the " and n in self.search.also_called
+                if claim[m.start(1)].islower() and n.isalpha() and not the:
                     continue  # "two sets of tires", where the case has a "Pasha Tires"
                 plain = len(n) < 2 or n in _PLAIN_CAPITALS | _CALENDAR
                 left = t[: m.start()]

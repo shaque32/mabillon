@@ -227,8 +227,8 @@ def test_a_file_is_of_the_kind_the_record_says(claim: str, why: str):
         ('The number (646) 555-0122 was saved in the phone as "Noor."', ""),
         ("The number (646) 555-0122 was saved in the phone as Noor.", ""),
         ('The number (646) 555-0122 was saved in the phone as "Big Norah."', "Big Norah"),
-        ("The number (646) 555-0122 was saved in the phone as Otto Lind.", "is not the name"),
-        ("The number (646) 555-0122 was stored under the name Big Norah.", "is not the name"),
+        ("The number (646) 555-0122 was saved in the phone as Otto Lind.", "Otto Lind"),
+        ("The number (646) 555-0122 was stored under the name Big Norah.", "Big Norah"),
     ],
 )
 def test_a_saved_name_is_the_one_the_phone_saves(claim: str, why: str):

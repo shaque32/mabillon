@@ -161,9 +161,9 @@ def test_a_number_used_by_the_person_an_expert_tied_it_to():
     p.person("otto", "Otto Lind")
     claim = "QUILL texted 646-555-0122, a number used by {}, on March 4, 2026."
     assert _shown(p, claim.format("HALE"), m) == ""
-    assert "says whose an account is" in _shown(p, claim.format("LIND"), m)
+    assert "says whose" in _shown(p, claim.format("LIND"), m)
     is_ = "The number 646-555-0122 is used by HALE."  # what the claim itself sets out to prove
-    assert "says whose an account is" in _shown(p, is_, m)
+    assert "says whose" in _shown(p, is_, m)
 
 
 def test_a_controlled_purchase_says_nothing_of_whose_an_account_is():

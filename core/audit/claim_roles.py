@@ -3,9 +3,9 @@
 A record stores accounts. That the account that wrote or called is a supplier, a victim or
 somebody's brother stands in none, so such a word for the sender, the caller or the receiver of a
 claim's own message or call is a part of its own, and open. It is read only where the word is one
-of a closed list, is itself the party, and is said by the claim and not by a message. A word for
-whoever the document is about (the user, the caller, a person, the defendant) says nothing more,
-and a word that the files or the case use for that very account is no role.
+of a closed list, is itself the party, and is said by the claim and not by a message; every other
+word for a party is for claim_party.py. A word that the files or the case use for that very account
+is no role.
 """
 
 from __future__ import annotations
@@ -165,7 +165,11 @@ def _called(word: str, on: Sequence[Sides]) -> bool:
 
 
 def _known_by_it(m: re.Match[str], x: Someone, on: Sequence[Sides]) -> bool:
-    head = m["head"]
+    return known(m["head"], on)
+
+
+def known(head: str, on: Sequence[Sides]) -> bool:
+    """Whether the files or the case call an account on a record by a word, or its user does."""
     short = {"mother": "mom", "father": "dad"}.get(head, head)
     if _called(head, on) or _called(short, on) or _called(words_of(head)[-1], on):
         return True
@@ -178,8 +182,12 @@ def _known_by_it(m: re.Match[str], x: Someone, on: Sequence[Sides]) -> bool:
 def _spoken_of(read: Reading, m: re.Match[str], x: Someone, on: Sequence[Sides]) -> bool:
     """Whether a role may be what a message says, though the claim does not say so: a message has
     the word, and somebody named wrote it. "According to LIND's text, the driver called"."""
-    wrote = any(y.named and y.side == SENT and y.start < x.start for y in read.people)
-    return wrote and any(m["head"] in (o.row.text or "").casefold() for o in on)
+    return told_of(read, m["head"], x.start, on)
+
+
+def told_of(read: Reading, head: str, at: int, on: Sequence[Sides]) -> bool:
+    wrote = any(y.named and y.side == SENT and y.start < at for y in read.people)
+    return wrote and any(head in (o.row.text or "").casefold() for o in on)
 
 
 # ---------------------------------------------------------------- the same two, a second time
@@ -262,4 +270,4 @@ def _holds(whom: Sequence[Someone], o: Sides) -> bool:
     return all(fits(x, o) for x in whom)
 
 
-__all__ = ["problem", "second_time"]
+__all__ = ["known", "problem", "second_time", "told_of"]

@@ -176,6 +176,8 @@ def test_only_an_expert_decides_and_only_what_is_on_screen(conn):
             decide_claim_part(conn, cid, pid, ACCEPT, EXAMINER)
     with pytest.raises(ReviewError, match="no decision on this part"):
         decide(conn, 1, REOPEN)
+    with pytest.raises(ReviewError, match="this part is open"):
+        decide(conn, 2, ACCEPT)  # the page has no Accept on one
     assert not _log(conn, cs.ACCEPT_ACTION)
 
 

@@ -8,8 +8,8 @@
     conditions hold, and Contradicted when a person accepted a part that differs and rule 5a's hold.
     No proposal does either by itself.
   - On the claim page the examiner accepts or rejects each part, takes a decision back, or records
-    their own finding with a reason and the record it rests on. An open part has no Accept: only the
-    examiner's own finding settles it. When accepted parts rest on records nothing links, the page
+    their own finding with a reason and the record it rests on. An open part has no Accept, and
+    the code that records a decision refuses one: only the examiner's own finding settles it. When accepted parts rest on records nothing links, the page
     asks once whether they are about the same event. A part that waits for an identity link or a
     phone's time zone says so and links to that page; accepting a part never confirms either.
   - The card, "What the AI found for this claim", never tells the AI's reading as a fact: a part

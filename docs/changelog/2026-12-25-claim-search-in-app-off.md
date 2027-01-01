@@ -267,6 +267,24 @@
   hour of the claim was compared with it, so "on March 4" passed as shown, or as another day. A
   part that says when is open now beside such a record (`core/audit/claim_ordinary.py`), with
   tests (`tests/test_claim_search_undated.py`). Checker 0.13.5; no stored answer changed by it. Refusals say "no usable time". Two lines under "Still open" that no longer pass are gone.
+  The Claude duet's review of 2027-01-01 found two gaps, closed in checker 0.14.1. The line just
+  above was not true of times in capitals ("At 10 PM", "On SUNDAY"), nor of hours and days in words:
+  any word for a time, in any letters, now keeps such a part open, and on a record that has a time
+  an hour or a day in words, a short weekday and a feast in capitals are compared with it. And a
+  part that says whose a number, an account or a phone is ("the number was Toby's", "Toby is the
+  user of ghost88") passed in most wordings; one Accept then made such a claim Supported.
+  `core/audit/claim_whose.py` (new) keeps it open from the other side: a part that speaks of one and
+  of a person passes only where they meet in something sent, received, called or said, or where an
+  expert tied that account to that person; the name a number is saved under is shown only by the
+  contact entry that holds both. And a claim that calls a party of a message or a call by what
+  somebody is ("The defendant texted QUILL", "a man", "the shooter") passed in full beside a number
+  tied to nobody. `core/audit/claim_party.py` (new) keeps any such word open: a party is a name, a
+  number, one of the case's own words for somebody, or a word that says nothing ("the user", "the
+  caller", "a person"). It settles when an expert records "the defendant" as another name of the
+  person they tied to that account. Whoever wrote the claim ("your affiant", "I") is no party either.
+  No part may begin or end inside a name or a number ("Vera" and "Quill texted"). Tests: `tests/test_claim_whose.py`, `tests/test_claim_party.py`.
+  Both sets of 200: 0 wrong, 59 and 67 right (59 and 68 before); with the key 4 and 21. Run 3: 227
+  of 320 (228 before). Of the 1,398 right stored answers, 11 no longer pass.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -314,7 +332,13 @@
   "Eve Diaz" and "Guy Diaz" for Marco Diaz), and other titles ("Ms. Diaz", "Dr. Diaz"); and a count of all somebody did in other wordings ("Two calls were made by ADEYEMI", "a couple of
   calls", "dialed out twice", "was on five calls"). The examples are not the whole of any kind: other
   wordings of each pass too, and each review that wrote wordings against the code found others.
-  Still open, right ones that are held back: "last" over a period on a phone that holds a message of
+  Whose a number is can still pass where the words for it are not plain ("the number, and so Toby,
+  texted QUILL"). So can what a party is called, in rarer wordings ("It fell to the defendant to ask
+  QUILL for 300", "As a burglar, the user texted QUILL", "The text shows the defendant's need for
+  300"): of 60 such sentences written on 2027-01-01 to get past the code, each with three words, 65
+  of 180 pass, after the plainest of them were closed.
+  Still open, right ones that are held back: a number that "closed the deal with" somebody, or does
+  another thing that is no word for a message or a call; "last" over a period on a phone that holds a message of
   another app with no usable date; a count split in two ("six by A and five by B"); an
   hour or weekday the message itself speaks of ("a ride on Monday"); "not", "last" and "came first"
   beside a record; a count with no days in its sentence in some wordings; "18 calls in total", "the

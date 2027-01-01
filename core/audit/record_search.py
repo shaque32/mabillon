@@ -1111,6 +1111,12 @@ class RecordSearch:
         ]
 
     @cached_property
+    def also_called(self) -> frozenset[str]:
+        """Every other name an expert recorded for a person, without its "the": "defendant"."""
+        also = (x for _, xs in person_names(self.conn).values() for x in xs)
+        return frozenset(_fold(x).removeprefix("the ") for x in also)
+
+    @cached_property
     def first_names(self) -> frozenset[str]:
         """The first name of everybody the case names in full."""
         full = (name.split() for name, _ in person_names(self.conn).values())

@@ -37,6 +37,7 @@ from core.audit import (
     claim_one,
     claim_ordinary,
     claim_other,
+    claim_party,
     claim_periods,
     claim_quotes,
     claim_reach,
@@ -49,6 +50,7 @@ from core.audit import (
     claim_together,
     claim_told,
     claim_who,
+    claim_whose,
 )
 from core.audit.claim_calls import CallWords, of_calls_alone, of_each
 from core.audit.claim_content import Changed, Content, code_held, code_not_held, figure_not_held
@@ -60,7 +62,7 @@ from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
 
-VERSION = "0.14.0"
+VERSION = "0.14.1"
 
 
 class _Strict(BaseModel):
@@ -805,6 +807,8 @@ class AnswerCheck:
         self.calls = CallWords(self.counter)
         self.content = Content(self.search)
         self._periods: dict[tuple[str, int, int], claim_counts.Period] = {}
+        self._whose: claim_whose.Whose | None = None  # of the last claim read
+        self._parties: dict[str, claim_party.Parties] = {}
 
     def problems(self, claim: str, answer: ClaimAnswer) -> list[str]:
         """Why an answer is refused; empty when every check passed."""
@@ -846,6 +850,7 @@ class AnswerCheck:
         self.parts = list(answer.parts)
         self._opened = [self._span(claim, p) for p in answer.parts if p.finding != "shown"]
         self._left_open = [self._span(claim, p) for p in answer.parts if p.finding == "open"]
+        out += self._cut_names(claim, answer.parts)
         out += self._two_wrong(claim, answer)
         beside = {r.id for p in answer.parts for r in p.records}
         self._periods.clear()
@@ -898,6 +903,25 @@ class AnswerCheck:
         if not p.records:
             ids = sorted({i for s in p.searches for i in self.search.run(s.search, s.filters).ids})
         return [r for i in ids if (r := self.search.row(i))]
+
+    def _cut_names(self, claim: str, parts: Iterable[Part]) -> list[str]:
+        """No part begins or ends inside a name or a number: "Vera" shown, and "Quill texted"."""
+        spans = [self._span(claim, p) for p in parts]
+        names = [(a, b) for a, b, _ in self.search.named_in(claim)]
+        names += [
+            (p.start, p.end)
+            for x in self.who.reading(claim).people
+            for p in x.pieces
+            if p.kind in ("name", "number", "words")
+        ]
+        for a, b in names:
+            b = a + len(re.sub(r"['’]s?$", "", claim[a:b]))
+            if any(a < i < b for span in spans for i in span):
+                return [
+                    f"a part begins or ends inside the name {claim[a:b]!r}: keep a name or a number"
+                    " whole, in one part"
+                ]
+        return []
 
     def _two_wrong(self, claim: str, answer: ClaimAnswer) -> list[str]:
         """A message whose words are not those the claim quotes, and which differs in another
@@ -966,6 +990,10 @@ class AnswerCheck:
             return out
         if not p.records and not p.searches:
             return ["it rests on no record and no search: cite what shows it, or it is open"]
+        if m := claim_whose.problem(self, claim, p, *self._span(claim, p)):
+            return [m]
+        if m := claim_party.problem(self, claim, p, *self._span(claim, p)):
+            return [m]
         if m := self._read_into(claim, p):
             return [m]
         went = self._how_it_went(claim, p, beside)
@@ -1088,6 +1116,18 @@ class AnswerCheck:
             return min(at, key=far)[2] if len(at) > 1 else rows
 
         return near
+
+    def parties(self, claim: str) -> claim_party.Parties:
+        if claim not in self._parties:
+            self._parties[claim] = claim_party.Parties(self.who.reading(claim))
+        return self._parties[claim]
+
+    def whose(self, claim: str) -> claim_whose.Whose:
+        plain = _blank(claim)
+        text = claim_whose.unsaid(plain, claim_told.regions(plain))
+        if self._whose is None or self._whose.text != text:
+            self._whose = claim_whose.Whose(self.search, text)
+        return self._whose
 
     def _used_by_tied(self, p: Part, at: int, end: int) -> bool:
         """Whether "a number used by QUILL" only repeats what an expert tied: the number before it

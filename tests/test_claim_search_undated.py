@@ -184,7 +184,10 @@ def test_a_date_no_phone_can_have_written_is_no_time(when: str):
 @pytest.mark.parametrize("when", [
     "on March 4, 2026", "at 10:00 a.m.", "on Christmas Eve", "in the morning", "over the weekend",
     "in the fall of 2026", "before March 20, 2026", "the day before",
-    "between March 2 and March 6, 2026",
+    "between March 2 and March 6, 2026", "At 10 PM", "at 10 A.M.", "AT TEN", "at ten o'clock",
+    "at 1000 hours", "at 10:00 UTC", "On MARCH 4", "on march 4", "on MAR. 4", "on 4 MARCH",
+    "in MARCH", "On SUNDAY", "on Sun.", "on the 4th", "on the fourth", "on CHRISTMAS EVE",
+    "at thanksgiving", "on 3/4", "that NIGHT", "TODAY", "around ten",
 ])  # fmt: skip
 def test_a_record_with_no_usable_time_says_nothing_of_when(when: str, stored: str | None):
     """Found at the join with main, 2026-12-31: no day or hour of the claim was compared with a
@@ -194,13 +197,31 @@ def test_a_record_with_no_usable_time_says_nothing_of_when(when: str, stored: st
     quote = "need 300 asap"
     a = p.message("03-04 10:00", quote)
     p.conn.execute("UPDATE messages SET ts_utc = ? WHERE id = ?", (stored, a))
-    assert "no usable time" in p.refused(claim, part(claim, "shown", (a, quote)))
+    got = p.refused(claim, part(claim, "shown", (a, quote)))
+    others = ("On MARCH 4", "TODAY", "on the 4th", "on 3/4")  # another check refuses these first
+    assert got and ("no usable time" in got or when in others)
     who, what = "NOOR texted QUILL", "asking for $300."
     sides = part(who, "shown", (a, quote)), part(what, "shown", (a, quote))
     for finding, right in (("differs", False), ("shown", False), ("open", True)):
         cite = () if right else ((a, quote),)
         why = p.refused(claim, sides[0], part(f" {when},", finding, *cite), sides[1])
         assert (why == "") is right, (finding, why)
+
+
+@pytest.mark.parametrize(("right", "wrong"), [
+    ("on March 4", "on march 5"), ("at 10 P.M.", "at 11 P.M."), ("at ten", "at eleven"),
+    ("at ten p.m.", "at ten a.m."), ("on the fourth", "on the fifth"), ("on the 4th", "on the 5th"),
+    ("on Wed.", "on Sun."), ("in march", "in april"), ("in the evening", "on CHRISTMAS EVE"),
+    ("at 10 p.m.", "at thanksgiving"), ("at half past ten", "at 10 PM Tokyo time"),
+])  # fmt: skip
+def test_a_time_in_words_or_capitals_is_held_to_a_record_that_has_one(right: str, wrong: str):
+    p = _phone()
+    half = "half past" in right
+    a = p.message("03-04 22:30" if half else "03-04 22:00", "need 300 asap")
+    for when, passes in ((right, True), (wrong, False)):
+        claim = f"NOOR texted QUILL {when}, asking for $300."
+        got = p.refused(claim, part(claim, "shown", (a, "need 300 asap")))
+        assert (got == "") is passes, (claim, got)
 
 
 def test_the_length_of_a_call_with_no_usable_time_is_still_shown():

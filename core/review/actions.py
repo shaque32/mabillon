@@ -297,6 +297,10 @@ def decide_claim_part(
         _refuse_an_old_page(conn, claim_id, seen, part=part)
         if action is PartAction.REOPEN and part.decided is None:
             raise ReviewError("you have no decision on this part to take back")
+        if action is PartAction.ACCEPT and part.part.finding == "open":
+            raise ReviewError(
+                "this part is open, so there is nothing to accept: say what it is, with your reason"
+            )
         cited = {r.id for p in shown.parts for r in p.part.records}
         if on_record and (action is not PartAction.OVERRULE or on_record not in cited):
             raise ReviewError("name a record the card shows for this claim")
