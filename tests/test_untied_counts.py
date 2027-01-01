@@ -677,3 +677,113 @@ def test_such_a_number_at_the_other_midnight_holds_a_pass_open(op: str) -> None:
     assert count(conn, op, 1, window=MIDNIGHT).outcome is OPEN
     # fewer at the other midnight takes nothing away
     assert count(at_midnight((HIS, STARTS)), op, 1, window=MIDNIGHT).outcome is PASS
+
+
+# ------------------------------------------------------------------ the phone's own number
+
+BARE = MINE.removeprefix("+1")  # the phone's own number, as a claim may write it
+OWN = {"person_ids": [REYES], "account_ids": [f"a:p1:Viber:{MINE}"]}
+WRITTEN = {"person_ids": [REYES], "account_ids": [f"a:p1:Viber:{BARE}"]}
+
+
+def nobodys_phone(msgs: Any = (), calls: Any = (), links: Any = None) -> sqlite3.Connection:
+    """Item 1, where nothing says who used its own number; Reyes's is known."""
+    return case(msgs, calls, links={HIS: (REYES,)} | (links or {}), owner=None)
+
+
+@pytest.mark.parametrize("blank", [(SPARE, None), (None, SPARE)], ids=["receiver", "sender"])
+@pytest.mark.parametrize("calls", [False, True])
+def test_the_phones_own_number_is_a_side_the_phone_leaves_blank(blank: Any, calls: bool) -> None:
+    """ "At most one message between Reyes and +12125550111", the phone's own number that nobody is
+    tied to: the side a record leaves blank is that number (CodeRabbit on #423)."""
+    rows = (rings if calls else texts)((HIS, MINE), blank)
+    conn = nobodys_phone(calls=rows) if calls else nobodys_phone(rows)
+    read = call_count if calls else count
+    for op in ("le", "eq"):
+        r = read(conn, op, 1, **OWN)
+        assert (r.outcome, set(r.record_ids)) == (OPEN, {rows[0][0], rows[1][0]})
+        assert SPARE in r.detail
+    later = ((*rows[0][:3], "2026-06-04T12:00:00Z", *rows[0][4:]), rows[1])
+    conn = nobodys_phone(calls=later) if calls else nobodys_phone(later)
+    r = absent(conn, channels=["call"] if calls else ["Viber"], **OWN)
+    assert r.outcome is OPEN and rows[1][0] in r.record_ids and "Found none" not in r.detail
+
+
+ROWS = [(SPARE, MINE), (MINE, SPARE), (SPARE, None), (None, SPARE)]
+
+
+@pytest.mark.parametrize("row", ROWS, ids=["received", "sent", "no receiver", "no sender"])
+@pytest.mark.parametrize("calls", [False, True])
+@pytest.mark.parametrize("tied", [False, True], ids=["nobody's", "Diaz's"])
+def test_a_party_that_may_be_the_phones_own_number_written_another_way(
+    row: Any, calls: bool, tied: bool
+) -> None:
+    """The case holds an account "2125550111" beside the phone's own "+12125550111". Nothing says
+    they are one, and nothing tells them apart, so no count is settled past the phone's own."""
+    rows = (rings if calls else texts)((HIS, BARE), row)
+    links = {MINE: (DIAZ,)} if tied else {}
+    conn = nobodys_phone(calls=rows, links=links) if calls else nobodys_phone(rows, links=links)
+    read = call_count if calls else count
+    for op in ("le", "eq"):
+        r = read(conn, op, 1, **WRITTEN)
+        assert (r.outcome, set(r.record_ids)) == (OPEN, {rows[0][0], rows[1][0]})
+        assert SPARE in r.detail
+    assert read(conn, "ge", 1, **WRITTEN).outcome is PASS
+    later = ((*rows[0][:3], "2026-06-04T12:00:00Z", *rows[0][4:]), rows[1])
+    conn = nobodys_phone(calls=later, links=links) if calls else nobodys_phone(later, links=links)
+    r = absent(conn, channels=["call"] if calls else ["Viber"], **WRITTEN)
+    assert r.outcome is OPEN and rows[1][0] in r.record_ids and "Found none" not in r.detail
+
+
+@pytest.mark.parametrize("row", ROWS, ids=["received", "sent", "no receiver", "no sender"])
+def test_two_numbers_confirmed_as_two_peoples_are_told_apart(row: Any) -> None:
+    conn = nobodys_phone(texts((HIS, BARE), row), links={MINE: (DIAZ,), BARE: (ORLOV,)})
+    assert count(conn, "le", 1, **WRITTEN).outcome is PASS
+
+
+@pytest.mark.parametrize("row", ROWS, ids=["received", "sent", "no receiver", "no sender"])
+def test_a_third_persons_number_is_still_passed_over_there(row: Any) -> None:
+    conn = nobodys_phone(texts((HIS, BARE), row), links={SPARE: (ORLOV,)})
+    assert count(conn, "le", 1, **WRITTEN).outcome is PASS
+
+
+def test_it_holds_for_any_partys_number_written_another_way() -> None:
+    """Diaz and "2125550199", beside "+12125550199" that exchanged a message with such a number."""
+    bare = HIS.removeprefix("+1")
+    conn = held(texts((bare, MINE), (HIS, SPARE)), links={HIS: ()})
+    given = {"person_ids": [DIAZ], "account_ids": [f"a:p1:Viber:{bare}"]}
+    for op in ("le", "eq"):
+        r = count(conn, op, 1, **given)
+        assert (r.outcome, set(r.record_ids)) == (OPEN, {"msg:p1:1", "msg:p1:2"})
+    assert count(conn, "le", 2, **given).outcome is PASS
+
+
+def test_a_chat_with_no_side_may_be_the_phones_own_numbers() -> None:
+    for party, to in ((OWN, MINE), (WRITTEN, BARE)):
+        msgs = (*texts((HIS, to), (None, None)), (LATER[0], SPARE, None, *LATER[3:]))
+        conn = in_chat(nobodys_phone(msgs), "msg:p1:2", "msg:p1:9")
+        r = count(conn, "le", 1, **party)
+        assert r.outcome is OPEN and "msg:p1:2" in r.record_ids
+
+
+@pytest.mark.parametrize("written", [MINE, BARE])
+@pytest.mark.parametrize("row", ROWS[:3], ids=["received", "sent", "no receiver"])
+def test_no_claim_about_the_phones_own_number_is_supported_past_such_a_message(
+    written: str, row: Any
+) -> None:
+    conn = nobodys_phone(texts((HIS, written), row))
+    said = "Item 1 holds at most one Viber message between Marcus Reyes and"
+    told = proposal("message_count", people=[NAMES[REYES]], quoted_text="", channels=["Viber"],
+                    accounts=[{"as_written": written, "app": "Viber"}], count={"value": 1},
+                    window=JUNE_2)  # fmt: skip
+    filler = LocalAssumptionFiller(
+        FakeModel(json.dumps({"assumptions": [told.model_dump()]})),
+        conn,
+        template="{claim} {paragraph} {templates} {channels}",
+    )
+    c = claim(f"On June 2, 2026, {said} {written}.", ClaimType.COUNT)
+    (a,) = TemplateAssumptionBuilder(filler).build(c)
+    got = run_checks(a, conn)
+    v = decide_verdict(c, [a], [], got, load_stipulations(conn), "run:t",
+                       counted=counted_records(conn, got))  # fmt: skip
+    assert (a.params.account_ids, v.verdict) == ((f"a:p1:Viber:{written}",), Verdict.UNPROVEN)

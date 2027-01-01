@@ -24,6 +24,7 @@ from core.audit.checks._common import (
     calls_with_no_side,
     channel_maybe,
     channel_ok,
+    confirmed_others,
     first_few,
     fmt_key,
     in_window,
@@ -39,6 +40,7 @@ from core.audit.checks._common import (
     name_only,
     namespace,
     other_form_rows,
+    other_forms,
     phone_side,
     sentence_aligned,
     tied_people,
@@ -203,12 +205,14 @@ def may_use(
     side: int,
     number: set[str],
 ) -> bool:
-    """Whether a side of the claim may be the user of a phone none of whose own lines is that
-    side's: a person, unless confirmed facts give the phone to others alone; a number (its
-    accounts, `number`), when confirmed facts give both to one person or, where they do not say,
+    """Whether a side of the claim may be the user of a phone: a side one of whose accounts
+    (`number`) is the phone's own line; else a person, unless confirmed facts give the phone to
+    others alone; a number, when confirmed facts give both to one person or, where they do not say,
     unless the phone's own number is stored; never the phone the claim is about."""
     if side >= len(pids):
         return False
+    if own_lines(data, device) & number:
+        return True
     own = [data.accounts[x] for x in own_lines(data, device)]
     tied = tied_people(data)
     users = {who for _, did, who, status in data.stipulations if did == device
@@ -386,20 +390,26 @@ def untied_rows(
     one side of the claim and an account no confirmed fact ties to anyone, which the other side may
     have used too. A side given as a number, a user id or an "@name" is that account alone; a
     person, or a party written by a name (`by_a_name`), may have another (overseer ruling on #304,
-    (d)), unless an expert said this one is not theirs. A side a row leaves blank is the phone's
-    own (`may_use`), and a message that names no side is with whoever is in its chat; those come
-    last. `first`, 0 or 1, keeps the rows that side may have sent or placed."""
+    (d)), unless an expert said this one is not theirs. An account that may write a side's number
+    another way (`other_forms`) may be that side's, unless a confirmed fact makes it someone
+    else's. A side a row leaves blank is the phone's own (`may_use`), and a message that names no
+    side is with whoever is in its chat; those come last. `first`, 0 or 1, keeps the rows that side
+    may have sent or placed."""
     wanted, on, done = set(sources), list(channels), set(skip)
     pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
     persons = {i for i, who in enumerate(pids) if who or by_a_name(data, p, calls)}
     tied, rejected, everyone = tied_people(data), rejected_links(data), ids[0] | ids[1]
     loose = {a.id for a in data.accounts.values() if not tied.get(a.key)}
     free = loose - everyone
+    wide = []  # each side's accounts, and those that may write one of its numbers another way
+    for own in ids:
+        forms = other_forms(data, {data.accounts[x].key for x in own}) - everyone
+        wide.append(own | (forms - confirmed_others(data, forms, own)))
     rows_for = calls_for_accounts if calls else messages_for_accounts
     # read again for each set of ties: a check also reads the case without a doubtful link
     k = ("untied rows", calls, frozenset(loose))
     nobodys = keep(data, k, lambda: _nobodys(data, loose, calls))
-    pool = {r.id: r for r in [*rows_for(data, everyone), *nobodys]}
+    pool = {r.id: r for r in [*rows_for(data, wide[0] | wide[1]), *nobodys]}
     found = [
         r
         for r in pool.values()
@@ -414,12 +424,13 @@ def untied_rows(
     chats = {} if calls else _in_chats(data, [r for r in found if _names_none(r)])
 
     def may_be(accounts: set[str], side: int) -> set[str]:
-        """Those of the accounts that may be this side's: its own, and those nobody is tied to."""
+        """Those of the accounts that may be this side's: its own in any spelling, and those
+        nobody is tied to."""
         who = pids[side]
         return {
             a
             for a in accounts
-            if a in ids[side]
+            if a in wide[side]
             or (
                 side in persons
                 and a in free
@@ -427,24 +438,31 @@ def untied_rows(
             )
         }
 
+    def silent(r: Row, side: int) -> bool:
+        """Whether the side a row leaves blank, its phone's own, may be this side: its phone's
+        line may write this side's number too."""
+        device = phones.get(r.id)
+        number = ids[side] | (wide[side] & own_lines(data, device))
+        return may_use(data, device, pids, side, number)
+
     def holds(r: Row) -> bool:
         either = not r.side_sure or bool(r.same_line)
         on = {r.sender, *r.recipients, *r.same_line} - {None}
         for x in (0, 1) if first is None else (first,):  # the side that sent it, or may have
             if r.id in chats:  # written on the phone by one side, or by the other in its chat
                 for own, way in ((x, "incoming"), (1 - x, "outgoing")):
-                    here = may_use(data, phones.get(r.id), pids, own, ids[own])
-                    if r.direction != way and here and may_be(chats[r.id] & free, 1 - own):
+                    theirs = may_be(chats[r.id] - ids[1 - own], 1 - own)
+                    if r.direction != way and theirs and silent(r, own):
                         return True
                 continue
             frm, to = may_be(on, x), may_be(on, 1 - x)
             got = {*r.recipients, *r.same_line}
             for sent, rest in ((frm, to), (to, frm)) if either else ((frm, to),):
                 y = 1 - x if sent is frm else x
-                blank = incomplete(r) and may_use(data, phones.get(r.id), pids, y, ids[y])
+                blank = incomplete(r) and silent(r, y)
                 if r.sender in sent and ((rest & got) - {r.sender} or blank or r.more_receivers):
                     return True
-                blank = incomplete(r) and may_use(data, phones.get(r.id), pids, 1 - y, ids[1 - y])
+                blank = incomplete(r) and silent(r, 1 - y)
                 if r.sender is None and blank and rest & got:
                     return True
         return False
