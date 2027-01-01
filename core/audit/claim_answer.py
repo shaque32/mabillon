@@ -51,6 +51,7 @@ from core.audit import (
     claim_told,
     claim_who,
     claim_whose,
+    claim_words,
 )
 from core.audit.claim_calls import CallWords, of_calls_alone, of_each
 from core.audit.claim_content import Changed, Content, code_held, code_not_held, figure_not_held
@@ -62,7 +63,7 @@ from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
 
-VERSION = "0.14.1"
+VERSION = "0.15.0"
 
 
 class _Strict(BaseModel):
@@ -886,6 +887,7 @@ class AnswerCheck:
         out = out or claim_one.problems(self, claim, answer.parts)
         out = out or claim_together.problems(self, claim, answer.parts)
         out = out or claim_ordinary.problems(self, claim, answer.parts)
+        out = out or claim_words.problems(self, claim, answer.parts)
         for label, p in zip(labels, answer.parts, strict=True):  # named as the answer wrote it
             read = f"part {p.words[:60]!r}:"
             out = [f"part {label!r}:{x[len(read) :]}" if x.startswith(read) else x for x in out]

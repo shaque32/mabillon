@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
   part by part, what they show (`core/audit/claim_search.py` 0.7.0, on
-  `core/audit/record_search.py` 0.11.0 and `core/audit/claim_answer.py` 0.13.5). It runs after the
+  `core/audit/record_search.py` 0.11.0 and `core/audit/claim_answer.py` 0.15.0). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -267,9 +267,10 @@
   hour of the claim was compared with it, so "on March 4" passed as shown, or as another day. A
   part that says when is open now beside such a record (`core/audit/claim_ordinary.py`), with
   tests (`tests/test_claim_search_undated.py`). Checker 0.13.5; no stored answer changed by it. Refusals say "no usable time". Two lines under "Still open" that no longer pass are gone.
-  The Claude duet's review of 2027-01-01 found two gaps, closed in checker 0.14.1. The line just
+  The Claude duet's review of 2027-01-01 found two gaps, worked on in checker 0.14.1. The line just
   above was not true of times in capitals ("At 10 PM", "On SUNDAY"), nor of hours and days in words:
-  any word for a time, in any letters, now keeps such a part open, and on a record that has a time
+  most words for a time, in any letters, kept such a part open from then on (not "thu", "3ish" or "in
+  the P.M."; see 0.15.0), and on a record that has a time
   an hour or a day in words, a short weekday and a feast in capitals are compared with it. And a
   part that says whose a number, an account or a phone is ("the number was Toby's", "Toby is the
   user of ghost88") passed in most wordings; one Accept then made such a claim Supported.
@@ -285,6 +286,32 @@
   No part may begin or end inside a name or a number ("Vera" and "Quill texted"). Tests: `tests/test_claim_whose.py`, `tests/test_claim_party.py`.
   Both sets of 200: 0 wrong, 59 and 67 right (59 and 68 before); with the key 4 and 21. Run 3: 227
   of 320 (228 before). Of the 1,398 right stored answers, 11 no longer pass.
+  The duet's next review, 2027-01-01, broke both again: an unknown name that opens a sentence ("Toby
+  is the user of ghost88", which this note had called closed), the recipient named as who asked
+  ("The text asking for 300 was sent by QUILL" on a text she received), a party in rare wordings,
+  and "thu", "3ish" and "in the P.M.". Each of these reached a verdict after one Accept. Checker
+  0.15.0 judges the words instead of the sentence around them (`core/audit/claim_words.py`, new),
+  after every other check and never in place of one:
+  a word for a person (WordNet's 7,816) keeps the part open unless it says nothing ("the user"),
+  stands in the cited text, or is what the case calls somebody tied to that record; who speaks of
+  the records ("the affiant", "an examiner") may do so and may not be a side of one; a capitalised
+  word, also one that opens a sentence, or one in no English word list (SCOWL's 79,608) is a name,
+  and is open unless it is a plain word, in the cited text, in the case's apps and phones, or on a
+  side of that record; a name or number on a side passes only where the words beside it give it the
+  side that the record has it on; a name and a number in one part pass only where an expert tied
+  the two, a contact entry it cites holds both, or the record has them on opposite sides; and beside
+  a record with no usable time any word for a time, and any figure no other check read, is open.
+  The lists are files in `core/audit/words/` with their licenses, and nothing is loaded from a
+  network. Tests: `tests/test_claim_who_by_words.py`, 117 from the model's answer over one expert's
+  Accept to the verdict, on a phone where the name is unknown, known and tied. One thing passes on
+  purpose: "The text asking for 300 came from +16465550111", stated as differing from a text of
+  another number, because the record holds the number. "3 days later" still passes on a record that
+  has a date.
+  What it costs, both sets of 200: 0 wrong, 56 and 63 right (59 and 67 before); with the key 2 and
+  17 (4 and 21 before). Run 3: 206 of 320 (227 before). Of the 1,387 right stored answers of before
+  1,247 pass. Eight of our own right test sentences stay open and their tests say so: a word for a
+  person that the message does not hold ("saying the man turned 21", "to call a lawyer"), a name
+  nobody tied in what was told ("to meet SOLL at 5"), and "met".
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -325,21 +352,24 @@
   2026", "springtime", "10:00 WAT"); one text on two records, in many wordings
   ("sent QUILL a text and asked for $300", "texted QUILL asking for $300 and where QUILL was", "in a
   single text asked QUILL where QUILL was and asked for $300"), and what a call is said to have asked
-  ("phoned QUILL and asked for $300"); a wrong name that is also a plain word, a season or a title,
-  before any verb, "texted" and "called" included, and wherever it stands ("Holly texted QUILL",
-  "Spring texted QUILL", "Eve called QUILL", "QUILL got a text from Eve"), one that is also a month
-  before some other verbs and with an 's ("June reached out", "June's text"), also as a wrong first name before the right last one ("Will Diaz", "May Diaz",
-  "Eve Diaz" and "Guy Diaz" for Marco Diaz), and other titles ("Ms. Diaz", "Dr. Diaz"); and a count of all somebody did in other wordings ("Two calls were made by ADEYEMI", "a couple of
+  ("phoned QUILL and asked for $300");
+  another title before the right last name ("Ms. Diaz", "Dr. Diaz"); and a count of all somebody did in other wordings ("Two calls were made by ADEYEMI", "a couple of
   calls", "dialed out twice", "was on five calls"). The examples are not the whole of any kind: other
   wordings of each pass too, and each review that wrote wordings against the code found others.
-  Whose a number is can still pass where the words for it are not plain ("the number, and so Toby,
-  texted QUILL"). So can what a party is called, in rarer wordings ("It fell to the defendant to ask
-  QUILL for 300", "As a burglar, the user texted QUILL", "The text shows the defendant's need for
-  300"): of 60 such sentences written on 2027-01-01 to get past the code, each with three words, 65
-  of 180 pass, after the plainest of them were closed.
+  Who did it, and whose a number is, are read from word lists and from the words beside a name, so a
+  person called by a word that is also a thing ("the prior") can still pass, in wordings such as "A
+  plea for 300 from the longer landed on QUILL's phone". A general word for a side ("the writer",
+  "a participant", "his caller") says of nobody who they are, and passes. 10,000 random sentences with
+  a word for a person, a first name or a made-up name in them were tried on 2027-01-01, each on a
+  text and a call of an untied number: no name passed, and 6 sentences with such a word did ("QUILL
+  saw the help ask for 300", "The user texted QUILL as the carrier"). A 10,000 before them had found
+  months and "My" as names ("QUILL was texted by Jan"), closed since. That counts random sentences
+  from our own patterns: it is no promise about wordings nobody has tried.
   Still open, right ones that are held back: a number that "closed the deal with" somebody, or does
   another thing that is no word for a message or a call; "last" over a period on a phone that holds a message of
-  another app with no usable date; a count split in two ("six by A and five by B"); an
+  another app with no usable date; a right sentence where code does not read on which side a name
+  stands ("It was NOOR who asked for 300" on an untied number, "NOOR did the asking"), or that calls
+  somebody by a word the record does not hold; a count split in two ("six by A and five by B"); an
   hour or weekday the message itself speaks of ("a ride on Monday"); "not", "last" and "came first"
   beside a record; a count with no days in its sentence in some wordings; "18 calls in total", "the
   first half of March" and most counts over "early March"; "a VIN ending in 4352", "a card ending in

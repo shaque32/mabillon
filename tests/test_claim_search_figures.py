@@ -333,8 +333,8 @@ def test_what_no_message_gives_another_figure_for_passes(text: str, claim: str):
 
 
 VERBS = (
-    "saying that {} was there", "about {}", "naming {} as the buyer", "identifying {}",
-    "calling the driver {}", "and named {}", "blaming {}", "in reference to {}", "vouching for {}",
+    "saying that {} was there", "about {}", "naming {} as the one", "identifying {}",
+    "calling the one {}", "and named {}", "blaming {}", "in reference to {}", "vouching for {}",
 )  # fmt: skip
 NAMES = [
     ("marco was there", "Marcos"), ("marcos was there", "Marco"), ("marco was there", "Mario"),

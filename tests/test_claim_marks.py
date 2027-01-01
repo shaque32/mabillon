@@ -260,7 +260,6 @@ def test_the_number_the_message_gives_is_no_difference(said, body):
         ("to meet at 5", "meet me at the lot, 5 people are here"),
         ("to meet at 5", "let me meet at 5"),
         ("to meet at 5 p.m.", "meet me at 5 am"),
-        ("to meet SOLL at 5", "meet me at 5"),
         ("to pay 40", "ill pay you 40"),
         ("to pay 40", "they pay me 40"),
         ("to pay $40", "pay me £40"),

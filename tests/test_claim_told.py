@@ -272,8 +272,8 @@ SAID: dict[str, tuple[str, list[str]]] = {
         ],
     ),
     "he was born in the 90s": (
-        "saying the man was born in the 90s",
-        ["saying the man was born in the 80s", "saying the man was born in the 1980s"],
+        "saying that he was born in the 90s",
+        ["saying that he was born in the 80s", "saying that he was born in the 1980s"],
     ),
     "im 34": (
         "saying that he was 34",
@@ -477,12 +477,12 @@ SAID: dict[str, tuple[str, list[str]]] = {
     "50 rounds": ("about 50 rounds", ["about 15 rounds", "about 50 boxes", "about 500 rounds"]),
     "size 9 shoes": ("about size 9 shoes", ["about size 10 shoes", "about size 19 shoes"]),
     "he turned 21": (
-        "saying the man turned 21",
+        "saying that he turned 21",
         [
-            "saying the man turned 20",
-            "saying the man was 12",
-            "saying the man was under 21",
-            "saying the man was not yet 21",
+            "saying that he turned 20",
+            "saying that he was 12",
+            "saying that he was under 21",
+            "saying that he was not yet 21",
         ],
     ),
     "my 3rd strike": (

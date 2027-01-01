@@ -1757,12 +1757,16 @@ class WhoCheck:
         came = _ONE_CAME.search(text)
         if fit and (_RELATES.search(text) or _SHARE.search(text) or _ONE_MORE.search(text)):
             return None
-        answers = read.was_asked or _ANSWERS.search(read.text)
+        answers = _ANSWERS.search(read.text) or _WHEREUPON.search(text)
         for o in on:
             copy = any(self.search.same_event(o.row, p.row) for p in fit)
             to_and_fro = not (o.sent and o.got) and any(_other_way(o.row, p.row) for p in fit)
-            reply = (answers or _WHEREUPON.search(text)) and (
-                to_and_fro or all(fits(replace(x, side=EITHER), o) for x in named)
+            # "was asked" alone makes no answer of a record: one goes back to what was asked
+            reply = (
+                to_and_fro
+                and read.was_asked
+                or answers
+                and (to_and_fro or all(fits(replace(x, side=EITHER), o) for x in named))
             )
             there = [fits(_turned(x), o) for x in named]
             returned = back and all(there) or came and any(there)

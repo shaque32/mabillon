@@ -65,7 +65,27 @@ _SEASON = re.compile(
 )
 # A weekday written short, a month in small letters, and an hour or a day of the month in words.
 _SHORT_DAY = re.compile(
-    r"\b(?:on|that|this|last|next) (?P<d>mon|tues?|weds?|thurs?|fri|sat|sun)\b(?! \w+ed\b)", re.I
+    r"\b(?:(?:on|that|this|last|next|come|a) (?P<d>mon|tues?|weds?|thu(?:rs?)?|fri|sat|sun)\b"
+    r"(?! \w+ed\b)|(?-i:(?P<e>Mon|Tues?|Weds?|Thu(?:rs?)?|Fri)\b(?! \w+ed\b)))",
+    re.I,
+)
+# A bare hour in figures, "at 3", "at 03", "at 3p", "at 3 o'clock", and not "at 3 numbers".
+_AT_FIGURE = re.compile(
+    r"\bat (?:about |around |exactly )?(?P<h>\d{1,2})(?: ?o['’]? ?clock| ?(?P<ap>[ap])\b"
+    r"(?!\.? ?m))?"
+    r"(?=[.,;](?!\d)|$| (?:on|in|that|and|to|asking|saying)\b)",
+    re.I,
+)
+_SMALL_HOURS = re.compile(r"\bin the (?:wee|small) hours\b", re.I)
+_MID_MONTH = re.compile(r"\bmid-?month\b", re.I)
+# Times that no clock settles here: the hour of dusk, of supper, of closing, of pay.
+_NO_CLOCK = re.compile(
+    r"\b(?:(?:after|before|at|around|by|near|until|past|till|since) (?:the )?(?:dark|dusk|dawn"
+    r"|nightfall|daybreak|sunrise|sunset|sundown|sunup|daylight|first light|last light)"
+    r"|(?:at|around|by|near|after|before|past) (?:the )?(?:tea|dinner|lunch|supper|bed|breakfast"
+    r"|closing|opening|quitting)[- ]?time|(?:late|early) in the day|pay-?day"
+    r"|arvo|(?:on|by|around) the ides|first thing)\b",
+    re.I,
 )
 _IN_MONTH = re.compile(
     rf"\b(?:in|during|IN|DURING) (?P<m>{_MONTH.lower()}|{_MONTH.upper()})\b"
@@ -78,6 +98,8 @@ _AT_HOUR = re.compile(
     r"(?=[.,;]|$| (?:on|in|that|and|to|asking|saying)\b)",
     re.I,
 )
+_ISH = re.compile(rf"\b(?P<h>\d{{1,2}}|{_HOURS})(?::(?P<m>\d\d))?[ -]?ish\b", re.I)
+_HALF = re.compile(r"\bin the (?P<h>[ap])\.? ?m\b\.?", re.I)
 _ON_NTH = re.compile(
     rf"\bon the (?P<n>{_NTH})(?=[.,;]|$| (?:at|of(?! {_MONTH})|in|around|asking"
     r"|saying|and)\b)",
@@ -160,12 +182,13 @@ _NO_HOUR = (
 _SAYS_WHEN = re.compile(
     rf"(?<!\w)(?:{_MONTH}|(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)|(?:19|20)\d\d|{_NTH}"
     r"|(?:mon|tues?|wednes|thurs?|fri|satur|sun|to|yester|mid|birth|holi|week|work|new year['’]s )"
-    r"days?|(?:mon|tues?|weds?|thurs?|fri|sat|sun)"
+    r"days?|(?:mon|tues?|weds?|thu(?:rs?)?|fri|sat|sun)"
     r"|(?:week|month|year|day|night|evening|morning|afternoon|weekend|weeknight|moment"
     r"|spring|summer|autumn|winter|fortnight|decade|centur(?:y|ie)|quarter|semester|season|hour"
     r"|daybreak|nightfall|nighttime|daytime|bedtime|date|eve|anniversary)s?|hrs|dated"
     r"|christmas\w*|xmas|easter|thanksgiving|halloween|hanukkah|chanukah|passover|ramadan|eid"
     r"|diwali|kwanzaa|juneteenth|valentine\w*|new year\w*"
+    rf"|(?:\d{{1,2}}(?::\d\d)?|{NUMBER})-?ish"
     r"|noon|midnight|dawn|dusk|sunrise|sunset|sundown|sunup|tonight|tomorrow|before|after(?:wards?)?"
     r"|until|till|since|during|later|latest|earlier|earliest|then|next|when|while|ago|recent(?:ly)?"
     r"|previous(?:ly)?|subsequent(?:ly)?|prior|following|last|early|late|daily|weekly|nightly"
@@ -282,7 +305,10 @@ def _named(
         off = m["w"].casefold() == "weekend"
         yield *m.span(), (_on_a_weekend if off else lambda t: t.weekday() < 5)
     for m in _SHORT_DAY.finditer(plain, a, b):
-        yield *m.span(), _on_weekday("mo tu we th fr sa su".split().index(m["d"][:2].casefold()))
+        yield (
+            *m.span(),
+            _on_weekday("mo tu we th fr sa su".split().index((m["d"] or m["e"])[:2].casefold())),
+        )
     for m in _IN_MONTH.finditer(plain, a, b):
         yield *m.span(), _in_season((_MONTH_NAMES.index(m["m"].casefold()) + 1,), 0)
     for m in _AT_HOUR.finditer(plain, a, b):
@@ -290,6 +316,21 @@ def _named(
         half = (m["ap"] or "").casefold().strip(" ,")
         late = None if not half else not (half[0] == "a" and half != "at night" or "morn" in half)
         yield *m.span(), _at_hour(_ONES_TO.index(m["h"].casefold()) + 1, past, late)
+    for m in _AT_FIGURE.finditer(plain, a, b):
+        h, half = int(m["h"]), (m["ap"] or "").casefold()
+        late = half == "p" if half else True if h > 12 else False if m["h"][0] == "0" else None
+        yield *m.span(), _at_hour(h % 12, 0, late) if h < 25 else None
+    for m in _SMALL_HOURS.finditer(plain, a, b):
+        yield *m.span(), lambda t: t.hour < 6
+    for m in _MID_MONTH.finditer(plain, a, b):
+        yield *m.span(), lambda t: 10 <= t.day <= 20
+    for m in _NO_CLOCK.finditer(plain, a, b):
+        yield *m.span(), None
+    for m in _ISH.finditer(plain, a, b):
+        h = int(m["h"]) if m["h"].isdigit() else _ONES_TO.index(m["h"].casefold()) + 1
+        yield *m.span(), _at_hour(h % 12, int(m["m"] or 0), h > 12 or None) if h < 25 else None
+    for m in _HALF.finditer(plain, a, b):
+        yield *m.span(), _in_half(m["h"].casefold() == "p")
     for m in _ON_NTH.finditer(plain, a, b):
         yield *m.span(), _on_day(_day_of(m["n"].casefold()))
     for m in _SEASON.finditer(plain, a, b):
@@ -360,6 +401,10 @@ def _at_hour(hour: int, past: int, late: bool | None) -> Fits:
         return -15 <= off <= 15 and late in (None, t.hour >= 12)
 
     return fits
+
+
+def _in_half(late: bool) -> Fits:
+    return lambda t: (t.hour >= 12) is late
 
 
 def _in_season(months: tuple[int, ...], year: int) -> Fits:

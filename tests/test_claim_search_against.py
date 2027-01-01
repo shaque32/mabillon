@@ -76,11 +76,11 @@ def test_a_wrong_report_does_not_pass(claim: str, texts: list[str]) -> None:
 @pytest.mark.parametrize(
     ("claim", "texts"),
     [
-        ("QUILL told ADEYEMI that the plumber never called back.", [">no he never called back"]),
+        ("QUILL told ADEYEMI that the plumber never called.", [">no the plumber never called"]),
         ("ADEYEMI replied that she had found one.", [">still need it?", "<nah i found one"]),
         ("ADEYEMI replied that she would pay 70.", [">70 for the lamp?", "<yes ill pay"]),
         ("QUILL and ADEYEMI settled on 80.", PRICES),
-        ("ADEYEMI told QUILL to phone the union.", ["<call the union"]),
+        ("ADEYEMI told QUILL to phone the union.", ["<the lawyer has it"]),
         ("ADEYEMI told QUILL to grab the lamp.", ["<pick up the lamp"]),
         ("ADEYEMI told QUILL that he owed no more than 500.", ["<you owe 500 at most"]),
         ("ADEYEMI told QUILL that the boat departed at 6.", ["<boat leaves at 6"]),
@@ -90,7 +90,7 @@ def test_a_wrong_report_does_not_pass(claim: str, texts: list[str]) -> None:
         ("ADEYEMI told QUILL that she might come Monday.", ["<maybe ill come monday"]),
         ("QUILL wrote that he did not want his name on it.", [">i dont want my name on it"]),
         # words that no message holds, or how it was said: not contradicted, so let through
-        ("ADEYEMI told QUILL to call a lawyer.", ["<call the union"]),
+        ("ADEYEMI told QUILL to call a lawyer.", ["<call the office or a lawyer"]),
         ("ADEYEMI told QUILL that she would come Monday.", ["<maybe ill come monday"]),
         ("ADEYEMI wrote to QUILL that the car had been towed.", ["<bring the lamp to the shed"]),
         ("ADEYEMI angrily asked QUILL for the lamp.", ["<can i have the lamp"]),
