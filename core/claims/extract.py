@@ -827,7 +827,7 @@ class LocalClaimExtractor:
         # a paragraph's day from an earlier one (core/claims/days.py); None in the app
         self.day_finder: DayFinder | None = None
         self.link_finder: LinkFinder | None = None
-        # reads a document whole instead (core/claims/whole/job.py); None in the app
+        # reads a document whole instead (core/claims/whole/job.py)
         self.whole: WholeReader | None = None
         # the labels the whole document defines (safe_type.defined_labels); propose_claims sets them
         self.labels: frozenset[str] = frozenset()

@@ -4,10 +4,12 @@ readers are those of test_whole_reading.py; no model runs and nothing is sent.""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,6 +20,7 @@ from core.claims.left_out import Proposals, left_out, retyped, why_alone
 from core.claims.whole import job as whole
 from core.claims.whole import requests
 from core.claims.whole.halves import Whole
+from core.claims.whole.requests import PROMPTS
 from core.claims.whole.schemas import SCHEMAS
 from core.db import apply_schema, connect
 from core.llm import cloud
@@ -25,15 +28,17 @@ from core.pipeline import claim_digest
 from core.review import audit_log
 from tests.test_claim_days_long import _store
 from tests.test_cloud import FakeCloud
-from tests.test_whole_reading import CALLED, GAVE, RIGHT, TEXTS, Readers, drafts, row  # noqa: F401
+from tests.test_whole_reading import CALLED, GAVE, RIGHT, TEXTS, Readers, row
 from ui.setup_claims import _claim_marks
+
+MODEL = "claude-opus-5-6"  # the one the reader was measured on
 
 
 class Api(FakeCloud):
     """The cloud model, answering as the readers do; down before the call number `down`."""
 
     def __init__(self, readers: Readers, down: int | None = None) -> None:
-        super().__init__([])
+        super().__init__([], name=MODEL)
         self.readers, self.down, self.calls = readers, down, 0
 
     def generate_json(self, prompt, schema, params=None):  # noqa: ANN001, ANN201
@@ -47,8 +52,7 @@ class Api(FakeCloud):
 
 
 @pytest.fixture
-def db(tmp_path, monkeypatch):
-    monkeypatch.setattr(whole, "ON", True)
+def db(tmp_path):
     _store(tmp_path / "case.db", TEXTS)
     return tmp_path / "case.db"
 
@@ -68,22 +72,40 @@ def entry(conn) -> dict:
 # ---------------------------------------------------------------- when it runs
 
 
-def test_the_app_ships_with_it_off(tmp_path):
-    conn = connect(tmp_path / "c.db")
-    apply_schema(conn)
-    assert whole.ON is False
-    assert extract.create(conn, cloud_model=FakeCloud([])).whole is None
+# What Arsh signed on 2026-12-31 (paid-5-6/TO_SIGN.md): the texts the paid check ran on.
+SIGNED = {
+    "alone.md": "6ef5a41347cbdb135adb0640e360a1130abc81082b2f849045a4ba3b076b9792",
+    "check.md": "c4abbb49dfa1c6fc33cf3b0225597ca9e6fc2d77cbb77d51a4fd851d1d61dd10",
+    "facts.md": "d3a0d609bc0082564f0b680b07c7c7ced9690820eb8743300a594b1751bdb186",
+    "faults.md": "53232fb70d0065117c6fb70fc60c1373cd6f9d3d0676bb8c0ccf701fc9a70cb5",
+    "gaps.md": "b5efb26cdf50d1a4d73c352ce925c771bb1aa2e5e61414d33280206a405f1abd",
+    "list.md": "85ad31d0ab93276adeb00c43c459736b5b8359d2ec28196a10434101e642ae31",
+    "rules.md": "43157480509b0c184505a9b4b4bf69f68062b8eb1ae69beecd545c391de7c9c4",
+    "write.md": "b5b6abe3fc710dfd790c8ea9989e27f32f162485029a4c93dc2af4b43ae94c55",
+}
 
 
-def test_switched_on_it_still_needs_the_cloud_and_its_signed_prompts(tmp_path, monkeypatch):
+def test_the_prompts_are_the_signed_ones():
+    there = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in PROMPTS.glob("*.md")}
+    assert there == SIGNED
+
+
+def test_the_app_reads_whole_only_on_the_model_it_was_measured_on(tmp_path):
+    """No other model's reading was measured, so such a case keeps the paragraph reader."""
     conn = connect(tmp_path / "c.db")
     apply_schema(conn)
-    monkeypatch.setattr(whole, "ON", True)
-    assert whole.create(conn, cloud_model=FakeCloud([])) is not None
+    assert extract.create(conn, cloud_model=FakeCloud([], name=MODEL)).whole is not None
+    assert whole.create(conn, cloud=cloud.CloudConfig("sk-ant-x", MODEL)) is not None
+    assert extract.create(conn, cloud_model=FakeCloud([])).whole is None  # Opus 5.5
+    assert whole.create(conn, cloud=cloud.CloudConfig("sk-ant-x", "claude-opus-5-5")) is None
     assert whole.create(conn) is None  # a case on the model of this computer
-    monkeypatch.undo()  # the signed place, where nothing is yet
-    monkeypatch.setattr(whole, "ON", True)
-    assert whole.create(conn, cloud_model=FakeCloud([])) is None
+
+
+def test_it_needs_its_signed_prompts(tmp_path, monkeypatch):
+    conn = connect(tmp_path / "c.db")
+    apply_schema(conn)
+    monkeypatch.setattr(requests, "PROMPTS", tmp_path)
+    assert whole.create(conn, cloud_model=FakeCloud([], name=MODEL)) is None
 
 
 def test_its_answers_get_the_room_and_the_time_they_need(tmp_path, monkeypatch):
@@ -94,11 +116,10 @@ def test_its_answers_get_the_room_and_the_time_they_need(tmp_path, monkeypatch):
             super().__init__([])
             made.append(limits)
 
-    monkeypatch.setattr(whole, "ON", True)
     monkeypatch.setattr(cloud, "ClaudeModel", Model)
     conn = connect(tmp_path / "c.db")
     apply_schema(conn)
-    whole.create(conn, cloud=object())
+    whole.create(conn, cloud=SimpleNamespace(model=MODEL))
     assert made == [{"timeout": whole.TIMEOUT_SECONDS, "max_tokens": whole.MAX_TOKENS}] * 5
     assert cloud.CloudParams("m", "medium").max_tokens == 16_000  # every other job as before
 

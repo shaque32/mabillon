@@ -6,11 +6,9 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 
 import pytest
 
-from core.claims.whole import requests
 from core.claims.whole.document import Doc
 from core.claims.whole.halves import joined
 from core.claims.whole.reading import read
@@ -153,13 +151,6 @@ APART = {1: "heading", 3: "interviews", 11: "safekeeping"}
 LINE = re.compile(r"^  #(\d+)(\?)? \((\w+); (\d+)\.([\d,]+)\) (.*)$", re.M)
 MARK = re.compile(r"⟦(\d+(?:[a-z]+|-[a-z]+(?:-\d+)?))⟧")
 LIST = "THE DOCUMENT WITH THE LIST"
-
-
-@pytest.fixture(autouse=True)
-def drafts(monkeypatch):
-    """The prompts as drafted; no signed ones are there yet."""
-    drafted = Path(__file__).parent.parent / "docs" / "prompts" / "whole"
-    monkeypatch.setattr(requests, "PROMPTS", drafted)
 
 
 def cites(places) -> list[dict]:

@@ -1,4 +1,4 @@
-## 2026-12-30: A claim reader that reads the whole document, built in and switched off (reader 1.0.0)
+## 2026-12-30: A claim reader that reads the whole document, on for cases on Opus 5.6 (reader 1.0.0)
 - Changed: Claim proposal reads one paragraph at a time, and most of what it misses needs a date, an
   app or a person that stands in another paragraph. New in `core/claims/whole/`: the model reads the
   whole government document, writes the claims, two further readers check each claim's facts and look
@@ -20,24 +20,29 @@
     examiner reads the document. The step names, with their pages, the paragraphs no usable answer came
     for and those whose claims no second reading checked. Nothing enters the audit until the examiner
     accepts it, as before.
-- Where: branch claude/project-thread-hpp3hd, on top of #409. **Off in the app**: `ON = False` in
-  `core/claims/whole/job.py`, and its prompts are drafts (`docs/prompts/whole/`) that nobody has signed.
-  With it off, claim proposal runs as before.
-- Verified: 138 new tests; the whole suite except the tests named case02, which CI runs. `make eval`
-  passes (gated case01 1.00, 0 false supported). Three locked tests on 2026-12-30 with Claude Code
-  sessions on Opus 5.6 as readers and graders, on synthetic documents the designer had not seen. Claims
-  found under their own paragraph: 94.1%, 94.1%, and through this code 85.0%, against a bar of 95%. The
-  design has **not** met its bar. In the third, 97.7% were found when a claim under another paragraph
-  that states it counts; that count was set after two misses. 3 of its 937 claims were not stated by
-  their paragraph and 1 gap was not shown to the examiner. No made-up fact and no wrong date in any.
-- Open: two of the three claims and the gap came from a table's last row read together with the
-  paragraph after it; mended here with a test, not measured again. "Told us" can still be written as
-  "told the Task Force". The app's own model, Opus 5.5, is unmeasured. Turning it on needs signed
-  prompts and new privacy wording (the whole document is sent, not one paragraph). Time and cost for a
-  document on Opus 5.5 are not measured.
-- Affects: customer-facing claims: claim finding is a suggestion, never a full list. The reader itself
-  affects nothing while it is off
-- Status doc: pending: in section 7, "Claim proposal", add at the end: "A reader that reads the whole
-  document (`core/claims/whole/`, reader 1.0.0) is in the code and switched off: its prompts are unsigned
-  drafts and it has not met its bar. The app offers every proposed claim as a suggestion: it says that
-  some can be missing and that the examiner reads the document."
+  - Switched on 2027-01-01 (Arsh) for a case on Claude Opus 5.6, the one model it was measured on through
+    the app. A case on this computer or on another cloud model keeps the paragraph reader. Its eight prompts
+    are signed (`core/audit/prompts/whole/`).
+  - In such a case the full text of the government's document goes to Anthropic, in several requests. The
+    attestation, the setup page, `docs/SECURITY_PRIVACY.md` and the site say so, in words Arsh signed. A case
+    attested under the earlier words must choose again.
+- Where: branch claude/project-thread-hpp3hd (PR #414), on top of #409. The app's default model on this branch
+  is still Opus 5.5, so the reader starts to work once the model PR (#422) is in too.
+- Verified: new tests; the whole suite runs in CI. Every test used synthetic documents the designer had not seen.
+  Claims found under their own paragraph, bar 95%, **met in none**: three free tests on 2026-12-30 with Claude
+  Code sessions on Opus 5.6, 94.1%, 94.1% and 85.0%; then one paid run through the app on Opus 5.6 on
+  2026-12-31 (Mac, four documents, 188 claims, $4.47, 23 minutes), 70.2%. 55 of its 56 misses were list items
+  or table rows that the key files under the sentence before them. Counting a claim found under another paragraph
+  that states it: 97.7% in the third free test and 99.5% in the paid one; that count was set after two misses. In the
+  paid run 1 of 290 suggestions was not stated by its paragraph, and there was no made-up fact, no wrong date and
+  no request without an answer.
+- Open: a topic that somebody asked about can come out as a plain fact (the one above), and nothing holds it
+  back; "told us" can be written as "told the Task Force". Four short documents, by one writer whose others the designer knew, prove no rate. The
+  paragraph reader, which other cases keep, found 62.1% in its last paid test (Opus 5.5) and is unmeasured on the local model.
+- Affects: customer-facing claims: claim finding is a suggestion, never a full list; no percentage goes to
+  customers. Privacy: the whole document is sent. Cost: about $0.80 to $1.40 a document in the paid run
+- Status doc: pending: in section 7, "Claim proposal", add at the end: "In a case on Claude Opus 5.6 a reader
+  that reads the whole document makes the suggestions (`core/claims/whole/`, reader 1.0.0, signed prompts); it has
+  met its 95% bar in no test. Any other case keeps the paragraph reader. The app offers every proposed claim as a
+  suggestion: it says that some can be missing and that the examiner reads the document." Where the page says that
+  claim proposal sends one paragraph at a time: "sends the full text of the government document, in several requests".

@@ -16,10 +16,10 @@ document leaves open, what no claim says and what was set apart are listed for t
 Two rows that hold one sentence between them, cut by the end of a page, are read as one
 (`halves.py`); the claim is filed under the row with most of its words.
 
-OFF IN THE APP (`ON`): it has met its bars in no test on documents nobody had seen (94.1% of the
-claims twice, bar 95%; docs/changelog/2026-12-30-whole-document-reader.md). Switched on, it runs
-only in a case on the cloud model and only when its signed prompts are there
-(core/audit/prompts/whole/). Elsewhere the paragraph reader goes on as before.
+ON for a case on Claude Opus 5.6 (`MEASURED`), the one model it was tested on through the app, with
+its signed prompts (core/audit/prompts/whole/). Arsh switched it on 2027-01-01 for claims offered as
+suggestions. It has met the 95% bar in no test (docs/changelog/2026-12-30-whole-document-reader.md),
+so the examiner reads the document too. In any other case the paragraph reader goes on as before.
 
 Each request is written to the case's audit log before it is sent, and each answer is stored as
 soon as it is there. When the cloud model stops part way, proposing again takes those answers from
@@ -55,8 +55,10 @@ from core.contracts import Claim, ClaimStatus, ClaimType, GovDocParagraph, Model
 from core.pipeline import claim_digest
 from core.review import audit_log
 
-# Off for launch until it passes its test: see the top. No setting turns it on.
-ON = False
+# No setting turns it off or on.
+ON = True
+# The models whose reading was measured through the app. A case on another one is read by paragraph.
+MEASURED = frozenset({"claude-opus-5-6"})
 READER_VERSION = "1.0.0"
 PURPOSE = "claims"
 # The longest answers are the first list's: up to 27,300 characters for nine pages in the runs of
@@ -140,9 +142,10 @@ def signed() -> bool:
 def create(
     conn: sqlite3.Connection, *, reuse: bool = True, cloud: Any = None, cloud_model: Any = None
 ) -> WholeReader | None:
-    """None while it is switched off, in a case on the local model, or without its signed
-    prompts."""
-    if not ON or (cloud is None and cloud_model is None) or not signed():
+    """None in a case on the local model or on a cloud model it was not measured on, without its
+    signed prompts, or switched off."""
+    model = cloud_model.name if cloud_model is not None else getattr(cloud, "model", None)
+    if not ON or model not in MEASURED or not signed():
         return None
     return WholeReader(
         conn,

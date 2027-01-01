@@ -91,4 +91,4 @@ def test_set_up_shows_the_whole_cloud_explanation_word_for_word_in_view(app):
     # the expert's own statement, which says excerpts of the evidence are sent, and the
     # stay-local box are never folded either
     assert cloud_policy.ATTESTATION in shown and cloud_policy.CSAM_NOTE in shown
-    assert "excerpts of its evidence to be sent" in shown
+    assert "excerpts of its evidence and the full text of" in shown

@@ -91,9 +91,9 @@ def step(page: Page, conn: sqlite3.Connection, s: Setup) -> Shown:
     if reports:
         out += _more_files(page, s, document=False)
     out += (
-        "<p class='su-foot'>The files stay on this computer. Whether excerpts of them go to a "
-        "cloud AI is your choice, in step 2. Mabillon works on a copy: your original files are "
-        "not changed.</p>"
+        "<p class='su-foot'>The files stay on this computer. Whether the document's text and "
+        "excerpts of the phone reports go to a cloud AI is your choice, in step 2. Mabillon works "
+        "on a copy: your original files are not changed.</p>"
     )
     if docs:
         says = "add at least one phone report"

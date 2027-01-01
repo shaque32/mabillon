@@ -408,7 +408,9 @@ def test_the_report_shows_who_attested_and_the_words_they_agreed_to(tmp_path):
     cloud_policy.set_cloud(conn, "expert:Ana", allowed=True, csam=False)
     page = render_report(conn)
     assert "expert:Ana" in page and "set_cloud" in page
-    assert "excerpts of its evidence to be sent to Anthropic for AI processing" in page
+    assert "the full text of the government's document to be sent to Anthropic" in html.unescape(
+        page
+    )
     assert "zero data retention in writing" in page and "informed consent" in page
     assert "or someone presented as a minor" in page
 
@@ -596,11 +598,12 @@ _BEFORE_MINORS = (
 def test_any_sexual_case_involving_a_minor_stays_local_with_the_words_ticked(case_db):
     """The stay-local box covers enticement, sextortion and trafficking as well as CSAM, and an
     officer presented as a minor; a provider must report all of them to NCMEC (18 U.S.C. 2258A).
-    The texts are pinned to what Arsh signed (2026-11-10 19:12Z) so they cannot drift."""
+    The texts are pinned to what Arsh signed (2026-11-10 19:12Z, and the document in full on
+    2026-12-31) so they cannot drift."""
     assert cloud_policy.ATTESTATION == (
         f"{_BEFORE_MINORS} This case does not concern sexual material or conduct involving a "
         "minor, or someone presented as a minor."
-    )
+    ).replace("its evidence", "its evidence and the full text of the government's document")
     for words in ("someone presented as a minor", "child sexual abuse material", "enticement",
                   "sextortion", "trafficking"):  # fmt: skip
         assert words in cloud_policy.CSAM_NOTE
@@ -626,6 +629,15 @@ def test_a_case_attested_before_the_sentence_on_minors_must_choose_again(case_db
          {"allowed": True, "csam": False, "attestation": _BEFORE_MINORS})  # fmt: skip
     assert cloud_policy.case_cloud(case_db) == {"allowed": False, "csam": False, "chosen": False}
     assert not cloud_policy.chosen(case_db)
+    assert not cloud_policy.choose(case_db, _key).use
+
+
+def test_a_case_attested_before_the_document_went_whole_must_choose_again(case_db):
+    """Its order was read for excerpts; the reader sends the government's document in full."""
+    before = cloud_policy.ATTESTATION.replace(" and the full text of the government's document", "")
+    assert before != cloud_policy.ATTESTATION
+    _log(case_db, "expert:Ana", {"allowed": True, "csam": False, "attestation": before})
+    assert cloud_policy.case_cloud(case_db) == {"allowed": False, "csam": False, "chosen": False}
     assert not cloud_policy.choose(case_db, _key).use
 
 
@@ -851,8 +863,8 @@ def test_the_fast_explanation_names_what_each_step_sends(tmp_path, monkeypatch):
     assert stance_mod.PLACEHOLDERS == {"assumption", "record", "context", "claim"}
     assert review.PLACEHOLDERS == {"assumption", "quote", "context"}
     explained = cloud_policy.FAST_EXPLAINED
-    for words in ("each paragraph of the government's document on its own",
-                  "the earlier sentences or table rows it cites", "the claim and its paragraph",
+    for words in ("the full text of the government's document, in several requests",
+                  "with the claims and notes made so far", "the claim and its paragraph",
                   "the assumption being tested", "one record and the messages around it",
                   "the names of the case's apps", "its member list"):  # fmt: skip
         assert words in explained
