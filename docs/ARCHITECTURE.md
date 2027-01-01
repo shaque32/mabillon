@@ -12,7 +12,8 @@ expert opted the case in (see "Where the AI runs, per case").
 2. NORMALIZE  importers write canonical rows (core/schema.sql); every row has source_ref,
               times are UTC + original offset + raw source value
 3. ENRICH     full-text search (FTS5, Russian lemmas), derived stats, gap detection
-              (no embeddings; core/audit/translation.py exists and nothing calls it)
+              (no embeddings; the translator in core/audit/translation.py is not wired in; only its
+              `needs_human_reader` check is used, by the AI reviewer)
 4. CLAIMS     govdoc -> paragraphs (page, para_no, char span) -> LLM proposes atomic claims
               -> expert edits the list
 5. AUDIT      per claim: assumptions -> identity resolution -> retrieval (+/-20 msg context)
