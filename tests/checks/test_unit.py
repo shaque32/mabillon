@@ -11,7 +11,7 @@ from core.audit.checks import CHECKS, run_checks
 from core.audit.invariants import FORBIDDEN_WORDS, check_report_text
 from core.contracts import CheckOutcome, Claim, ClaimStatus, ClaimType
 from core.db import apply_schema, connect
-from tests.checks.helpers import check, stipulate, window
+from tests.checks.helpers import check, someone_elses, stipulate, window
 
 A, B = "person:a", "person:b"
 MARCH = window(D(2026, 3, 1), D(2026, 4, 1), "in March")
@@ -70,6 +70,9 @@ def build(
     stipulate(conn, A, "Ay", "dev:p1")
     stipulate(conn, B, "Bee", "dev:p2")
     return conn
+
+
+CEE = "a:p1:c"  # an account build() ties to nobody
 
 
 def without_undated_row(conn: sqlite3.Connection) -> sqlite3.Connection:
@@ -216,7 +219,12 @@ def test_count_and_its_limits() -> None:
     assert r.outcome is CheckOutcome.PASS
     r = check(with_row, "message_count", expected_count=1, count_op="eq", **common)
     assert r.outcome is CheckOutcome.FAIL
+    # A message to A from an account nobody is tied to may be B's too, so the number waits
+    # (count 1.6.14). Once an expert says whose the account is, it is settled.
     conn = without_undated_row(build())
+    r = check(conn, "message_count", expected_count=2, count_op="eq", **common)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "People and accounts" in r.detail
+    someone_elses(conn, CEE)
     assert check(conn, "message_count", expected_count=2, count_op="eq", **common).outcome is (
         CheckOutcome.PASS
     )
@@ -360,7 +368,7 @@ def test_a_name_that_holds_the_other_name_whole_never_tells_two_accounts_apart(
 def test_run_checks_ids_follow_the_contract() -> None:
     a = instantiate("C1", "no_contact", {"person_ids": [A, B], "window": MARCH})
     (r,) = run_checks(a, build())
-    assert r.id == f"chk:{a.id}|absence@1.4.9"
+    assert r.id == f"chk:{a.id}|absence@1.4.11"
     assert r.assumption_id == a.id and r.searched
 
 
@@ -504,8 +512,10 @@ def _with_embedded_copies(conn: sqlite3.Connection) -> sqlite3.Connection:
 def test_embedded_copies_are_not_counted(template, params) -> None:
     """A copy carried inside another message is never counted beside the message it copies:
     count and absence outcomes and wording are the same as for the case without the copies."""
-    plain = check(without_undated_row(build()), template, **params)
-    with_copies = check(_with_embedded_copies(without_undated_row(build())), template, **params)
+    plain = check(someone_elses(without_undated_row(build()), CEE), template, **params)
+    with_copies = check(
+        _with_embedded_copies(someone_elses(without_undated_row(build()), CEE)), template, **params
+    )
     assert plain.outcome is CheckOutcome.PASS
     assert with_copies.outcome is CheckOutcome.PASS
     assert with_copies.detail == plain.detail
@@ -578,7 +588,7 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # time 1.6.0, weekday 1.2.0): a party's number in another spelling holds them open (no two
     # spellings are read as one), and a recipient writing the sender's number in another
     # spelling leaves a row with no receiver (import check F1)
-    assert CHECKS["absence"].version == "1.4.9"
+    assert CHECKS["absence"].version == "1.4.11"
     assert CHECKS["caller"].version == "1.2.10"
     # The checks that match a quote's text record the fold (curly quotes, runs of spaces).
     # weekday 1.0.3, time 1.1.1 and count 1.2.1: a row that names no sender or no receiver
@@ -600,7 +610,7 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # a call naming only the other side through the phone's owner (1.4.0), holds rows with no
     # words as look-alikes too (1.4.1), and reads a service, a call's side and kind (1.5.0);
     # 1.5.1: a call that names neither side holds "exactly" and "at most" open
-    assert CHECKS["count"].version == "1.6.12"
+    assert CHECKS["count"].version == "1.6.14"
 
 
 def _typed(conn: sqlite3.Connection, body: str) -> sqlite3.Connection:
@@ -843,7 +853,7 @@ def _march_message(conn: sqlite3.Connection, mid: str, sender: str | None, *to: 
 
 def test_a_count_of_one_sides_messages_counts_only_what_that_side_sent() -> None:
     # Ruling R2. In March Bee sent Ay one message and Ay sent Bee one (two either way).
-    conn = without_undated_row(build())
+    conn = someone_elses(without_undated_row(build()), CEE)
     common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH, count_op="eq")
     for sender, record in ((A, "msg:p1:3"), (B, "msg:p1:2")):
         r = check(conn, "message_count", expected_count=1, sent_by=[sender], **common)
@@ -1122,8 +1132,8 @@ def test_a_count_over_chat_rows_that_name_no_receiver_never_passes() -> None:
     _chat_row(conn, "msg:p1:c9", None, "2026-03-20T15:00:00Z", "on my way")
     r = check(conn, "message_count", expected_count=2, count_op="le", **common)
     assert r.outcome is CheckOutcome.INCONCLUSIVE and "msg:p1:c9" in r.detail
-    # A row from someone else entirely is no message between them.
-    conn = without_undated_row(build())
+    # A row from someone else entirely, as the expert confirmed, is no message between them.
+    conn = someone_elses(without_undated_row(build()), CEE)
     _chat_row(conn, "msg:p1:c8", "a:p1:c", "2026-03-20T15:00:00Z", "unrelated")
     r = check(conn, "message_count", expected_count=2, count_op="le", **common)
     assert r.outcome is CheckOutcome.PASS, r.detail
@@ -1350,7 +1360,7 @@ def test_with_one_party_a_row_with_no_receiver_still_holds_time_open() -> None:
 def test_absence_is_not_held_open_by_a_third_partys_message_in_the_chat() -> None:
     # CodeRabbit on #264: Cee's message naming no receiver, in a chat that also holds Bee's,
     # cannot be contact between Ay and Bee.
-    conn = without_undated_row(build())
+    conn = someone_elses(without_undated_row(build()), CEE)
     assert check(conn, "no_contact", person_ids=[A, B], window=APRIL).outcome is CheckOutcome.PASS
     _chat_row(conn, "msg:p1:c8", "a:p1:c", "2026-04-05T12:00:00Z", "hi all")
     r = check(conn, "no_contact", person_ids=[A, B], window=APRIL)
@@ -1390,7 +1400,7 @@ def test_at_most_and_exactly_need_every_app_counted_to_be_read_in_full() -> None
     # CodeRabbit on #264: a source that read only some apps in full may hold more messages.
     import json
 
-    conn = without_undated_row(build())
+    conn = someone_elses(without_undated_row(build()), CEE)
     common = dict(person_ids=[A, B], device_ids=["dev:p1"], window=MARCH)
     assert check(conn, "message_count", expected_count=2, count_op="le", **common).outcome is (
         CheckOutcome.PASS

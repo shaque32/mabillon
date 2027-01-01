@@ -52,10 +52,23 @@ SENTENCE = re.compile(
     r"| (?:matching )?(?:calls|messages|rows)\b[^.:]{0,120}? (?:name (?:no|neither|only)\b"
     r"|name (?:every|the) party the claim"
     r"|may name one|have no (?:usable time|recorded sender|message service)|do not say their kind"
-    r"|are stored as|are on a (?:party's own number|phone the claim|number confirmed))"
+    r"|are stored as|are on another app than\b"
+    r"|are on a (?:party's own number|phone the claim|number confirmed))"
     r"| of them carr(?:y|ies)\b| pairs? of counted\b| inside the window: )"
+    r"|\b(?P<n3>\d+)(?= (?:messages?|calls?|records?) (?:is|are|in a chat|in chats) with )"
     r"|\bCounted (?P<n1>\d+)(?=(?: calls)?; the claim says)|\) sent (?P<n2>\d+)(?= of them|\.)"
 )
+# records with a number nobody is tied to, which may be a party's too
+_NOBODYS = (
+    r"\b(?P<n>\d+) (?P<what>messages?|calls?|records?) (?:is|are) with (?P<who>.+?)"
+    r"(?: and (?P<rest>\d+) more)?\. No confirmed link says who used (?:that account|those"
+    rf" accounts), so (?:it|they) may be between the two: (?P<ids>{_IDS}){_MORE}"
+)
+# the same for messages stored with no side, in the chat of such a number
+_SILENT = _NOBODYS.replace(
+    "(?P<what>messages?|calls?|records?) (?:is|are) with ",
+    "(?P<what>messages?) in (?:a chat|chats) with ",
+).replace(r"more)?\. No", r"more)? stores? no sender and no receiver\. No")
 # a result the claim's own words for its time hold open
 _LOOSE = re.compile(
     r'The claim\'s words "(?P<words>[^"]+)" (?:leave room for the time of'
@@ -79,6 +92,22 @@ def _reach(words: str) -> tuple[timedelta, timedelta]:
     if re.search(r"\b(?:before|until|till|prior|earlier than|by|up to|or earlier)\b", words):
         return (any_, timedelta(0))
     return (timedelta(0), any_)
+
+
+# the phone's own message and call services, as an import names them
+_PHONE_APPS = "sms|mms|rcs|imessage|phone|calls?"
+
+
+def _held(named: str, accounts: set[str]) -> bool:
+    """Whether an account a sentence names ("tel +19195550103") is one of these, each written with
+    its own app's name and as stored ("sms +1 (919) 555-0103"). The phone's own services are all
+    "tel" to a check, which drops a number's layout; any other app is only itself."""
+    named = named.removesuffix(" (shown by name only)")
+    if not named.startswith("tel "):
+        return named in {re.sub(r"^skype 8:(?=live:)", "skype ", a) for a in accounts}
+    ident = named.removeprefix("tel ")
+    own = {i for a in accounts if (i := re.sub(rf"^(?:{_PHONE_APPS}) ", "", a)) != a}
+    return ident in own or ident in {re.sub(r"[\s().\-]", "", i) for i in own if "@" not in i}
 
 
 class Statements:
@@ -144,6 +173,16 @@ class Statements:
             "SELECT account_id FROM message_recipients WHERE message_id = ?", (rid,)
         )
         return [str(s)] if s else [], [str(x) for (x,) in to if x]
+
+    def in_chat(self, rid: str) -> list[str]:
+        """The accounts stored on any message of a message's chat."""
+        chat = "SELECT id FROM messages WHERE thread_id = ?"
+        rows = self.c.execute(
+            f"SELECT sender_account_id FROM messages WHERE id IN ({chat})"  # noqa: S608
+            f" UNION SELECT account_id FROM message_recipients WHERE message_id IN ({chat})",
+            (self._one("thread_id", rid),) * 2,
+        )
+        return [str(x) for (x,) in rows if x]
 
     def when(self, rid: str) -> datetime | None:
         ts = Usable(self.c).of(rid)
@@ -321,6 +360,38 @@ class Statements:
             named = [x.casefold() for x in m["who"].split(", ")]
             return rows_name(m) + [f"{x} is not confirmed" for x in named if x not in self.tied]
 
+        def rest_of(m: re.Match[str]) -> list[str]:
+            """The records behind "and 3 more": an "exactly" cites each, right after those its
+            line lists; an "at most" cites none of them."""
+            last = re.findall(ID, m["ids"])[-1]
+            if not m["more"] or "the claim says exactly" not in detail or last not in cited:
+                return []
+            at = cited.index(last) + 1
+            return cited[at : at + int(m["more"])]
+
+        def nobodys(m: re.Match[str], chat: bool = False) -> list[str]:
+            """Each record listed holds an account no confirmed fact ties to anyone, and each
+            account named is such a one, on one of the records unless the list is cut short. With
+            `chat`, each stores no side, and the accounts are those of its chat."""
+            named = [x.casefold() for x in m["who"].split(", ")]
+            what = {"m": "msg:", "c": "call:"}.get(m["what"][0], "")
+            loose: set[str] = set()
+            out = listed(m, what)
+            for i in [*re.findall(ID, m["ids"]), *rest_of(m)]:
+                on = {self.account.get(x, "") for s in self.sides(i) for x in s}
+                if chat:
+                    out += [f"{i} stores a side"] if on else []
+                    on = {self.account.get(x, "") for x in self.in_chat(i)}
+                on -= self.tied
+                out += [] if on else [f"{i} holds no account that is not confirmed as someone's"]
+                loose |= on
+            if m["more"] is None:
+                wanted = len(named) + int(m["rest"] or 0)
+                out += [] if len(loose) >= wanted else [f"they hold {len(loose)} such accounts"]
+                out += [f"{x} is on none of them" for x in named if not _held(x, loose)]
+            known = [x for x in named if _held(x, self.tied) and not _held(x, loose)]
+            return out + [f"{x} is confirmed as someone's" for x in known]
+
         def blank(m: re.Match[str]) -> list[str]:
             hedged = "or a spelling" in m["how"]
             both = [i for i in re.findall(ID, m["ids"]) if all(self.sides(i))]
@@ -483,6 +554,30 @@ class Statements:
             blank,
         )
         each(
+            "calls between them on another app",
+            r"(?P<n>\d+) (?P<what>calls) between them are on another app than the phone's own call"
+            rf" log[^:]*: (?P<ids>{_IDS})",
+            every(
+                lambda i: (
+                    "is in the phone's own call log"
+                    if (self._one("app", i) or "").strip().casefold() == "unknown"
+                    else ""
+                    if any(self.sides(i))
+                    else "names nobody"
+                )
+            ),
+        )
+        each(
+            "records with an account nobody is tied to",
+            _NOBODYS,
+            nobodys,
+        )
+        each(
+            "records with no side in a chat with an account nobody is tied to",
+            _SILENT,
+            lambda m: nobodys(m, chat=True),
+        )
+        each(
             "records with both sides missing",
             rf"{_WHAT} name neither side[^:]*: (?P<ids>{_IDS})" + _MORE,
             filled(0),
@@ -628,11 +723,14 @@ class Statements:
             for i in re.findall(ID, m.group(1))
         }
         apart |= {i for m in re.finditer(on_a_side, detail) for i in re.findall(ID, m["ids"])}
+        for form in (_NOBODYS, _SILENT):
+            for m in re.finditer(form, detail):
+                apart |= {*re.findall(ID, m["ids"]), *rest_of(m)}
         counted = [i for i in cited if i not in apart]
         each(
             "counts",
             r"Counted (?P<n>\d+)(?: calls)?; the claim says",
-            lambda m: [] if int(m["n"]) == len(counted) else [f"the check cites {len(counted)}"],
+            lambda m: [] if int(m["n"]) == (k := len(counted)) else [f"the check cites {k}"],
         )
         silent = [i for i in counted if i.startswith("call:") and not self._one("duration_s", i)]
         twice = two_lengths(self.c) if silent else {}

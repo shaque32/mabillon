@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from core import pipeline
 from core.audit.invariants import FORBIDDEN_WORDS
 from core.casework.cases import Imported, source_counts
-from core.casework.cloud import MINOR_CONTENT
+from core.casework.cloud import MINOR_CONTENT, models
 from core.contracts import ClaimStatus
 from core.identity import phone_users
 from core.ingest import coverage as import_coverage
@@ -58,6 +58,7 @@ _WHO, _ASKED, _USER = "who.", "asked.", "user."
 # refusal is about: these of step 2, or one phone's ("zone.dev:item1")
 _FIELDS = {
     "mode": ("Go to the choice", "where"),
+    "model": ("Go to the Claude models", "claude"),
     "allowed": ("Go to your statement", "statement"),
     "api_key": ("Go to the key", "aikey"),
 }
@@ -148,6 +149,16 @@ def check_place(form: Mapping[str, str]) -> bool:
             "on this computer. Nothing was saved.",
         )
     return True
+
+
+def check_model(form: Mapping[str, str]) -> str | None:
+    """The Claude model the form names. None: it asked for none."""
+    model = form.get("model") or None
+    if model is not None and model not in models():
+        raise FieldError(
+            "model", "choose one of the Claude models the page lists. Nothing was saved."
+        )
+    return model
 
 
 def check_key(key: str) -> str:

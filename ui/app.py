@@ -2345,13 +2345,16 @@ class App:
                 "saved.",
             )
         minor, had = f.get("csam") == "1", cloud_policy.case_cloud(conn)
+        used = had.get("model") or self._cloud_choice(conn).record().get("model")
+        model = (setup_forms.check_model(f) if cloud else None) or used or cloud_llm.DEFAULT_MODEL
+        claude = f"{cloud_llm.model_name(model)}, in the cloud"
         same = (had.get("chosen"), had.get("allowed"), had.get("csam")) == (True, cloud, minor)
-        same = same and (not cloud or had.get("attested_by") == self.actor)
+        same = same and (not cloud or (had.get("attested_by"), used) == (self.actor, model))
         if same and not key:
-            place = "Claude, in the cloud" if cloud else "the AI on this computer"
+            place = claude if cloud else "the AI on this computer"
             return f"No change: this case uses {place}."
         with db.together(conn) as one:
-            cloud_policy.set_cloud(one, self.actor, allowed=cloud, csam=minor)
+            cloud_policy.set_cloud(one, self.actor, allowed=cloud, csam=minor, model=model)
             if key:  # last, so a case that cannot take the choice leaves no key behind
                 scope = "case" if f.get("scope") == "case" else "computer"
                 said = self._cloud_key({"api_key": key, "scope": scope})
@@ -2363,10 +2366,7 @@ class App:
                 "every model step runs on this computer."
             )
         if cloud:
-            return (
-                "Saved: this case uses Claude, in the cloud. If it stops answering, the audit "
-                "pauses."
-            )
+            return f"Saved: this case uses {claude}. If it stops answering, the audit pauses."
         return "Saved: from now on this case uses the AI on this computer."
 
     def _cloud_key_remove(self) -> str:

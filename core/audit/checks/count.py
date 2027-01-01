@@ -42,6 +42,7 @@ from core.audit.checks._common import (
     writes_two_lengths,
     zone_notes,
 )
+from core.audit.checks._elsewhere import names_no_app, untied_cited, untied_line, untied_rows
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity
 from core.enrich.records import TEXTS_APART
@@ -271,7 +272,11 @@ class CountCheck(TemplateCheck):
     # changes the result (`base._about_a_time`).
     # 1.6.12: where a name the claim writes may be on another account too, by a saved contact or in
     # other letters, the answer stands only if that account gives the same (`Party.also`).
-    version = "1.6.12"
+    # 1.6.14: a message or call between a party and an account no confirmed link ties to anyone may
+    # be the other party's, so it holds "exactly" open, and "at most" where it would be one too
+    # many (`untied_rows`; Claude duet on #411). A party given as a number or an id is that account
+    # alone.
+    version = "1.6.14"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -640,6 +645,24 @@ class CountCheck(TemplateCheck):
                 )
             )
 
+        # A number nobody is tied to may be the other party's too.
+        untied = (
+            untied_rows(
+                data,
+                p,
+                (a_ids, b_ids),
+                [source_id],
+                p.channels,
+                p.window,
+                calls=False,
+                first=None if side_ids is None else int(side_ids is b_ids),
+                skip=[r.id for r in [*rows, *unplaced, *unknown_sender, *other_service, *empty]],
+            )
+            if op != "ge"
+            else []
+        )
+        if op == "le" and n + len(untied) <= want:
+            untied = []  # as many as that still fit the claim
         if copies or twins_open:
             outcome = CheckOutcome.INCONCLUSIVE
         elif op in ("eq", "le") and lo > want:
@@ -648,6 +671,7 @@ class CountCheck(TemplateCheck):
             no_time
             or one_side_silent
             or each_way_open
+            or untied
             or ((unknown_sender or unplaced or unread or other_service or empty) and op != "ge")
         ):
             outcome = CheckOutcome.INCONCLUSIVE
@@ -661,6 +685,10 @@ class CountCheck(TemplateCheck):
             # a fail on too many counted rows needs no expert to read the direction (CodeRabbit
             # on #265)
             lines.remove(_EACH_WAY_OPEN)
+        if outcome is not CheckOutcome.INCONCLUSIVE:
+            untied = []  # the fail rests on the counted rows alone
+        if untied:
+            lines.append(untied_line(data, untied, (a_ids, b_ids), "messages", b))
         if outcome is CheckOutcome.INCONCLUSIVE and n < want:
             lines.append("Finding fewer than claimed does not mean the others never existed")
         # The outcome rests on the rows that may be among them too (CodeRabbit on #264).
@@ -674,6 +702,7 @@ class CountCheck(TemplateCheck):
             for r in counted
             + no_time
             + ((unknown_sender + unplaced + other_service) if held_open else [])
+            + untied_cited(untied, op)
         ]
         if twins_open:
             ids += [r.id for r in peers]
@@ -740,10 +769,18 @@ class CountCheck(TemplateCheck):
             caller_ids = a_ids if side is a else b_ids
             searched += f" Only calls {side.describe()} placed."
         (source_id,) = sources
+        # A claim that names no app is counted on the phone's call log. A call on any other app that
+        # is or may be between them holds "exactly" and "at most" open (duet on #411).
+        no_app = not apps or names_no_app(apps)
+        read_on = [CALL_CHANNEL] if no_app else sorted(apps)
+
+        def on_app(r: Row) -> bool:
+            return not apps or r.app.strip().lower() in apps
+
         pool = [
             r
             for r in calls_for_accounts(data, a_ids | b_ids)
-            if r.source_id == source_id and (not apps or r.app.strip().lower() in apps)
+            if r.source_id == source_id and (no_app or on_app(r))
         ]
         # A call on the phone that names only the other side is a call with the phone's owner
         # when the phone's one confirmed device_owner stipulation makes one party its owner
@@ -783,7 +820,7 @@ class CountCheck(TemplateCheck):
             (a.keys, b.keys),
             (a_ids, b_ids),
             [source_id],
-            sorted(apps) or [CALL_CHANNEL],  # the apps named, or every app's calls
+            read_on,  # the apps named, or every app's calls
             p.window,
             messages=False,
             # a row already read as between the two is counted, or is a call the claim does not
@@ -804,7 +841,8 @@ class CountCheck(TemplateCheck):
         sideless = [
             r
             for r in calls_with_no_side(data, [source_id], p.device_ids, pids, also=both)
-            if (not apps or r.app.strip().lower() in apps)
+            if (no_app or on_app(r))
+            and (not p.call_kinds or data.call_kinds.get(r.id) in {None, *map(str, p.call_kinds)})
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
         unplaced += sideless[:SIDELESS_SHOWN]
@@ -814,7 +852,7 @@ class CountCheck(TemplateCheck):
             (a.keys, b.keys),
             (a_ids, b_ids),
             [source_id],
-            sorted(apps) or [CALL_CHANNEL],
+            read_on,
             p.window,
             pids=pids,
             caller=None if caller_ids is None else int(caller_ids is b_ids),
@@ -824,6 +862,10 @@ class CountCheck(TemplateCheck):
                 *(r.id for r in pool if r.id in owner_rows or involves_all(r, [a_ids, b_ids])),
             ],
         )
+        beside = [
+            r for r in rows if not on_app(r) and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+        ]
+        rows = [r for r in rows if on_app(r)]
         open_kind = [
             r for r in rows if uncertain(r) and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
@@ -914,17 +956,48 @@ class CountCheck(TemplateCheck):
         # may be one the claim counts, which those apps' rows do not hold (Claude review on
         # #287). "at least" N stays a floor whatever else the phone holds.
         elsewhere = _same_number_elsewhere(data, source_id, apps, a_ids | b_ids, p) if apps else []
+        read = {r.id for r in [*beside, *unplaced]}
+        elsewhere = [r for r in elsewhere if r.id not in read]
+        if beside and op != "ge":
+            lines.append(
+                f"{len(beside)} calls between them are on another app than the phone's own call "
+                f"log, which this count does not read: {', '.join(r.id for r in beside)}"
+            )
         if elsewhere and op != "ge":
             lines.append(
                 f"{len(elsewhere)} calls on other apps are with an account of the same number, "
                 f"which this count does not read: {', '.join(r.id for r in elsewhere)}"
             )
+        # A number nobody is tied to may be the other party's too.
+        untied = (
+            untied_rows(
+                data,
+                p,
+                (a_ids, b_ids),
+                [source_id],
+                read_on,
+                p.window,
+                calls=True,
+                first=None if caller_ids is None else int(caller_ids is b_ids),
+                skip=[
+                    *(r.id for r in [*unplaced, *sideless, *beside, *elsewhere, *several]),
+                    *owner_rows,
+                ],
+            )
+            if op != "ge"
+            else []
+        )
+        if op == "le" and n + len(untied) <= want:
+            untied = []  # as many as that still fit the claim
+        if untied:
+            lines.append(untied_line(data, untied, (a_ids, b_ids), "calls", b))
         if (
             twins
             or copies
             or no_time
             or silent
-            or ((unplaced or unread or elsewhere or open_kind or several) and op != "ge")
+            or untied
+            or ((unplaced or unread or beside or elsewhere or open_kind or several) and op != "ge")
         ):
             outcome = CheckOutcome.INCONCLUSIVE
         elif op == "eq":
@@ -945,7 +1018,12 @@ class CountCheck(TemplateCheck):
             r.id
             for r in counted
             + no_time
-            + ((unplaced + elsewhere + open_kind + several[:SIDELESS_SHOWN]) if held_open else [])
+            + (
+                (unplaced + beside + elsewhere + open_kind + several[:SIDELESS_SHOWN])
+                if held_open
+                else []
+            )
+            + untied_cited(untied, op)
         ]
         return self.done(
             assumption_id,

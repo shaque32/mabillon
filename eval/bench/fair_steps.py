@@ -475,7 +475,7 @@ def cloud_model(effort: str) -> Any:
     check_case(CASE)
     cfg = cloud.load_config()
     return Retried(Metered(cloud.ClaudeModel(cloud.CloudConfig(
-        api_key=cfg.api_key, model=cloud.DEFAULT_MODEL, effort=effort))))  # fmt: skip
+        api_key=cfg.api_key, model=OPUS_MODEL, effort=effort))))  # fmt: skip
 
 
 def summary(res: dict[str, Any]) -> str:

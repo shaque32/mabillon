@@ -48,6 +48,7 @@ from core.contracts import (
 from eval.synthetic.generate import generate
 from tests.checks.helpers import stipulate
 from tests.fake_model import FakeModel
+from tests.untied import once_the_numbers_are_tied
 
 ROOT = Path(__file__).parents[1]
 DRAFT = prompt_body((ROOT / "docs/prompts/assumptions.md").read_text("utf-8"))
@@ -2628,7 +2629,8 @@ def test_a_count_of_what_one_side_sent_counts_only_that_side(conn, text, sender)
     assert a.params.sent_by == (sender,), filler.drops
     assert (a.params.count_op, a.params.expected_count) == ("eq", 1)
     assert "counting only messages" in a.text
-    r = CHECKS["count"].run(a, conn)
+    # Petrov's messages with a number nobody is tied to hold it open until an expert ties it
+    r = once_the_numbers_are_tied("X1", {"X1"}, CHECKS["count"].run(a, conn), a, conn)
     assert r.outcome is CheckOutcome.PASS, r.detail
     assert len(r.record_ids) == 1 and "Only messages" in r.searched
 
@@ -2698,7 +2700,8 @@ def test_a_stated_count_of_exchanged_messages_is_still_compared(conn):
     made, filler = _count(conn, text, 2, phones=["dev:item1"])
     (a,) = made
     assert a.params.each_way and (a.params.count_op, a.params.expected_count) == ("eq", 2)
-    assert CHECKS["count"].run(a, conn).outcome is CheckOutcome.PASS
+    r = once_the_numbers_are_tied("X1", {"X1"}, CHECKS["count"].run(a, conn), a, conn)
+    assert r.outcome is CheckOutcome.PASS, r.detail
 
 
 @pytest.mark.usefixtures("any_date_or_length")
@@ -2770,7 +2773,8 @@ def test_the_recipient_may_be_written_as_the_app_account_after_to(conn):
     assumptions, filler = build_text(conn, text, ClaimType.COUNT, [prop])
     (a,) = [a for a in assumptions if a.template_id == "message_count"]
     assert a.params.sent_by == (PETROV,), filler.drops
-    assert CHECKS["count"].run(a, conn).outcome is CheckOutcome.PASS
+    r = once_the_numbers_are_tied("X1", {"X1"}, CHECKS["count"].run(a, conn), a, conn)
+    assert r.outcome is CheckOutcome.PASS, r.detail
 
 
 def test_a_recipient_written_by_full_name_is_one_mention(conn):

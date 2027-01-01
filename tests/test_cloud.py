@@ -58,11 +58,11 @@ class FakeCloud:
     """Answers like core.llm.cloud.ClaudeModel: text, or a CloudError."""
 
     replies: list[object]
-    name: str = "claude-opus-5-5"
-    sha256: str = "api:claude-opus-5-5"
+    name: str = "claude-opus-5-6"
+    sha256: str = "api:claude-opus-5-6"
     where: str = "cloud"
     params: cloud.CloudParams = field(
-        default_factory=lambda: cloud.CloudParams("claude-opus-5-5", "medium")
+        default_factory=lambda: cloud.CloudParams("claude-opus-5-6", "medium")
     )
     prompts: list[str] = field(default_factory=list)
 
@@ -95,7 +95,7 @@ class FakeClient:
         return self.reply
 
 
-def _resp(text: str = SUPPORTS, stop: str = "end_turn", model: str = "claude-opus-5-5") -> object:
+def _resp(text: str = SUPPORTS, stop: str = "end_turn", model: str = "claude-opus-5-6") -> object:
     usage = _Obj(input_tokens=100, output_tokens=20)
     content = [_Obj(type="text", text=text)]
     return _Obj(model=model, stop_reason=stop, content=content, usage=usage)
@@ -143,7 +143,7 @@ def test_config_reads_the_key_from_the_environment_first(tmp_path, monkeypatch):
     monkeypatch.setenv(cloud.KEY_ENV, "sk-ant-env")
     cfg = cloud.load_config(p)
     assert cfg.api_key == "sk-ant-env" and cfg.effort == "high"
-    assert cfg.model == "claude-opus-5-5" and cfg.base_url == "https://api.anthropic.com"
+    assert cfg.model == "claude-opus-5-6" and cfg.base_url == "https://api.anthropic.com"
     assert "sk-ant" not in repr(cfg)
 
 
@@ -248,10 +248,10 @@ def test_cloud_model_answers_and_sends_the_schema_without_length_limits():
     out = model.generate_json("p", stance_mod.STANCE_SCHEMA)
     assert isinstance(out, ModelOutput) and out.parsed["stance"] == "supports"
     sent = client.requests[0]
-    assert sent["model"] == "claude-opus-5-5"
+    assert sent["model"] == "claude-opus-5-6"
     assert sent["output_config"]["effort"] == "medium"
     assert "maxLength" not in json.dumps(sent["output_config"]["format"]["schema"])
-    assert model.sha256 == "api:claude-opus-5-5" and model.params.as_record()["where"] == "cloud"
+    assert model.sha256 == "api:claude-opus-5-6" and model.params.as_record()["where"] == "cloud"
 
 
 def test_an_api_error_is_a_sticky_cloud_error():
@@ -263,7 +263,7 @@ def test_an_api_error_is_a_sticky_cloud_error():
 
 @pytest.mark.parametrize("served", ["another-model", None])
 def test_an_answer_from_any_other_model_pauses_the_run(served):
-    # claude-opus-5-5 is a pinned snapshot (Anthropic's models overview), and the API names the
+    # claude-opus-5-6 is a pinned snapshot (Anthropic's models overview), and the API names the
     # model that answered; anything else is never taken as a label.
     model, _ = _model(_resp(model=served))
     with pytest.raises(cloud.CloudError) as err:
@@ -271,7 +271,7 @@ def test_an_answer_from_any_other_model_pauses_the_run(served):
     assert err.value.sticky and repr(served) in err.value.reason
 
 
-@pytest.mark.parametrize("stop", ["refusal", "max_tokens"])
+@pytest.mark.parametrize("stop", ["refusal", "max_tokens", "schema_enforcement_failed"])
 def test_a_refusal_or_cut_off_answer_falls_back_for_that_call_only(stop):
     model, _ = _model(_resp("", stop))
     with pytest.raises(cloud.CloudError) as err:
@@ -470,20 +470,29 @@ def _shipped_probe_passed() -> frozenset[tuple[str, str, str]]:
 
 
 def test_only_opus_at_medium_with_the_cloud_prompt_has_passed_the_signed_stance_test():
-    # Signed by Arsh 2026-10-20. A change to the cloud prompt changes its version, which drops
-    # this entry and fails here, until the new prompt passes again and Arsh signs a new entry.
+    # Each entry is signed by Arsh. A change to the cloud prompt changes its version, which drops
+    # them and fails here, until the new prompt passes again and Arsh signs new entries.
     version = cloud_policy._stance_prompt_version()
     assert version == "sha256:2863d8dbf66960f6"
-    assert _shipped_probe_passed() == {(cloud.DEFAULT_MODEL, cloud.DEFAULT_EFFORT, version)}
+    assert _shipped_probe_passed() == {
+        (model, cloud.DEFAULT_EFFORT, version) for model in ("claude-opus-5-5", "claude-opus-5-6")
+    }
 
 
-def test_the_entry_s_committed_answers_meet_the_signed_bars():
-    # The per-item answers behind the entry (core/llm/cloud.py names the file): the signed set
-    # as it is in the repo now, and both new sets with no wrong "contradicts".
+@pytest.mark.parametrize(
+    ("name", "right", "new_sets"),
+    [
+        ("2026-10-15-opus-5-5", 10, (("new-24", 22), ("new-26", 26))),
+        ("2026-12-31-opus-5-6", 11, (("new-56", 56),)),
+    ],
+)
+def test_each_entry_s_committed_answers_meet_the_signed_bars(name, right, new_sets):
+    # The per-item answers behind each entry (core/llm/cloud.py names the file): the signed set
+    # as it is in the repo now, and the new sets with no wrong "contradicts".
     import hashlib
 
     root = Path(__file__).resolve().parents[1]
-    results = root / "eval/probe/results/2026-10-15-opus-5-5-medium-stance-v1-2.jsonl"
+    results = root / f"eval/probe/results/{name}-medium-stance-v1-2.jsonl"
     rows = [json.loads(line) for line in results.read_text(encoding="utf-8").splitlines()]
     signed = [r for r in rows if r["set"] == "signed"]
     probe = (root / "eval/gold/probe/probe.jsonl").read_bytes()
@@ -493,12 +502,13 @@ def test_the_entry_s_committed_answers_meet_the_signed_bars():
     supports = [r for r in gated if r["gold"] == "supports"]
     said = [r for r in gated if r["first"] == "contradicts"]
     assert sum(r["first"] == "supports" for r in supports) == len(supports) == 33
-    assert sum(r["gold"] == "contradicts" for r in said) == len(said) == 10
+    assert sum(r["gold"] == "contradicts" for r in said) == len(said) == right
     assert not [r for r in gated if r["gold"] == "contradicts" and r["first"] == "supports"]
-    for name, n in (("new-24", 22), ("new-26", 26)):
-        new = [r for r in rows if r["set"] == name and r["scored"]]
+    for new_set, n in new_sets:
+        new = [r for r in rows if r["set"] == new_set and r["scored"]]
         assert len(new) == n
         assert not [r for r in new if r["first"] == "contradicts" and r["gold"] != "contradicts"]
+        assert not [r for r in new if r["gold"] == "contradicts" and r["first"] == "supports"]
 
 
 def test_the_shipped_entry_lets_an_attested_case_use_opus_at_medium(case_db, monkeypatch):
@@ -644,7 +654,7 @@ def test_each_item_says_which_model_labeled_it(case_db, fake_context):
             (m.id, m.model_name, m.model_sha256),
         )
     cloud_run, (local_run,) = _cloud_run(up), down.model_runs
-    assert labelled_by(case_db, cloud_run.id) == "Labeled by claude-opus-5-5 (cloud)"
+    assert labelled_by(case_db, cloud_run.id) == "Labeled by claude-opus-5-6 (cloud)"
     assert labelled_by(case_db, local_run.id) == "Labeled by fake-14b (local)"
 
 
@@ -717,7 +727,7 @@ def test_a_key_saved_with_the_statement_makes_the_statement_anew(tmp_path, monke
     first = _cloud_entry(app)["attested_at"]
     post("/cloud/case", mode="fast", allowed="1")
     assert _cloud_entry(app)["attested_at"] == first and _stated(app) == 1
-    assert app.flash == ("No change: this case uses Claude, in the cloud.", False)
+    assert app.flash == ("No change: this case uses Claude Opus 5.6, in the cloud.", False)
     post("/cloud/case", mode="fast", allowed="1", api_key=KEY + "-another")
     assert _cloud_entry(app)["attested_at"] > first and _stated(app) == 2
     # without the statement a key is not saved either
@@ -773,7 +783,10 @@ def _choice(page: str) -> str:
 def test_a_new_case_has_no_choice_made_and_nothing_is_pre_ticked(tmp_path, monkeypatch):
     app, get, post = _screen(tmp_path, monkeypatch)
     form = _choice(get("/setup", open="model").text)
-    assert " checked" not in form  # neither side, nor the attestation, is chosen for the expert
+    # neither side, nor the attestation, is chosen for the expert; the model starts on the
+    # recommended one
+    ticked = re.findall(r"<input[^>]* checked[^>]*>", form)
+    assert len(ticked) == 1 and "name='model' value='claude-opus-5-6'" in ticked[0]
     assert cloud_policy.ATTESTATION in html.unescape(form)
     assert _cloud_entry(app) == {}
 
@@ -1173,7 +1186,7 @@ def test_every_model_job_opens_its_run_on_the_cloud_model(case_db, fake_context)
     runs = [r for job in jobs_on_cloud for r in job.model_runs]
     assert {r.purpose for r in runs} == {"stance", "review", "assumptions", "claims", "testability"}
     assert {(r.model_name, r.model_sha256) for r in runs} == {
-        ("claude-opus-5-5", "api:claude-opus-5-5")
+        ("claude-opus-5-6", "api:claude-opus-5-6")
     }
 
 
@@ -1185,7 +1198,7 @@ def test_the_ai_reviewer_on_the_cloud_logs_each_request_and_pauses_when_it_stops
     case_db.execute("PRAGMA foreign_keys = OFF")
     up = FakeCloud([ACCEPT, cloud.CloudError("ConnectionError: down", sticky=True)])
     rev = review.create(case_db, cloud_model=up)
-    assert rev.reviewer == "ai:claude-opus-5-5"
+    assert rev.reviewer == "ai:claude-opus-5-6"
     a = make_assumption("The sender asked to meet at the garage.")
     assert rev.review(a, _review_item(1, a.id), ">> line").status is EvidenceStatus.AI_ACCEPTED
     with pytest.raises(CloudPaused):
@@ -1227,7 +1240,7 @@ def test_a_cloud_case_builds_every_model_part_on_the_cloud_model(tmp_path, monke
     comps = pipeline.real_components(conn, ai_review=True, cloud=choice)
     by_job = {r.purpose: r.model_sha256 for r in comps.model_runs}
     assert {"stance", "assumptions", "review"} <= set(by_job)
-    assert set(by_job.values()) == {"api:claude-opus-5-5"}
+    assert set(by_job.values()) == {"api:claude-opus-5-6"}
 
 
 def test_a_cloud_choice_without_its_settings_never_falls_back_to_the_local_model(tmp_path):

@@ -339,7 +339,7 @@ except ImportError:
 from core.llm import cloud
 
 MARKER = "CASE-EXCERPT-MARKER-4471 meet at the north gate"
-ANSWER = {"id": "msg_test", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
+ANSWER = {"id": "msg_test", "type": "message", "role": "assistant", "model": "claude-opus-5-6",
           "content": [{"type": "text", "text": '{"ok": true}'}], "stop_reason": "end_turn",
           "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
 seen = []

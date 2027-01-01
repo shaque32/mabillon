@@ -1028,6 +1028,7 @@ def machine() -> dict:
 # Dollars per million (input, output) tokens. A copy of eval/bench/claude_bench.py's table, which
 # the installer does not ship; tests/test_validation_run.py checks the two agree.
 PRICES_PER_MTOK: dict[str, tuple[float, float]] = {
+    "claude-opus-5-6": (4.00, 20.00),
     "claude-opus-5-5": (4.00, 20.00),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),

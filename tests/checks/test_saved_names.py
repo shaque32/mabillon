@@ -27,7 +27,7 @@ from core.contracts import CheckOutcome, Claim, ClaimStatus, ClaimType, Verdict
 from core.db import apply_schema, connect
 from core.pipeline import load_stipulations
 from core.report.record_names import Labels, RecordNames
-from tests.checks.helpers import check, text, window
+from tests.checks.helpers import check, someone_elses, text, window
 from tests.fake_model import FakeModel
 from tests.test_assumption_filler import DRAFT
 
@@ -184,10 +184,10 @@ def test_messages_from_the_saved_number_keep_at_most_two_from_being_supported(sa
 @pytest.mark.parametrize(
     "conn",
     [
-        case(None),  # the contact list does not save the name
+        someone_elses(case(None), SAVED),  # the contact list does not save the name
         case(that_day=()),  # the saved number wrote on another day only
-        case("(919) 555-0199"),  # no record is on the saved number
-        case(name="Alex S"),  # the number is saved under another name
+        someone_elses(case("(919) 555-0199"), SAVED),  # no record is on the saved number
+        someone_elses(case(name="Alex S"), SAVED),  # the number is saved under another name
     ],
     ids=["not saved", "silent that day", "no such account", "another name"],
 )
@@ -219,10 +219,11 @@ def test_the_line_names_the_contact_and_the_records_that_change_the_count() -> N
     r = count(case(that_day=("one", "two")))
     assert r.outcome is OPEN
     assert "Counted 2; the claim says at most 2" in r.detail
-    assert r.detail.endswith(
-        f'"{NAME}" -> also tel +19195550103 (saved contact {CONTACT}). Reading that account too '
-        "would change this answer, so it stays open: m:s1, m:s2."
-    ), r.detail
+    assert (
+        f'"{NAME}" -> also tel +19195550103 (saved contact {CONTACT}). 2 messages are with tel '
+        "+19195550103. No confirmed link says who used that account, so they may be between the "
+        "two: m:s1, m:s2. To settle this, an expert says under People and accounts whose it is. "
+    ) in r.detail
     assert {"m:in", "m:out", "m:s1", "m:s2"} <= set(r.record_ids)
 
 
@@ -638,7 +639,10 @@ def test_a_number_that_may_be_the_saved_one_is_read(saved: str, app: str, ident:
 def test_another_number_or_name_is_not_read_as_the_saved_one(
     saved: str, app: str, ident: str
 ) -> None:
-    r = count(case(saved, app=app, ident=ident))
+    conn = case(saved, app=app, ident=ident)
+    r = count(conn)  # no confirmed link says whose it is, and nothing says it is the saved one
+    assert r.outcome is OPEN and "-> also" not in r.detail, text(r)
+    r = count(someone_elses(conn, SAVED))
     assert r.outcome is PASS, text(r)
 
 
@@ -660,10 +664,10 @@ def test_so_is_an_id_that_happens_to_hold_its_last_seven_digits(app: str, ident:
 
 def test_the_line_says_where_two_spellings_only_may_be_one_number() -> None:
     r = count(case("07700 900123", ident="+447700900123"))
-    assert r.detail.endswith(
+    assert (
         f'"{NAME}" -> also tel +447700900123 (saved contact {CONTACT}, whose number may be this '
-        "one). Reading that account too would change this answer, so it stays open: m:s1."
-    ), r.detail
+        "one). 1 message is with tel +447700900123. "
+    ) in r.detail
     # bare digits on a phone's own app are the number
     r = count(case(app="Native Messages", ident="9195550103"))
     assert f"-> also native messages 9195550103 (saved contact {CONTACT}). " in r.detail
@@ -677,7 +681,9 @@ def test_only_the_app_the_claim_names_is_read() -> None:
 
 
 def test_the_phones_own_number_saved_under_the_name_is_nobody_elses() -> None:
-    r = count(case("(212) 555-0100"))
+    conn = case("(212) 555-0100")
+    assert "-> also" not in count(conn).detail
+    r = count(someone_elses(conn, SAVED))
     assert r.outcome is PASS, text(r)
 
 
@@ -693,7 +699,8 @@ def test_an_account_that_shows_the_name_in_other_letters_is_read_the_same_way(sh
     assert f'"{NAME}" -> also tel +19195550103 (account name in p1).' in r.detail
     assert count(conn, 3).outcome is PASS
     conn.execute("UPDATE accounts SET display_name = 'Alexa Sokolov' WHERE id = ?", (SAVED,))
-    assert count(conn).outcome is PASS
+    assert "-> also" not in count(conn).detail
+    assert count(someone_elses(conn, SAVED)).outcome is PASS
 
 
 def test_so_is_the_one_other_person_of_a_chat_called_so() -> None:
@@ -707,7 +714,8 @@ def test_so_is_the_one_other_person_of_a_chat_called_so() -> None:
         "INSERT INTO accounts VALUES ('a:third', 'p1', 'x', NULL, 'SMS', '+19195550177', NULL)"
     )
     conn.execute("INSERT INTO message_recipients VALUES ('m:s1', 'a:third', NULL)")
-    assert count(conn).outcome is PASS
+    assert "-> also" not in count(conn).detail
+    assert count(someone_elses(conn, SAVED, "a:third")).outcome is PASS
 
 
 # ---------------------------------------------------------------- the side a count is about
@@ -715,7 +723,8 @@ def test_so_is_the_one_other_person_of_a_chat_called_so() -> None:
 
 def test_a_count_of_what_the_account_sent_counts_the_saved_number_too() -> None:
     sent = {"account_ids": [SHOWN], "sent_by": [SHOWN]}
-    assert count(case(None), 1, **sent).outcome is PASS  # m:in, and nothing else that day
+    alone = someone_elses(case(None), SAVED)
+    assert count(alone, 1, **sent).outcome is PASS  # m:in, and nothing else that day
     r = count(case(), 1, **sent)
     assert r.outcome is OPEN and "m:s1" in r.record_ids, text(r)
     # what the phone's user sent is not the other number's

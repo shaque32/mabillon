@@ -13,7 +13,7 @@ import pytest
 from core.contracts import CheckOutcome
 from core.ingest.account_codes import encoder
 from eval.fidelity.check_statements import Statements
-from tests.checks.helpers import check, window
+from tests.checks.helpers import check, someone_elses, window
 from tests.checks.test_unit import A, B, build, without_undated_row
 
 PASS, FAIL, OPEN = CheckOutcome.PASS, CheckOutcome.FAIL, CheckOutcome.INCONCLUSIVE
@@ -281,7 +281,7 @@ def test_no_contact_stays_open_with_anyone_a_group_call_names(tmp_path, way):
 
 def test_a_group_call_holds_nothing_open_for_someone_it_does_not_name():
     """The record says who was on it, so a claim about anyone else is decided as before."""
-    conn = group_call(second="a:p1:y")
+    conn = someone_elses(group_call(second="a:p1:y"), "a:p1:x", "a:p1:y")
     for ask in (lambda: absent(conn, "call"), lambda: counted(conn, "eq", 0)):
         r = ask()
         assert SEVERAL not in r.detail and "call:p1:1" not in r.detail
@@ -379,7 +379,7 @@ def test_the_phones_own_number_beside_another_persons_on_one_side(way, side, hel
     """Two parties with no role and no owner's mark are listed on one side. Where the direction
     says that side is the other person's, the phone's owner (by the confirmed stipulation) is the
     side left empty, and the call names no third person."""
-    assert held_between_a_and_b(one_sided(way, side, "a:p1:x")) is held
+    assert held_between_a_and_b(someone_elses(one_sided(way, side, "a:p1:x"), "a:p1:x")) is held
 
 
 @pytest.mark.parametrize(("way", "side"), [("incoming", "callers"), ("outgoing", "callees")])
@@ -415,6 +415,7 @@ def test_a_group_call_a_third_person_placed_leaves_who_called_whom_alone():
     """Zed's call to both is no call from one of them to the other."""
     conn = group_call("incoming")
     stranger(conn, "a:p1:zed", "+15550006666")
+    someone_elses(conn, "a:p1:zed")
     conn.execute("UPDATE calls SET from_account_id = 'a:p1:zed'")
     sides = {"callers": ["a:p1:zed"], "callees": ["a:p1:b", "a:p1:own"]}
     listing(conn, calls_naming_several_on_a_side={"call:p1:1": sides})
