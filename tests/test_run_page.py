@@ -717,8 +717,11 @@ class Refused(Exception):
             "A cloud key that works.",
         ),
         (
-            Refused(400, "In order to access this model, your organization or workspace must "
-                         "have data retention enabled."),
+            Refused(
+                400,
+                "In order to access this model, your organization or workspace must "
+                "have data retention enabled.",
+            ),
             "this Anthropic account cannot use Claude Opus 5.6 with zero data retention until "
             "Anthropic approves it. Choose Claude Opus 5.5 or this computer in step 2 of Set up "
             "and run.",
