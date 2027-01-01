@@ -32,7 +32,6 @@ from core.audit.claim_words import (
     _KIND,
     _MORE,
     _OFFICIALS,
-    _SHORT,
     _TELLS,
     _THEIR_PHONE,
     _THEIRS,
@@ -113,12 +112,13 @@ _BEGINS = re.compile(
 )
 _BETWEEN = re.compile(
     r"\b(?:between|among|according to|(?:touch|contact|chats?|texts|calls?|messages|(?:text"
-    r"|message)(?= with (?!an? |no |the ))|spoke|talked|traffic|conversations?|exchanges?"
-    r"|exchanged|originated|is|was|were) with|signed|sender:|caller:|from:|to:) (?=\S)"
+    r"|message)(?= with (?!an? |no |the (?!\w+[,.;])))|spoke|talked|traffic"
+    r"|conversations?|exchanges?|exchanged|originated|is|was|were) with"
+    r"|signed|sender:|caller:|from:|to:) (?=\S)"
 )
 _PREDICATE = re.compile(
     r"\b(?:texts?|messages?|calls?|requests?|pleas?|words?) (?:was|were|is|are) (?=(?:the|an?|his"
-    r"|her|their) |[a-z]+['’]s\b|[\"“'‘]?[a-z]+[\"”'’]?[.,;]?$)"
+    r"|her|their|my|our|your|its) |[a-z]+['’]s\b|[\"“'‘]?[a-z]+[\"”'’]?[.,;]?$)"
 )
 _BLANK = frozenset(
     "blank empty short brief long outgoing incoming unread read sent sms mms emoji similar new"
@@ -221,7 +221,8 @@ _COPULA = re.compile(
     r"|(?:(?:(?<=[\d)-])|(?<=ending in ))\d{4}|@\w[\w.]*|\w\.[a-z]{2,4}"
     r"|\b\w*[a-z_]\d\w*) (?:(?:was|is|means|meant|equals|shows?) |: )(?=\S)"
     r"|\bcaller id (?:shows?|showed|says|said|reads?|was|is) (?=\S)"
-    r"|\b(?:one|person|party|sender|caller|user|whoever|someone|somebody)(?: [\w’'+().@-]+){1,6}?"
+    r"|\b(?:one|person|party|sender|caller|user|author|writer|texter|whoever|someone"
+    r"|somebody)(?: [\w’'+().@-]+){1,6}?"
     r" (?:was|is) (?=\S)"
 )
 _BESIDE_IT = re.compile(r", (?=(?:the|an?|his|her|their|this|that) )")
@@ -232,6 +233,22 @@ _STARTS = re.compile(  # nothing but the words of somebody since the clause bega
 )
 _NEEDS = re.compile(r"['’]s? (?:\w+ ){0,2}?(?:needs?|wish|asking|demands?|doing|plea)\b")
 _NOTHING_AFTER = re.compile(r"['’]s?(?=[.,;)]|$)")  # "the text was QUILL's"
+# "The text asking for 300 was Dana's": what a message asks or says ends where its own verb comes.
+_AFTER_WHAT_IT_SAYS = re.compile(
+    r"(?:\b(?:the|that|this|those|these|his|her|their|one|another)|(?:^|(?<=[.;:!?\0] ))\w+) "
+    r"(?:[\w'’-]+ ){0,4}?(?:texts?|messages?|sms|imessages?|requests?|calls?|notes?|needs?|asks?"
+    r"|words?|lines?|demands?|orders?|one)"
+    r"(?: to [\w+'’-]+)?"
+    r"(?: (?:that|which|who|whoever) \w+| \w+ing| for| about| of| with)\b"
+    r"[^.;]*? (?P<verb>(?!(?:only|just|all|not|really|down|to|out|that|the|one|be) )"
+    r"(?:(?:was|is|were|are|had|has|have|must|could|can|may|might|would|will|should"
+    r"|only|just|all|not|really|be|been|being|down to|to|out|that of"
+    r"|the \w+ of|one of)\b ?)+"
+    r"|remain(?:s|ed) |belong(?:s|ed|ing)? to |turn(?:s|ed) out to be |prove[sd]? to be "
+    r"|(?:seem|appear|look)(?:s|ed)? to be |(?:came|comes|stem(?:s|med)|originate[sd]?|traces?) )"
+    r"(?=\S)"
+)
+_ENDS = re.compile(r"[.;!?][\"”'’)]* +(?=[A-Z\"“])")
 _SEES = re.compile(
     r"\b(?:saw|sees?|seen|shows?|showed|had|has|have|let|made|heard|hears?|watched|got|gets?"
     r"|records?|recorded|captures?|captured|finds?|found|has) (?=\S)"
@@ -305,6 +322,10 @@ class _Doer:
                 (x.start() for x in _TELLS_AGAIN.finditer(self.t, m.start(), m.end())), m.end()
             )
             self.content.append((m.start() + 1, end))
+        self.after = [
+            (*m.span("verb"), (x.start() if (x := _ENDS.search(w.claim, m.end())) else w.end))
+            for m in _AFTER_WHAT_IT_SAYS.finditer(self.t)
+        ]
         tied = [a for o in on for a in o.of(EITHER) if a.tied]
         self.names = {n for a in tied for n in a.called} | {n for o in on for n in o.held}
         for names in w.persons.values():  # other names an expert gave the same person
@@ -322,15 +343,8 @@ class _Doer:
         self.people = {
             x for names in w.persons.values() for n in names for x in words_of(n)
         } | _list("first_names")
-        # what a message says, but for anything that may be a name in it
-        self.text = {
-            f for r in w.rows[:200] for x in words_of(r.text or "") for f in _forms(x)
-        }  # fmt: skip
-        self.text |= {whole for x in self.text if (whole := _SHORT.get(x))}
-        self.text -= self.people
-        self.loose = self.text - _list("people") - _MORE
         strict = copy(w)
-        strict.held = self.words | self.text
+        strict.held = set(self.words)  # what a message says explains nothing but what it says
         strict.run, strict.searched, strict.sides = "", set(), set(self.words)
         strict.case = {x for x in w.case if x not in self.people or x in self.words}
         strict.digits = []
@@ -362,9 +376,6 @@ class _Doer:
             x.text in self.names
             or bool(said)
             and set(said) <= self.words
-            or bool(said)
-            and not self.stored_part(said)
-            and set(said) <= self.words | self.text
             or "".join(said) in self.stored
         )
 
@@ -374,22 +385,15 @@ class _Doer:
         return any(whole in x for x in self.stored)
 
     def told(self, a: int) -> bool:
+        if any(x <= a < z for x, _, z in self.after):
+            return False
         return any(x <= a < y for x, y in self.content)
 
     def hits(self) -> Iterator[Hit]:
         for h in (*self.strict.people(), *self.strict.names()):
             w = self.t[h.start : h.end].casefold()
             ws = set(words_of(w))
-            common = ws <= self.w.held and (
-                not self.claimed(h.start) and w in _list("english") or self.a_group(h.start, h.end)
-            )
-            if (
-                w in _ANYBODY
-                or common
-                or self.w.together(w)
-                and not ws & self.people
-                and not (self.stored_part(words_of(w)))
-            ):  # the places below ask more of it
+            if w in _ANYBODY or ws <= self.w.held and self.a_group(h.start, h.end):
                 continue
             if not self.told(h.start) and not self.inside(h.start):
                 yield Hit("doer:" + h.rule, h.start, h.end)
@@ -466,24 +470,23 @@ class _Doer:
                 ):
                     continue  # "to meet", "by asking"
                 if word == "according to":
-                    yield from self.right(m.end(), False, "", False)
+                    yield from self.right(m.end(), False, False)
                     continue
                 one = first[0].casefold()
-                its_own = one in self.loose | _BLANK or re.search(r"\w\w(?:ed|ing|en)$", one)
+                its_own = one in _BLANK or re.search(r"\w\w(?:ed|ing|en)$", one)
                 if rx is _PREDICATE and its_own and one not in self.people:
                     continue  # "The message was blank."
                 if rx in (_BEGINS, _BETWEEN, _ROW_END) and self.told(m.end()):
                     continue
-                said = word if self.told(m.start()) else ""
                 if re.search(r"\bhereinafter ?$", t[: m.end()]) or t.startswith(
                     "hereinafter", m.end()
                 ):
                     continue
-                if said == "by" and self.done_by(m.start(), first[0]):
-                    continue
-                yield from self.right(
-                    m.end(), rx is _COPULA, said, rx in (_BEGINS, _BETWEEN, _ROW_END)
-                )
+                yield from self.right(m.end(), rx is _COPULA, rx in (_BEGINS, _BETWEEN, _ROW_END))
+        for a, b, _ in self.after:
+            if w.at <= a < w.end and re.search(r"(?:be|been|is|was|were|are|of|to|not|all|just"
+                                               r"|only|remain\w+) $", t[a:b]):  # fmt: skip
+                yield from self.right(b, True, False)
         for m in _W.finditer(t, w.at, w.end):
             v = m[0].casefold()
             told = self.told(m.start())
@@ -521,8 +524,7 @@ class _Doer:
                 yield from self.left(m.start())
         for m in _A_ONE.finditer(t, w.at, w.end):
             v = m[1].casefold()
-            its_own = v in self.loose and re.search(r"\bmeans?t? $", t[: m.start()])
-            if not its_own and not self.told(m.start()) and not self.fine(m.start(1), v):
+            if not self.told(m.start()) and not self.fine(m.start(1), v):
                 yield Hit("doer:slot", m.start(1), m.end(1))
         for m in _SEES.finditer(t, w.at, w.end):  # "QUILL saw the help ask for 300"
             n = re.compile(r"((?:[\w'’-]+ ){1,4}?)(ask|text|call|want|need|tell|write|say|send"
@@ -531,18 +533,6 @@ class _Doer:
             noun = n and n[2] in _THINGS and not _A_NOUN_TOO.match(w.claim[n.end() :])
             if n and not noun and not self.told(m.start()):
                 yield from self.left(n.end(1))
-
-    def done_by(self, a: int, v: str) -> bool:
-        """ "that Dana had been hit by Otto": an act the message tells of, and no message sent."""
-        m = re.search(r"([a-z]+) $", self.t[:a])
-        known = words_of(re.sub(r"['’]+s?$", "", v))
-        return bool(
-            m
-            and not self.verb(m[1])
-            and not re.fullmatch(r"\d.*|need|needs|request|for|texts?|calls?|messages?|one", m[1])
-        ) and bool(
-            known and set(known) <= {x for r in self.w.rows[:200] for x in words_of(r.text or "")}
-        )
 
     def acts(self, word: str, v: str, at: int, end: int) -> bool:
         """A verb after "to", or a word in -ing after "by": nobody."""
@@ -559,7 +549,7 @@ class _Doer:
             self.w.verb(v) or v in ("be", "see") or ings & _list("english")
         )
 
-    def right(self, at: int, is_: bool, told: str, begins: bool) -> Iterator[Hit]:
+    def right(self, at: int, is_: bool, begins: bool) -> Iterator[Hit]:
         """The words of whoever stands right of a place."""
         head, last = None, at
         if begins and re.match(
@@ -630,7 +620,7 @@ class _Doer:
                     break
                 if not n and (begins or re.search(r"(?:ed|ing)$", v)):
                     return
-            if not (self.fine(m.start(), v) or self.said(told, v, begins)):
+            if not self.fine(m.start(), v):
                 yield Hit("doer:slot", m.start(), m.end())
                 return
             joined = begins and not n and re.match(r" (?:and|or|&) ", self.t[m.end() :])
@@ -640,12 +630,7 @@ class _Doer:
             head = (m, n, v)
             if not n and v in _PRONOUNS:
                 break  # "calling it nice"
-        if (
-            head
-            and head[1]
-            and head[2] in _ONLY_BESIDE | {"date"}
-            and not (self.said(told, head[2], begins))
-        ):
+        if head and head[1] and head[2] in _ONLY_BESIDE | {"date"}:
             m, _, v = head
             if v != "date" or not re.search(r"\b(?:that|this|same) $", self.t[: m.start()]):
                 yield Hit("doer:slot", m.start(), m.end())
@@ -666,15 +651,6 @@ class _Doer:
         known = v in self.people | _list("people") | _MORE
         joined = re.match(r",? (?:and|or|&) ", self.t[m.end() :])  # "moose and QUILL were in touch"
         return known or bool(joined) or len(v) == 1 or v not in _list("english")
-
-    def said(self, prep: str, v: str, begins: bool) -> bool:
-        """A word of the message's own: "to be taken from the garage", "The bell was his"."""
-        if v not in self.loose:
-            return False
-        near = rf"\b{prep} (?:[a-z]+ ){{0,2}}?{re.escape(v)}"
-        return begins or bool(
-            prep and any(re.search(near, (r.text or "").casefold()) for r in self.w.rows[:200])
-        )
 
     def left(self, at: int) -> Iterator[Hit]:
         """The words of whoever stands left of a place."""
@@ -727,8 +703,6 @@ class _Doer:
                 return  # "the two exchanged texts"
             if gap == "," and not _STARTS.search(before):
                 return
-            if passive and v in self.loose:
-                return  # "The text about the lamp was sent", "The picnic was announced"
             if not self.fine(m.start(), v) or (
                 seen == 1 and v in _ONLY_BESIDE and re.search(rf"{_DET}$", before)
             ):
