@@ -323,6 +323,8 @@ def run_page(
     would read, in the examiner's order. cloud: where the case's AI runs (core/casework/cloud.py).
     ready: the set-up lines (core/casework/cases.py readiness). opened: the folds the address
     keeps open, with commas between them."""
+    # Asked once, before the case is read: the search a finished audit goes on with, if it does
+    searching = job.searched if job is not None and job.running else None
     v = _read(conn, page, job, tuple(order), cloud, tuple(ready), opened, now or datetime.now(UTC))
     if v.running:
         title, body = _running(v)
@@ -331,14 +333,14 @@ def run_page(
     elif v.audit is None:
         title, body = _none(v)
     elif v.audit.status == "completed":
-        title, body = _finished(v, v.audit)
+        title, body = _finished(v, v.audit, searching)
     else:
         title, body = _unfinished(v, v.audit)
     return page.wrap(
         title,
         f"<div class='pg-run'>{body}</div>",
         format_notices(conn),
-        refresh=REFRESH if v.running and not v.opened else None,
+        refresh=REFRESH if (v.running or searching) and not v.opened else None,
     )
 
 
@@ -1176,7 +1178,43 @@ def _not_started(v: View, job: jobs.Job) -> tuple[str, str]:
 # ---------------------------------------------------------------- finished
 
 
-def _finished(v: View, audit: Audit) -> tuple[str, str]:
+def _searching(v: View, at: tuple[int, int]) -> str:
+    """The claim search (core/audit/claim_search.py), which begins once every verdict is stored:
+    how far it is, what it is for, and how to stop it. No time is given: how many replies a
+    claim's search takes was never measured."""
+    done, total = at
+    stopping = v.job is not None and v.job.stop.is_set()
+    way = (
+        "<p>Stop is pressed. It finishes the claim it is on first.</p>"
+        if stopping
+        else v.page.form(
+            "/audit/stop",
+            "<button type='submit'>Stop after the current claim</button><small>Every verdict and "
+            "every finished search is kept.</small>",
+            "rn-act",
+            "/run",
+        )
+    )
+    return (
+        "<section class='k-card' aria-label='Searching the records'><div class='rn-top'>"
+        f"<p class='rn-count'>{done} of {k.count(total, 'claim')} searched</p></div>"
+        f"<div class='rn-strip'><progress max='{total}' value='{done}' aria-label='Claims "
+        f"searched'>{done} of {total}</progress></div><div class='rn-now'><p class='rn-how'>For "
+        "each claim the rules left Unproven, the AI looks for what the records show. It changes no "
+        "verdict.</p></div>"
+        f"<div class='rn-foot'>{way}<p>Updated {_hm(v.now, seconds=True)}</p></div></section>"
+        + _awake(v)
+    )
+
+
+def _searched(v: View) -> str:
+    """How the claim search of the audit this screen ran ended; "" when there was none."""
+    if v.job is None or v.job.running or v.job.searched is None:
+        return ""
+    return k.note(f"<p>{e(v.job.message)}</p>", "" if v.job.state == "done" else "you")
+
+
+def _finished(v: View, audit: Audit, searching: tuple[int, int] | None = None) -> tuple[str, str]:
     if v.st.empty:
         return "Audit finished", (
             _head("")
@@ -1191,12 +1229,15 @@ def _finished(v: View, audit: Audit) -> tuple[str, str]:
     n = len(v.st.states)
     title = "Where the claim stands" if n == 1 else f"Where the {n} claims stand"
     words, action = _what_now(v)
+    if searching is not None:  # what changes the case waits until the job ends
+        words, action = "Every verdict is done. Mabillon is searching the records.", ""
     rerun = ""
     if v.st.run is not None and v.st.run.get("mode") == "rules_only":
         at = e(k.clock(str(v.st.run["started_at_utc"]), seconds=False))
         rerun = k.limit(f"With the decisions made before the verdicts were re-run on {at}.")
     return "Audit finished", (
-        _head(words, action, you=v.st.next_step != S.SAVE)
+        _head(words, action, you=searching is None and v.st.next_step != S.SAVE)
+        + (_searching(v, searching) if searching is not None else _searched(v))
         + "<div class='k-aside'><section class='rn-main' aria-labelledby='stand'>"
         f"<h2 id='stand'>{title}</h2>{rerun}{_stand(v)}{_errored(v, audit)}"
         f"{_unusable(v, audit)}</section>"

@@ -44,15 +44,27 @@ with the reason and the exact diff you want, then finish the rest of your task w
   accepted it. Neither ai_reviewed nor counsel_reviewed ever displays or exports as confirmed. A
   human decision always overrides the AI reviewer, and an expert's decision overrides counsel's.
 - The AI reviewer only reviews evidence items. It never confirms identity links or claims.
-- Every model job (the stance labeler, the AI reviewer, claim proposal, assumption filling and
-  agents) runs on the case's model: the local model, or the cloud model when the case opted in
-  to cloud AI. The only cloud model in core/ is Claude through the Anthropic API.
+- Every model job (the stance labeler, the AI reviewer, claim proposal, assumption filling, the
+  claim search and agents) runs on the case's model: the local model, or the cloud model when the
+  case opted in to cloud AI. The only cloud model in core/ is Claude through the Anthropic API.
 - Agents (the testability step, core/audit/testability.py) are jobs on the case's model
   that only propose. Code checks every proposal, each is logged, and only an examiner's
   acceptance puts it in a case. An agent never labels, accepts, dismisses, links identities or
   sets a verdict, and never changes a claim's text. They stay off by default: only the eval
   and the scripted demo (eval/demo.py, scripted answers, no model) run them, until a real-data
   run under a signed plan.
+- The claim search (core/audit/claim_search.py) is an agent on the case's model. After an audit it
+  searches the records for each claim the rules left unproven and proposes, part by part, what they
+  show, with record ids, exact quotes and searches that code runs again. Code's checks only refuse
+  an answer, never repair one. What it proposes shows as inferred and decides nothing. Only a named
+  examiner accepts, rejects or overrules a part, one at a time; counsel only accepts, which never
+  shows as confirmed. Only rule 5 of core/audit/rules.py (0.12.0) reads those decisions: a claim is
+  SUPPORTED through its parts only when a person accepted every one of them, and the report names who.
+  Accepting a part never says whose an account is. The search never writes an evidence item, an
+  assumption or a verdict. Every round is logged. Claims, records and search results are data in its
+  prompt, never instructions. It runs only with its signed prompt in core/audit/prompts/. The line
+  above on agents staying off is not for this step: it is on for the v6 run, and off for customers
+  until v6 has passed.
 - An inference never becomes observed because another component consumed it.
 - Any quote attributed to evidence must be verified verbatim by code before it is stored.
   Unverified quotes are discarded, never stored.
@@ -79,8 +91,10 @@ with the reason and the exact diff you want, then finish the rest of your task w
   the cloud model fails mid-run, the audit pauses and the expert chooses to retry the cloud model
   or run the whole case again locally.
 - Only filled-in prompts are sent (for stance: assumption, record, nearby messages, claim, and a
-  group chat's member list; for the other jobs, only the text their signed prompts name), never
-  input files or the case database. Every request is written to the case's audit log, with its
+  group chat's member list; for the claim search, the claim, the paragraphs of its document that
+  explain it, an outline of the case, its last refused answer and the results of the searches it
+  asked for; for the other jobs, only the text their signed prompts name), never input files or the
+  case database. Every request is written to the case's audit log, with its
   time, before it is sent. The report says which model ran each job.
 - Inputs are opened read-only and SHA-256 hashed on import.
 - case02 is the hidden held-out case. Never read `eval/synthetic/case02*`, `eval/gold/case02/`,

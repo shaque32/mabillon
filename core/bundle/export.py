@@ -30,8 +30,14 @@ examiner includes it (PARTS; "all" is the whole case):
     irrelevant   evidence items the model labelled irrelevant, likewise
     prompts      model calls no shipped item or AI review rests on, and every cloud.sent entry
                  (they hold the prompts sent)
-    records      the rest of the phone: every record, thread and account no shipped row cites
-    history      earlier audit runs' assumptions, checks, evidence, reviews and verdicts
+    records      the rest of the phone: every record, thread and account no shipped row cites,
+                 and what the claim search asked and proposed (claim_search.round and
+                 claim_search.answer entries). Its model calls and cloud.sent entries print those
+                 records too, so they take both parts: prompts and records. The parts of a claim as
+                 the exported verdicts read them (claim_search.parts entries: rule 5, rules 0.12.0)
+                 are always held, decided or not, with the records they cite
+    history      earlier audit runs' assumptions, checks, evidence, reviews and verdicts, and
+                 their claim_search.parts entries
     feedback     the expert's flags about Mabillon (flag.add, flag.withdraw entries)
     activity     the examiner's page views (view entries, core/review/activity.py), which name
                  the evidence items and records each page listed
@@ -69,7 +75,7 @@ from pathlib import Path
 from typing import Any
 
 from core import build, db, encryption, pipeline
-from core.audit import invariants, quotes, rules
+from core.audit import claim_search, invariants, parts_of_claim, quotes, rules
 from core.bundle import sealed
 from core.contracts import CONTRACTS_VERSION, EvidenceStatus, Stance, canonical_json
 from core.db import apply_schema
@@ -98,7 +104,7 @@ FORMAT = "baker-reproducibility-bundle"  # a format id: keeps the development na
 # (person_id), who is no longer always the phone's first user. A verify-bundle from before 1.7.0
 # reads the first as one that replaced the override, and looks for the person of the second under
 # the phone's own id, so it fails a bundle that holds either.
-BUNDLE_VERSION = "1.7.0"
+BUNDLE_VERSION = "1.8.0"
 EXPORT_ACTION = "bundle.export"
 MANIFEST = "bundle.json"
 METHOD = "METHOD.md"
@@ -364,6 +370,15 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
                 )
             )
         keep["model_calls"] = {r for i, r in calls.items() if i in behind}
+    elif "records" not in inc:  # the claim search's prompts print records that no item cites
+        keep["model_calls"] = {
+            r
+            for (r,) in conn.execute(
+                "SELECT rowid FROM model_calls WHERE model_run_id NOT IN"
+                " (SELECT id FROM model_runs WHERE purpose = ?)",
+                (claim_search.PURPOSE,),
+            )
+        }
 
     # Records: those the shipped rows cite, with the rows shown beside them.
     if "records" not in inc:
@@ -379,6 +394,9 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
         # and those the report lists because the model gave no usable answer about them
         unanswered = (run.get("no_answer") or {}).values()
         cited += [str(x) for ids in unanswered for x in ids[: status.NO_ANSWER_SHOWN]]
+        for _s, _a, _c, act, p in log:  # the parts of claims the verdicts read (rule 5)
+            if act == parts_of_claim.PARTS_ACTION and (history or p.get("run_id") in runs):
+                cited += [str(r["record_id"]) for x in p["parts"] for r in x["records"]]
         for rid in cited:
             table = _table_of(rid)
             if table:
@@ -431,12 +449,19 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
 
     # The audit log: every entry, less those about rows left out.
     withheld_log: dict[int, dict[str, str]] = {}
+    of_search = claim_search.sent(conn)
     for seq, at, actor, action, p in log:
         why = None
         if action == "cloud.sent" and "prompts" not in inc:
             why = "prompts"
+        elif action == "cloud.sent" and "records" not in inc and of_search(p.get("request")):
+            why = "records"
         elif action in ("evidence.decide", withheld.ACTION) and p.get("evidence_id") not in kept_ev:
             why = left.get(str(p.get("evidence_id")), "history")
+        elif action in claim_search.PROPOSALS and "records" not in inc:
+            why = "records"
+        elif action == parts_of_claim.PARTS_ACTION and not history and p.get("run_id") not in runs:
+            why = "history"
         elif action.startswith("flag.") and "feedback" not in inc:
             why = "feedback"
         elif action == activity.VIEW and "activity" not in inc:
@@ -467,6 +492,7 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
             cid
             for _s, _a, _c, act, p in log
             if act == pipeline.CLAIM_ACTION
+            or (act == claim_search.ROUND_ACTION and "records" in inc)
             for cid in entry_calls(p)
         }
         lines += [
@@ -691,6 +717,7 @@ def derived(
         "timeline_settings": {"tolerance_min": tl.tolerance_min, "gap_hours": tl.gap_hours},
         "audit_log": {"entries": seq, "last_seq": seq, "last_hash": last},
         "withheld": {k: kinds.count(k) for k in ("evidence", "model_call", "audit_log")},
+        "claim_parts": parts_of_claim.tally(conn, str(run["run_id"])),
     }
 
 
@@ -707,7 +734,7 @@ def claim_entries(conn: sqlite3.Connection, run: dict[str, Any]) -> dict[str, di
 
 
 def entry_calls(entry: dict[str, Any]) -> list[str]:
-    """The model calls a claim entry names (pipeline.claim's model_calls)."""
+    """The model calls an entry names (pipeline.claim's and claim_search.round's model_calls)."""
     digest = entry.get("model_calls")
     ids = digest.get("ids") if isinstance(digest, dict) else None
     return [str(i) for i in ids] if isinstance(ids, list) else []
@@ -740,6 +767,27 @@ def contents(conn: sqlite3.Connection) -> dict[str, int]:
         else 0
         for table, _cols in schema_tables()
     }
+
+
+def parts_line(n: dict[str, int]) -> str:
+    """What a bundle holds of the claim search's parts of claims, in every scope: a part nobody
+    accepted goes out too, with the text of its records, so the examiner is told. Said before
+    the export is confirmed and in the method note."""
+    said = []
+    if n.get("claims"):
+        said.append(
+            f"Whether anybody accepted them or not, the bundle holds the parts of {n['claims']} "
+            "claim(s) the claim search answered, with the text of the records they cite: "
+            f"{n['accepted']} accepted, {n['rejected']} rejected, "
+            f"{n['own_finding']} settled by an expert's own finding, {n['not_decided']} not "
+            "decided."
+        )
+    if n.get("other_decisions"):
+        said.append(
+            f"It holds {n['other_decisions']} decision(s) on parts of claims that no verdict in "
+            "it read, with the expert's reasons."
+        )
+    return " ".join(said)
 
 
 def describe(counts: dict[str, int], scope: Plan | None = None) -> str:
@@ -787,7 +835,12 @@ def preview(conn: sqlite3.Connection, include: tuple[str, ...]) -> str:
     if run is None or run.get("partial"):
         return describe(contents(conn))
     scope = plan(conn, run, include)
-    return describe(contents(conn), scope) + _names_added(conn, run, scope)
+    parts = parts_line(parts_of_claim.tally(conn, run["run_id"]))
+    return (
+        describe(contents(conn), scope)
+        + (f" {parts}" if parts else "")
+        + _names_added(conn, run, scope)
+    )
 
 
 def _names_added(conn: sqlite3.Connection, run: dict[str, Any], scope: Plan) -> str:
@@ -1169,9 +1222,12 @@ def labelled_by(manifest: dict[str, Any]) -> list[str]:
 
 def scope_lines(manifest: dict[str, Any]) -> list[str]:
     """What the bundle holds and leaves out, for the method note."""
-    scope = manifest["scope"]
+    scope, parts = manifest["scope"], parts_line(manifest["claim_parts"])
     if scope == FULL:
-        return ["The whole case: every row of every table and every audit-log entry."]
+        return [
+            "The whole case: every row of every table and every audit-log entry.",
+            *(["", parts] if parts else []),
+        ]
     left = [p for p in PARTS if p not in scope["included"]]
     w = manifest["withheld"]
     return [
@@ -1179,6 +1235,7 @@ def scope_lines(manifest: dict[str, Any]) -> list[str]:
         "",
         *(f"- {p}: {report_html.SCOPE_PARTS[p]}." for p in left),
         "",
+        *([parts, ""] if parts else []),
         f"Rows left out, by table: {', '.join(f'{t} {n}' for t, n in scope['left_out'].items())}"
         ". withheld.jsonl lists, by SHA-256, the "
         f"{w['evidence']} evidence items and {w['model_call']} model calls left out that the "

@@ -240,8 +240,9 @@ class NearMiss:
     def other_side(self, _: re.Match[str]) -> None:
         by = self.params.get("sent_by") or self.params.get("called_by") or [""]
         mine = "SELECT device_id IS NOT NULL FROM accounts WHERE id = ?"
-        # a person is the phone's owner by the stipulation, and else by nobody's word here
-        claimed = self.one(mine, by[0]) if by[0].startswith("acct:") else by[0].endswith(":owner")
+        # a person is a phone's user by an examiner's statement, and else by nobody's word here
+        user = "SELECT COUNT(*) FROM stipulations WHERE person_id = ? AND status != 'rejected'"
+        claimed = self.one(mine, by[0]) if by[0].startswith("acct:") else self.one(user, by[0])
         placed = self.by_owner(self.id)
         self.expect(placed is not None and placed != bool(claimed), "the claim's caller placed it")
 

@@ -108,7 +108,11 @@ class AbsenceCheck(TemplateCheck):
     # 1.4.11: contact between a party and an account no confirmed link ties to anyone may be with
     # the other party, so nothing is absent past it (`untied_rows`; Claude duet on #411). A
     # party given as a number or an id is that account alone.
-    version = "1.4.11"
+    # 1.4.12: that other party may be the phone's own number, which its records leave blank, or a
+    # number the phone's own may write another way ("2125550111"; merge lane on #422).
+    # 1.4.13: a side a record leaves blank may be a number in another spelling also where the
+    # phone's own line is the other party's (Grok on #425).
+    version = "1.4.13"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -472,7 +476,7 @@ class AbsenceCheck(TemplateCheck):
                 for r in unplaced
                 + sideless[:SIDELESS_SHOWN]
                 + several[:SIDELESS_SHOWN]
-                + untied_cited(nobodys)
+                + untied_cited(data, nobodys, (a_ids, b_ids))
             ],
             sources,
         )

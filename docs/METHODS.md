@@ -1,14 +1,14 @@
 # Mabillon: methods note
 
 How Mabillon reaches each finding, for an examiner who uses it and may need to describe it. This note
-describes Mabillon as it is on `main` (verdict rules 0.4.0, as of 2026-10-29). Every report names the
+describes Mabillon as it is on `main` (verdict rules 0.11.0, as of 2027-01-01). Every report names the
 rule version, quote-check version, prompt versions and model file that produced it; read this note against those.
 
 Mabillon is a tool that helps an examiner check claims. It does not replace the examiner's own review
 of the source data, and nothing in a Mabillon report is an opinion. Any opinion is the examiner's.
 
-This note contains no accuracy figures. Mabillon has been measured only on synthetic data, and no
-figure will be published until it has been measured on real extractions.
+This note contains no accuracy figures. Mabillon has been measured only on synthetic data and public
+test phones, and no figure will be published until it has been measured on real extractions.
 
 ## 1. What Mabillon does
 
@@ -20,9 +20,9 @@ finish has no verdict and shows "Labeling incomplete" until the run resumes.
 
 ## 2. The flow: claim, assumption, check, rules
 
-**Import.** Each input file (Cellebrite Excel, PDF or UFDR; Magnet AXIOM XML or Excel; the
-government PDF) is opened read-only and SHA-256 hashed. Every record Mabillon stores carries a
-`source_ref` pointing to where it came from in that file (a sheet and row, a page and table cell,
+**Import.** Each input file (Cellebrite Excel, PDF or UFDR; Magnet AXIOM XML or Excel; iLEAPP
+or ALEAPP output; the government PDF) is opened read-only and SHA-256 hashed. Every record
+Mabillon stores carries a `source_ref` pointing to where it came from in that file (a sheet and row, a page and table cell,
 or an XML locator). Times are stored in UTC with the original offset and the raw value as printed.
 Each phone-report import records its **coverage**: whether the source is a full extraction or an
 examiner-curated report, and complete counts of what the importer skipped or could not read, with
@@ -30,8 +30,8 @@ the locations of up to 50 per reason (a longer list is cut off, and the count sh
 The government PDF has no coverage record (the setup page shows "not applicable"): text the
 reader drops, such as page furniture, is not counted.
 
-**Claims.** The local language model proposes atomic claims, one paragraph at a time. The examiner
-accepts, edits or removes each one and may add their own. The audit cannot start while a proposal
+**Claims.** The case's language model, in the cloud or on this computer as the examiner chose,
+proposes atomic claims, one paragraph at a time. The examiner accepts, edits or removes each one and may add their own. The audit cannot start while a proposal
 is undecided. The final claim list is the examiner's.
 
 **Assumptions.** Each claim is broken into the facts that must all be true for it to hold, using
@@ -45,9 +45,9 @@ document or the case data, or the proposal is refused.
 (with time zones), the weekday, counts, and absence. A check passes, fails or is inconclusive, and
 records what it examined. No model is involved.
 
-**Evidence.** A claim the checks already settle (a failed check on a core assumption) skips this
-step: no records are retrieved or labeled for it, and its verdict rests on the recorded checks. For
-each assumption of every other claim, Mabillon retrieves candidate records with structured filters and
+**Evidence.** A claim the checks already settle (a failed check on a core assumption, other than a
+count) skips this step: no records are retrieved or labeled for it, and its verdict rests on the
+recorded checks. For each assumption of every other claim, Mabillon retrieves candidate records with structured filters and
 keyword ranking, with the surrounding messages and the other phone's copy where one exists. A
 language model labels each (assumption, record) pair: supports, contradicts, complicates or
 irrelevant, with a quote and a short rationale. **The quote must appear character for character in
@@ -80,8 +80,20 @@ the examiner's decisions into a verdict. No model decides a verdict. In brief (r
   core time, rules 0.7.0, rules 3d' and 3d'') are described in section 3.
 - **Unproven** otherwise, naming each assumption left uncovered.
 
+**A named near miss.** When one record says nearly what the claim says, or the claim's weekday and
+date do not match, Mabillon shows it. It contradicts the claim only once the examiner confirms that it
+is the record or date the claim means.
+
+**A disputed count.** When the examiner dismisses some of the records a count included, the count is
+read again without them. A number that no longer stands leaves the claim Unproven.
+
+**The phone's time zone.** A claim that writes no zone, in a document that states none, is read in
+the zone the phone's file states. When another zone would change a result, that result waits until the
+examiner says that the phone kept that zone. Until then the claim stays Unproven.
+
 **Invariants.** After the rules run, separate code re-checks every decision against the stored
-records: quotes verbatim, every Supported backed by examiner-accepted evidence. If any check fails,
+records: quotes verbatim, every Supported backed by evidence the examiner or defense counsel
+accepted, or by checks that all passed. If any check fails,
 the claim's results are rolled back and the run stops.
 
 ## 3. The expert gate
@@ -104,7 +116,7 @@ examiner or counsel
 accepted a supporting item on an observed record of a core assumption. The label
 is listed for the examiner. Any other open "complicates" or "contradicts" still blocks. Otherwise the screen
 asks "Support found: do you agree?". An optional
-AI reviewer may sort evidence for the examiner, but in this version its acceptance covers
+AI reviewer, on the case's model, may sort evidence for the examiner, but in this version its acceptance covers
 nothing and never makes a claim Supported. Identity links between accounts and people stay
 proposed until the examiner confirms them. Every examiner action (accept, dismiss, reopen, confirm,
 override) is written to the hash-chained audit log under the examiner's name, an override with its
@@ -121,9 +133,10 @@ change no verdict. The report shows the per-claim activity table only when the e
 includes it for the case (off by default); that choice is itself an audit-log entry, and the
 report says when the table is left out.
 
-The examiner can also override any verdict directly, including to Supported. An override bypasses
-the rule prerequisites above: it needs a note, and the screen and report show it as the examiner's
-own decision with that note, not as a rule outcome.
+The examiner can also override any verdict, with a note. An override to Supported is refused until
+the examiner has accepted at least one supporting record, unless the rules had already supported the
+claim by checks alone. The screen and report show an override as the examiner's own decision with
+that note, not as a rule outcome.
 
 ## 4. What each verdict means, and doesn't
 
@@ -153,6 +166,7 @@ Check results and claims carry none; a check result names the records it searche
 | derived | Computed deterministically from observed data (for example, local time from UTC and offset) |
 | inferred | Produced by a model; shown with its uncertainty and never treated as observed |
 | ai_reviewed | Accepted by the AI reviewer; never shown or exported as confirmed |
+| counsel_reviewed | Accepted by a named defense lawyer; work product, never shown or exported as confirmed |
 | confirmed | Accepted by the examiner, with their name in the audit log |
 
 An inference never becomes observed because another step used it.
@@ -182,7 +196,8 @@ from each report you deliver: that is the anchor no one can change.
 2. **Forwarded and quoted messages** fail closed. A message the UFDR or Excel report marks as
    forwarded, or that carries a forwarded or quoted original, can neither support nor contradict a
    claim, checks resting on it are inconclusive, and the claim page and report warn. Its sender
-   field still shows the forwarder, and the embedded original is not imported.
+   field still shows the forwarder. An original held inside it is imported as a record of its own, is
+   marked, and fails closed the same way.
 3. **Quote check on older runs.** Since #76 (quote check 1.2.0) the check reads contacts and calls
    exactly as the model is shown them. An audit run before that may have discarded correct
    labels on contacts and calls, including contradicting ones; run a new full audit on such a case.
@@ -194,7 +209,8 @@ from each report you deliver: that is the anchor no one can change.
 6. **No translation.** Non-Latin text is quoted in the original and flagged for a human reader.
 7. **What was never imported cannot be seen.** Messages an examiner left out of a curated report
    are not in the case.
-8. **Runtime** on current code is not measured.
+8. **Runtime** depends on the number of claims and on where the AI runs. The setup screen shows a rough
+   estimate. The only times published are for one synthetic test case.
 
 ## 7. Where this is enforced in code
 

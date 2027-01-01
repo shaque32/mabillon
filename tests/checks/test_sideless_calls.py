@@ -267,7 +267,7 @@ def test_an_exact_count_that_passes_never_makes_a_count_claim_supported_by_code(
                   claim_type=ClaimType.COUNT, status=ClaimStatus.ACCEPTED)  # fmt: skip
     v = decide_verdict(claim, [a], [], checks, load_stipulations(conn), "run")
     assert v.verdict is Verdict.UNPROVEN, v.reasons
-    assert any("an exact count needs an expert" in x for x in v.reasons), v.reasons
+    assert any("or an exact count, or an exchange of messages" in x for x in v.reasons), v.reasons
 
 
 def test_a_leapp_voicemail_row_is_named_where_it_holds_an_absence_open(tmp_path: Path) -> None:

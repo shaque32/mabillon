@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING, BinaryIO
 from urllib.parse import parse_qs, quote, urlsplit
 
 from core import db, encryption, pipeline
-from core.audit import zone_hold
+from core.audit import search_card, zone_hold
 from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_report_text
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
@@ -67,6 +67,8 @@ from core.contracts import (
     EvidenceStatus,
     ExcerptSplit,
     IdentityLinkStatus,
+    PartAction,
+    PartFinding,
     Verdict,
 )
 from core.db import CaseFileMissing, CaseLocked, connect_existing
@@ -200,6 +202,8 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/testability/decide": ("audit",),
     "/testability/confirm": ("audit",),
     "/near-miss/answer": ("audit",),
+    "/claim-search/decide": ("audit",),
+    "/claim-search/same-event": ("audit",),
     "/claims/propose": ("audit", "propose", "model_check"),
     "/model/check": ("audit", "propose", "model_check"),
     "/audit/start": ("audit", "propose", "model_check"),
@@ -220,6 +224,7 @@ NOT_DONE = {"/case/open": "Not opened", "/case/new": "Not made yet", "/claim/add
 # message shows only when the examiner opens another page first.
 AUDIT_STARTED = "The audit has started."
 AUDIT_STOPPING = "The audit stops after the claim it reads now. Finished claims are kept."
+SEARCH_STOPPING = "The search stops after the claim it is on now. Every verdict stands."
 NO_CASE_GET = {"/cases", account_page.HERE}
 HELP_GET = {"/help", "/help/bug-report.json"}  # with or without a case open
 NO_CASE_POST = {"/expert", "/case/new", "/case/open"}
@@ -960,9 +965,15 @@ class App:
         self._at_work = job if job is not None and job.running else None
         if job is not None and self._at_work is not None:
             busy = job.kind == "audit"
+            searched = job.searched  # read once: the job's thread moves it
             what = {
-                "audit": f"The audit is running: {job.done} of {job.total} claims finished. "
-                "<a href='/run'>See its progress</a>.",
+                "audit": (
+                    f"The audit is running: {job.done} of {job.total} claims finished."
+                    if searched is None
+                    else "The audit's verdicts are done. It is searching the records: "
+                    f"{searched[0]} of {searched[1]} claims searched."
+                )
+                + " <a href='/run'>See its progress</a>.",
                 "propose": f"The model is proposing claims: {job.done} of {job.total} "
                 "paragraphs. <a href='/setup'>See the claims</a>.",
                 "model_check": "Checking the model. <a href='/setup'>See the result</a>.",
@@ -1241,6 +1252,8 @@ class App:
             "/testability/decide": lambda: self._decide_repair(conn, f),  # type: ignore[arg-type]
             "/near-miss/answer": lambda: self._answer_near_miss(conn, f),  # type: ignore[arg-type]
             "/testability/confirm": lambda: self._confirm_agent_fail(conn, f),  # type: ignore[arg-type]
+            "/claim-search/decide": lambda: self._decide_claim_part(conn, f),  # type: ignore[arg-type]
+            "/claim-search/same-event": lambda: self._answer_same_event(conn, f),  # type: ignore[arg-type]
             "/model/check": lambda: self._check_model(),
             "/audit/start": lambda: self._start_audit(conn, f),  # type: ignore[arg-type]
             "/audit/stop": lambda: self._stop_audit(),
@@ -1484,6 +1497,61 @@ class App:
             "Recorded: accepted. The next audit tests the claim with these assumptions, if the "
             "agent gives them again for this claim's text; nothing changes until then."
         )
+
+    def _decide_claim_part(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """The claim page's card: the expert's decision on one part the claim search proposed
+        (rule 5, rules 0.12.0). The verdicts are re-run when it gives the claim another one."""
+        choice = f.get("decision", "")
+        if choice not in {a.value for a in PartAction}:
+            raise ReviewError("accept, reject or decide this part yourself")
+        action = PartAction(choice)
+        own = action is PartAction.OVERRULE
+        moves = actions.decide_claim_part(
+            conn,
+            f.get("claim", ""),
+            f.get("part", ""),
+            action,
+            self.actor,
+            f.get("reason", ""),
+            says=PartFinding(f["says"]) if own and f.get("says") else None,
+            on_record=(f.get("on_record") or None) if own else None,
+            seen=f.get("seen", ""),
+        )
+        done = {
+            PartAction.ACCEPT: "Recorded: accepted",
+            PartAction.REJECT: "Recorded: rejected",
+            PartAction.REOPEN: "Taken back",
+        }.get(action, "Recorded: your own finding")
+        return self._after_part(conn, f.get("claim", ""), done, moves)
+
+    def _answer_same_event(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """Rule 5's one question about records that nothing links."""
+        if f.get("same") not in ("yes", "no"):
+            raise ReviewError("answer yes or no")
+        claim = f.get("claim", "")
+        moves = actions.answer_same_event(
+            conn,
+            claim,
+            [f"part:{claim}|{x}" for x in f.get("parts", "").split()],
+            f["same"] == "yes",
+            self.actor,
+            f.get("reason", ""),
+            seen=f.get("seen", ""),
+        )
+        return self._after_part(conn, claim, "Answer recorded", moves)
+
+    def _after_part(self, conn: sqlite3.Connection, claim: str, done: str, moves: bool) -> str:
+        if moves:
+            try:
+                return f"{done}. {self._redecide(conn)}"
+            except audit_log.ChainBroken:
+                raise  # _post closes the case
+            except Exception as err:  # noqa: BLE001 - the decision is recorded either way
+                return f"{done}. The verdicts were not re-run: {err}."
+        left = search_card.shown(conn, pipeline.view_run(conn), claim)
+        n = left.undecided if left else 0
+        waits = f" {n} part{'' if n == 1 else 's'} of this claim left to decide." if n else ""
+        return f"{done}. The verdict stays as it is.{waits}"
 
     def _confirm_agent_fail(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Rules 0.4.0's step: confirm a failed check on an assumption the testability agent
@@ -2583,11 +2651,17 @@ class App:
         if job is None or not job.running:
             raise ReviewError("no audit is running")
         job.stop.set()
+        if job.searched is not None:
+            return SEARCH_STOPPING
         return AUDIT_STOPPING
 
     def _run(self, conn: sqlite3.Connection, opened: str) -> str:
         page, case, cloud = self._page(), self._open(), self._cloud_choice(conn)
-        if page.flash is not None and page.flash[0] in (AUDIT_STARTED, AUDIT_STOPPING):
+        if page.flash is not None and page.flash[0] in (
+            AUDIT_STARTED,
+            AUDIT_STOPPING,
+            SEARCH_STOPPING,
+        ):
             page.flash = None  # the page says it, and how far that has come by now
         return run_page.run_page(
             conn,

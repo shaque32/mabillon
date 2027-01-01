@@ -24,6 +24,7 @@ from core.audit.checks._common import (
     calls_with_no_side,
     channel_maybe,
     channel_ok,
+    confirmed_others,
     first_few,
     fmt_key,
     in_window,
@@ -39,6 +40,7 @@ from core.audit.checks._common import (
     name_only,
     namespace,
     other_form_rows,
+    other_forms,
     phone_side,
     sentence_aligned,
     tied_people,
@@ -203,12 +205,14 @@ def may_use(
     side: int,
     number: set[str],
 ) -> bool:
-    """Whether a side of the claim may be the user of a phone none of whose own lines is that
-    side's: a person, unless confirmed facts give the phone to others alone; a number (its
-    accounts, `number`), when confirmed facts give both to one person or, where they do not say,
+    """Whether a side of the claim may be the user of a phone: a side one of whose accounts
+    (`number`) is the phone's own line; else a person, unless confirmed facts give the phone to
+    others alone; a number, when confirmed facts give both to one person or, where they do not say,
     unless the phone's own number is stored; never the phone the claim is about."""
     if side >= len(pids):
         return False
+    if own_lines(data, device) & number:
+        return True
     own = [data.accounts[x] for x in own_lines(data, device)]
     tied = tied_people(data)
     users = {who for _, did, who, status in data.stipulations if did == device
@@ -386,20 +390,27 @@ def untied_rows(
     one side of the claim and an account no confirmed fact ties to anyone, which the other side may
     have used too. A side given as a number, a user id or an "@name" is that account alone; a
     person, or a party written by a name (`by_a_name`), may have another (overseer ruling on #304,
-    (d)), unless an expert said this one is not theirs. A side a row leaves blank is the phone's
-    own (`may_use`), and a message that names no side is with whoever is in its chat; those come
-    last. `first`, 0 or 1, keeps the rows that side may have sent or placed."""
+    (d)), unless an expert said this one is not theirs. An account that may write a side's number
+    another way (`other_forms`) may be that side's, unless a confirmed fact makes it someone
+    else's. A side a row leaves blank is the phone's own (`may_use`), and a message that names no
+    side is with whoever is in its chat; those come last. `first`, 0 or 1, keeps the rows that side
+    may have sent or placed."""
     wanted, on, done = set(sources), list(channels), set(skip)
     pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
     persons = {i for i, who in enumerate(pids) if who or by_a_name(data, p, calls)}
     tied, rejected, everyone = tied_people(data), rejected_links(data), ids[0] | ids[1]
     loose = {a.id for a in data.accounts.values() if not tied.get(a.key)}
     free = loose - everyone
+    # each side's accounts, and those that may write one of its numbers another way
+    wide = [
+        ids[i] | {a for a in more if (data.accounts[a].key, *pids[i : i + 1]) not in rejected}
+        for i, more in enumerate(_spellings(data, ids))
+    ]
     rows_for = calls_for_accounts if calls else messages_for_accounts
     # read again for each set of ties: a check also reads the case without a doubtful link
     k = ("untied rows", calls, frozenset(loose))
     nobodys = keep(data, k, lambda: _nobodys(data, loose, calls))
-    pool = {r.id: r for r in [*rows_for(data, everyone), *nobodys]}
+    pool = {r.id: r for r in [*rows_for(data, wide[0] | wide[1]), *nobodys]}
     found = [
         r
         for r in pool.values()
@@ -414,12 +425,13 @@ def untied_rows(
     chats = {} if calls else _in_chats(data, [r for r in found if _names_none(r)])
 
     def may_be(accounts: set[str], side: int) -> set[str]:
-        """Those of the accounts that may be this side's: its own, and those nobody is tied to."""
+        """Those of the accounts that may be this side's: its own in any spelling, and those
+        nobody is tied to."""
         who = pids[side]
         return {
             a
             for a in accounts
-            if a in ids[side]
+            if a in wide[side]
             or (
                 side in persons
                 and a in free
@@ -427,29 +439,67 @@ def untied_rows(
             )
         }
 
+    def silent(r: Row, side: int) -> bool:
+        """Whether the side a row leaves blank, its phone's own, may be this side: its phone's
+        line may write this side's number too."""
+        device = phones.get(r.id)
+        number = ids[side] | (wide[side] & own_lines(data, device))
+        return may_use(data, device, pids, side, number)
+
     def holds(r: Row) -> bool:
         either = not r.side_sure or bool(r.same_line)
         on = {r.sender, *r.recipients, *r.same_line} - {None}
         for x in (0, 1) if first is None else (first,):  # the side that sent it, or may have
             if r.id in chats:  # written on the phone by one side, or by the other in its chat
                 for own, way in ((x, "incoming"), (1 - x, "outgoing")):
-                    here = may_use(data, phones.get(r.id), pids, own, ids[own])
-                    if r.direction != way and here and may_be(chats[r.id] & free, 1 - own):
+                    theirs = may_be(chats[r.id] - ids[1 - own], 1 - own)
+                    if r.direction != way and theirs and silent(r, own):
                         return True
                 continue
             frm, to = may_be(on, x), may_be(on, 1 - x)
             got = {*r.recipients, *r.same_line}
             for sent, rest in ((frm, to), (to, frm)) if either else ((frm, to),):
                 y = 1 - x if sent is frm else x
-                blank = incomplete(r) and may_use(data, phones.get(r.id), pids, y, ids[y])
+                blank = incomplete(r) and silent(r, y)
                 if r.sender in sent and ((rest & got) - {r.sender} or blank or r.more_receivers):
                     return True
-                blank = incomplete(r) and may_use(data, phones.get(r.id), pids, 1 - y, ids[1 - y])
+                blank = incomplete(r) and silent(r, 1 - y)
                 if r.sender is None and blank and rest & got:
                     return True
         return False
 
     return sorted((r for r in found if holds(r)), key=lambda r: (_names_none(r), r.id))
+
+
+def _spellings(data: CaseData, ids: tuple[set[str], set[str]]) -> list[set[str]]:
+    """For each side, the accounts not its own that may write one of its numbers another way
+    (`other_forms`), less those a confirmed fact makes someone else's. One may be the other side's:
+    a phone's line that is Reyes's may be the "2125550111" the claim names beside Reyes, and a
+    record that leaves that line blank says no less than one that writes it (`other_form_rows`)."""
+    out = []
+    for own in ids:
+        forms = other_forms(data, {data.accounts[x].key for x in own}) - own
+        out.append(forms - confirmed_others(data, forms, own))
+    return out
+
+
+def _by_line(
+    data: CaseData, rows: Sequence[Row], ids: tuple[set[str], set[str]]
+) -> tuple[list[Row], list[Row], list[Row]]:
+    """The rows each line of `untied_line` names: those that store an account, those that store
+    none in a chat of an account nobody is tied to, and those that store none in a chat whose
+    every other account is confirmed as someone's: one there may write a side's number another
+    way."""
+    bare, tied = [r for r in rows if _names_none(r)], tied_people(data)
+    chats, own = _in_chats(data, bare), ids[0] | ids[1]
+    open_ = {
+        i for i, on in chats.items() if any(not tied.get(data.accounts[a].key) for a in on - own)
+    }
+    return (
+        [r for r in rows if not _names_none(r)],
+        [r for r in bare if r.id in open_],
+        [r for r in bare if r.id not in open_],
+    )
 
 
 def _names_none(r: Row) -> bool:
@@ -478,14 +528,16 @@ def _in_chats(data: CaseData, rows: Iterable[Row]) -> dict[str, set[str]]:
     return {rid: on.get(tid, set()) for rid, tid in chat.items()}
 
 
-def untied_cited(rows: Sequence[Row], op: str = "le") -> list[Row]:
+def untied_cited(
+    data: CaseData, rows: Sequence[Row], ids: tuple[set[str], set[str]], op: str = "le"
+) -> list[Row]:
     """The rows with a number nobody is tied to that a result held open by them cites: for
     "exactly" every one, since an expert who accepts the count must dismiss each other row it names
     (rule 2d). No row accepted or dismissed settles any other, so it cites those its lines list."""
     if op == "eq":
         return list(rows)
-    parts = [[r for r in rows if _names_none(r) is none] for none in (False, True)]
-    return [r for part in parts for r in part[:SIDELESS_SHOWN]]
+    named, bare, spelled = _by_line(data, rows, ids)
+    return [*named[:SIDELESS_SHOWN], *bare[:SIDELESS_SHOWN], *spelled]
 
 
 def _nobodys(data: CaseData, loose: set[str], calls: bool) -> list[Row]:
@@ -532,8 +584,8 @@ def untied_line(
     """What holds a count or an absence open on such rows, and what an expert can do about it;
     first where the case gives a name of `party` for one of the accounts (`Party.also`)."""
     tied, own = tied_people(data), ids[0] | ids[1]
-    bare = [r for r in rows if _names_none(r)]
-    chats = _in_chats(data, bare)
+    named, bare, spelled = _by_line(data, rows, ids)
+    chats = _in_chats(data, [*bare, *spelled])
 
     def loose(accounts: Iterable[str]) -> set[Key]:
         found = (data.accounts.get(x) for x in accounts if x not in own)
@@ -554,7 +606,19 @@ def untied_line(
             f"two: {first_few([r.id for r in held], SIDELESS_SHOWN)}. "
         )
 
-    named = [r for r in rows if not _names_none(r)]
+    def another_way() -> str:
+        """The messages with no side in a chat of a side's number in another spelling that a
+        confirmed fact ties to someone: no line says that nobody is."""
+        more = set().union(*_spellings(data, ids))
+        on = {data.accounts[x].key for r in spelled for x in chats[r.id] & more}
+        return (
+            f"{len(spelled)} messages name no sender or no receiver and are in a chat with"
+            f" {first_few([fmt_key(k) for k in sorted(on)])}, whose number may be a party's in"
+            " another form, so they may be between the two: "
+            + ", ".join(r.id for r in spelled)
+            + ". "
+        )
+
     keys = loose(x for r in named for x in r.accounts | set(r.same_line))
     silent = loose(x for r in bare for x in chats[r.id])
     given = replace(party, also={k: v for k, v in party.also.items() if k in keys | silent})
@@ -562,9 +626,14 @@ def untied_line(
         "".join(f"{said}. " for said in also_lines(given))
         + (line(named, keys, False) if named else "")
         + (line(bare, silent, True) if bare else "")
-        + "To settle this, an expert says under People and accounts whose "
-        + ("it is" if len(keys | silent) == 1 else "they are")
-    )
+        + (another_way() if spelled else "")
+        + (
+            "To settle this, an expert says under People and accounts whose "
+            + ("it is" if len(keys | silent) == 1 else "they are")
+            if keys | silent
+            else ""
+        )
+    ).removesuffix(". ")
 
 
 def rejected_links(data: CaseData) -> set[tuple[Key, str]]:

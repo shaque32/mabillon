@@ -41,7 +41,7 @@
   New: `core/audit/whole_claim.py`, `core/audit/range_words.py`, `core/audit/year_words.py`.
   Versions: report 0.62.0, filler 45, testability 0.8.0, pipeline 0.2.2, time 1.6.12, caller 1.2.9, count 1.6.11, absence 1.4.8,
   nearest 1.1.8.
-- Where: PR #413
+- Where: main (#413, merged 2026-12-31)
 - Verified: `tests/test_whole_claim.py` (765 tests, each fault beside a neighbour that must stay
   decided) and `tests/test_errored_claim.py`. Free replay (no model call, cloud container,
   2026-12-30), against the same code without this change: 663 stored claims and 181 signed ones. Two
@@ -76,7 +76,4 @@
   for a record on one of those two days (read as inside).
 - Affects: capabilities (fewer wrong "supported" and wrong "contradicted"; some claims are now not
   tested, with the words that caused it).
-- Status doc: pending: section 2, other versions: the numbers above. Filler 45: a claim with a word no
-  check reads is not tested and names the word. Checks: a time called approximate and a round call
-  length leave a near record open instead of contradicting the claim. Pipeline 0.2.2: an error on one
-  claim leaves that claim not tested and does not stop the audit.
+- Status doc: applied 2027-01-01

@@ -29,7 +29,7 @@ def lacks_sender(d):
 
 
 def test_version():
-    assert rules.RULE_VERSION == "0.11.0"
+    assert rules.RULE_VERSION == "0.12.0"
 
 
 def test_checks_alone_carry_an_exchange_that_names_only_accounts():

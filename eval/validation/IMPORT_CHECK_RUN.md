@@ -129,8 +129,9 @@ absent from the database.
   only") whatever is not covered.
 - Not compared, so never say it was: the keys of the coverage record in `not_compared` of `the file
   and its phone` (`NOT_COMPARED` in `import_file.py`, each with its reason). Say "all an import
-  stores but the `NOT_COMPARED` list", never "everything". `apps_read_in_full` and the lists of
-  records that leave a claim open bear on verdicts.
+  stores but the `NOT_COMPARED` list", never "everything". `apps_read_in_full`, the lists of
+  records that leave a claim open and `leapp.device.zone_spans` (from when to when the phone kept
+  each time zone it recorded) bear on verdicts.
 - Report the `notes` of `the file and its phone`. A LEAPP phone stored with no time zone though its
   tables name one is noted, not failed: the examiner is then asked.
 - Also report `may_be_the_phones_own` (in `i2.every_row`'s accounts): accounts the file marks the

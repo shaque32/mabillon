@@ -132,7 +132,7 @@ def _answer(conn, yes: bool = True, actor: str = EXAMINER, **over) -> None:  # n
 
 def _verified(conn) -> list[str]:  # noqa: ANN001
     out = verify_mod._Out()
-    verify_mod._verdicts(conn, pipeline.view_run(conn), out)
+    verify_mod._verdicts(conn, pipeline.view_run(conn), {}, out)
     return [f.level for f in out.items]
 
 

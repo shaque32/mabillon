@@ -43,7 +43,7 @@ COMMUNICATION = claim_of(CT.COMMUNICATION)
 
 
 def test_version_and_sets():
-    assert rules.RULE_VERSION == "0.11.0"
+    assert rules.RULE_VERSION == "0.12.0"
     assert rules._CODE_MAY_SUPPORT == frozenset({CT.COMMUNICATION, CT.TIMING, CT.COUNT})
 
 
@@ -89,7 +89,7 @@ def test_an_exact_count_never_rests_on_checks_alone():
     )
     d = decide([exact], [], [chk(exact, name="count")], claim=claim_of(CT.COUNT))
     assert d.verdict is Verdict.UNPROVEN
-    assert any("an exact count needs an expert" in r for r in d.reasons)
+    assert any("or an exact count, or an exchange of messages" in r for r in d.reasons)
     at_least = exact.model_copy(
         update={"params": c.AssumptionParams(expected_count=3, count_op="ge")}
     )

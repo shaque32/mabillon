@@ -50,7 +50,10 @@ UNREAD = "All times are Springfield time."
     "words",
     ["", " UTC", " (EST)", " [CT]", " Eastern", " Eastern Time", " Eastern Standard Time", " HST",
      " AKDT", " New York time", " (Chicago time)", " Phoenix time", " UTC-5", " Zulu",
-     " US Eastern", " Springfield time", " Central Park", " Chicago police"],
+     " US Eastern", " Springfield time", " Central Park", " Chicago police", " CET", " (BST)",
+     " IST", " JST", " E.S.T.", " EST5EDT", " cet", " pdt", " MET", " EST (UTC-5)",
+     " Eastern Time (UTC-5)", " Eastern Time (EST)", " Eastern (EST)", " Pacific Standard (PST)",
+     " ICT staff", ", DIAZ and he"],
 )  # fmt: skip
 def test_a_zone_beside_a_time_is_read_by_both_sides(words):
     text = f"On June 2, 2026, at 9:07 p.m.{words}, DIAZ called REYES."
@@ -128,6 +131,33 @@ def test_the_two_readers_agree_on_what_a_phone_was_set_to(whose):
 def test_the_two_readers_agree_on_every_shape_of_a_phones_setting(texts):
     for text in texts:
         _both_set(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I converted all times from UTC to Pacific Time.",
+        "All times were converted from UTC to CST/CDT.",
+        "I have converted all times herein from UTC to Mountain Time.",
+        "All times are in CST/CDT.",
+        "All times are EST and EDT.",
+        "All times are in Eastern Time (EST/EDT).",
+        "All times herein: Mountain Time.",
+        "Times herein: Mountain.",
+        "Times in this report: Central.",
+        "All times: EST.",
+        # none of these is read by either
+        "All times are in Eastern Time (EST).",
+        "All times are in CST/EDT.",
+        "The times are in EST.",
+        "Times: UTC.",
+        "Times herein: from UTC to EST.",
+        "The times were converted from Pacific Time to UTC.",
+    ],
+)
+def test_a_document_that_gives_its_zone_in_short_is_read_by_both_sides(text):
+    """The tracer called the first ten unread and the page wrong (CodeRabbit on #413)."""
+    _both_sides(text)
 
 
 @pytest.mark.parametrize(

@@ -11,14 +11,16 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from eval.fidelity.case_facts import CALLS, Fact, Facts
 from eval.fidelity.case_words import CaseWords
 from eval.fidelity.check_counts import Counts
-from eval.fidelity.doc_times import DAYS, Said, read_times
+from eval.fidelity.day_phrases import DAYS, is_day
+from eval.fidelity.doc_times import Said, read_times, sentences
+from eval.fidelity.exact_words import holds, holds_whole, straight
 from eval.fidelity.import_lines import zone_words
 from eval.fidelity.time_words import after_it, time_said
 
@@ -314,8 +316,14 @@ class CaseTimeline:
             if v
         }
         self.unplaced = _unplaced(facts, words, zones)
+        # a time the clocks showed twice, or never, is compared with no record
+        every = {z for z in self.placed.values() if z}
+        self.judged = [
+            replace(s, kind="unread", why=why) if s.compared and (why := s.changed(every)) else s
+            for s in self.said
+        ]
         tied = self._tie()
-        self.rows = [self._row(s, tied.get(s.id, [])) for s in self.said]
+        self.rows = [self._row(s, tied.get(s.id, [])) for s in self.judged]
         end = datetime.max.replace(tzinfo=UTC)
         place = {s.id: k for k, s in enumerate(self.said)}
         self.rows.sort(key=lambda r: (r.at is None, r.at or end, place[r.said.id]))
@@ -329,7 +337,11 @@ class CaseTimeline:
         zone = s.zone or self.zone_of(f)
         if f.utc is None or zone is None:
             return Beside(f, None)
-        a, b = s.utc(zone)
+        (off, _), (a, b) = min(
+            ((abs(x), k), at)
+            for k, at in enumerate((s.utc(zone), s.utc(zone, 1)))
+            for x in (_off(f.utc, *at),)
+        )
         off = _off(f.utc, a, b)
         near = abs(off) <= self.pad.total_seconds()
         out = Beside(f, off, near, printed=self._printed(s, f, near))
@@ -369,7 +381,7 @@ class CaseTimeline:
     def _tie(self) -> dict[str, list[Tied]]:
         out: dict[str, list[Tied]] = defaultdict(list)
         by: dict[tuple[str, int], list[Said]] = defaultdict(list)
-        for s in self.said:
+        for s in self.judged:
             if s.compared:
                 by[s.paragraph, s.sentence[0]].append(s)
         for (pid, a), group in by.items():
@@ -380,10 +392,12 @@ class CaseTimeline:
             for i, m in quoted:
                 words = " ".join((m[1] if m[1] is not None else m[2]).split())
                 if a <= i < b and len(words.split()) > 1 and _name(words) not in self.names:
-                    rx = re.compile(rf"(?<!\w){re.escape(words)}(?!\w)")
-                    found = [
-                        r.id for r in self.counts.messages if words in r.text and rx.search(r.text)
-                    ]
+                    found = [r.id for r in self.counts.messages if holds(r.text, words)]
+                    # the document's own full stop or comma may stand inside its closing mark
+                    if not found and re.search(r"\w[.,]$", words):
+                        texts = self.counts.messages
+                        if found := [r.id for r in texts if holds_whole(r.text, words[:-1])]:
+                            words = words[:-1]
                     self._add(out, group, (i, m.end() - 1), plain, words, True, found)
             if not _CALLED.search(text[a:b]):
                 continue
@@ -402,7 +416,9 @@ class CaseTimeline:
     def _add(self, out: dict[str, list[Tied]], group: list[Said], span: tuple[int, int],
              text: str, words: str, quote: bool, found: list[str]) -> None:  # fmt: skip
         i, end = span
-        s = min(group, key=lambda s: min(abs(i - s.a), abs(i - s.b)))
+        part = next((x for x in sentences(text, apart=True) if x[0] <= i < x[1]), (0, 0))
+        own = [s for s in group if part[0] <= s.a < part[1]]  # a time of its own part goes first
+        s = min(own or group, key=lambda s: min(abs(i - s.a), abs(i - s.b)))
         between = text[s.b : i] if i > s.a else text[end : s.a]
         order, distance, word = _order(s, text[s.sentence[0] : s.a], between, i > s.a)
         near = [self.beside(s, self.facts.recs[x], order) for x in found]
@@ -429,12 +445,14 @@ class CaseTimeline:
 
     def _row(self, s: Said, tied: list[Tied]) -> Row:
         row = Row(s, tied=tied)
-        if s.weekday:
-            day, d = s.weekday
-            right = DAYS[d.weekday()]
+        each = [(day, d, DAYS[d.weekday()]) for day, d in dict.fromkeys(s.weekdays)]
+        if each:
             row.notes.append(
-                f"The document calls {d:%B} {d.day}, {d.year} a {day}; "
-                + ("the calendar agrees." if right == day else f"it was a {right}.")
+                " ".join(
+                    f"The document calls {d:%B} {d.day}, {d.year} a {day}; "
+                    + ("the calendar agrees." if is_day(day, d) else f"it was a {right}.")
+                    for day, d, right in each
+                )
             )
         if s.on_or_about:
             row.notes.append('The document says "on or about"; it is compared as that day.')
@@ -443,7 +461,12 @@ class CaseTimeline:
                 "The document gives an approximate time; it is read as 8 minutes either side."
             )
         if not s.compared:
-            row.status, row.summary = "Not compared", f"Not compared: {s.why}."
+            why = f"Not compared: {s.why}."
+            if s.weekday_wrong:  # still a difference, whatever keeps it from the records
+                row.status, row.summary = "Weekday differs", row.notes[0]
+                row.notes[0] = why
+            else:
+                row.status, row.summary = "Not compared", why
             return row
         if s.kind == "open":
             row.notes.append("One end of this range is open; only the stated end is compared.")
@@ -601,10 +624,8 @@ class CaseTimeline:
         out = []
         for s in said:
             zone = s.zone or self.placed.get(source)
-            if not s.compared or zone is None:
-                continue
-            t0, t1 = s.utc(zone)
-            if (t0 is None or t0 < b) and (t1 is None or t1 > a):
+            each = [x.utc(zone) for x in s.each_day if x.compared] if zone else []
+            if any((t0 is None or t0 < b) and (t1 is None or t1 > a) for t0, t1 in each):
                 out.append(s)
         return out
 
@@ -716,4 +737,4 @@ def _named(t: Tied) -> str:
 
 
 def _name(text: str) -> str:
-    return " ".join(text.split()).casefold()
+    return straight(text).casefold()

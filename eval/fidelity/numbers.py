@@ -21,6 +21,8 @@ import unicodedata
 from collections.abc import Sequence
 from functools import lru_cache
 
+from eval.fidelity.word_numbers import cuts_word
+
 _LINE = "\n\r\v\f\x85\u2028\u2029"
 _HOLDS = "\u00a0\u2007\u2009\u202f"  # spaces no line is broken at
 _HOLD = "\u00a0"
@@ -302,9 +304,11 @@ def parts_long(text: str, at: int, x: int, y: int) -> bool:
 
 
 def cuts(text: str, a: int, b: int) -> bool:
-    """Whether a run of a text starts or ends inside a number of it, or between two groups of
-    digits that may be one. With seven digits of a long number or more, up to a break between two
-    of its groups, it does not cut that number."""
+    """Whether a run of a text starts or ends inside a number of it, in digits or in words, inside
+    a word at its apostrophe, or between two groups of digits that may be one. With seven digits of
+    a long number or more, up to a break between two of its groups, it does not cut that number."""
+    if cuts_word(text, a, b):
+        return True
     for x, y in (*numbers(text), *in_threes(text)):
         for at, behind in ((a, False), (b, True)):
             if x < at < y and not (

@@ -19,15 +19,21 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from eval.fidelity.exact_words import holds as as_written
+from eval.fidelity.exact_words import holds_whole
+from eval.fidelity.last_audit import only_the_last
 from eval.fidelity.levelled import number_in_front
 from eval.fidelity.near_misses import BAR, texts_in
 from eval.fidelity.other_numbers import with_another
 from eval.fidelity.printed_beside import cores, several, words
 from eval.fidelity.signs import holds, holds_cut, same_signs
+from eval.fidelity.two_messages import TwoMessages, pairs
 from eval.fidelity.usable import Usable
+from eval.fidelity.word_numbers import ending
 
 HOUR = timedelta(hours=1)
 COPY = timedelta(minutes=2)  # "at most 2 minutes apart, so read as copies of one message"
@@ -36,6 +42,14 @@ AT_LEAST = 8  # "the series' pace would put at least 8 records in it"
 _TAG = re.compile(r"<[^>]+>")
 _Q = r"<span class=\"q\">([^<]*)</span>"
 _MONO = r"<span class='mono'>([^<]*)</span>"
+
+
+@lru_cache(maxsize=4096)
+def endings(body: str, n: int) -> frozenset[int]:
+    """Where, in the run of one of a message's texts, the letters after an apostrophe start."""
+    text = texts_in(body)[n]
+    before = (words(text[:k]) for k in range(1, len(text)) if ending(text, k))
+    return frozenset(sum(len(w) + 1 for w in x) for x in before)
 
 
 def plain(fragment: str) -> str:
@@ -87,6 +101,13 @@ def without_exhibits(page: str) -> str:
         r"|\d+ parts? of (?:an exhibit is|the exhibits are) not) .*\]$"
     )
     return re.sub(note, "", page, flags=re.M)
+
+
+def without_search(page: str) -> str:
+    """A claim's page without the card on what the AI found for the claim. read_search.py holds
+    every line there to the stored answer, and works out its counts anew; a reason in it is the
+    model's own sentence, which may speak of calls as a check does."""
+    return re.sub(r"<section class='agent' id='claim-search'>.*?</section>", "", page, flags=re.S)
 
 
 def _body(bubble: str) -> str:
@@ -147,6 +168,7 @@ class Counts:
 
     def __init__(self, case_db: Path, zones: dict[str, str] | None = None) -> None:
         self.c = c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
+        only_the_last(c)
         self.recs: dict[str, Rec] = {}
         usable = Usable(c)
         for r in c.execute(
@@ -173,6 +195,7 @@ class Counts:
         for i, x, y in c.execute("SELECT id, from_account_id, to_account_id FROM calls"):
             self.sides[i][0].update([x] if x else [])
             self.sides[i][1].update([y] if y else [])
+        self.two_messages = TwoMessages(c)
         self.at_place = {(r.source, r.place): r for r in self.recs.values()}
         self.messages = [r for r in self.recs.values() if not r.call]
         # each message's words, one after the other, for each text its record writes
@@ -218,8 +241,9 @@ class Counts:
         hi = len(self._at) if b is None else (bisect_right if closed else bisect_left)(self._at, b)
         return self.timed[lo:hi]
 
-    def holding(self, quote: str) -> set[str]:
-        """Messages holding a quote's words in a run (pieces around an ellipsis, in order)."""
+    def holding(self, quote: str, cut: bool = False) -> set[str]:
+        """Messages holding a quote's words in a run (pieces around an ellipsis, in order), none
+        cut at an apostrophe unless `cut`: "so I can" is not in "so I can't"."""
         pieces = [
             f" {' '.join(w)} "
             for x in re.split(r"\.{3,}|…|(?:\. ){2,}\.", quote)
@@ -227,10 +251,14 @@ class Counts:
         ]
         out = set()
         for i, runs in self.runs.items() if pieces else ():
-            for run in runs:
+            for n, run in enumerate(runs):
                 pos = 0
                 for p in pieces:
                     k = run.find(p, pos)
+                    while (
+                        k >= 0 and not cut and {k, k + len(p) - 1} & endings(self.recs[i].text, n)
+                    ):
+                        k = run.find(p, k + 1)
                     if k < 0:
                         break
                     pos = k + len(p) - 1
@@ -259,7 +287,7 @@ class Counts:
                 continue
             said = x
             looked.append(x)
-            there = self.holding(said)
+            there = self.holding(said, cut=True)
             front = number_in_front(quote, len(quote) - len(said))
             found = {i for i in there if holds(self.recs[i].text, said, front)}
             short = {i for i in there - found if holds_cut(self.recs[i].text, said, front)}
@@ -420,7 +448,7 @@ class Counts:
             for x in {" ".join(t.split()) for t in texts_in(self.recs[i].text)}:
                 by_text[x].append(self.recs[i])
         head = {i: i for i in ids}
-        holds = {i: {self.recs[i].source} for i in ids}
+        holds = {i: {i} for i in ids}
 
         def root(i: str) -> str:
             while head[i] != i:
@@ -435,7 +463,13 @@ class Counts:
                     if not (x.at and y.at) or y.at - x.at > COPY:
                         break
                     a, b = root(x.id), root(y.id)
-                    if a != b and x.source != y.source and not holds[a] & holds[b]:
+                    if x.source == y.source or self.two_messages(x.id, y.id):
+                        continue
+                    if a != b and not any(
+                        self.recs[i].source == self.recs[j].source or self.two_messages(i, j)
+                        for i in holds[a]
+                        for j in holds[b]
+                    ):
                         head[max(a, b)] = min(a, b)
                         holds[min(a, b)] |= holds.pop(max(a, b))
 
@@ -586,15 +620,11 @@ class Counts:
             self.unread(page, line, "no copy of the quoted message on the other phone")
             return
         th, a, b = self.exchange(twin)
-        left, ours = th[a : b + 1], 0
-        for r in run:
-            hit = next((x for x in left if self._twin(r, x, there)), None)
-            if hit:
-                left.remove(hit)
-            else:
-                ours += 1
+        there_run = th[a : b + 1]
+        n = pairs([[k for k, x in enumerate(there_run) if self._twin(r, x, there)] for r in run])
         says = (number(m[2]), number(m[3]))
-        self.same(page, "messages on one phone only", says, (ours, len(left)), line)
+        true = (len(run) - n, len(there_run) - n)
+        self.same(page, "messages on one phone only", says, true, line)
 
     def _twin(self, a: Rec, b: Rec, there: str | None) -> bool:
         return bool(
@@ -603,6 +633,7 @@ class Counts:
             and a.at
             and b.at
             and abs(a.at - b.at) <= COPY
+            and not self.two_messages(a.id, b.id)
         )
 
     def pauses(self, page: str, line: str, th: list[Rec], a: int, b: int) -> None:
@@ -739,7 +770,8 @@ class Counts:
         return self._stretches.setdefault(hours, out)
 
     def series(self) -> dict[tuple[str, str, str | None, str | None], list[Rec]]:
-        """Records by phone, by app (the call log is one) and by conversation, in time order."""
+        """Records by phone, by app (the call log is one) and by conversation, in time order; one
+        with no usable time (usable.py) after them."""
         if not hasattr(self, "_series"):
             last = datetime.max.replace(tzinfo=UTC)
             got: dict[tuple[str, str, str | None, str | None], list[Rec]] = defaultdict(list)
@@ -760,17 +792,19 @@ class Counts:
         flat = plain(text)
         rows = re.split(r"(?=<li(?: class='[^']*')? id='st:)", text[start:])[1:]
         chips: Counter[str] = Counter()
+        apart = "Not compared", "Absence not checked", "Negation not read", "Time words not read"
+        compared = 0
         for x in rows:
             x = x.split("</ol>", 1)[0]
             chip = re.search(r"<span class='chip[^>]*>([^<]*)", x)
             chips[plain(chip[1]) if chip else ""] += 1
+            aside = chip and plain(chip[1]) in apart
+            compared += not (aside or re.search(r">\s*Not compared: ", x))
             self.timeline_row(page, x)
         for sec in re.split(r"(?=<h2>)", text)[1:]:
             if m := re.match(r"<h2>([^<]*) <span class='n'>([\d,]+)</span></h2>", sec):
                 k = len(re.findall(r"<li(?: class='[^']*')? id='st:", sec))
                 self.same(page, "dates in a section", number(m[2]), k, m[1])
-        apart = "Not compared", "Absence not checked", "Negation not read", "Time words not read"
-        compared = len(rows) - sum(chips[x] for x in apart)
         for m in re.finditer(
             r"document states ([\d,]+) dates? or times?; ([\d,]+) could be compared", flat
         ):
@@ -840,8 +874,11 @@ class Counts:
                 tail = re.sub(r"\D", "", quote)[-10:]
                 k = sum(any(p.endswith(tail) for p in r.parties) for r in self.recs.values())
             else:
-                rx = re.compile(rf"(?<!\w){re.escape(quote)}(?!\w)")
-                k = sum(quote in r.text and bool(rx.search(r.text)) for r in self.messages)
+                k = sum(as_written(r.text, quote) for r in self.messages)
+                # less the document's own full stop, only where a clause of a message ends with it
+                # (case_timeline.py says which of the two the document's quote asks for)
+                if number(f and f[1]) != k:
+                    k = sum(holds_whole(r.text, quote) for r in self.messages)
             total = number(f and f[1])
             self.same(page, "records the sentence names", total, k, said)
             if total:
@@ -915,9 +952,11 @@ class Counts:
         rest = rest.split("<details class='exported'", 1)[0]
         shown = len(re.findall(r"<li>(?=(?:<span class='lt'|\d{4}-|no usable))", rest))
         out = re.search(
-            r"The other (\d+) are not listed|<div class='meta'>([\d,]+) more(?:,|<)", rest
+            r"The other (\d+) are not listed|\b(1) other is not listed"
+            r"|<div class='meta'>([\d,]+) more(?:,|<)",
+            rest,
         )
-        away = number(out[1] or out[2]) if out else 0
+        away = number(next(filter(None, out.groups()))) if out else 0
         self.same(page, "records listed", total, shown + away, line)
         fold = re.search(r"<summary>([\d,]+) more[^<]*</summary>(.*)", rest, re.S)
         if fold:
