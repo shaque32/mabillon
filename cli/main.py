@@ -92,7 +92,7 @@ failure.
 by record, without touching any case (docs/ingest/ufdr.md, "Before calling it verified"). It
 writes ufdr-check.md and .json, which hold no case content and can be sent back, and
 ufdr-check-private.md, a sample of records to compare in Cellebrite Reader, which stays here.
-`claims propose` asks the local model for claims on every paragraph that has none yet; they
+`claims propose` asks the case's model for claims on every paragraph that has none yet; they
 are stored as 'proposed' until the expert accepts, edits or removes them.
 `stipulate` records who used a phone. Where the name does not tell who that is (the phone has a
 user already, or it could mean somebody already named in the case), it records nothing and lists
@@ -301,6 +301,21 @@ def cmd_claims(a: argparse.Namespace) -> int:
     return 0
 
 
+def _cloud_waits(conn, choice, command: str) -> bool:  # noqa: ANN001
+    """Whether the case is set to the cloud and the cloud cannot run. It then waits, as on the
+    screen, and the command says why; it never moves to the local model by itself."""
+    from core.casework import cases
+    from core.casework import cloud as cloud_policy
+    from core.llm import cloud as cloud_llm
+
+    if choice.use or cloud_policy.case_cloud(conn).get("allowed") is not True:
+        return False
+    print(f"{command}: {cases.where_ai_runs(conn, choice).text}", file=sys.stderr)
+    if cloud_llm.NO_KEY in choice.why:
+        print(f"{command}: {cloud_llm.NO_KEY_CLI}", file=sys.stderr)
+    return True
+
+
 def _propose(conn, paragraph_ids: list[str] | None, case_db: Path | None = None) -> int:  # noqa: ANN001
     import functools
 
@@ -314,9 +329,9 @@ def _propose(conn, paragraph_ids: list[str] | None, case_db: Path | None = None)
 
     # The case's model proposes the claims, as it runs every other model step.
     choice = cloud_policy.choose(conn, functools.partial(cloud_llm.load_config, case_db=case_db))
+    if _cloud_waits(conn, choice, "claims propose"):
+        return 2
     print(f"claims propose: {choice.why}", file=sys.stderr)
-    if cloud_llm.NO_KEY in choice.why:
-        print(f"claims propose: {cloud_llm.NO_KEY_CLI}", file=sys.stderr)
     try:
         paragraphs = load_paragraphs(conn, paragraph_ids)
         extractor = (
@@ -464,9 +479,9 @@ def cmd_audit(a: argparse.Namespace) -> int:
 
         load = functools.partial(cloud_llm.load_config, case_db=Path(a.db))
         choice = cloud_policy.choose(conn, load)  # the case's saved cloud choice, as on the screen
+        if _cloud_waits(conn, choice, "audit"):
+            return 2
         print(f"audit: {choice.why}", file=sys.stderr)
-        if cloud_llm.NO_KEY in choice.why:
-            print(f"audit: {cloud_llm.NO_KEY_CLI}", file=sys.stderr)
         try:
             comps = pipeline.real_components(conn, ai_review=a.ai_review, cloud=choice)
         except pipeline.ComponentsMissing as e:

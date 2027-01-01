@@ -5,7 +5,9 @@ Each case needs the expert's explicit choice before the app proposes claims or s
 or on this computer. Nothing is pre-chosen and the attestation is never pre-ticked, since it is
 the expert's statement. A case runs every model step (stance labels, assumption filling, claim
 proposal, the AI reviewer and the testability step) on the cloud model (core/llm/cloud.py) only
-when all of these hold, and otherwise on the local model:
+when all of these hold. A case set to this computer runs on the local model; one set to the cloud
+that misses one of them waits and says why, until that is fixed or the expert chooses this computer
+(core/casework/cases.py where_ai_runs):
 1. The expert attested, for this case, that its protective order allows cloud AI and that it
    concerns no sexual material or conduct involving a minor (ATTESTATION).
 2. The expert did not mark the case as concerning sexual material or conduct involving a minor,
@@ -226,8 +228,7 @@ def choose(
             False,
             f"Local model: cloud AI is allowed for this case, but {cfg.model} ({cfg.effort} "
             "effort) has not passed "
-            "Mabillon's signed stance test with the cloud stance prompt, so the local model "
-            "labels it.",
+            "Mabillon's signed stance test with the cloud stance prompt.",
         )
     who = str(c["attested_by"]).removeprefix("expert:")
     when = str(c["attested_at"])[:10]

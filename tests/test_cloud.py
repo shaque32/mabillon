@@ -21,6 +21,7 @@ import pytest
 
 from core.audit import stance as stance_mod
 from core.audit._llm_json import CloudPaused, ModelUnavailable
+from core.casework import cases
 from core.casework import cloud as cloud_policy
 from core.contracts import EvidenceCandidate, ProvenanceTier, SourceRef
 from core.llm import cloud
@@ -519,12 +520,16 @@ def test_the_shipped_entry_lets_an_attested_case_use_opus_at_medium(case_db, mon
     assert not cloud_policy.choose(case_db, lambda: high).use
 
 
-def test_a_model_that_has_not_passed_the_signed_test_labels_locally(case_db, monkeypatch):
+def test_a_case_on_a_model_that_has_not_passed_the_signed_test_waits(case_db, monkeypatch):
     monkeypatch.setattr(cloud, "PROBE_PASSED", frozenset())
     cloud_policy.set_cloud(case_db, "expert:Ana", allowed=True, csam=False)
     choice = cloud_policy.choose(case_db, _key)
     assert not choice.use
     assert "has not passed Mabillon's signed stance test" in choice.why
+    where = cases.where_ai_runs(case_db, choice)
+    assert not where.ok and where.text.startswith("Fast is chosen, but it cannot run: ")
+    assert where.text.endswith("the cloud stance prompt. Fix that, or choose on this computer.")
+    assert "local model" not in where.text.lower()  # the case waits; nothing labels it
 
 
 def test_a_pass_on_another_stance_prompt_does_not_count(case_db, monkeypatch):
@@ -1472,6 +1477,54 @@ def test_the_command_line_names_the_key_variable_only_when_no_key_is_saved(
         assert f"{command.split()[-1]}: {cloud.NO_KEY_CLI}" in err
     else:
         assert cloud.NO_KEY not in err and cloud.NO_KEY_CLI not in err
+
+
+@pytest.mark.parametrize("command", ["audit", "claims propose"])
+@pytest.mark.parametrize("missing", ["key", "signed test"])
+def test_a_case_set_to_the_cloud_waits_on_the_command_line_too(
+    tmp_path, monkeypatch, capsys, command, missing
+):
+    from cli.main import main as cli_main
+    from core import pipeline
+    from core.claims import extract
+    from core.db import connect
+
+    db = _cli_case(tmp_path, monkeypatch, None if missing == "key" else "sk-ant-FAKE-cli-key-0000")
+    if missing == "signed test":
+        monkeypatch.setattr(cloud, "PROBE_PASSED", frozenset())
+    asked: list[str] = []
+
+    def no_model(*a: object, **kw: object) -> object:
+        asked.append(command)
+        raise pipeline.ComponentsMissing("a model was asked for")
+
+    monkeypatch.setattr(pipeline, "real_components", no_model)
+    monkeypatch.setattr(extract, "create", no_model)
+
+    def stored() -> list[str]:
+        conn = connect(str(db))
+        try:
+            return list(conn.iterdump())
+        finally:
+            conn.close()
+
+    before = stored()
+    assert cli_main([*command.split(), "--db", str(db)]) == 2
+    assert asked == [] and stored() == before
+    err = capsys.readouterr().err
+    assert f"{command}: Fast is chosen, but it cannot run: cloud AI is allowed for this case" in err
+    assert "Fix that, or choose on this computer." in err and "ocal model" not in err
+
+    # once the expert chooses this computer, the same command goes on to the local model
+    conn = connect(str(db))
+    cloud_policy.set_cloud(conn, "expert:Ana", allowed=False, csam=False)
+    conn.commit()
+    conn.close()
+    try:
+        cli_main([*command.split(), "--db", str(db)])
+    except pipeline.ComponentsMissing:
+        pass
+    assert asked == [command]
 
 
 def _hickman_cloud(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config_text: str | None) -> str:
