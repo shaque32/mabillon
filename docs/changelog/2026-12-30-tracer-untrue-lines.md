@@ -33,6 +33,8 @@
   2026-12-30. No practice claim gets the new "searched" sentence, nor the line on a number in
   another form: both are read on synthetic cases, in tests/test_fidelity_not_tested.py and
   tests/test_check_statements.py.
+  tests/test_fidelity_original_fields.py reads a PDF as the tracer does, with pdftotext (poppler):
+  to run it, a computer needs that program. The Linux CI machines now install it.
 - Open: the claim search is not on main, so the tracer does not read it here; that reader is
   written and comes with the claim search. The report's file name holds the day it is saved, which no
   record of the case gives: a later day there passes. Not read: Set up
