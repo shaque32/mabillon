@@ -148,6 +148,15 @@ def test_a_changed_value_is_caught(tracer, before, after, kind):
     assert kind in _kinds(_check(tracer, PAGE.replace(before, after)))
 
 
+def test_the_name_given_to_a_file_is_traced_whatever_the_files_are_called(tmp_path):
+    pkg, case = _lava(tmp_path / "export.zip"), _case(tmp_path / "case.db")
+    with tc.Tracer(case, {"p1": pkg}, {"p1": ZONE}, None, None, None, word_for_word=False) as t:
+        t._pages = {}
+        shown = '<p>messages on <span class="q">{}</span> from 9:00 to 10:00</p>'
+        assert _kinds(_check(t, shown.format("p1"))) == set()
+        assert _kinds(_check(t, shown.format("p9"))) == {tc.UNTRACED}
+
+
 def test_a_message_shown_lower_case_is_named_as_such(tracer):
     page = PAGE.replace("<p>Searched", '<p><span class="q">hello there.</span> Searched')
     (f,) = [f for f in _check(tracer, page).findings if f.kind == tc.UNTRACED]

@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import unicodedata
 from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -116,6 +117,66 @@ def length_words(s: int) -> str:
     h, m, x = s // 3600, s % 3600 // 60, s % 60
     out = ([f"{h} h"] if h else []) + ([f"{m} min"] if m else [])
     return " ".join(out + ([f"{x} s"] if x or not out else []))
+
+
+BY_NAME = " (shown by name only)"
+_NUMBER = re.compile(r"\+?[\d\s().-]+")
+_ADDRESS = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+
+
+def by_name_only(aid: str, ident: str, shown: str | None) -> bool:
+    """The import gave the account a name for its id, as its file writes no identifier: a name
+    that is all a phone number or an address is an identifier, whichever column holds it."""
+    x = ident.strip()
+    number = _NUMBER.fullmatch(x) and len(re.sub(r"\D", "", x)) >= 7
+    return (
+        ":name:" in aid
+        and aid.endswith(ident)
+        and unicodedata.normalize("NFC", (shown or "").strip()) == unicodedata.normalize("NFC", x)
+        and not number
+        and _ADDRESS.fullmatch(x) is None
+    )
+
+
+_JID = re.compile(r"(\d{8,15})@s\.whatsapp\.net")
+# the apps on which bare digits are a phone number: a phone's own, and its call log
+_NUMBERS_ON = frozenset("sms mms phone call calls imessage rcs unknown".split())
+
+
+def _telephone(ident: str) -> str | None:
+    """A phone number's digits with the country code, however it is written: a WhatsApp id is one,
+    and ten digits alone are a North American number."""
+    x = unicodedata.normalize("NFC", ident.strip())
+    if m := _JID.fullmatch(x):
+        return m[1]
+    d = re.sub(r"\D", "", x)
+    if re.search(r"[A-Za-z@]", x) or not 8 <= len(d) <= 15:
+        return None
+    return f"1{d}" if len(d) == 10 and not x.startswith("+") else d
+
+
+def ways(ident: str) -> set[str]:
+    """What an identifier is looked up by: its number's digits, and its own letters."""
+    x = unicodedata.normalize("NFC", ident.strip()).casefold()
+    return {_telephone(ident) or x, x}
+
+
+def entry_for(entry: str, app: str, ident: str) -> str | None:
+    """What a contact list's entry is to an account: its "number", however either is written;
+    its "id", letter for letter, where the list does not say for which app; or neither. Bare
+    digits on an app other than the phone's own are a user id and never a number."""
+    x, y = (unicodedata.normalize("NFC", z.strip()) for z in (entry, ident))
+    number = _telephone(x)
+    if number is None or x.isdigit():
+        if (x.casefold(), y.casefold()) == (x, y) or "@" in x:
+            same = x.casefold() == y.casefold()
+        else:
+            same = x == y
+        if same:
+            return "number" if app.strip().lower() in _NUMBERS_ON - {"unknown"} else "id"
+    if number is None or (y.isdigit() and app.strip().lower() not in _NUMBERS_ON):
+        return None
+    return "number" if _telephone(y) == number else None
 
 
 class Facts:
@@ -267,6 +328,15 @@ class Facts:
             return f"{a[0]} {a[1]}"
         parts = aid.split(":", 3)
         return f"{parts[2]} {parts[3]}" if len(parts) == 4 else aid
+
+    def by_name(self, aid: str) -> bool:
+        """The file shows the account by a name and writes no identifier for it."""
+        return by_name_only(aid, *self.accounts[aid][1:3])
+
+    def labelled(self, aid: str) -> str:
+        """An account as a lead or the People page names it, which says so when a name is all the
+        file shows of it."""
+        return self.account(aid) + (BY_NAME if self.by_name(aid) else "")
 
     def name(self, token: str) -> str | None:
         """The name a page shows for a person, a phone or one or more joined accounts, by id;

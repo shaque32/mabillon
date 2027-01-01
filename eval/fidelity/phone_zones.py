@@ -114,7 +114,7 @@ class PhoneZones:
             for _, at, by, action, p, _ in words.log
             if action == "device.zone_answer"
         ]
-        began = words.run[1] if words.run else ""
+        began = words.history.audited
         self.covered = self._own_records()
         self.now = self._newest(given)
         self.at_audit = self._newest([x for x in given if x[2] <= began])

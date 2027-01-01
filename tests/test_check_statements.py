@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from eval.fidelity.check_statements import Statements
+from tests import test_untied_counts as untied
 
 WINDOW = "window (2024-01-15 19:00:00 to 2024-01-15 20:00:00 UTC)"
 
@@ -223,3 +224,50 @@ def test_a_sentence_is_read_against_its_records(checks, true, false):
     assert checks.bad == [] and checks.read, true
     checks.check("C1 x", false, WINDOW, CITED)
     assert checks.bad, false
+
+
+def test_the_line_on_a_number_in_another_form_is_read_word_for_word(tmp_path: Path) -> None:
+    """Count 1.6.15: a message with no side, in the chat of a number that a party may write another
+    way and that a confirmed link gives to someone. The older rule on a side left blank read its
+    records and its number alone."""
+    bare, mine, stranger = untied.HIS.removeprefix("+1"), untied.MINE, untied.SPARE
+    other = (untied.LATER[0], untied.HIS, None, *untied.LATER[3:])
+    rows = (*untied.texts((bare, mine), (None, None)), other)
+    conn = untied.in_chat(untied.held(rows), "msg:p1:2", "msg:p1:9")
+    given = {"person_ids": [untied.DIAZ], "account_ids": [f"a:p1:Viber:{bare}"]}
+    r = untied.count(conn, "le", 1, **given)
+    conn.commit()
+    with sqlite3.connect(tmp_path / "case.db") as to:
+        conn.backup(to)
+    s = Statements(tmp_path / "case.db")
+
+    def faults(detail: str) -> list[tuple[str, str]]:
+        s.bad = []
+        s.check("C1 x", detail, r.searched, list(r.record_ids))
+        return s.bad
+
+    assert faults(r.detail) == [] and s.read["records with a side missing"] == 1
+    for true, untrue in (
+        ("1 messages name no", "2 messages name no"),
+        ("the two: msg:p1:2", "the two: msg:p1:1"),
+        ("the two: msg:p1:2", "the two: msg:p1:77"),
+        (f"a chat with viber {untied.HIS}", f"a chat with viber {stranger}"),
+        (f"a chat with viber {untied.HIS}", f"a chat with viber {mine}"),
+        (f"a chat with viber {untied.HIS}", f"a chat with telegram {untied.HIS}"),
+        ("name no sender or no receiver", "name a sender and a receiver"),
+        ("so they may be between", "so they are between"),
+        ("may be a party's in another form", "is a party's"),
+    ):
+        assert true in r.detail
+        assert faults(r.detail.replace(true, untrue)), untrue
+    # the number of nobody's other account, and one that no confirmed link ties to anyone
+    conn.execute("UPDATE accounts SET identifier = '2125550000' WHERE identifier = ?", (bare,))
+    conn.commit()
+    with sqlite3.connect(tmp_path / "alone.db") as to:
+        conn.backup(to)
+    s.close()
+    s = Statements(tmp_path / "alone.db")
+    assert any("no other account writes" in x[1] for x in faults(r.detail))
+    s.tied.clear()
+    assert any("is not confirmed as someone's" in x[1] for x in faults(r.detail))
+    s.close()
