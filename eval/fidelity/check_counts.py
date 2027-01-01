@@ -103,6 +103,13 @@ def without_exhibits(page: str) -> str:
     return re.sub(note, "", page, flags=re.M)
 
 
+def without_search(page: str) -> str:
+    """A claim's page without the card on what the AI found for the claim. read_search.py holds
+    every line there to the stored answer, and works out its counts anew; a reason in it is the
+    model's own sentence, which may speak of calls as a check does."""
+    return re.sub(r"<section class='agent' id='claim-search'>.*?</section>", "", page, flags=re.S)
+
+
 def _body(bubble: str) -> str:
     """A bubble's words, its quoted parts still marked."""
     m = re.search(r"<div class='body'>(.*?)</div>", bubble, re.S)

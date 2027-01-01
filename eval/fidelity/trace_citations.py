@@ -64,6 +64,14 @@ Then these checks (each finding names the page, what was shown and why it does n
 8. Counts: every other count a page states in Mabillon's words is counted again from the rows it
    stands for (check_counts.py, check_totals.py). One that differs is a "false_count"; a count
    in words no check reads is an "unread_count", which fails the run too.
+9. The claim search (read_search.py): each part of a claim, its finding, records, quotes and
+   reason are the stored answer's, each quote stands in its record, and each search's count is
+   counted again from the case (search_counts.py). A search this tracer cannot count again is
+   listed as held to the audit log only. An examiner's decisions on the parts, what each still
+   waits for, and the verdict that follows are worked out from the log and the case. A line of the
+   search that no rule reads is untraced. Where the page says that an answer no longer counts and
+   nothing in the case says why, the claim is listed if other checks than today's took the answer,
+   and a mismatch if the same ones did.
 
 Usage:
     python -I eval/fidelity/trace_citations.py --case CASE.db --package ios17=ios17.zip \
@@ -101,7 +109,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository, 
 from eval.fidelity import original_fields  # noqa: E402
 from eval.fidelity.case_facts import Facts  # noqa: E402  (never core/, as all of these)
 from eval.fidelity.case_words import CaseWords  # noqa: E402
-from eval.fidelity.check_counts import Counts, without_exhibits  # noqa: E402
+from eval.fidelity.check_counts import Counts, without_exhibits, without_search  # noqa: E402
 from eval.fidelity.check_statements import SENTENCE, Statements  # noqa: E402
 from eval.fidelity.check_totals import Totals  # noqa: E402
 from eval.fidelity.claim_state import ClaimStates  # noqa: E402
@@ -113,7 +121,7 @@ from eval.fidelity.phone_zones import PhoneZones  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 from eval.fidelity.usable import Usable  # noqa: E402
 
-VERSION = "0.22.2"
+VERSION = "0.22.3"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -174,7 +182,9 @@ class Report:
     counts: Counter = field(default_factory=Counter)
     # what was held to its row and to no field of it, by phone and table or model: how many
     # records, and what of them. A clean trace says so beside its result
-
+    # the claim search's searches whose counts only the audit log vouches for (search_counts.py)
+    log_only: set[str] = field(default_factory=set)
+    refused: set[str] = field(default_factory=set)  # claims whose search answer code now refuses
     row_only: dict[tuple[str, str], Counter] = field(default_factory=lambda: defaultdict(Counter))
 
     def add(self, kind: str, page: str, shown: str, detail: str) -> None:
@@ -1294,6 +1304,12 @@ class Tracer:
         if self.reader is not None:
             for ex in self.reader.exhibits.all:
                 self.u.add("exhibit", ex.label)  # its text only where read_exhibits.py reads it
+        # what the claim search cites that no input holds: its word reader holds each in place
+        self.searched_words: set[str] = (
+            {w for w in self.reader.words.search.cited() if not self.u.whole(w)}
+            if self.reader is not None
+            else set()
+        )
         self.u.freeze()
         # every original row by each second it holds, for message bubbles
         self.at_time: dict[datetime, list[tuple[str, Row]]] = defaultdict(list)
@@ -1457,6 +1473,9 @@ class Tracer:
         for raw in _Q_RE.findall(text):
             span = html.unescape(raw)
             rep.counts["spans"] += 1
+            if span in self.searched_words:
+                rep.counts["spans of the claim search's own words"] += 1
+                continue
             origin = self.u.origin_of(span)
             if origin is not None:
                 if unbalanced(span) and not unbalanced_in_origin(span, self.u):
@@ -2520,7 +2539,7 @@ class Tracer:
                 rec = self.recs.get(rid)
                 if rec is None or (rec.ts_utc and rec.kind != "attachment"):
                     rep.add(UNTRACED, page, rid, "an evidence row whose time was not read")
-        plain = _with_ids(text)
+        plain = _with_ids(without_search(text))
         cited = "\0".join(html.unescape(x) for x in _Q_RE.findall(_JOIN_RE.sub(_join_cited, text)))
         for c in claims:
             rep.counts["claim texts expected"] += 1
@@ -3338,6 +3357,12 @@ def run(
             rep.add(MISSING_TEXT, p.name, "nothing", "a page that holds no text")
         tracer.check_page(p.name, text, rep)
         tracer.app_labels(p.name, text)
+    if tracer.reader is not None and (tracer.reader.counted or tracer.reader.by_log):
+        rep.log_only |= tracer.reader.by_log
+        rep.refused |= tracer.reader.refused
+        rep.counts["searches counted again from the case"] = len(tracer.reader.counted)
+        rep.counts["searches held to the audit log only"] = len(tracer.reader.by_log)
+        rep.counts["search answers a later version refuses"] = len(tracer.reader.refused)
     tracer.app_report(rep)
     tracer.fields(cited, rep)
     tracer.accounts(rep)
@@ -3421,7 +3446,7 @@ class PageCounts:
             self._check(name, text, rep)
 
     def _check(self, name: str, text: str, rep: Report) -> None:
-        k, text = self.counts, without_exhibits(text)
+        k, text = self.counts, without_search(without_exhibits(text))
         k.bad.clear()
         k.read.clear()
         k.selection(name, text)
@@ -3469,6 +3494,8 @@ def write(rep: Report, out: Path) -> None:
                 "version": VERSION,
                 "counts": dict(rep.counts),
                 "held to its row only": row_only_lines(rep),
+                "searches held to the log only": sorted(rep.log_only),
+                "search answers a later version refuses": sorted(rep.refused),
                 "findings": [f.__dict__ for f in rep.findings],
             },
             indent=1,
@@ -3483,6 +3510,12 @@ def write(rep: Report, out: Path) -> None:
     lines += [f"- {k}: {v}" for k, v in sorted(rep.counts.items())]
     lines += ["", "## Held to its row only", ""]
     lines += [f"- {x}" for x in row_only_lines(rep)] or ["- nothing"]
+    if rep.log_only:
+        lines += ["", "## Searches held to the audit log only", ""]
+        lines += [f"- {x}" for x in sorted(rep.log_only)]
+    if rep.refused:
+        lines += ["", "## Search answers a later version refuses, for a reason no record says", ""]
+        lines += [f"- {x}" for x in sorted(rep.refused)]
     lines += ["", "| Kind | Findings | Unique shown |", "| --- | --- | --- |"]
     for k in sorted(by_kind):
         lines.append(f"| {k} | {len(by_kind[k])} | {len({f.shown for f in by_kind[k]})} |")
@@ -3542,6 +3575,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{sum(1 for f in rep.findings if f.kind in MISMATCH)} mismatches; see {a.out}/trace.md")
     for x in row_only_lines(rep):
         print(f"held to its row only: {x}")
+    for x in sorted(rep.log_only):
+        print(f"search held to the audit log only: {x}")
+    for x in sorted(rep.refused):
+        print(f"search answer a later version refuses, for a reason no record says: {x}")
     return 0 if rep.ok() else 1
 
 

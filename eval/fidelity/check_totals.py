@@ -26,6 +26,7 @@ from eval.fidelity import no_answers
 from eval.fidelity.case_facts import entry_for
 from eval.fidelity.check_counts import Counts, Rec, number, plain, when, words
 from eval.fidelity.near_misses import CLAIM_DATE, is_date, near
+from eval.fidelity.search_log import SearchLog
 from eval.fidelity.usable import Usable
 
 N = r"(\d[\d,]*)"
@@ -265,6 +266,8 @@ class Tally:
     withheld: int = 0
     untested: bool = True
     near: int = 0  # near misses that wait for an answer (rule 1c)
+    parts: int = 0  # parts the claim search answered that nobody has decided
+    parts_unread: bool = False  # what was decided on them may change the verdict, which is older
     near_records: int = 0  # the records those name
     owner_only: bool = False  # only the rule on phone owners holds it unproven
     by_part: Counter[str] = field(default_factory=Counter)
@@ -289,12 +292,15 @@ class Tally:
     @property
     def needs(self) -> bool:
         waiting = self.ai_accepted + self.open_support
+        if self.parts_unread:
+            return True
         return not self.signed and bool(
             (self.untested and self.held)  # one contradicted on the date it writes is settled
             or self.withheld
             or self.open_against
             or self.to_confirm
             or self.near
+            or self.parts
             or self.ai_dismissed
             or (self.verdict != "supported" and (waiting or self.owner_only))
         )
@@ -381,6 +387,18 @@ class Totals:
                 asked[cid][aid] = (form, json.loads(params).get("window"))
                 # the calendar, about the date the claim writes, tests no record
                 self.claims[cid].untested &= form == CLAIM_DATE
+        search = SearchLog.of_case(c)
+        self.rested: dict[str, set[int]] = {  # what the searches found that a claim's parts rest on
+            cid: {int(y["found"]) for g in given for y in g.part.searches}
+            for cid, given in search.given.items()
+        }
+        for cid, x in search.claims.items():
+            if t := self.claims.get(cid):  # parts nobody decided, or decided since the verdict
+                t.parts = x.waiting if t.held else 0
+                t.parts_unread = x.unread and not t.override
+        for cid, given in search.given.items():
+            if (t := self.claims.get(cid)) and given and not t.held:
+                t.untested = False  # an examiner's word on its parts settled it
         self._near(asked)
         acked = {
             json.loads(p or "{}").get("evidence_id")
@@ -554,6 +572,9 @@ class Totals:
             return
         self.waiting(page, t, text)
         x = own_words(text)
+        for m in re.finditer(rf"{N} records? found by a search|{N} found by the search", x):
+            on = number(m[1] or m[2]) in self.rested.get(cid, ())
+            self.k.same(page, "records a part's search found", on, True, m[0])
 
         def say(kind: str, rx: str, true: object) -> None:
             self.each(page, kind, rx, x, lambda _: true)

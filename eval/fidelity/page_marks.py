@@ -33,6 +33,12 @@ VERSIONS = (
     _version("report/html.py", "REPORT_VERSION"),
     _version("hypotheses/explain.py", "VERSION"),
 )
+# what checks an answer of the claim search: one that another version of it took may be refused now
+ANSWER_CHECKS = {
+    "claim_answer": _version("audit/claim_answer.py", "VERSION"),
+    "claim_search": _version("audit/claim_search.py", "VERSION"),
+    "record_search": _version("audit/record_search.py", "VERSION"),
+}
 VERDICTS = {"v-con": "contradicted", "v-unp": "unproven"} | dict.fromkeys(
     ("v-sup", "v-supai", "v-supchk", "v-supcou"), "supported"
 )

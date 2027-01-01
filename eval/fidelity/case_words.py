@@ -16,6 +16,7 @@ from functools import cached_property
 
 from eval.fidelity.case_log import Again, CaseLog, SignOff
 from eval.fidelity.page_tree import fold
+from eval.fidelity.search_log import SearchLog
 
 # what a page says for the count operators a stored text holds ("holds ge 3 messages")
 _OPERATOR = re.compile(r"(?<=\bholds )(eq|ge|le|gt|lt) (?=\d)")
@@ -254,6 +255,7 @@ class CaseWords:
             for i, x in c.execute("SELECT id, config_json FROM pipeline_runs")
         }
         self.history = CaseLog(c, self.log, self.run)
+        self.search = SearchLog(c, self.log, self.run)
         self.notices = [
             json.loads(p)
             for (p,) in c.execute(

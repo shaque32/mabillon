@@ -419,6 +419,7 @@ _FOR = (
     re.compile(r"Rule 3: every core assumption is covered and "),
     re.compile(r"Rule 3: every core assumption is covered, and some of the support was accepted"),
     re.compile(r"Rule 3c': every core assumption passed its code checks "),
+    re.compile(r"Rule 5b: every part of the claim is shown by what it rests on, and was "),
 )
 _LATER = "Contradiction found, confirm to finalize"
 _AGAINST = (
@@ -426,6 +427,10 @@ _AGAINST = (
     re.compile(r"Rule 1b: "),
     re.compile(r"Rule 1c: contradicted on its date\."),
     re.compile(r"Rule 1c: an expert confirmed that "),
+    re.compile(
+        r"Rule 5a: .+ differs from .+ \((?:accepted by an expert|an expert's own finding)\)\.$",
+        re.S,
+    ),
 )
 
 

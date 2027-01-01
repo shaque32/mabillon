@@ -53,6 +53,7 @@ from eval.fidelity.page_tree import (
     text_of,
 )
 from eval.fidelity.phone_zones import PhoneZones
+from eval.fidelity.search_counts import Recount
 
 CASE_NAME = re.compile(r"(?:acct|person|dev):", re.I)
 _RECORD_ID = re.compile(r"(?:msg|call|att|contact):")
@@ -180,6 +181,7 @@ class PageReader:
             read_quoted,
             read_record,
             read_report,
+            read_search,
             read_selection,
             read_timeline,
         )
@@ -202,12 +204,19 @@ class PageReader:
             read_quoted,
             read_record,
             read_report,
+            read_search,
             read_selection,
             read_timeline,
         )
         self._names: dict[str, set[str]] = {}
         self.states = ClaimStates(facts, words)
         self.people = People(facts, words)
+        self.recount = Recount(facts, self.people)
+        # the searches of the claim search whose number was counted again, and those whose number
+        # only the log vouches for
+        self.counted: set[str] = set()
+        self.by_log: set[str] = set()
+        self.refused: set[str] = set()  # claims whose answer a later version's checks refuse
         self.record: object = None  # what a record's own page is about (read_record.py)
         self.zones = PhoneZones(facts, words)
         self.report_version, self.leads_version = VERSIONS

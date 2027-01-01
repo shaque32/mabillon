@@ -24,6 +24,15 @@ from eval.fidelity.import_lines import headline, lines, many, see, zone_words
 from eval.fidelity.near_misses import steps
 from eval.fidelity.not_tested import NOT_SET_UP
 from eval.fidelity.page_tree import Node
+from eval.fidelity.read_search import (
+    PARTS_HEAD,
+    PARTS_HEADS,
+    answer_faults,
+    given_parts,
+    parts_rows,
+    rests,
+    step,
+)
 from eval.fidelity.read_selection import unplaced
 from eval.fidelity.read_timeline import AS_WRITTEN, NOT_FOUND, summary
 from eval.fidelity.read_words import CASE_NAME, GO, PageReader, bare, rule
@@ -536,6 +545,8 @@ def _claim(r: PageReader, n: Node) -> object:
     if leads < len(kids):
         r.same(kids[leads - 1], "Other explanations to check")
     _fill(r, n, kids[: leads - 1] if leads < len(kids) else kids, _block(r, c))
+    for g in given_parts(r, c):
+        answer_faults(r, n, c, g.part)
     rows = [x for x in n.find("tr") if x.attrs.get("id", "").startswith("ev:")]
     ids = [it.id for it in _cited(c)]
     if [x.attrs["id"] for x in rows] != ids:
@@ -643,10 +654,12 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
         out.append([f"{r.facts.exported(f)} · {f.id}" for f in recs] + no_answers.more(len(ids)))
     if s.untested(c):
         out += [(run.get("not_tested") or {}).get(c.id) or NOT_SET_UP, HOLDINGS, r.held_files()]
+    if parts := parts_rows(r, c):
+        out += [PARTS_HEAD, (PARTS_HEADS, parts)]
     cited = _cited(c)
     if cited:
         out.append((HEADS["items"].split("|"), [_item(r, x) for x in cited]))
-    elif not ids:
+    elif not ids and not parts:
         out.append("No relevant evidence items were stored for this claim.")
     if hidden := len(c.items) - len(cited):
         out.append(f"{hidden} retrieved records were labeled irrelevant.")
@@ -754,7 +767,10 @@ def _trace(r: PageReader, c: Claim) -> Cells:
     items, checks = {x.id: x for x in c.items}, {k.id: k for k in c.checks}
     parts = {a.id: a for a in c.assumptions}
     stips = {x["id"]: x for x in r.words.stipulations}
-    used = [i for k in ("evidence", "checks", "stipulations") for i in v.cited.get(k) or ()]
+    proposed = {g.id: g.part for g in given_parts(r, c)}
+    used = [
+        i for k in ("evidence", "checks", "stipulations", "parts") for i in v.cited.get(k) or ()
+    ]
     r.states.why(c)
     alike = r.states.numbered  # the lines' numbers, beside the ids they stand for
 
@@ -781,6 +797,15 @@ def _trace(r: PageReader, c: Claim) -> Cells:
                 f"Expert confirmed: {said[1]}"
                 if (said := r.words.history.answers.get(i)) and said[0] and i in used
                 else "None needed: a code result anyone can re-run",
+            ]
+        if i in proposed:
+            p = proposed[i]
+            return [
+                label,
+                lead,
+                f"Part of the claim {p.words}: {rests(p)}",
+                f"Labeled by {r.words.search.model} ({r.words.search.where}): model proposed",
+                step(p),
             ]
         x = stips.get(i)
         if x is None:

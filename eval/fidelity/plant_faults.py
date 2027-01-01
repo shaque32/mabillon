@@ -36,6 +36,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository, for eval/
+from eval.fidelity import plant_parts as pp  # noqa: E402
 from eval.fidelity import plant_words as pw  # noqa: E402
 from eval.fidelity import trace_citations as tc  # noqa: E402  (the tracer; never core/)
 from eval.fidelity.check_statements import SENTENCE  # noqa: E402
@@ -470,7 +471,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--definitions", type=Path)
     ap.add_argument("--per-kind", type=int, default=25)
     ap.add_argument("--seed", type=int, default=20261215)
-    ap.add_argument("--only", choices=("words", "places"), help="one of the planters")
+    ap.add_argument("--only", choices=("words", "places", "search"), help="one of the planters")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("pages", type=Path, nargs="+")
     a = ap.parse_args(argv)
@@ -535,9 +536,11 @@ def main(argv: list[str] | None = None) -> int:
             if not done:
                 none_planted.append(kind)
         places = PLANTERS if a.only in (None, "places") else {}
+        if a.only in (None, "search") and any(map(pp.searched, tracer._pages.values())):  # type: ignore[attr-defined]
+            places = places | pp.PLANTERS
         for kind, plant in places.items():
             apps = kind == "app name changed"
-            on = COUNT_PAGES.get(kind)
+            on = (COUNT_PAGES | pp.PAGES).get(kind)
             by = (
                 counts if kind in COUNT_PAGES else None
             )  # only a changed count needs the counts read again

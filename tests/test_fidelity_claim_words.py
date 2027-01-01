@@ -32,7 +32,7 @@ NOT_CHECKED = (
     "<p>All of these words are the claim's own, not findings. Mabillon did not check whether any of"
     " them is right or is in the files.</p>"
 )
-NONE_SEARCHED = "<p>No record was searched for this claim, so none is shown here.</p>"
+NONE_SEARCHED = "<p>No record settles this claim, so none is shown here.</p>"
 BLOCK = (
     f"{NONE_SEARCHED}<details class='why-tech claim-words'><summary>What Mabillon picked out of"
     " this claim</summary><p><b>Names, phone numbers, dates, times, apps and quoted words:</b>"
