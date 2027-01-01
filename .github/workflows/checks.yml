@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The tests run in parts at once, split by test file (tools/pytest_shard.py): 2 on Ubuntu, 6 on
+  # The tests run in parts at once, split by test file (tools/pytest_shard.py): 3 on Ubuntu, 6 on
   # Windows. One Windows run of the whole suite took 29 to 42 minutes by 2026-12-15 (about 5,800
   # tests), and main must be green before the next merge (docs/MERGING.md), so that run set the
   # pace of every merge. Lint and the eval gate run once per OS, in part 1. The last job,
@@ -33,8 +33,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, part: 1, of: 2 }
-          - { os: ubuntu-latest, part: 2, of: 2 }
+          - { os: ubuntu-latest, part: 1, of: 3 }
+          - { os: ubuntu-latest, part: 2, of: 3 }
+          - { os: ubuntu-latest, part: 3, of: 3 }
           - { os: windows-latest, part: 1, of: 6 }
           - { os: windows-latest, part: 2, of: 6 }
           - { os: windows-latest, part: 3, of: 6 }
@@ -46,7 +47,8 @@ jobs:
     # part took 7 to 15 minutes on this split's first runs. By 2026-12-25 one of four Windows
     # parts ran past a limit of 30, and by 2026-12-30 one of five took 31, so there are six, of
     # about 22 minutes of tests. A slow runner takes up to 1.7 times as long: 45 leaves room for
-    # that and stops a hung test early.
+    # that and stops a hung test early. On 2026-12-31 part 1 of two on Ubuntu passed its tests in
+    # 43 minutes and was stopped at 45 in the eval gate, so Ubuntu has three.
     timeout-minutes: 45
     defaults:
       run:
@@ -128,7 +130,7 @@ jobs:
       # Fails on a missing part, a part that collected a different suite, a test run twice or
       # in no part, or a part whose pytest did not pass. Prints each part's size and seconds.
       - name: The parts together ran every collected test exactly once
-        run: python3 tools/pytest_shard.py check build/test-shard --expect Linux=2 --expect Windows=6
+        run: python3 tools/pytest_shard.py check build/test-shard --expect Linux=3 --expect Windows=6
 
       # Seconds per test file on Windows, to refresh tools/test_shard_weights.json when the parts
       # drift apart (the table only balances them; it never decides what runs). Printed in the
