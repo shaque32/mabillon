@@ -22,6 +22,7 @@ from eval.fidelity.numbers import numbers
 from eval.fidelity.other_numbers import with_another
 from eval.fidelity.printed_beside import words
 from tests import test_page_faults as product
+from tests import test_quotes_exhibits_timeline as words_cut
 
 PIECES = (
     "1 2 5 12 20 500 000 8 \u00bd \u00bc 1/2 3/16 12/25 . , : / - ' $ \u20ac % \u2030 + ( ) \u2013 "
@@ -50,13 +51,17 @@ BETWEEN = [
     ",",
     " + ",
 ]
+IN_WORDS = (
+    "two|two hundred|twenty two|twenty-two|half a dozen|a hundred|five thirty|two and a half|one"
+    "|2 dozen|six|sixty|hundred|I can|I can't|can\u2019t|the car|the car's|l'argent|y'all|13|3|-|:"
+).split("|")
 LABELS = ("Petrov: ", "Bo - ", "$500 for it: ", "8:14 PM: ", "[Bo] ", "Petrov 8:14 PM\n", "a: b: ")
 
 
-def _message(r: random.Random) -> str:
+def _message(r: random.Random, written: list[str]) -> str:
     out = r.choice(SAID)
     for _ in range(r.randint(0, 4)):
-        out += r.choice(BETWEEN) + r.choice(SAID if r.random() < 0.55 else WRITTEN)
+        out += r.choice(BETWEEN) + r.choice(SAID if r.random() < 0.55 else written)
     return out + r.choice(("", "", ".", "!", " :)", "?"))
 
 
@@ -110,6 +115,8 @@ PAIRS = [
         product.test_words_that_cut_a_number_short_are_not_found,
         product.test_a_whole_number_at_either_end_is_found,
         product.test_a_document_quote_with_a_label_still_marks_the_message,
+        words_cut.test_a_quote_never_cuts_short,
+        words_cut.test_a_whole_quote_is_still_found,
     )
     for mark in test.pytestmark
     for pair in mark.args[1]
@@ -123,18 +130,37 @@ def test_the_products_own_pairs_are_read_the_same(monkeypatch, quoted, held) -> 
     assert _differ(monkeypatch, quoted, [held]) == []
 
 
-def test_random_quotes_are_read_the_same(monkeypatch) -> None:
-    r = random.Random(12)  # noqa: S311 - test data
+LINES = [
+    (x[0], [x[1]] if isinstance(x[1], str) else list(x[1]))
+    for test in (
+        product.test_another_number_anywhere_in_the_line_refuses_the_last_words,
+        words_cut.test_a_line_is_not_found_by_its_last_words_past_a_cut,
+    )
+    for x in test.pytestmark[0].args[1]
+    if not re.search(r"[\u0400-\u04ff]", x[0])
+]
+
+
+@pytest.mark.parametrize(("line", "held"), LINES)
+def test_the_products_own_lines_are_read_the_same(monkeypatch, line, held) -> None:
+    assert _differ(monkeypatch, line, held) == []
+
+
+@pytest.mark.parametrize(("seed", "written"), [(12, WRITTEN), (13, IN_WORDS), (14, IN_WORDS)])
+def test_random_quotes_are_read_the_same(monkeypatch, seed, written) -> None:
+    r = random.Random(seed)  # noqa: S311 - test data
     seen = 0
     for _ in range(6000):
-        messages = [_message(r) for _ in range(r.randint(1, 3))]
+        messages = [_message(r, written) for _ in range(r.randint(1, 3))]
         if r.random() < 0.1:
-            messages[0] += TEXTS_APART + _message(r)
+            messages[0] += TEXTS_APART + _message(r, written)
         if r.random() < 0.3:
             messages.append(re.sub("[$%\u20ac]", "", messages[0]))
         quote = _quote(r, r.choice(messages))
         if r.random() < 0.3:  # another number than the message's
             quote = re.sub(r"\d+", lambda m: r.choice((m[0], "900", "7")), quote)
+        if r.random() < 0.3 and written is IN_WORDS:
+            quote = re.sub(r"\b(two|one|six)\b", lambda m: r.choice((m[0], "nine", "2")), quote)
         if words(quote):
             seen += 1
             assert _differ(monkeypatch, quote, messages) == [], (quote, messages)
@@ -163,6 +189,11 @@ OTHER = (
     ("Petrov: call me now", "call me now", False),
     ("Petrov 900: call me now", "call me now", False),
     ("Petrov: call me now", "Orlov: call me now", False),
+    ("he owes five: call me now", "he owes 5: call me now", True),  # as written, not as counted
+    ("he owes two: call me now", "he owes two hundred: call me now", True),
+    ("he owes two  hundred: call me now", "he owes Two Hundred: call me now", False),
+    ("so I can: call me now", "so I can't: call me now", True),  # a word cut short
+    ("so I can't: call me now", "so I can: call me now", False),
     ("he owes 500: call me now", "he owes 500: call me now", False),
     ("he owes 500: call me now", "he owes 500, call me now", False),
     ("he owes \u20ac 5: call me now", "he owes \u20ac5: call me now", False),

@@ -18,6 +18,7 @@ from eval.fidelity.case_people import counted, listed
 from eval.fidelity.case_words import CaseWords, Paragraph
 from eval.fidelity.check_counts import COPY, HOUR, Counts, words
 from eval.fidelity.near_misses import BAR, texts_in
+from eval.fidelity.two_messages import pairs
 
 QUOTED = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
 TOO_MANY = 4  # found in more messages than this, a quote is never placed
@@ -28,6 +29,8 @@ NAME, NO_WORDS, ONE_WORD = (
     "a single word, too short to place a message",
 )
 BESIDE = "only a name, a time, or one word printed beside them"
+
+# in place of a line that says nothing was sent around a quote
 
 
 def pause(seconds: float) -> str:
@@ -381,10 +384,9 @@ class CaseQuotes:
         fs = [self.facts.recs[i] for i in ids]
         return all(self.copies(x, y) for k, x in enumerate(fs) for y in fs[k + 1 :])
 
-    @staticmethod
-    def copies(x: Fact, y: Fact) -> bool:
-        """The same text on two phones at about one time. Of a record that writes two texts,
-        either one."""
+    def copies(self, x: Fact, y: Fact) -> bool:
+        """The same text on two phones at about one time, where nothing in the files says they are
+        two messages. Of a record that writes two texts, either one."""
         one, two = ({" ".join(t.split()) for t in texts_in(f.words)} for f in (x, y))
         return (
             x.source != y.source
@@ -392,6 +394,7 @@ class CaseQuotes:
             and x.utc is not None
             and y.utc is not None
             and abs(x.utc - y.utc) <= COPY
+            and not self.counts.two_messages(x.id, y.id)
         )
 
     @cached_property
@@ -414,8 +417,27 @@ class CaseQuotes:
             out.append(
                 f"{name}: {sum(bool(q.sure) for q in parts):,} of {len(parts):,} quoted"
                 f" message{'' if len(parts) == 1 else 's'} placed{rest}."
+                + "".join(f" {x}" for x in self.twice(ex.id))
             )
         return out
+
+    def twice(self, exhibit: str) -> list[str]:
+        """The quoted messages of an exhibit that are one message of the phones: it prints the
+        message again, or over two lines."""
+        runs: list[tuple[set[str], list[int]]] = []
+        for q in self.lines[exhibit]:
+            run = next((x for x in runs if x[0] & q.sure), None)
+            if run is not None:
+                run[0].update(q.sure)
+                run[1].append(q.number)
+            elif q.sure and not q.skipped:
+                runs.append((set(q.sure), [q.number]))
+        return [
+            f"Quoted messages {', '.join(map(str, n[:-1]))} and {n[-1]} were found in one and the"
+            " same message in the phone records."
+            for _, n in runs
+            if len(n) > 1
+        ]
 
     def _exchanges(self, unit: str) -> list[Exchange]:
         by: dict[tuple[str, int, int], Exchange] = {}
@@ -449,14 +471,8 @@ class CaseQuotes:
         )
 
     def _lacking(self, x: Exchange, y: Exchange) -> tuple[int, int]:
-        left, ours = sorted((f for f in y.run if f.utc), key=lambda f: f.utc), 0  # type: ignore[arg-type,return-value]
-        for f in x.run:
-            hit = next((g for g in left if self.copies(f, g)), None)
-            if hit is None:
-                ours += 1
-            else:
-                left.remove(hit)
-        return ours, len(left) + sum(f.utc is None for f in y.run)
+        n = pairs([[k for k, g in enumerate(y.run) if self.copies(f, g)] for f in x.run])
+        return len(x.run) - n, len(y.run) - n
 
     # ---- what is said of an exchange
 

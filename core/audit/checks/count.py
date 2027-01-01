@@ -276,7 +276,11 @@ class CountCheck(TemplateCheck):
     # be the other party's, so it holds "exactly" open, and "at most" where it would be one too
     # many (`untied_rows`; Claude duet on #411). A party given as a number or an id is that account
     # alone.
-    version = "1.6.14"
+    # 1.6.15: that other party may be the phone's own number, which its records leave blank, or a
+    # number the phone's own may write another way ("2125550111"; merge lane on #422).
+    # 1.6.16: a side a record leaves blank may be a number in another spelling also where the
+    # phone's own line is the other party's (Grok on #425).
+    version = "1.6.16"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -702,7 +706,7 @@ class CountCheck(TemplateCheck):
             for r in counted
             + no_time
             + ((unknown_sender + unplaced + other_service) if held_open else [])
-            + untied_cited(untied, op)
+            + untied_cited(data, untied, (a_ids, b_ids), op)
         ]
         if twins_open:
             ids += [r.id for r in peers]
@@ -1023,7 +1027,7 @@ class CountCheck(TemplateCheck):
                 if held_open
                 else []
             )
-            + untied_cited(untied, op)
+            + untied_cited(data, untied, (a_ids, b_ids), op)
         ]
         return self.done(
             assumption_id,

@@ -31,12 +31,13 @@ def pages(tmp_path: Path):
         """
         CREATE TABLE sources (id TEXT, file_name TEXT, kind TEXT);
         CREATE TABLE devices (id TEXT, source_id TEXT);
-        CREATE TABLE accounts (id TEXT, device_id TEXT, app TEXT, identifier TEXT,
+        CREATE TABLE accounts (id TEXT, source_id TEXT, device_id TEXT, app TEXT, identifier TEXT,
             display_name TEXT);
         CREATE TABLE identity_links (account_id TEXT, person_id TEXT, status TEXT);
-        CREATE TABLE threads (id TEXT, app TEXT, title TEXT);
+        CREATE TABLE threads (id TEXT, app TEXT, title TEXT, source_id TEXT);
+        CREATE TABLE stipulations (subject_id TEXT, person_id TEXT, kind TEXT, status TEXT);
         CREATE TABLE messages (id TEXT, source_id TEXT, thread_id TEXT, locator TEXT, ts_utc TEXT,
-            body TEXT, sender_account_id TEXT, sender_raw TEXT);
+            body TEXT, sender_account_id TEXT, sender_raw TEXT, direction TEXT);
         CREATE TABLE message_recipients (message_id TEXT, account_id TEXT);
         CREATE TABLE calls (id TEXT, source_id TEXT, app TEXT, locator TEXT, ts_utc TEXT,
             from_account_id TEXT, to_account_id TEXT);
@@ -54,16 +55,19 @@ def pages(tmp_path: Path):
         CREATE TABLE check_results (id TEXT, assumption_id TEXT, check_name TEXT,
             outcome TEXT, searched TEXT, detail TEXT, record_ids_json TEXT);
         CREATE TABLE source_coverage (source_id TEXT, payload_json TEXT);
-        CREATE TABLE pipeline_runs (id TEXT, status TEXT);
+        CREATE TABLE pipeline_runs (id TEXT, status TEXT, started_at_utc TEXT,
+            baker_version TEXT, contracts_version TEXT, rule_version TEXT, config_json TEXT);
         CREATE TABLE audit_log (seq INTEGER, at_utc TEXT, actor TEXT, action TEXT,
-            payload_json TEXT);
+            payload_json TEXT, hash TEXT);
 
         INSERT INTO sources VALUES ('p', 'phone.zip', 'leapp');
-        INSERT INTO threads VALUES ('t', 'Signal', 'Bo');
+        INSERT INTO threads VALUES ('t', 'Signal', 'Bo', 'p');
         INSERT INTO messages VALUES
-            ('msg:p:1', 'p', 't', 'm/1', '2024-01-15T19:10:00Z', 'Bring the red bag', 'a1', NULL),
-            ('msg:p:2', 'p', 't', 'm/2', '2024-01-15T19:12:00Z', 'ok', 'a2', NULL),
-            ('msg:p:3', 'p', 't', 'm/3', '2024-01-15T19:15:00Z', 'Bring the red bag', 'a1', NULL);
+            ('msg:p:1', 'p', 't', 'm/1', '2024-01-15T19:10:00Z', 'Bring the red bag', 'a1',
+             NULL, 'incoming'),
+            ('msg:p:2', 'p', 't', 'm/2', '2024-01-15T19:12:00Z', 'ok', 'a2', NULL, 'incoming'),
+            ('msg:p:3', 'p', 't', 'm/3', '2024-01-15T19:15:00Z', 'Bring the red bag', 'a1',
+             NULL, 'incoming');
         INSERT INTO claims VALUES ('C01', 'accepted'), ('C02', 'accepted'), ('C03', 'proposed');
         INSERT INTO assumptions VALUES
             ('asm1', 'C01', 'event', 1, 'It was sent',
@@ -78,15 +82,15 @@ def pages(tmp_path: Path):
             ('ev4', 'asm2', 'msg:p:2', 'irrelevant', '');
         INSERT INTO check_results VALUES
             ('chk1', 'asm2', 'absence', 'fail', '', '', '["msg:p:1", "msg:p:2", "msg:p:3"]');
-        INSERT INTO pipeline_runs VALUES ('r1', 'complete');
+        INSERT INTO pipeline_runs (id, status) VALUES ('r1', 'complete');
         INSERT INTO source_coverage VALUES ('p', '{"counts": {"messages": 3,
             "calls_with_no_party": 6}, "format_support": "unverified", "tables":
             [{"name": "sms", "rows_read": 4, "rows_imported": 3}]}');
         INSERT INTO audit_log VALUES
-            (1, '2024-02-01T00:00:00Z', 'expert:x', 'claim.accept', '{}'),
+            (1, '2024-02-01T00:00:00Z', 'expert:x', 'claim.accept', '{}', 'h1'),
             (2, '2024-02-01T00:00:01Z', 'mabillon', 'pipeline.claim', '{"not_tested": null,
                 "stored_items": 4, "irrelevant_labels": 7, "dropped_labels": 9,
-                "reviewer_failures": 0}');
+                "reviewer_failures": 0}', 'h2');
         CREATE TABLE model_runs (params_json TEXT);
         INSERT INTO model_runs VALUES ('{"code_version": "26"}');
         INSERT INTO identity_links VALUES ('a1', 'person:x', 'confirmed');

@@ -28,11 +28,12 @@ Say this if asked; the banner at the top of every page of the case says the same
 | The challenge step: code's counter-searches on each claim close to supported, which keep only doubt | |
 | The testability agent's machinery on D02 and D03: the product's assumption filler and testability step with their signed prompts, code's checks on every answer (including the claim-only check), the "Proposed by agent" card and the audit log | The model's answers on D02 and D03 (a first answer code refuses, then the agent's answer), and the acceptance of D02's proposal and its contact record by "Demo examiner (scripted from the demo claims)". No model ran. |
 | The phone-zone hold: a result read in a zone only the file states waits when another zone would change it, until the examiner answers one question per phone (Case screen, "Each phone's time zone") | The answer "Yes, it kept this zone" for both phones, given before the audit by "Demo examiner (scripted: each phone kept the zone its file states)". Change it there and run the audit again to show what waits. |
-| The quote check, the verdict rules (0.3.0), the hash-chained audit log, the report | |
+| The quote check, the verdict rules, the hash-chained audit log, the report | |
 
-On a real case the local model (Qwen3-14B, on the expert's own computer) labels the evidence and
-the expert decides every item. A full case01 run took about 6 to 8 hours on a 24 GB Mac on an
-earlier version; the current version has not been timed.
+On a real case the case's AI (Claude in the cloud, or Qwen3-14B on the expert's own computer) labels the
+evidence and the expert decides every item. Timed on synthetic case01, one run each, on the versions
+of 2026-12-06 and 2026-12-07: the audit took about 14 minutes with cloud AI (Opus 5.5) and 3 h 31 min
+on a 24 GB M4 Mac. No later version has been timed.
 
 To demo real model labels instead, save a finished synthetic case01 audit as the demo once:
 

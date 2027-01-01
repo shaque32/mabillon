@@ -17,6 +17,7 @@ from eval.fidelity.case_accounts import (
     name_words,
     naming,
     reasons,
+    same_name,
     unplaced,
 )
 from eval.fidelity.case_people import counted, listed
@@ -32,7 +33,7 @@ CARRIED = 8  # the accounts that carry the open name in view
 NAMES = 6  # the names of an account in view
 CLAIMS = 24  # the claims a line names
 OTHERS = 200  # the accounts tied to nobody that are drawn
-FINDER = "1.1.0"  # the version of the code that proposes accounts
+FINDER = "1.1.1"  # the version of the code that proposes accounts
 OWNERS = "/setup?open=owners#owners"
 SEARCHED = (
     "What was searched for these names: saved contacts, account names, one-to-one conversation"
@@ -69,12 +70,12 @@ class Known:
     def __init__(self, r: PageReader) -> None:
         self.r, self.f, self.a = r, r.facts, r.accounts
         self.phones: dict[str, list[str]] = defaultdict(list)
-        self.withdrawn: set[str] = set()
+        self.withdrawn: dict[str, str] = {}
         for x in r.words.stipulations:
             if x["status"] != "rejected":
                 self.phones[x["person_id"]].append(x["subject_id"])
             else:
-                self.withdrawn.add(x["person_id"])
+                self.withdrawn[x["person_id"]] = x["subject_id"]
         self.people = sorted(sorted(self.f.people), key=lambda p: bool(self.phones[p]))
         self.names = unplaced(r)
         self.reasons = reasons(r)
@@ -89,14 +90,27 @@ class Known:
     def said(self, person: str) -> str:
         """A person's name, with what tells them from another of the same name."""
         name = self.f.people[person]
-        same = [p for p in self.f.people.values() if name_words(p) == name_words(name)]
-        if len(same) < 2:
+        if sum(same_name(name, n) for n in self.f.people.values()) < 2:
             return name
+        short = self.a.phone_shorts
         if self.phones[person]:
-            return (
-                f"{name} (the {listed(self.a.phone_shorts[d] for d in self.phones[person])}'s user)"
-            )
-        return f"{name} (named in the document)"
+            return f"{name} (the {listed(short[d] for d in self.phones[person])}'s user)"
+        if person in self.withdrawn:
+            return f"{name} (withdrawn as the {short[self.withdrawn[person]]}'s user)"
+        before = self.earlier(person)
+        if before is None:
+            return f"{name} (named in the document)"
+        phones = listed(f"the {short[d]}" for d in before)
+        return (
+            f"{name} ({phones}'s earlier user)" if phones else f"{name} (an earlier phone's user)"
+        )
+
+    def earlier(self, person: str) -> list[str] | None:
+        """The phones, still in the case, that somebody was the user of until another was named."""
+        once = self.r.words.history.once_of(person)
+        if once is None or self.phones[person] or person in self.withdrawn:
+            return None
+        return [d for d in once if d]
 
     def own(self, person: str) -> list[Account]:
         """The accounts of the phones a person is stipulated to have used, named ones first."""
@@ -184,7 +198,10 @@ def _head(k: Known) -> str:
             f"{out} Nothing to decide here No account beyond each phone's own carries the name of a"
             " person here."
         )
-    at = day(k.r.words.run[1])
+    past = k.r.words.history
+    at = day(past.audited)
+    if any(past.since(x["decided_at_utc"] or "") for x in k.r.words.links):
+        return f"{out} (an answer on this page was given after the audit of {at})"
     return (
         f"{out} Every question here is answered The audit of {at} used every answer on this page."
     )
@@ -485,6 +502,8 @@ def _none_found(k: Known, p: str) -> str:
     if k.own(p):
         return "No other account found with this name or a part of it."
     none = "No account found with this name or a part of it."
+    if a := k.a.saved(k.f.people[p]):
+        return f"(a saved contact holds this name with the number of {a})"
     if k.phones[p]:
         return f"The files list no account as this phone's own. {none}"
     if not naming(k.r, k.f.people[p]):
@@ -498,8 +517,18 @@ def _none_found(k: Known, p: str) -> str:
 def _who(r: PageReader, n: Node, k: Known, p: str) -> None:
     """A person: the name, how the case has them, the claims that name them."""
     phones, claims = k.phones[p], naming(r, k.f.people[p])
+    before = k.earlier(p)
     if p in k.withdrawn and not phones:
-        kind = "(a stipulation that was withdrawn: this tracer has no words for it)"
+        kind = (
+            f"Was stipulated as the user of the {k.a.phone_names[k.withdrawn[p]]}. That is"
+            " withdrawn on Set up and run."
+        )
+    elif before is not None:
+        whose = listed(f"the {k.a.phone_names[d]}" for d in before)
+        kind = (
+            f"Was stipulated as the user of {whose or 'a phone no longer in this case'}, until"
+            " another person was named on Set up and run."
+        )
     elif phones:
         used = listed(f"the {k.a.phone_names[d]}" for d in phones)
         kind = f"Used {used}, stipulated on Set up and run. Not a finding."
@@ -517,7 +546,7 @@ def _who(r: PageReader, n: Node, k: Known, p: str) -> None:
         ),
         ("details.ids-more", ADD_NAME),
     ]
-    if not phones:
+    if not phones and p not in k.withdrawn:
         sure = any(x["status"] == "confirmed" for x in k.links[p])
         how = (
             "A person with a confirmed account cannot be removed. Answer no for the account first."
@@ -529,6 +558,7 @@ def _who(r: PageReader, n: Node, k: Known, p: str) -> None:
     if kids and kids[0].attrs.get("id") != p:
         r.fault("wrong text", kids[0], kids[0].attrs.get("id", ""), p)
     to = [("stipulated on Set up and run", OWNERS)] if phones else []
+    to = [("Set up and run", OWNERS)] if not phones and "Set up and run" in kind else to
     goes(r, n.find("a"), to + _links_to(claims[:CLAIMS]), n)
 
 

@@ -21,11 +21,14 @@ from functools import cached_property
 from pathlib import Path
 
 from eval.fidelity.case_facts import utc
+from eval.fidelity.check_accounts import AccountLines, Accounts
 from eval.fidelity.check_near import NearMiss, weekday
 from eval.fidelity.import_lines import several_on_a_side, two_lengths
+from eval.fidelity.last_audit import only_the_last
 from eval.fidelity.near_misses import DATE, RECORD
 from eval.fidelity.not_tested import untrue
 from eval.fidelity.phone_zones import HELD, WRITTEN, PhoneZones, ends, reread
+from eval.fidelity.room_left import SHORT, about, rough, short
 from eval.fidelity.usable import Usable
 
 ID = r"(?:msg|call):[A-Za-z0-9_.-]+:[^\s,;]+?(?=[,;)]|[.:](?:\s|$)|\s|$)"
@@ -69,6 +72,13 @@ _SILENT = _NOBODYS.replace(
     "(?P<what>messages?|calls?|records?) (?:is|are) with ",
     "(?P<what>messages?) in (?:a chat|chats) with ",
 ).replace(r"more)?\. No", r"more)? stores? no sender and no receiver\. No")
+# messages with a side missing, in the chat of a number a party may write another way: a confirmed
+# fact ties each such number to someone
+_SPELLED = (
+    r"\b(?P<n>\d+) (?P<what>messages) name no sender or no receiver and are in a chat with"
+    r" (?P<who>.+?)(?: and (?P<rest>\d+) more)?, whose number may be a party's in another form, so"
+    rf" they may be between the two: (?P<ids>{_IDS})"
+)
 # a result the claim's own words for its time hold open
 _LOOSE = re.compile(
     r'The claim\'s words "(?P<words>[^"]+)" (?:leave room for the time of'
@@ -78,13 +88,19 @@ _LOOSE = re.compile(
 )
 
 
+# "shortly after", "a little before", "not long after": near a time, on the side they name
+_NEARLY = re.compile(
+    r"\b(?:shortly|soon|just|right|immediately|moments?|minutes|seconds|little|long)"
+    r" (?:after|before)\b"
+)
+
+
 def _reach(words: str) -> tuple[timedelta, timedelta]:
     """How far before and after its window a record may stand and still be what these words mean:
     an hour for "shortly after", a day for "midnight" and "the night of", and 15 minutes more on
     each side; any distance for "after" and "before" alone."""
     near, hour, any_ = timedelta(minutes=15), timedelta(hours=1), timedelta(days=366 * 60)
-    if re.match(r"(?:\S+ ){0,3}?(?:shortly|soon|just|right|immediately|moments?|minutes|seconds"
-                r"|little|long) (?:after|before) ", words):  # fmt: skip
+    if _NEARLY.search(words):
         return (near, hour) if " after " in words else (hour, near)
     if re.search(r"midnight|night|evening|late ", words):
         day = timedelta(days=1, hours=1) + near  # a night the clocks change is 25 hours
@@ -116,6 +132,7 @@ class Statements:
     def __init__(self, case_db: Path, zones: PhoneZones | None = None) -> None:
         self.zones = zones
         self.c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
+        only_the_last(self.c)
         self.account = {
             i: f"{app} {ident}".casefold()
             for i, app, ident in self.c.execute("SELECT id, app, identifier FROM accounts")
@@ -142,11 +159,13 @@ class Statements:
         # records the import lists as possible copies, and as MMS that may have more receivers
         self.copies: set[str] = set()
         self.fewer: set[str] = set()
+        self.not_sent: set[str] = set()
         if "source_coverage" in held:
             for (x,) in self.c.execute("SELECT payload_json FROM source_coverage"):
                 p = json.loads(x)
                 self.copies |= {*(p.get("numbered_copy_records") or [])}
                 self.fewer |= {*(p.get("messages_that_may_have_more_receivers") or [])}
+                self.not_sent |= {*(p.get("messages_not_shown_as_sent") or {})}
         self.read: Counter[str] = Counter()
         self.bad: list[tuple[str, str]] = []
 
@@ -209,9 +228,16 @@ class Statements:
             if name in (RECORD, DATE):
                 self.near(f"{claim} {name}", json.loads(params), searched, detail, json.loads(ids))
                 continue
-            self.check(f"{claim} {name}", detail or "", searched or "", json.loads(ids or "[]"))
+            self.check(
+                f"{claim} {name}",
+                detail or "",
+                searched or "",
+                json.loads(ids or "[]"),
+                json.loads(params),
+            )
             self.zone(f"{claim} {name}", json.loads(params), detail or "", outcome, claim)
             self.loose(f"{claim} {name}", json.loads(params), detail or "", outcome)
+            self.rounded(f"{claim} {name}", json.loads(params), detail or "", outcome)
         self.not_tested()
 
     def not_tested(self) -> None:
@@ -290,10 +316,13 @@ class Statements:
             if said not in " ".join(raw.split()):
                 bad.append(f"the claim's time is {raw!r}")
             low, wide = said.lower(), where.endswith((" count", " absence"))
-            vague = re.search(r"midnight|night|evening|late|shortly|soon|just|moment|minute", low)
-            if (m["ids"] is None) != wide or wide and not vague:
+            vague = _NEARLY.search(low) or re.search(r"midnight|night|evening|late", low)
+            tz = str((params.get("window") or {}).get("tz") or "UTC")
+            if (m["ids"] is None) != wide or wide and not (vague or rough(said)):
                 bad.append("another check says this")
             before, after = _reach(low)
+            if rough(said) and not vague and not re.search(r"\b(?:after|before)\b", low):
+                before = after = timedelta(0)  # only as near as "about" allows
             at = ends(params)
             for i in re.findall(ID, m["ids"] or ""):
                 t = self.when(i)
@@ -301,9 +330,25 @@ class Statements:
                     bad.append(f"{i} has no time")
                 elif at[0] <= t <= at[1]:
                     bad.append(f"{i} at {t} is inside the window")
+                elif about(said, t, tz):
+                    continue
                 elif not at[0] - before <= t <= at[1] + after:
                     bad.append(f"{i} at {t} is too far from the window")
             self.bad += [(where, f"{x}: {m[0]!r}") for x in bad]
+
+    def rounded(self, where: str, params: dict, detail: str, outcome: str) -> None:
+        """A result held open because a call is a few seconds short of a length told in round
+        numbers."""
+        if "gives a round length" not in detail:
+            return
+        self.read["results a round length holds open"] += 1
+        m = SHORT.search(detail)
+        bad = [] if outcome == "inconclusive" else [f"stored as {outcome}"]
+        if m is None or not where.endswith((" time", " caller")):
+            bad.append("in a form no check reads")
+        else:
+            bad += short(m, params, lambda i: self._one("duration_s", i))
+        self.bad += [(where, f"{x}: {detail[-200:]!r}") for x in bad]
 
     def inside(self, a: datetime, b: datetime) -> tuple[int, int]:
         """Where a window falls among the times of the case's records."""
@@ -325,8 +370,25 @@ class Statements:
         self.read["the date a claim writes" if date else "near misses"] += 1
         self.bad += [(where, x) for x in (weekday(params, detail) if date else said)]
 
-    def check(self, where: str, detail: str, searched: str, cited: list[str]) -> None:
-        spans: list[tuple[int, int]] = []
+    @cached_property
+    def accounts(self) -> Accounts:
+        return Accounts(self)
+
+    @staticmethod
+    def moment(at: str) -> datetime:
+        t = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+    def check(
+        self,
+        where: str,
+        detail: str,
+        searched: str,
+        cited: list[str],
+        params: dict | None = None,
+    ) -> None:
+        about = AccountLines(self.accounts, where, params or {}, detail, searched, cited)
+        spans = about.run()
 
         def each(kind: str, pattern: str, test: Callable[[re.Match[str]], list[str]]) -> None:
             for m in re.finditer(pattern, detail):
@@ -384,6 +446,8 @@ class Statements:
                     on = {self.account.get(x, "") for x in self.in_chat(i)}
                 on -= self.tied
                 out += [] if on else [f"{i} holds no account that is not confirmed as someone's"]
+                if on and not m["rest"] and not any(_held(x, on) for x in named):
+                    out.append(f"{i} is on none of the accounts named")
                 loose |= on
             if m["more"] is None:
                 wanted = len(named) + int(m["rest"] or 0)
@@ -397,6 +461,28 @@ class Statements:
             both = [i for i in re.findall(ID, m["ids"]) if all(self.sides(i))]
             out = [f"{i} stores both sides" for i in both if not hedged]
             return listed(m, unit(m)) + out
+
+        def spelled(m: re.Match[str]) -> list[str]:
+            """Each record listed is in the chat of a number named, and each number named is
+            confirmed as someone's and stands in another account of the case too."""
+            named = [x.casefold() for x in m["who"].split(", ")]
+            chats = [
+                {self.account.get(x, "") for x in self.in_chat(i)} for i in re.findall(ID, m["ids"])
+            ]
+            out = listed(m, "msg:")
+            out += [f"{i} stores a side" for i in re.findall(ID, m["ids"]) if any(self.sides(i))]
+            if not m["rest"] and not all(any(_held(x, on) for x in named) for on in chats):
+                out.append("one is in no chat with a number named")
+            for x in named:
+                if not any(_held(x, on) for on in chats):
+                    out.append(f"none is in a chat with {x}")
+                elif not _held(x, self.tied):
+                    out.append(f"{x} is not confirmed as someone's")
+                tail = re.sub(r"\D", "", x)[-7:]
+                others = [a for a in self.account.values() if not _held(x, {a})]
+                if len(tail) == 7 and not any(tail in re.sub(r"\D", "", a) for a in others):
+                    out.append(f"no other account writes the number of {x}")
+            return out
 
         def filled(want: int) -> Callable[[re.Match[str]], list[str]]:
             def test(m: re.Match[str]) -> list[str]:
@@ -527,6 +613,14 @@ class Statements:
             ),
         )
         each(
+            "messages not shown as sent",
+            rf"(?P<id>{ID}) is not shown as sent by its source, so its time is not used",
+            lambda m: (
+                ([] if m["id"] in self.not_sent else ["the import does not list it as one"])
+                + ([] if m["id"] in cited else ["the check does not cite it"])
+            ),
+        )
+        each(
             "messages with no words",
             rf"{_WHAT} have no words and no attachment stored[^:]*: (?P<ids>{_IDS})",
             every(lambda i: "" if self.empty(i) else "holds words or an attachment"),
@@ -549,10 +643,12 @@ class Statements:
         each(
             "records with a side missing",
             rf"(?P<n>\d+) (?P<what>messages|calls)(?P<how>(?:(?!\d+ (?:messages|calls))[^:])*?"
-            r"name (?:no sender or no receiver|no other side|only one side)[^:]*):"
+            r"name (?:no sender or no receiver(?! and are in a chat)|no other side|only one side)"
+            r"[^:]*):"
             rf" (?P<ids>{_IDS})",
             blank,
         )
+        each("records with a side missing", _SPELLED, spelled)
         each(
             "calls between them on another app",
             r"(?P<n>\d+) (?P<what>calls) between them are on another app than the phone's own call"
@@ -606,7 +702,9 @@ class Statements:
         # who sent it, how long it was, how it was logged
         def sent_by(m: re.Match[str]) -> list[str]:
             on = [self.account.get(x, "") for x in self.sides(m["id"])[0]]
-            return [] if m["who"].casefold() in on else [f"its sender is {on}"]
+            said = m["who"].casefold()
+            by = set(self.sides(m["id"])[0]) & self.accounts.named.get(said, set())
+            return [] if by or said in on else [f"its sender is {on}"]
 
         each(
             "senders",
@@ -620,7 +718,8 @@ class Statements:
         )
         each(
             "call lengths",
-            r"(?P<id>call:[^\s;]+) at [^;]+?, (?P<s>\d+) s(?=;|\.|$)",
+            r"(?P<id>call:[^\s;]+)(?: on [^;]+? in \S+)? at [^;:]*(?::\d\d){1,2}[^;:.]*?,"
+            r" (?P<s>\d+) s(?=[;,.]|$)",
             lambda m: (
                 []
                 if (d := self._one("duration_s", m["id"])) == int(m["s"])
@@ -727,6 +826,8 @@ class Statements:
             for m in re.finditer(form, detail):
                 apart |= {*re.findall(ID, m["ids"]), *rest_of(m)}
         counted = [i for i in cited if i not in apart]
+        if about.wider is not None:  # and less those of another account the name may be
+            counted = counted[: len(counted) - about.wider]
         each(
             "counts",
             r"Counted (?P<n>\d+)(?: calls)?; the claim says",
@@ -763,10 +864,10 @@ class Statements:
         )
 
         def sent(m: re.Match[str]) -> list[str]:
-            who = {x.casefold() for x in m["who"].split(", ")}
-            k = sum(
-                bool(who & {self.account.get(x, "") for x in self.sides(i)[0]}) for i in counted
-            )
+            listed = m["who"].casefold().split(", ")
+            who = {i for x in listed for i in self.accounts.named.get(x, ())}
+            who |= {i for i, x in self.account.items() if x in listed}
+            k = sum(bool(who & set(self.sides(i)[0])) for i in counted)
             return [] if k == int(m["n"]) else [f"{k} are from those accounts"]
 
         each("counts by sender", r"\((?P<who>[^;]+?)\) sent (?P<n>\d+)(?: of them)?\b", sent)

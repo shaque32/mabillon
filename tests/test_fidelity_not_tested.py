@@ -28,7 +28,7 @@ from core.review.actions import set_claim_status
 from eval import run_pipeline
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.check_statements import Statements
-from eval.fidelity.not_tested import MAYBE_SPOKEN, NOT_SET_UP, untrue
+from eval.fidelity.not_tested import MAYBE_SPOKEN, NOT_SET_UP, UNSETTLED, untrue
 from eval.fidelity.read_words import PageReader
 from eval.pipeline_fakes import fake_components
 from tests.fake_model import FakeModel
@@ -39,6 +39,7 @@ from ui.app import App, Request
 QUOTE = "yeah he said. what do u have"
 SPOKEN = f'On March 3, 2026, Daniel Petrov said, "{QUOTE}".'
 STRANGER = SPOKEN.replace("Daniel Petrov", "Ivan Orlov")
+TWICE = SPOKEN.replace(" said,", " wrote,").replace('".', '" twice.')
 OURS = re.compile(r"not tested|no check|settles|Refused|record was searched", re.I)
 Case = tuple[PageReader, dict[str, str], Path]
 
@@ -91,6 +92,15 @@ def stranger(tmp_path_factory) -> Case:
     return _made(tmp_path_factory.mktemp("stranger") / "case01.db", STRANGER)
 
 
+@pytest.fixture(scope="module")
+def twice(tmp_path_factory) -> Case:
+    """The records were searched, and no check reads one of the claim's words."""
+    return _made(tmp_path_factory.mktemp("twice") / "case01.db", TWICE, "Daniel Petrov")
+
+
+OPENS = {"spoken": MAYBE_SPOKEN, "stranger": NOT_SET_UP, "twice": UNSETTLED}
+
+
 def _logged(case: Case) -> str:
     return str(case[0].words.logged["C09"]["not_tested"])
 
@@ -106,18 +116,18 @@ def _new(case: Case, kind: str, old: str, new: str) -> Counter:
     return _faults(case, kind, page.replace(old, new, 1)) - _faults(case, kind, page)
 
 
-@pytest.mark.parametrize("which", ["spoken", "stranger"])
+@pytest.mark.parametrize("which", [*OPENS])
 def test_each_page_reads_clean(request, which):
     case = request.getfixturevalue(which)
-    assert _logged(case).startswith(MAYBE_SPOKEN if which == "spoken" else NOT_SET_UP)
+    assert _logged(case).startswith(OPENS[which])
     for kind, page in case[1].items():
         left = [f for f in _faults(case, kind, page) if OURS.search(f[1] + f[2])]
         assert not left, (kind, left)
-    assert MAYBE_SPOKEN[:60] in case[1]["claim"] or which == "stranger"
+    assert OPENS[which][:60] in case[1]["claim"]
     assert not _untrue(case)
 
 
-@pytest.mark.parametrize("which", ["spoken", "stranger"])
+@pytest.mark.parametrize("which", [*OPENS])
 @pytest.mark.parametrize(
     ("kind", "old", "new"),
     [
@@ -134,7 +144,8 @@ def test_other_words_are_a_fault(request, which, kind, old, new):
 
 
 @pytest.mark.parametrize("kind", ["claim", "report"])
-def test_a_page_that_opens_with_the_other_sentence_is_a_fault(spoken, stranger, kind):
+def test_a_page_that_opens_with_the_other_sentence_is_a_fault(spoken, stranger, twice, kind):
+    assert _new(twice, kind, UNSETTLED, NOT_SET_UP)
     assert _new(spoken, kind, MAYBE_SPOKEN, NOT_SET_UP)
     assert _new(stranger, kind, NOT_SET_UP, MAYBE_SPOKEN)
     assert _new(spoken, kind, MAYBE_SPOKEN, "")
@@ -239,3 +250,82 @@ def test_an_audit_stored_without_the_named_records_exports_without_them(tmp_path
         for table in ("calls", "messages"):
             assert not z.read(next(n for n in z.namelist() if n.endswith(f"tables/{table}.jsonl")))
     conn.close()
+
+
+_END = "; the claim stays unproven."
+_AT = "code could not read the claim's own words: not tested, because the claim "
+_CALLS = {"call:p:Log!1": 1860, "call:p:Log!2": 1859, "call:p:Log!3": 2251, "call:p:Log!4": 4500}
+
+
+def _says(claim: str, why: str) -> list[str]:
+    c = connect(":memory:")
+    c.execute("CREATE TABLE calls (id TEXT, app TEXT, duration_s INTEGER)")
+    c.executemany("INSERT INTO calls VALUES (?, 'WhatsApp', ?)", _CALLS.items())
+    lead = UNSETTLED if "not tested, because " in why else NOT_SET_UP
+    return untrue(c, claim, f"{lead} Refused: {why}{_END}")
+
+
+def _longer(said: str, calls: str) -> str:
+    return (
+        f'{_AT}gives a length of "{said}", and a call up to a quarter longer may be what it means:'
+        f" {calls}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("said", "calls", "what"),
+    [
+        ("half an hour", "call:p:Log!1 (1860 s)", None),
+        ("an hour", "call:p:Log!4 (4500 s)", None),
+        ("half an hour", "call:p:Log!1 (1861 s)", "is no call of 1861 s"),
+        ("half an hour", "call:p:Log!9 (1860 s)", "is no call of 1860 s"),
+        ("half an hour", "call:p:Log!2 (1859 s)", "is not longer than"),
+        ("half an hour", "call:p:Log!1 (1860 s), call:p:Log!3 (2251 s)", "is not longer than"),
+        ("two hours", "call:p:Log!4 (4500 s)", "is no word of the claim's own"),
+        ("half an hour", "a call", "a form the tracer does not know"),
+    ],
+)
+def test_a_longer_call_a_reason_names_is_one(said, calls, what):
+    claim = f"They had a call of {'half an hour' if said != 'an hour' else said}."
+    bad = _says(claim, _longer(said, calls))
+    assert (not bad) if what is None else any(what in x for x in bad), bad
+
+
+@pytest.mark.parametrize(
+    ("claim", "app", "what"),
+    [
+        ("Petrov and Orlov spoke on March 3.", "", None),
+        ("Petrov and Orlov spoke on March 3.", "WhatsApp ", None),
+        ("Petrov and Orlov spoke on March 3.", "Signal ", "no call of this case was on Signal"),
+        ("Petrov called Orlov on March 3.", "", "does not say that two people spoke"),
+    ],
+)
+def test_a_call_nobody_answered(claim, app, what):
+    why = (
+        f"{_AT}says the two spoke on a call, and code finds no answered {app}call in that time that"
+        " it can tie to both of them"
+    )
+    bad = _says(claim, why)
+    assert (not bad) if what is None else any(what in x for x in bad), bad
+
+
+def test_a_length_code_does_not_read_is_the_claims():
+    why = "code does not read how long '{}' may be"
+    assert not _says("The call took half a minute.", why.format("half a minute"))
+    assert _says("The call took a minute.", why.format("half a minute"))
+
+
+@pytest.mark.parametrize(
+    ("claim", "why", "what"),
+    [
+        ("He called on December 31, 9999.", "the year 9999; not read", None),
+        ("He called on January 1, 0001.", "the year 0001; not read", None),
+        ("He called on December 31, 9999.", "the year 9998; not read", "no year of the claim's"),
+        ("He called on December 31, 2022.", "the year 2022; not read", "that can be read"),
+        ('He wrote "in 9999" on March 3.', "the year 9999; not read", "no year of the claim's"),
+        ("He called on December 31, 9999.", "the year 9999 is not read", "in a form"),
+    ],
+)
+def test_a_year_that_is_not_read_is_the_claims(claim, why, what):
+    bad = _says(claim, why)
+    assert (not bad) if what is None else any(what in x for x in bad), bad

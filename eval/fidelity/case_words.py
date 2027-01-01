@@ -6,17 +6,20 @@ Part of the citation tracer (trace_citations.py); imports nothing from core/ or 
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 
+from eval.fidelity.case_log import Again, CaseLog, SignOff
 from eval.fidelity.page_tree import fold
 
 # what a page says for the count operators a stored text holds ("holds ge 3 messages")
 _OPERATOR = re.compile(r"(?<=\bholds )(eq|ge|le|gt|lt) (?=\d)")
-_IN_WORDS = {
+IN_WORDS = {
     "eq": "exactly",
     "ge": "at least",
     "le": "at most",
@@ -28,7 +31,24 @@ AGAINST = ("contradicts", "complicates")
 
 def shown(text: str) -> str:
     """A stored text as a page words it, its ids left as ids."""
-    return fold(_OPERATOR.sub(lambda m: _IN_WORDS[m[1]] + " ", text))
+    return fold(_OPERATOR.sub(lambda m: IN_WORDS[m[1]] + " ", text))
+
+
+# the rules write a claim's words as Python does: an apostrophe in words that also hold a
+# quotation mark gets a backslash, which no document has
+_ESCAPED = re.compile(r"(?=('(?:[^'\\\n]|\\.)*'))")
+
+
+def as_written(reason: str, claim: str) -> str:
+    """A stored reason with the claim's words in it as the claim has them."""
+    for m in _ESCAPED.finditer(reason) if "\\" in reason else ():
+        try:
+            own = str(ast.literal_eval(m[1]))
+        except (SyntaxError, ValueError):  # a backslash of the reason's own
+            continue
+        if m[1][1:-1] not in claim and own in claim:
+            reason = reason.replace(m[1], f"'{own}'")
+    return reason
 
 
 @dataclass(eq=False)
@@ -68,6 +88,29 @@ class Item:
     tier: str
     run: str | None
     reviews: list[tuple[str, str, str, str, str]] = field(default_factory=list)
+    asked: set[int] = field(default_factory=set)  # those of them that an audit wrote, by place
+    again: Again | None = None  # the last is an audit's, and why it asks again
+
+    @property
+    def settled(self) -> str | None:
+        """An examiner's own last word on it: accepted, dismissed, or none (never asked, or
+        opened again)."""
+        kind, _, status = self.reviews[-1][:3] if self.reviews else ("", "", "")
+        return status if kind == "expert" and status in ("accepted", "dismissed") else None
+
+    @property
+    def bears(self) -> bool:
+        """A record the verdict rules read."""
+        return self.stance != "irrelevant"
+
+    @property
+    def asks(self) -> bool:
+        """It waits for the examiner."""
+        return self.bears and self.settled is None
+
+    @property
+    def shown_tier(self) -> str:
+        return "confirmed" if self.settled == "accepted" else self.tier
 
 
 @dataclass
@@ -82,6 +125,7 @@ class Verdict:
     note: str | None
     at: str = ""
     cites: dict[str, list[str]] = field(default_factory=dict)  # what each part's cover rests on
+    signed: SignOff | None = None  # as the log has it
 
 
 @dataclass(eq=False)
@@ -205,15 +249,11 @@ class CaseWords:
             " config_json, note FROM pipeline_runs WHERE status = 'completed'"
             " ORDER BY started_at_utc DESC, id DESC LIMIT 1"
         ).fetchone()
-        # the audit the verdicts' evidence came from: a verdict re-run names its own
-        source = c.execute(
-            "SELECT r.started_at_utc FROM audit_log a JOIN pipeline_runs r"
-            " ON r.id = json_extract(a.payload_json, '$.evidence_from_run')"
-            " WHERE a.action = 'pipeline.run'"
-            " AND json_extract(a.payload_json, '$.run_id') = ?",
-            (self.run[0] if self.run else None,),
-        ).fetchone()
-        self.audit_began = source[0] if source else self.run[1] if self.run else ""
+        self.configs: dict[str, dict] = {
+            i: json.loads(x or "{}")
+            for i, x in c.execute("SELECT id, config_json FROM pipeline_runs")
+        }
+        self.history = CaseLog(c, self.log, self.run)
         self.notices = [
             json.loads(p)
             for (p,) in c.execute(
@@ -222,46 +262,92 @@ class CaseWords:
         ]
         self._read_run(c)
 
+    @property
+    def first_run(self) -> str:
+        """The audit whose parts, checks and labels the verdicts rest on: verdicts run again
+        after a review have none of their own."""
+        assert self.run is not None  # noqa: S101 - callers have a run
+        return json.loads(self.run[5] or "{}").get("evidence_from_run") or self.run[0]
+
+    @cached_property
+    def challenged(self) -> set[str]:
+        """The items the challenge step stored in that audit, as its log entries name them."""
+        out: set[str] = set()
+        for _seq, _at, _who, action, payload, _hash in self.log:
+            if action == "challenge.query":
+                d = json.loads(payload)
+                if d.get("run_id") == self.first_run:
+                    out.update(d.get("stored", ()))
+        return out
+
     def _read_run(self, c: sqlite3.Connection) -> None:
         cited: dict[str, dict] = {}
         self.assumptions: dict[str, Assumption] = {}
+        self.claim_of: dict[str, Claim] = {}
         self.items: dict[str, Item] = {}
         if self.run is None:
             return
+        audit = self.first_run
         for p in c.execute("SELECT payload_json FROM audit_log WHERE action = 'pipeline.claim'"):
             d = json.loads(p[0])
-            if d.get("run_id", self.run[0]) == self.run[0] and "claim_id" in d:
+            if d.get("run_id", audit) == audit and "claim_id" in d:
                 cited[d["claim_id"]] = d
-        of: dict[str, Claim] = {}
+        of = self.claim_of  # each part's claim
+        # what that audit stored for each claim: an audit made again leaves the rows of the one
+        # before it in the case, and the claim no longer rests on them
+        place = {
+            i: k
+            for d in cited.values()
+            for ids in (d.get("manifest") or {}).values()
+            for k, i in enumerate(ids)
+        }
+        kept = {cid for cid, d in cited.items() if d.get("manifest")}
+
+        def mine(cid: str, i: str) -> bool:
+            return i in place or cid not in kept
+
         for i, cid, kind, text, core, tier, params, form in c.execute(
             "SELECT id, claim_id, kind, text, is_core, tier, params_json, template_id"
             " FROM assumptions ORDER BY rowid"
         ):
             a = Assumption(i, kind, text, bool(core), tier, json.loads(params), form)
             self.assumptions[i] = a
-            self.claims[cid].assumptions.append(a)
             of[i] = self.claims[cid]
+            if mine(cid, i):
+                of[i].assumptions.append(a)
         for r in c.execute(
             "SELECT id, assumption_id, check_name, check_version, outcome, searched,"
             " record_ids_json, source_ids_json, detail FROM check_results ORDER BY rowid"
         ):
             x = Check(*r[:6], json.loads(r[6]), json.loads(r[7]), r[8])
-            of[x.assumption].checks.append(x)
+            if mine(of[x.assumption].id, x.id):
+                of[x.assumption].checks.append(x)
         for r in c.execute(
             "SELECT id, assumption_id, source_id, locator, record_id, stance, quote, rationale,"
             " tier, model_run_id FROM evidence_items ORDER BY rowid"
         ):
             it = Item(*r)
             self.items[it.id] = it
-            of[it.assumption].items.append(it)
+            if mine(of[it.assumption].id, it.id):
+                of[it.assumption].items.append(it)
+        for claim in self.claims.values():
+            for held in (claim.assumptions, claim.checks, claim.items):
+                held.sort(key=lambda x: place.get(x.id, 0))  # type: ignore[attr-defined]
+        last = ""
         for r in c.execute(
-            "SELECT evidence_id, reviewer_kind, reviewer, status, reason, decided_at_utc"
+            "SELECT evidence_id, reviewer_kind, reviewer, status, reason, decided_at_utc, id"
             " FROM evidence_reviews ORDER BY evidence_id, seq"
         ):
-            self.items[r[0]].reviews.append(tuple(r[1:]))  # type: ignore[arg-type]
+            it, log = self.items[r[0]], self.history
+            again = log.again(of[it.assumption].id, r[6], last) if it.reviews else None
+            it.again = again if r[1] == "expert" and r[3] == "open" else None
+            if it.again:
+                it.asked.add(len(it.reviews))
+            it.reviews.append(tuple(r[1:6]))  # type: ignore[arg-type]
+            last = r[6]
         for r in c.execute(
             "SELECT claim_id, verdict, supported_basis, rule_version, reasons_json, coverage_json,"
-            " cited_json, confirmed_by, override_note, decided_at_utc FROM verdicts WHERE"
+            " cited_json, confirmed_by, override_note, decided_at_utc, id FROM verdicts WHERE"
             " pipeline_run_id = ?",
             (self.run[0],),
         ):
@@ -269,7 +355,18 @@ class CaseWords:
                 x["assumption_id"]: (bool(x["covered"]), x.get("tier")) for x in json.loads(r[5])
             }
             cites = {x["assumption_id"]: x.get("cited_ids") or [] for x in json.loads(r[5])}
+            signed = self.history.signed.get(r[10])
+            # an examiner's own verdict stays theirs when one confirms it after
+            note = signed.note if r[8] is None and signed and signed.how == "overridden" else r[8]
             self.claims[r[0]].verdict = Verdict(
-                *r[1:4], json.loads(r[4]), covered, json.loads(r[6]), *r[7:10], cites
+                *r[1:4],
+                [as_written(x, self.claims[r[0]].text) for x in json.loads(r[4])],
+                covered,
+                json.loads(r[6]),
+                r[7],
+                note,
+                r[9],
+                cites,
+                signed,
             )
         self.logged = cited
